@@ -128,6 +128,7 @@ function connect() {
     if (msg.type === "chat.send" && msg.conversationId && msg.prompt) {
       const { requestId, conversationId, prompt } = msg;
       runAgyTurn({
+        brainDir: BRAIN_DIR,
         conversationId,
         prompt,
         requestId,
