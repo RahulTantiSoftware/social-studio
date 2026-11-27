@@ -8,18 +8,62 @@ const execFileAsync = promisify(execFile);
 const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm"]);
 const reportedFiles = new Set();
 
-function findVideoFiles(dir, depth = 0, out = []) {
+// Matches Windows absolute paths (escaped or unescaped) and file:/// URIs ending in .mp4/.mov/.webm
+const WIN_VIDEO_REGEX = /[A-Za-z]:(?:\\\\|\\|\/)[^"'\r\n<>|*?\]]+\.(?:mp4|mov|webm)/gi;
+
+function findVideoFilesInDir(dir, depth = 0, out = []) {
   if (depth > 2 || !fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name.startsWith(".")) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      findVideoFiles(full, depth + 1, out);
+      findVideoFilesInDir(full, depth + 1, out);
     } else if (VIDEO_EXTS.has(path.extname(entry.name).toLowerCase())) {
       out.push(full);
     }
   }
   return out;
+}
+
+/**
+ * Extracts real existing local .mp4/.mov/.webm file paths referenced anywhere
+ * in a conversation's transcript.jsonl (handles workspace folders like D:\...).
+ */
+function findVideoFilesInTranscript(brainDir, convId) {
+  const transcriptPath = path.join(
+    brainDir,
+    convId,
+    ".system_generated",
+    "logs",
+    "transcript.jsonl"
+  );
+  if (!fs.existsSync(transcriptPath)) return [];
+
+  const found = new Set();
+  try {
+    const raw = fs.readFileSync(transcriptPath, "utf8");
+    const matches = raw.match(WIN_VIDEO_REGEX) || [];
+    for (let m of matches) {
+      // Unescape JSON backslashes and URL-encoded spaces
+      m = m.replace(/\\\\/g, "\\").replace(/\//g, "\\");
+      try {
+        m = decodeURIComponent(m);
+      } catch {
+        // keep as-is
+      }
+      // Trim stray trailing punctuation
+      m = m.replace(/[),.;]+$/, "");
+      if (fs.existsSync(m)) {
+        const stat = fs.statSync(m);
+        if (stat.isFile() && stat.size > 1024) {
+          found.add(path.normalize(m));
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`[media] Error scanning transcript for ${convId}:`, err.message);
+  }
+  return Array.from(found);
 }
 
 async function probeVideo(filePath) {
@@ -44,9 +88,10 @@ async function probeVideo(filePath) {
       else if (Math.abs(width / height - 1) < 0.08) aspectRatio = "1:1";
       else aspectRatio = `${width}:${height}`;
     }
-    return { durationSec, resolution, aspectRatio };
+    const fileSizeBytes = fs.statSync(filePath).size;
+    return { durationSec, resolution, aspectRatio, fileSizeBytes };
   } catch {
-    return { durationSec: null, resolution: null, aspectRatio: null };
+    return { durationSec: null, resolution: null, aspectRatio: null, fileSizeBytes: null };
   }
 }
 
@@ -66,7 +111,6 @@ async function generateThumbnail(videoPath) {
     ]);
     if (fs.existsSync(thumbPath)) return thumbPath;
   } catch {
-    // try frame 0 if video is < 1s
     try {
       await execFileAsync("ffmpeg", [
         "-y", "-i", videoPath, "-vframes", "1", "-vf", "scale=480:-1", thumbPath,
@@ -82,8 +126,11 @@ async function generateThumbnail(videoPath) {
 export async function scanLinkedMedia(brainDir, linkedConvIds, sendJson) {
   for (const convId of linkedConvIds) {
     const convDir = path.join(brainDir, convId);
-    const videos = findVideoFiles(convDir);
-    for (const filePath of videos) {
+    const fromDir = findVideoFilesInDir(convDir);
+    const fromTranscript = findVideoFilesInTranscript(brainDir, convId);
+    const allVideos = Array.from(new Set([...fromDir, ...fromTranscript]));
+
+    for (const filePath of allVideos) {
       const key = `${convId}|${filePath}`;
       if (reportedFiles.has(key)) continue;
       reportedFiles.add(key);
