@@ -114,6 +114,9 @@ export interface ConversationDto {
   runState: "IDLE" | "RUNNING";
   lastSyncedOffset: number;
   linkedAt: string;
+  liveStatus?: string | null;
+  liveText?: string | null;
+  liveStartedAt?: number | null;
 }
 
 export interface ChatMessageDto {

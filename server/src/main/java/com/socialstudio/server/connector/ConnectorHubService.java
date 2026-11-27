@@ -52,10 +52,13 @@ public class ConnectorHubService {
     private final ResponseSanitizer responseSanitizer;
     private final String expectedToken;
 
+    public record LiveTurnState(String status, String text, long startedAt) {}
+
     private final AtomicReference<WebSocketSession> activeSession = new AtomicReference<>();
     private final AtomicReference<String> activePcName = new AtomicReference<>("Main-PC");
     private final AtomicReference<Instant> lastSeenAt = new AtomicReference<>();
     private final List<DiscoveredConversation> discoveredConversations = new CopyOnWriteArrayList<>();
+    private final Map<String, LiveTurnState> liveTurns = new java.util.concurrent.ConcurrentHashMap<>();
 
     public ConnectorHubService(
             ObjectMapper objectMapper,
@@ -102,6 +105,7 @@ public class ConnectorHubService {
                 connectorNodeRepository.save(node);
             });
             sseHubService.broadcastAll("pc.status", Map.of("online", false, "pcName", pcName));
+            liveTurns.clear();
             conversationRepository.findAll().stream()
                     .filter(c -> c.getRunState() == UserConversation.RunState.RUNNING)
                     .forEach(c -> {
@@ -255,6 +259,12 @@ public class ConnectorHubService {
         String status = root.path("status").asString("").trim();
         if (status.isEmpty()) return;
 
+        liveTurns.compute(agyId, (k, prev) -> new LiveTurnState(
+                status,
+                prev != null ? prev.text() : "",
+                prev != null ? prev.startedAt() : System.currentTimeMillis()
+        ));
+
         conversationRepository.findByAgyConversationId(agyId).ifPresent(conv ->
                 sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.status", Map.of(
                         "conversationId", conv.getId(),
@@ -271,6 +281,12 @@ public class ConnectorHubService {
         String delta = responseSanitizer.sanitizeStreamChunk(root.path("delta").asString(""));
         if (delta.isEmpty()) return;
 
+        liveTurns.compute(agyId, (k, prev) -> new LiveTurnState(
+                "Writing response...",
+                (prev != null ? prev.text() : "") + delta,
+                prev != null ? prev.startedAt() : System.currentTimeMillis()
+        ));
+
         conversationRepository.findByAgyConversationId(agyId).ifPresent(conv ->
                 sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.chunk", Map.of(
                         "conversationId", conv.getId(),
@@ -283,6 +299,7 @@ public class ConnectorHubService {
 
     @Transactional
     public void completeChatTurn(String agyConversationId, String requestId, String finalText) {
+        liveTurns.remove(agyConversationId);
         conversationRepository.findByAgyConversationId(agyConversationId).ifPresent(conv -> {
             conv.setRunState(UserConversation.RunState.IDLE);
             conversationRepository.save(conv);
@@ -328,6 +345,7 @@ public class ConnectorHubService {
         String agyId = root.path("conversationId").asString("");
         String requestId = root.path("requestId").asString("");
         String error = root.path("error").asString("Antigravity turn failed");
+        liveTurns.remove(agyId);
 
         conversationRepository.findByAgyConversationId(agyId).ifPresent(conv -> {
             conv.setRunState(UserConversation.RunState.IDLE);
@@ -529,6 +547,19 @@ public class ConnectorHubService {
         String norm = filePath.replace('\\', '/').trim();
         int slash = norm.lastIndexOf('/');
         return slash > 0 ? norm.substring(0, slash).toLowerCase() : "";
+    }
+
+    public LiveTurnState getLiveTurn(String agyConversationId) {
+        return agyConversationId != null ? liveTurns.get(agyConversationId) : null;
+    }
+
+    public void markTurnStarted(String agyConversationId, String initialStatus) {
+        if (agyConversationId == null || agyConversationId.isBlank()) return;
+        liveTurns.put(agyConversationId, new LiveTurnState(
+                initialStatus != null ? initialStatus : "Thinking...",
+                "",
+                System.currentTimeMillis()
+        ));
     }
 
     public ConnectorStatusDto getStatus() {

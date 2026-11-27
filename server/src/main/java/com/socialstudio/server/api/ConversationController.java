@@ -48,9 +48,12 @@ public class ConversationController {
             String watchedVideoDir,
             String runState,
             long lastSyncedOffset,
-            Instant linkedAt
+            Instant linkedAt,
+            String liveStatus,
+            String liveText,
+            Long liveStartedAt
     ) {
-        public static ConversationDto from(UserConversation c) {
+        public static ConversationDto from(UserConversation c, ConnectorHubService.LiveTurnState live) {
             return new ConversationDto(
                     c.getId(),
                     c.getUser().getId(),
@@ -60,8 +63,15 @@ public class ConversationController {
                     c.getWatchedVideoDir(),
                     c.getRunState().name(),
                     c.getLastSyncedOffset(),
-                    c.getLinkedAt()
+                    c.getLinkedAt(),
+                    live != null ? live.status() : null,
+                    live != null ? live.text() : null,
+                    live != null ? live.startedAt() : null
             );
+        }
+
+        public static ConversationDto from(UserConversation c) {
+            return from(c, null);
         }
     }
 
@@ -134,7 +144,7 @@ public class ConversationController {
         return conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId())
                 .stream()
                 .limit(1)
-                .map(ConversationDto::from)
+                .map(c -> ConversationDto.from(c, connectorHubService.getLiveTurn(c.getAgyConversationId())))
                 .toList();
     }
 
@@ -298,6 +308,7 @@ public class ConversationController {
 
         conv.setRunState(UserConversation.RunState.RUNNING);
         conversationRepository.save(conv);
+        connectorHubService.markTurnStarted(conv.getAgyConversationId(), "Thinking...");
 
         boolean dispatched = connectorHubService.sendToConnector(Map.of(
                 "type", "chat.send",

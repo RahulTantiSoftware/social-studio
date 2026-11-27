@@ -287,6 +287,8 @@ export function ChatsPanel({
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [awaitingReply, setAwaitingReply] = useState(false);
+  const [hydratedStatus, setHydratedStatus] = useState<string | null>(null);
+  const [hydratedText, setHydratedText] = useState<string>("");
   const [waitStartedAt, setWaitStartedAt] = useState<number | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -319,6 +321,18 @@ export function ChatsPanel({
   async function openConversation(conv: ConversationDto) {
     setSelected(conv);
     setError(null);
+    // Restore live streaming state immediately after page refresh or tab switch!
+    if (conv.runState === "RUNNING") {
+      setAwaitingReply(true);
+      setHydratedStatus(conv.liveStatus || "Antigravity is working...");
+      setHydratedText(conv.liveText || "");
+      setWaitStartedAt(conv.liveStartedAt || Date.now());
+    } else {
+      setAwaitingReply(false);
+      setHydratedStatus(null);
+      setHydratedText("");
+      setWaitStartedAt(null);
+    }
     setLoadingMsgs(true);
     try {
       setMessages(await conversationsApi.messages(conv.id));
@@ -352,6 +366,8 @@ export function ChatsPanel({
         if (streamState.startedAt) setWaitStartedAt(streamState.startedAt);
       } else {
         setAwaitingReply(false);
+        setHydratedStatus(null);
+        setHydratedText("");
         setWaitStartedAt(null);
       }
     }
@@ -545,7 +561,12 @@ export function ChatsPanel({
       streamState?.conversationId === selected.id ? streamState.error : undefined;
     const liveStatusText =
       (streamState?.conversationId === selected.id && streamState.status) ||
+      hydratedStatus ||
       "Antigravity is thinking...";
+    const liveStreamText =
+      (streamState?.conversationId === selected.id && streamState.text) ||
+      hydratedText ||
+      "";
     const elapsedFormatted = `${Math.floor(elapsedSec / 60)}:${String(
       elapsedSec % 60
     ).padStart(2, "0")}`;
@@ -694,9 +715,9 @@ export function ChatsPanel({
                     {elapsedFormatted}
                   </span>
                 </div>
-                {streamState?.conversationId === selected.id && streamState.text ? (
+                {liveStreamText ? (
                   <div className="text-zinc-100">
-                    <AntigravityMarkdown text={streamState.text} />
+                    <AntigravityMarkdown text={liveStreamText} />
                     <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-indigo-400 align-middle" />
                   </div>
                 ) : (
