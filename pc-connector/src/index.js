@@ -15,7 +15,11 @@ import {
   isDesktopApiAvailable,
   runDesktopConversationTurn,
 } from "./desktopRunner.js";
-import { scanLinkedMedia, uploadMediaToR2 } from "./mediaWatcher.js";
+import {
+  resetReportedMedia,
+  scanLinkedMedia,
+  uploadMediaToR2,
+} from "./mediaWatcher.js";
 
 const SERVER_WS_URL =
   process.env.SERVER_WS_URL || "ws://localhost:8080/ws/connector";
@@ -42,7 +46,9 @@ let reconnectDelayMs = 2000;
 function sendJson(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(obj));
+    return true;
   }
+  return false;
 }
 
 function syncAllLinkedTranscripts() {
@@ -136,6 +142,8 @@ function connect() {
   ws.on("open", () => {
     console.log("[connector] Connected to Cloud Server!");
     reconnectDelayMs = 2000;
+    // Reconcile all latest videos with server after any disconnect/restart
+    resetReportedMedia();
 
     const allConversations = discoverLocalConversations(BRAIN_DIR);
     const recentConversations = allConversations.slice(0, 100);

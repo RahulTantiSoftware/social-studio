@@ -383,16 +383,24 @@ public class ConnectorHubService {
         if (convOpt.isEmpty()) return Map.of();
 
         UserConversation conv = convOpt.get();
-        Optional<MediaAsset> existing = mediaAssetRepository
-                .findByConversationIdAndLocalFilePath(conv.getId(), localFilePath);
-        if (existing.isPresent()
-                && existing.get().getSyncStatus() == MediaAsset.SyncStatus.READY
+        String normIncoming = normalizePathKey(localFilePath);
+
+        // Case-insensitive lookup by path so D:\... and d:\... never duplicate
+        MediaAsset existing = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(conv.getUser().getId())
+                .stream()
+                .filter(m -> m.getLocalFilePath() != null
+                        && normalizePathKey(m.getLocalFilePath()).equals(normIncoming))
+                .findFirst()
+                .orElse(null);
+
+        if (existing != null
+                && existing.getSyncStatus() == MediaAsset.SyncStatus.READY
                 && (fileSizeBytes == null
-                    || Objects.equals(existing.get().getFileSizeBytes(), fileSizeBytes))) {
+                    || Objects.equals(existing.getFileSizeBytes(), fileSizeBytes))) {
             return Map.of(); // already uploaded & unchanged
         }
 
-        MediaAsset asset = existing.orElseGet(MediaAsset::new);
+        MediaAsset asset = existing != null ? existing : new MediaAsset();
         asset.setUser(conv.getUser());
         asset.setConversation(conv);
         asset.setLocalFilePath(localFilePath);
@@ -400,10 +408,13 @@ public class ConnectorHubService {
         asset.setFileSizeBytes(fileSizeBytes);
         asset.setResolution(resolution);
         asset.setAspectRatio(aspectRatio);
+        asset.setCreatedAt(Instant.now());
         asset.setSyncStatus(MediaAsset.SyncStatus.UPLOADING);
 
-        String videoKey = r2StorageService.buildKey("videos", conv.getUser().getId(), asset.getId() + ".mp4");
-        String thumbKey = r2StorageService.buildKey("thumbs", conv.getUser().getId(), asset.getId() + ".jpg");
+        // Versioned R2 keys bust browser/CDN caches whenever a video is re-rendered in place
+        long ver = System.currentTimeMillis();
+        String videoKey = r2StorageService.buildKey("videos", conv.getUser().getId(), asset.getId() + "_" + ver + ".mp4");
+        String thumbKey = r2StorageService.buildKey("thumbs", conv.getUser().getId(), asset.getId() + "_" + ver + ".jpg");
         asset.setR2VideoKey(videoKey);
         asset.setR2ThumbKey(thumbKey);
         MediaAsset saved = mediaAssetRepository.save(asset);
@@ -540,6 +551,11 @@ public class ConnectorHubService {
             log.warn("Failed to send WSS message to connector: {}", e.getMessage());
             return false;
         }
+    }
+
+    private String normalizePathKey(String filePath) {
+        if (filePath == null || filePath.isBlank()) return "";
+        return filePath.replace('\\', '/').trim().toLowerCase();
     }
 
     private String parentDirKey(String filePath) {

@@ -5,11 +5,15 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm"]);
+const VIDEO_EXTS = new Set([".mp4"]);
 const IGNORED_NAME_REGEX = /^(?:ref\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene)/i;
-const IGNORED_DIR_REGEX = /^_ref/i;
+const IGNORED_DIR_REGEX = /^(?:_ref|_attachments|media|partial_movie_files|__pycache__|\.)/i;
 const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
 const reportedFiles = new Map();
+
+export function resetReportedMedia() {
+  reportedFiles.clear();
+}
 
 // Matches Windows absolute paths (escaped or unescaped) and file:/// URIs ending in .mp4/.mov/.webm
 const WIN_VIDEO_REGEX = /[A-Za-z]:(?:\\\\|\\|\/)[^"'\r\n<>|*?\]]+\.(?:mp4|mov|webm)/gi;
@@ -34,7 +38,8 @@ function pickLatestVideoPerFolder(videoPaths, extraRootDirs = []) {
   const dirsToCheck = new Set();
   for (const vp of videoPaths) {
     const dir = path.dirname(path.normalize(vp));
-    if (!IGNORED_DIR_REGEX.test(path.basename(dir))) {
+    const base = path.basename(dir);
+    if (!IGNORED_DIR_REGEX.test(base) && !/\\(?:media|partial_movie_files|_ref|_attachments)\\/i.test(dir + "\\")) {
       dirsToCheck.add(dir);
     }
     const parent = path.dirname(dir);
@@ -52,14 +57,20 @@ function pickLatestVideoPerFolder(videoPaths, extraRootDirs = []) {
   }
   for (const rootDir of extraRootDirs) {
     if (!rootDir || !fs.existsSync(rootDir)) continue;
-    try {
-      for (const sub of fs.readdirSync(rootDir, { withFileTypes: true })) {
-        if (sub.isDirectory() && !sub.name.startsWith(".") && !IGNORED_DIR_REGEX.test(sub.name)) {
-          dirsToCheck.add(path.join(rootDir, sub.name));
+    // Check direct subfolders AND <rootDir>/reels/* if present
+    const scanRoots = [rootDir];
+    const reelsSub = path.join(rootDir, "reels");
+    if (fs.existsSync(reelsSub)) scanRoots.push(reelsSub);
+    for (const sr of scanRoots) {
+      try {
+        for (const sub of fs.readdirSync(sr, { withFileTypes: true })) {
+          if (sub.isDirectory() && !sub.name.startsWith(".") && !IGNORED_DIR_REGEX.test(sub.name)) {
+            dirsToCheck.add(path.join(sr, sub.name));
+          }
         }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
   }
 
@@ -240,22 +251,24 @@ export async function scanLinkedMedia(
       } catch {
         continue;
       }
-      // Wait until the file hasn't been modified for at least 2s (avoids uploading half-written FFmpeg renders)
-      if (Date.now() - stat.mtimeMs < 2000) continue;
+      // Wait until the file hasn't been modified for at least 3s (avoids uploading half-written FFmpeg renders)
+      if (Date.now() - stat.mtimeMs < 3000) continue;
 
       const key = `${convId}|${filePath.toLowerCase()}`;
-      const prevMtime = reportedFiles.get(key);
-      if (prevMtime && prevMtime === stat.mtimeMs) continue;
-      reportedFiles.set(key, stat.mtimeMs);
+      const fingerprint = `${stat.size}:${Math.floor(stat.mtimeMs)}`;
+      if (reportedFiles.get(key) === fingerprint) continue;
 
       const meta = await probeVideo(filePath);
-      console.log(`[media] Detected video for ${convId}: ${path.basename(filePath)}`);
-      sendJson({
+      const sent = sendJson({
         type: "media.detected",
         conversationId: convId,
         localFilePath: filePath,
         ...meta,
       });
+      if (sent) {
+        reportedFiles.set(key, fingerprint);
+        console.log(`[media] Detected video for ${convId}: ${path.basename(filePath)} (${stat.size} bytes)`);
+      }
     }
   }
 }
