@@ -6,10 +6,59 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm"]);
+const IGNORED_NAME_REGEX = /(?:backup|vo_only|partial|preview|temp|tmp|raw_scene)/i;
 const reportedFiles = new Set();
 
 // Matches Windows absolute paths (escaped or unescaped) and file:/// URIs ending in .mp4/.mov/.webm
 const WIN_VIDEO_REGEX = /[A-Za-z]:(?:\\\\|\\|\/)[^"'\r\n<>|*?\]]+\.(?:mp4|mov|webm)/gi;
+
+function isCandidateVideo(filePath) {
+  if (!VIDEO_EXTS.has(path.extname(filePath).toLowerCase())) return false;
+  if (IGNORED_NAME_REGEX.test(path.basename(filePath))) return false;
+  try {
+    const stat = fs.statSync(filePath);
+    return stat.isFile() && stat.size > 1024;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Given a list of candidate video file paths, checks each video's containing folder
+ * for any newer renders (e.g. _v3_DarkStudio.mp4) and returns ONLY the single latest
+ * non-backup video per folder so duplicate older versions are never uploaded.
+ */
+function pickLatestVideoPerFolder(videoPaths) {
+  const dirsToCheck = new Set();
+  for (const vp of videoPaths) {
+    dirsToCheck.add(path.dirname(path.normalize(vp)));
+  }
+
+  const latestByDir = new Map();
+  for (const dir of dirsToCheck) {
+    if (!fs.existsSync(dir)) continue;
+    let bestPath = null;
+    let bestMtime = -1;
+    try {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || entry.name.startsWith(".")) continue;
+        const full = path.join(dir, entry.name);
+        if (!isCandidateVideo(full)) continue;
+        const mtime = fs.statSync(full).mtimeMs;
+        if (mtime > bestMtime) {
+          bestMtime = mtime;
+          bestPath = path.normalize(full);
+        }
+      }
+    } catch {
+      // ignore unreadable dirs
+    }
+    if (bestPath) {
+      latestByDir.set(dir.toLowerCase(), bestPath);
+    }
+  }
+  return Array.from(latestByDir.values());
+}
 
 function findVideoFilesInDir(dir, depth = 0, out = []) {
   if (depth > 2 || !fs.existsSync(dir)) return out;
@@ -128,7 +177,7 @@ export async function scanLinkedMedia(brainDir, linkedConvIds, sendJson) {
     const convDir = path.join(brainDir, convId);
     const fromDir = findVideoFilesInDir(convDir);
     const fromTranscript = findVideoFilesInTranscript(brainDir, convId);
-    const allVideos = Array.from(new Set([...fromDir, ...fromTranscript]));
+    const allVideos = pickLatestVideoPerFolder([...fromDir, ...fromTranscript]);
 
     for (const filePath of allVideos) {
       const key = `${convId}|${filePath}`;
