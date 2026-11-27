@@ -6,9 +6,10 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const VIDEO_EXTS = new Set([".mp4"]);
-const IGNORED_NAME_REGEX = /^(?:ref\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene)/i;
-const IGNORED_DIR_REGEX = /^(?:_ref|_attachments|media|partial_movie_files|__pycache__|\.)/i;
+const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|_subbed)/i;
+const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|\.)/i;
 const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
+const MAX_VIDEOS_PER_CONV = 10;
 const reportedFiles = new Map();
 
 export function resetReportedMedia() {
@@ -65,7 +66,13 @@ function pickLatestVideoPerFolder(videoPaths, extraRootDirs = []) {
       try {
         for (const sub of fs.readdirSync(sr, { withFileTypes: true })) {
           if (sub.isDirectory() && !sub.name.startsWith(".") && !IGNORED_DIR_REGEX.test(sub.name)) {
-            dirsToCheck.add(path.join(sr, sub.name));
+            const subPath = path.join(sr, sub.name);
+            const outSub = path.join(subPath, "output");
+            if (fs.existsSync(outSub)) {
+              dirsToCheck.add(outSub);
+            } else {
+              dirsToCheck.add(subPath);
+            }
           }
         }
       } catch {
@@ -74,7 +81,7 @@ function pickLatestVideoPerFolder(videoPaths, extraRootDirs = []) {
     }
   }
 
-  const latestByDir = new Map();
+  const latestEntries = [];
   for (const dir of dirsToCheck) {
     if (!fs.existsSync(dir)) continue;
     let bestPath = null;
@@ -94,10 +101,11 @@ function pickLatestVideoPerFolder(videoPaths, extraRootDirs = []) {
       // ignore unreadable dirs
     }
     if (bestPath) {
-      latestByDir.set(dir.toLowerCase(), bestPath);
+      latestEntries.push({ filePath: bestPath, mtime: bestMtime });
     }
   }
-  return Array.from(latestByDir.values());
+  latestEntries.sort((a, b) => b.mtime - a.mtime);
+  return latestEntries.slice(0, MAX_VIDEOS_PER_CONV).map((e) => e.filePath);
 }
 
 function findVideoFilesInDir(dir, depth = 0, out = []) {
