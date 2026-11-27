@@ -57,6 +57,73 @@ const PLATFORM_OPTIONS: {
   },
 ];
 
+function buildUploadPromptTemplate(
+  fileName: string,
+  platforms: SocialPlatform[],
+  visibility: "PUBLIC" | "UNLISTED" | "PRIVATE"
+): string {
+  const hasYT = platforms.includes("YOUTUBE");
+  const hasFB = platforms.includes("FACEBOOK");
+  const hasIG = platforms.includes("INSTAGRAM");
+
+  const targets: string[] = [];
+  if (hasYT) targets.push("YouTube Shorts");
+  if (hasFB) targets.push("Facebook Reels");
+  if (hasIG) targets.push("Instagram Reels");
+
+  if (targets.length === 0) {
+    return `Upload video "${fileName}". Select at least one platform above.`;
+  }
+
+  const targetPhrase =
+    targets.length === 1
+      ? targets[0]
+      : targets.length === 2
+      ? `${targets[0]} and ${targets[1]}`
+      : `${targets[0]}, ${targets[1]}, and ${targets[2]}`;
+
+  if (targets.length === 1) {
+    if (hasYT) {
+      return [
+        `Upload video "${fileName}" to YouTube Shorts.`,
+        `- Create a catchy YouTube Shorts Title (under 70 chars), SEO Description, and Hashtags (#shorts + topic tags).`,
+        `- Visibility: ${visibility}.`,
+        `- Upload to YouTube now and reply with the final Title, Description, and live YouTube link.`,
+      ].join("\n");
+    }
+    if (hasFB) {
+      return [
+        `Upload video "${fileName}" to Facebook Reels.`,
+        `- Create an engaging Facebook Reels Caption with a hook and relevant Hashtags.`,
+        `- Upload to Facebook Page now and reply with the final Caption and live Facebook link.`,
+      ].join("\n");
+    }
+    return [
+      `Upload video "${fileName}" to Instagram Reels.`,
+      `- Create a short punchy Instagram Reels Caption with CTA (save/share/follow) and Hashtags (#reels + niche tags).`,
+      `- Upload to Instagram now and reply with the final Caption and live Instagram link.`,
+    ].join("\n");
+  }
+
+  const lines = [`Upload video "${fileName}" to ${targetPhrase}.`];
+  if (hasYT) {
+    lines.push(
+      `- YouTube: Catchy Title (<70 chars), SEO Description, #shorts hashtags, Visibility: ${visibility}.`
+    );
+  }
+  if (hasFB) {
+    lines.push(`- Facebook: Engaging Reels Caption with hook & hashtags.`);
+  }
+  if (hasIG) {
+    lines.push(`- Instagram: Punchy Reels Caption with CTA & #reels hashtags.`);
+  }
+  const pluralLabel = targets.length === 3 ? "all 3 platforms" : "both platforms";
+  lines.push(
+    `- Upload to ${pluralLabel} now and reply with each platform's Title/Caption and live link.`
+  );
+  return lines.join("\n");
+}
+
 export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
   const [videos, setVideos] = useState<MediaAssetDto[]>([]);
   const [accounts, setAccounts] = useState<SocialAccountDto[]>([]);
@@ -105,10 +172,8 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     if (e) e.stopPropagation();
     setPlayingVideo(null);
     setPublishingVideo(v);
-    setUploadPrompt(
-      v.fileName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ")
-    );
-    setVisibility("PRIVATE");
+    const defaultVisibility: "PUBLIC" | "UNLISTED" | "PRIVATE" = "PRIVATE";
+    setVisibility(defaultVisibility);
     const connectedPlatforms = Array.from(
       new Set(
         accounts
@@ -116,18 +181,40 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
           .map((a) => a.platform)
       )
     );
-    setSelectedPlatforms(
-      connectedPlatforms.length > 0 ? connectedPlatforms : ["YOUTUBE"]
+    const initialPlatforms: SocialPlatform[] =
+      connectedPlatforms.length > 0 ? connectedPlatforms : ["YOUTUBE"];
+    setSelectedPlatforms(initialPlatforms);
+    setUploadPrompt(
+      buildUploadPromptTemplate(v.fileName, initialPlatforms, defaultVisibility)
     );
     setError(null);
   }
 
   function togglePlatform(platform: SocialPlatform) {
-    setSelectedPlatforms((prev) =>
-      prev.includes(platform)
+    setSelectedPlatforms((prev) => {
+      const next = prev.includes(platform)
         ? prev.filter((x) => x !== platform)
-        : [...prev, platform]
-    );
+        : [...prev, platform];
+      if (publishingVideo) {
+        setUploadPrompt(
+          buildUploadPromptTemplate(publishingVideo.fileName, next, visibility)
+        );
+      }
+      return next;
+    });
+  }
+
+  function handleVisibilityChange(nextVis: "PUBLIC" | "UNLISTED" | "PRIVATE") {
+    setVisibility(nextVis);
+    if (publishingVideo) {
+      setUploadPrompt(
+        buildUploadPromptTemplate(
+          publishingVideo.fileName,
+          selectedPlatforms,
+          nextVis
+        )
+      );
+    }
   }
 
   async function handlePublishSubmit(e: React.FormEvent) {
@@ -525,16 +612,32 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
               </div>
 
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-zinc-400">
-                  Chat Upload Prompt (sent to your Chat for selected platforms)
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-medium text-zinc-400">
+                    Full Chat Upload Prompt (auto-updates per platform)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setUploadPrompt(
+                        buildUploadPromptTemplate(
+                          publishingVideo.fileName,
+                          selectedPlatforms,
+                          visibility
+                        )
+                      )
+                    }
+                    className="text-[10px] font-medium text-indigo-400 hover:text-indigo-300"
+                  >
+                    Reset template
+                  </button>
+                </div>
                 <textarea
-                  rows={3}
+                  rows={5}
                   required
                   value={uploadPrompt}
                   onChange={(e) => setUploadPrompt(e.target.value)}
-                  placeholder="e.g. Class 10 Tangent 90 Degree Spark Secret #shorts"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-600"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-white placeholder-zinc-600"
                 />
               </div>
 
@@ -546,7 +649,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                   <select
                     value={visibility}
                     onChange={(e) =>
-                      setVisibility(
+                      handleVisibilityChange(
                         e.target.value as "PUBLIC" | "UNLISTED" | "PRIVATE"
                       )
                     }
