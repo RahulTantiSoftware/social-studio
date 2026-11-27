@@ -349,14 +349,29 @@ public class ConnectorHubService {
             String resolution,
             String aspectRatio
     ) {
+        return registerDetectedMedia(agyConversationId, localFilePath, durationSec, resolution, aspectRatio, null);
+    }
+
+    @Transactional
+    public Map<String, Object> registerDetectedMedia(
+            String agyConversationId,
+            String localFilePath,
+            Integer durationSec,
+            String resolution,
+            String aspectRatio,
+            Long fileSizeBytes
+    ) {
         Optional<UserConversation> convOpt = conversationRepository.findByAgyConversationId(agyConversationId);
         if (convOpt.isEmpty()) return Map.of();
 
         UserConversation conv = convOpt.get();
         Optional<MediaAsset> existing = mediaAssetRepository
                 .findByConversationIdAndLocalFilePath(conv.getId(), localFilePath);
-        if (existing.isPresent() && existing.get().getSyncStatus() == MediaAsset.SyncStatus.READY) {
-            return Map.of(); // already uploaded
+        if (existing.isPresent()
+                && existing.get().getSyncStatus() == MediaAsset.SyncStatus.READY
+                && (fileSizeBytes == null
+                    || Objects.equals(existing.get().getFileSizeBytes(), fileSizeBytes))) {
+            return Map.of(); // already uploaded & unchanged
         }
 
         MediaAsset asset = existing.orElseGet(MediaAsset::new);
@@ -364,6 +379,7 @@ public class ConnectorHubService {
         asset.setConversation(conv);
         asset.setLocalFilePath(localFilePath);
         asset.setDurationSec(durationSec);
+        asset.setFileSizeBytes(fileSizeBytes);
         asset.setResolution(resolution);
         asset.setAspectRatio(aspectRatio);
         asset.setSyncStatus(MediaAsset.SyncStatus.UPLOADING);
@@ -393,10 +409,12 @@ public class ConnectorHubService {
 
         Integer duration = root.has("durationSec") && !root.get("durationSec").isNull()
                 ? root.get("durationSec").asInt() : null;
+        Long fileSize = root.has("fileSizeBytes") && !root.get("fileSizeBytes").isNull()
+                ? root.get("fileSizeBytes").asLong() : null;
         String resolution = root.path("resolution").asString(null);
         String aspectRatio = root.path("aspectRatio").asString(null);
 
-        Map<String, Object> uploadMsg = registerDetectedMedia(agyId, localPath, duration, resolution, aspectRatio);
+        Map<String, Object> uploadMsg = registerDetectedMedia(agyId, localPath, duration, resolution, aspectRatio, fileSize);
         if (!uploadMsg.isEmpty()) {
             sendRaw(session, uploadMsg);
         }
@@ -409,6 +427,20 @@ public class ConnectorHubService {
             MediaAsset saved = mediaAssetRepository.save(asset);
 
             if (success) {
+                // Remove older duplicate video(s) from the same reel folder for this user
+                if (saved.getLocalFilePath() != null) {
+                    String newDir = parentDirKey(saved.getLocalFilePath());
+                    if (!newDir.isEmpty()) {
+                        for (MediaAsset other : mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(saved.getUser().getId())) {
+                            if (!other.getId().equals(saved.getId())
+                                    && other.getLocalFilePath() != null
+                                    && parentDirKey(other.getLocalFilePath()).equals(newDir)) {
+                                mediaAssetRepository.delete(other);
+                            }
+                        }
+                    }
+                }
+
                 String fileName = "video.mp4";
                 if (saved.getLocalFilePath() != null) {
                     String norm = saved.getLocalFilePath().replace('\\', '/');
@@ -490,6 +522,13 @@ public class ConnectorHubService {
             log.warn("Failed to send WSS message to connector: {}", e.getMessage());
             return false;
         }
+    }
+
+    private String parentDirKey(String filePath) {
+        if (filePath == null || filePath.isBlank()) return "";
+        String norm = filePath.replace('\\', '/').trim();
+        int slash = norm.lastIndexOf('/');
+        return slash > 0 ? norm.substring(0, slash).toLowerCase() : "";
     }
 
     public ConnectorStatusDto getStatus() {

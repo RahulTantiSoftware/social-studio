@@ -9,7 +9,7 @@ const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm"]);
 const IGNORED_NAME_REGEX = /^(?:ref\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene)/i;
 const IGNORED_DIR_REGEX = /^_ref/i;
 const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
-const reportedFiles = new Set();
+const reportedFiles = new Map();
 
 // Matches Windows absolute paths (escaped or unescaped) and file:/// URIs ending in .mp4/.mov/.webm
 const WIN_VIDEO_REGEX = /[A-Za-z]:(?:\\\\|\\|\/)[^"'\r\n<>|*?\]]+\.(?:mp4|mov|webm)/gi;
@@ -234,9 +234,19 @@ export async function scanLinkedMedia(
     const allVideos = pickLatestVideoPerFolder(candidates, extraRoots);
 
     for (const filePath of allVideos) {
-      const key = `${convId}|${filePath}`;
-      if (reportedFiles.has(key)) continue;
-      reportedFiles.add(key);
+      let stat;
+      try {
+        stat = fs.statSync(filePath);
+      } catch {
+        continue;
+      }
+      // Wait until the file hasn't been modified for at least 2s (avoids uploading half-written FFmpeg renders)
+      if (Date.now() - stat.mtimeMs < 2000) continue;
+
+      const key = `${convId}|${filePath.toLowerCase()}`;
+      const prevMtime = reportedFiles.get(key);
+      if (prevMtime && prevMtime === stat.mtimeMs) continue;
+      reportedFiles.set(key, stat.mtimeMs);
 
       const meta = await probeVideo(filePath);
       console.log(`[media] Detected video for ${convId}: ${path.basename(filePath)}`);

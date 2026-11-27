@@ -143,8 +143,8 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
   const [submitting, setSubmitting] = useState(false);
   const [chatNotice, setChatNotice] = useState<string | null>(null);
 
-  async function loadAll() {
-    setLoading(true);
+  async function loadAll(silent = false) {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const [st, list, accs, jobList] = await Promise.all([
@@ -160,12 +160,12 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load videos");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadAll();
+    loadAll(refreshSignal > 0);
   }, [refreshSignal]);
 
   function openPublishModal(v: MediaAssetDto, e?: React.MouseEvent) {
@@ -304,7 +304,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
           </div>
         </div>
         <button
-          onClick={loadAll}
+          onClick={() => loadAll(false)}
           title="Refresh videos"
           className="shrink-0 rounded-lg border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
         >

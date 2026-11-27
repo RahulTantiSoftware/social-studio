@@ -150,9 +150,7 @@ public class MediaController {
 
     @GetMapping
     public List<MediaAssetDto> listMedia(@AuthenticationPrincipal User user) {
-        List<MediaAsset> list = user.getRole() == User.Role.ADMIN
-                ? mediaAssetRepository.findAllByOrderByCreatedAtDesc()
-                : mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+        List<MediaAsset> list = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
         return list.stream().map(m -> MediaAssetDto.from(m, r2StorageService)).toList();
     }
 
