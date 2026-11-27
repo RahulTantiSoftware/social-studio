@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
@@ -94,6 +95,18 @@ public class R2StorageService {
 
     public String buildKey(String folder, String userId, String filename) {
         return keyPrefix + "/" + folder + "/" + userId + "/" + filename;
+    }
+
+    public void putBytes(String key, byte[] data, String contentType) {
+        if (!configured || s3Client == null) {
+            return;
+        }
+        PutObjectRequest putReq = PutObjectRequest.builder()
+                .bucket(bucket)
+                .key(key)
+                .contentType(contentType != null && !contentType.isBlank() ? contentType : "application/octet-stream")
+                .build();
+        s3Client.putObject(putReq, RequestBody.fromBytes(data));
     }
 
     public String presignPutUrl(String key, String contentType, Duration ttl) {

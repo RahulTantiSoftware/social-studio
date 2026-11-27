@@ -4,6 +4,7 @@ import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.domain.UserConversation;
+import com.socialstudio.server.media.R2StorageService;
 import com.socialstudio.server.realtime.SseHubService;
 import com.socialstudio.server.repository.ChatMessageRepository;
 import com.socialstudio.server.repository.MediaAssetRepository;
@@ -13,12 +14,16 @@ import com.socialstudio.server.security.PromptSafetyService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -78,7 +83,9 @@ public class ConversationController {
         }
     }
 
-    public record SendMessageRequest(@NotBlank String content) {}
+    public record AttachmentRef(String fileName, String contentType, String r2Key) {}
+    public record AttachmentUploadResponse(String fileName, String contentType, String r2Key, long sizeBytes) {}
+    public record SendMessageRequest(String content, List<AttachmentRef> attachments) {}
     public record SendMessageResponse(String requestId, ChatMessageDto message) {}
 
     private final UserConversationRepository conversationRepository;
@@ -88,6 +95,7 @@ public class ConversationController {
     private final ConnectorHubService connectorHubService;
     private final SseHubService sseHubService;
     private final PromptSafetyService promptSafetyService;
+    private final R2StorageService r2StorageService;
 
     public ConversationController(
             UserConversationRepository conversationRepository,
@@ -96,7 +104,8 @@ public class ConversationController {
             UserRepository userRepository,
             ConnectorHubService connectorHubService,
             SseHubService sseHubService,
-            PromptSafetyService promptSafetyService
+            PromptSafetyService promptSafetyService,
+            R2StorageService r2StorageService
     ) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
@@ -105,6 +114,7 @@ public class ConversationController {
         this.connectorHubService = connectorHubService;
         this.sseHubService = sseHubService;
         this.promptSafetyService = promptSafetyService;
+        this.r2StorageService = r2StorageService;
     }
 
     @GetMapping("/connector/status")
@@ -202,6 +212,31 @@ public class ConversationController {
                 .toList();
     }
 
+    @PostMapping(value = "/conversations/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public AttachmentUploadResponse uploadAttachment(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id,
+            @RequestParam("file") MultipartFile file
+    ) throws Exception {
+        requireAccess(currentUser, id);
+        if (file == null || file.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Empty file");
+        }
+        if (file.getSize() > 20L * 1024 * 1024) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File too large (max 20 MB)");
+        }
+
+        String origName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "file";
+        String safeName = origName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (safeName.isBlank()) safeName = "attachment";
+        String contentType = file.getContentType() != null ? file.getContentType() : "application/octet-stream";
+        String key = r2StorageService.buildKey("attachments", currentUser.getId(), UUID.randomUUID() + "_" + safeName);
+
+        r2StorageService.putBytes(key, file.getBytes(), contentType);
+        return new AttachmentUploadResponse(origName, contentType, key, file.getSize());
+    }
+
     @PostMapping("/conversations/{id}/messages")
     @ResponseStatus(HttpStatus.ACCEPTED)
     @Transactional
@@ -212,7 +247,13 @@ public class ConversationController {
     ) {
         UserConversation conv = requireAccess(currentUser, id);
 
-        String prompt = request.content().trim();
+        List<AttachmentRef> attachments = request.attachments() != null ? request.attachments() : List.of();
+        String rawPrompt = request.content() != null ? request.content().trim() : "";
+        if (rawPrompt.isBlank() && attachments.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Message or attachment is required");
+        }
+        String prompt = rawPrompt.isBlank() ? "Please inspect the attached file(s)." : rawPrompt;
+
         PromptSafetyService.SafetyResult safety = promptSafetyService.checkPrompt(prompt);
         if (!safety.safe()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsafe prompt blocked: " + safety.reason());
@@ -226,11 +267,32 @@ public class ConversationController {
         }
 
         String requestId = UUID.randomUUID().toString();
+        String visibleContent = prompt;
+        List<Map<String, String>> attachmentPayloads = new ArrayList<>();
+        if (!attachments.isEmpty()) {
+            List<String> names = new ArrayList<>();
+            for (AttachmentRef att : attachments) {
+                if (att == null || att.r2Key() == null || att.r2Key().isBlank()) continue;
+                String fileName = att.fileName() != null && !att.fileName().isBlank() ? att.fileName() : "file";
+                names.add(fileName);
+                String downloadUrl = r2StorageService.presignGetUrl(att.r2Key(), Duration.ofHours(1));
+                if (downloadUrl != null) {
+                    attachmentPayloads.add(Map.of(
+                            "fileName", fileName,
+                            "contentType", att.contentType() != null ? att.contentType() : "application/octet-stream",
+                            "downloadUrl", downloadUrl
+                    ));
+                }
+            }
+            if (!names.isEmpty()) {
+                visibleContent = "📎 " + String.join(", ", names) + "\n" + prompt;
+            }
+        }
 
         ChatMessage userMsg = new ChatMessage();
         userMsg.setConversation(conv);
         userMsg.setRole(ChatMessage.Role.USER);
-        userMsg.setContent(prompt);
+        userMsg.setContent(visibleContent);
         userMsg.setSourceTurnId("mobile-user-" + requestId);
         ChatMessage saved = chatMessageRepository.save(userMsg);
 
@@ -241,7 +303,8 @@ public class ConversationController {
                 "type", "chat.send",
                 "requestId", requestId,
                 "conversationId", conv.getAgyConversationId(),
-                "prompt", promptSafetyService.wrapForSafeExecution(prompt)
+                "prompt", promptSafetyService.wrapForSafeExecution(prompt),
+                "attachments", attachmentPayloads
         ));
 
         if (!dispatched) {

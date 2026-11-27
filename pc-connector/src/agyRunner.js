@@ -295,14 +295,41 @@ function spawnAgyProcess({
   });
 }
 
+async function downloadAttachments(attachments, cwd) {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+  const attachDir = path.join(cwd, "_attachments");
+  fs.mkdirSync(attachDir, { recursive: true });
+  const savedPaths = [];
+  for (const att of attachments) {
+    if (!att?.downloadUrl) continue;
+    try {
+      const safeName = String(att.fileName || "file").replace(/[^a-zA-Z0-9._-]/g, "_");
+      const dest = path.join(attachDir, `${Date.now()}_${safeName}`);
+      const res = await fetch(att.downloadUrl);
+      if (!res.ok) {
+        console.warn(`[agy] Failed to download attachment ${safeName}: ${res.status}`);
+        continue;
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      fs.writeFileSync(dest, buf);
+      savedPaths.push({ fileName: att.fileName || safeName, localPath: dest });
+      console.log(`[agy] Saved attachment to ${dest}`);
+    } catch (err) {
+      console.warn("[agy] Error downloading attachment:", err.message);
+    }
+  }
+  return savedPaths;
+}
+
 /**
  * Executes a single turn for a linked Antigravity conversationId using `agy.exe`
  * and streams chunks via callbacks.
  */
-export function runAgyTurn({
+export async function runAgyTurn({
   brainDir,
   conversationId,
   prompt,
+  attachments = [],
   requestId,
   onStatus,
   onChunk,
@@ -321,11 +348,25 @@ export function runAgyTurn({
     : inferWorkspaceCwd(brainDir, conversationId);
   const targetCliId = saved?.cliConversationId || conversationId;
 
+  let effectivePrompt = prompt;
+  if (Array.isArray(attachments) && attachments.length > 0) {
+    if (typeof onStatus === "function") onStatus("Downloading attached file...");
+    const savedFiles = await downloadAttachments(attachments, cwd);
+    if (savedFiles.length > 0) {
+      const list = savedFiles
+        .map((f) => `- ${f.fileName}: ${f.localPath}`)
+        .join("\n");
+      effectivePrompt =
+        `ATTACHED FILE(S) (inspect them using view_file/read_file before answering):\n${list}\n\n` +
+        prompt;
+    }
+  }
+
   spawnAgyProcess({
     linkedConversationId: conversationId,
     cliConversationId: targetCliId,
     cwd,
-    prompt,
+    prompt: effectivePrompt,
     requestId,
     allowFallback: true,
     onStatus,

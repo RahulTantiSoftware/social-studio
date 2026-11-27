@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
+  ChatAttachmentRef,
   ChatMessageDto,
   ConnectorStatusDto,
   ConversationDto,
@@ -21,6 +22,8 @@ import {
   FileText,
   Globe,
   Wand2,
+  Paperclip,
+  X,
 } from "lucide-react";
 
 export interface StreamState {
@@ -30,6 +33,12 @@ export interface StreamState {
   startedAt?: number;
   running: boolean;
   error?: string;
+}
+
+interface PendingAttachment {
+  id: string;
+  file: File;
+  previewUrl: string | null;
 }
 
 const QUICK_PROMPTS = [
@@ -66,15 +75,24 @@ function formatTime(iso: string) {
   }
 }
 
-function renderFormattedText(text: string) {
-  // Lightweight safe renderer for **bold** and http(s) links
-  const parts = text.split(/(\*\*[^*]+\*\*|https?:\/\/[^\s)]+)/g);
+function renderInlineMarkdown(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s)]+)/g);
   return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
         <strong key={idx} className="font-semibold text-white">
           {part.slice(2, -2)}
         </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[11px] text-indigo-200"
+        >
+          {part.slice(1, -1)}
+        </code>
       );
     }
     if (/^https?:\/\//i.test(part)) {
@@ -92,6 +110,156 @@ function renderFormattedText(text: string) {
     }
     return <Fragment key={idx}>{part}</Fragment>;
   });
+}
+
+function CopyableCodeBlock({
+  lang,
+  code,
+}: {
+  lang: string;
+  code: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore
+    }
+  }
+  return (
+    <div className="my-2 overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-950/95">
+      <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/90 px-3 py-1.5 text-[10px]">
+        <span className="font-mono uppercase tracking-wide text-zinc-400">
+          {lang || "copy-paste"}
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1 rounded-md bg-zinc-800 px-2 py-0.5 font-medium text-zinc-200 transition hover:bg-indigo-600 hover:text-white"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3 w-3 text-emerald-400" />
+              <span className="text-emerald-300">Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3 w-3" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] p-3 font-mono text-[11px] leading-relaxed text-zinc-100">
+        {code}
+      </pre>
+    </div>
+  );
+}
+
+function AntigravityMarkdown({ text }: { text: string }) {
+  // Split into fenced code blocks (```lang\n...\n```) and prose segments
+  const segments: { type: "prose" | "code"; content: string; lang?: string }[] = [];
+  const fenceRegex = /```([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)```/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  while ((match = fenceRegex.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      segments.push({ type: "prose", content: text.slice(lastIdx, match.index) });
+    }
+    segments.push({
+      type: "code",
+      lang: match[1] || "copy-paste",
+      content: match[2].replace(/\n$/, ""),
+    });
+    lastIdx = fenceRegex.lastIndex;
+  }
+  if (lastIdx < text.length) {
+    segments.push({ type: "prose", content: text.slice(lastIdx) });
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {segments.map((seg, sIdx) => {
+        if (seg.type === "code") {
+          return (
+            <CopyableCodeBlock
+              key={sIdx}
+              lang={seg.lang || "copy-paste"}
+              code={seg.content}
+            />
+          );
+        }
+        const lines = seg.content.split(/\r?\n/);
+        return (
+          <div key={sIdx} className="space-y-1">
+            {lines.map((line, lIdx) => {
+              const trimmed = line.trim();
+              if (!trimmed) return <div key={lIdx} className="h-1" />;
+              if (/^-{3,}$/.test(trimmed)) {
+                return <hr key={lIdx} className="my-2 border-zinc-800" />;
+              }
+              if (trimmed.startsWith("### ")) {
+                return (
+                  <h4
+                    key={lIdx}
+                    className="pt-1 text-xs font-bold text-indigo-200"
+                  >
+                    {renderInlineMarkdown(trimmed.slice(4))}
+                  </h4>
+                );
+              }
+              if (trimmed.startsWith("## ") || trimmed.startsWith("# ")) {
+                const heading = trimmed.replace(/^#+\s+/, "");
+                return (
+                  <h3
+                    key={lIdx}
+                    className="pt-1 text-[13px] font-bold text-white"
+                  >
+                    {renderInlineMarkdown(heading)}
+                  </h3>
+                );
+              }
+              if (/^[-*•]\s+/.test(trimmed)) {
+                return (
+                  <div key={lIdx} className="flex gap-2 pl-1">
+                    <span className="mt-0.5 text-indigo-400">•</span>
+                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                      {renderInlineMarkdown(trimmed.replace(/^[-*•]\s+/, ""))}
+                    </span>
+                  </div>
+                );
+              }
+              const numMatch = trimmed.match(/^(\d+\.)\s+(.*)$/);
+              if (numMatch) {
+                return (
+                  <div key={lIdx} className="flex gap-2 pl-1">
+                    <span className="shrink-0 font-semibold text-indigo-300">
+                      {numMatch[1]}
+                    </span>
+                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                      {renderInlineMarkdown(numMatch[2])}
+                    </span>
+                  </div>
+                );
+              }
+              return (
+                <p
+                  key={lIdx}
+                  className="break-words [overflow-wrap:anywhere] leading-relaxed"
+                >
+                  {renderInlineMarkdown(line)}
+                </p>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function ChatsPanel({
@@ -116,6 +284,7 @@ export function ChatsPanel({
   const [titleInput, setTitleInput] = useState("");
   const [linking, setLinking] = useState(false);
   const [promptInput, setPromptInput] = useState("");
+  const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [awaitingReply, setAwaitingReply] = useState(false);
   const [waitStartedAt, setWaitStartedAt] = useState<number | null>(null);
@@ -125,6 +294,7 @@ export function ChatsPanel({
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   async function loadUserChat() {
     setLoading(true);
@@ -159,7 +329,6 @@ export function ChatsPanel({
     }
   }
 
-  // Receive live SSE chat messages
   useEffect(() => {
     if (!lastSseMessage || !selected) return;
     if (lastSseMessage.conversationId === selected.id) {
@@ -175,7 +344,6 @@ export function ChatsPanel({
     }
   }, [lastSseMessage, selected]);
 
-  // Clear local optimistic awaiting state when SSE stream finishes or errors
   useEffect(() => {
     if (!selected || !streamState) return;
     if (streamState.conversationId === selected.id) {
@@ -194,7 +362,6 @@ export function ChatsPanel({
     ((streamState?.conversationId === selected?.id && streamState?.running) ||
       awaitingReply);
 
-  // Elapsed timer while Antigravity is working
   useEffect(() => {
     if (!isStreamingHere) {
       setElapsedSec(0);
@@ -207,7 +374,6 @@ export function ChatsPanel({
     return () => clearInterval(timer);
   }, [isStreamingHere, waitStartedAt]);
 
-  // Silent fallback sync every 4s while waiting (protects against mobile screen-lock SSE drops)
   useEffect(() => {
     if (!isStreamingHere || !selected) return;
     const convId = selected.id;
@@ -232,7 +398,6 @@ export function ChatsPanel({
     return () => clearInterval(poll);
   }, [isStreamingHere, selected]);
 
-  // Auto-grow multi-line textarea smoothly up to 160px
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -243,6 +408,28 @@ export function ChatsPanel({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, streamState?.text, isStreamingHere]);
+
+  function handleFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    const next: PendingAttachment[] = files.map((file) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      file,
+      previewUrl: file.type.startsWith("image/")
+        ? URL.createObjectURL(file)
+        : null,
+    }));
+    setPendingFiles((prev) => [...prev, ...next].slice(0, 5));
+    e.target.value = "";
+  }
+
+  function removePendingFile(id: string) {
+    setPendingFiles((prev) => {
+      const target = prev.find((p) => p.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((p) => p.id !== id);
+    });
+  }
 
   async function handleAdminLink(e: React.FormEvent) {
     e.preventDefault();
@@ -265,13 +452,38 @@ export function ChatsPanel({
   }
 
   async function submitPrompt() {
-    if (!selected || !promptInput.trim() || sending || isStreamingHere) return;
+    if (
+      !selected ||
+      (!promptInput.trim() && pendingFiles.length === 0) ||
+      sending ||
+      isStreamingHere
+    ) {
+      return;
+    }
     const text = promptInput.trim();
+    const filesToSend = [...pendingFiles];
     setSending(true);
     setError(null);
     try {
-      const res = await conversationsApi.sendMessage(selected.id, text);
+      const uploadedRefs: ChatAttachmentRef[] = [];
+      for (const item of filesToSend) {
+        const ref = await conversationsApi.uploadAttachment(
+          selected.id,
+          item.file
+        );
+        uploadedRefs.push(ref);
+      }
+
+      const res = await conversationsApi.sendMessage(
+        selected.id,
+        text,
+        uploadedRefs
+      );
       setPromptInput("");
+      filesToSend.forEach((f) => {
+        if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
+      });
+      setPendingFiles([]);
       setAwaitingReply(true);
       setWaitStartedAt(Date.now());
       setMessages((prev) =>
@@ -293,7 +505,6 @@ export function ChatsPanel({
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
-      // On desktop keyboards Enter sends; Shift+Enter inserts newline
       const isTouch =
         typeof window !== "undefined" &&
         window.matchMedia("(pointer: coarse)").matches;
@@ -315,7 +526,7 @@ export function ChatsPanel({
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 1800);
     } catch {
-      // ignore clipboard errors
+      // ignore
     }
   }
 
@@ -340,7 +551,7 @@ export function ChatsPanel({
     ).padStart(2, "0")}`;
 
     return (
-      <div className="flex w-full min-w-0 flex-col gap-3 overflow-x-hidden pb-44">
+      <div className="flex w-full min-w-0 flex-col gap-3 overflow-x-hidden pb-48">
         {/* Antigravity-Style Chat Header */}
         <div className="flex items-center justify-between gap-2 rounded-2xl border border-zinc-800/90 bg-gradient-to-r from-zinc-900/95 via-zinc-900/80 to-indigo-950/30 px-3.5 py-2.5 shadow-sm">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -400,8 +611,8 @@ export function ChatsPanel({
                 Ready to create &amp; publish
               </div>
               <p className="mt-1 text-xs text-zinc-400">
-                Paste a full Hindi/English script, a reference Reel/Short URL, or
-                tap a quick prompt below.
+                Attach a photo/PDF, paste a full script or Reel URL, or tap a
+                quick prompt below.
               </p>
             </div>
           ) : (
@@ -420,18 +631,24 @@ export function ChatsPanel({
                     </div>
                   )}
                   <div
-                    className={`group relative max-w-[86%] min-w-0 overflow-hidden rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-sm ${
+                    className={`group relative max-w-[88%] min-w-0 overflow-hidden rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-sm ${
                       isUser
                         ? "bg-gradient-to-br from-indigo-600 to-violet-600 text-white"
                         : "border border-zinc-800/90 bg-zinc-900/90 text-zinc-200"
                     }`}
                   >
-                    <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                      {isUser ? m.content : renderFormattedText(m.content)}
-                    </div>
+                    {isUser ? (
+                      <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                        {m.content}
+                      </div>
+                    ) : (
+                      <AntigravityMarkdown text={m.content} />
+                    )}
                     <div
-                      className={`mt-1.5 flex items-center justify-between gap-3 text-[10px] ${
-                        isUser ? "text-indigo-200/75" : "text-zinc-500"
+                      className={`mt-2 flex items-center justify-between gap-3 border-t pt-1.5 text-[10px] ${
+                        isUser
+                          ? "border-white/15 text-indigo-200/80"
+                          : "border-zinc-800/80 text-zinc-500"
                       }`}
                     >
                       <span>{formatTime(m.createdAt)}</span>
@@ -444,12 +661,12 @@ export function ChatsPanel({
                           {copiedId === m.id ? (
                             <>
                               <Check className="h-3 w-3 text-emerald-400" />
-                              <span className="text-emerald-300">Copied</span>
+                              <span className="text-emerald-300">Copied all</span>
                             </>
                           ) : (
                             <>
                               <Copy className="h-3 w-3" />
-                              <span>Copy</span>
+                              <span>Copy all</span>
                             </>
                           )}
                         </button>
@@ -478,8 +695,8 @@ export function ChatsPanel({
                   </span>
                 </div>
                 {streamState?.conversationId === selected.id && streamState.text ? (
-                  <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-zinc-100">
-                    {renderFormattedText(streamState.text)}
+                  <div className="text-zinc-100">
+                    <AntigravityMarkdown text={streamState.text} />
                     <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-indigo-400 align-middle" />
                   </div>
                 ) : (
@@ -495,7 +712,7 @@ export function ChatsPanel({
           <div ref={bottomRef} />
         </div>
 
-        {/* Premium Multi-Line Antigravity Composer */}
+        {/* Premium Multi-Line Antigravity Composer with File Attachments */}
         <div className="fixed bottom-16 left-0 right-0 z-10 mx-auto max-w-2xl border-t border-zinc-800/80 bg-zinc-950/95 px-3.5 pb-2.5 pt-2 backdrop-blur-xl">
           {/* Quick-Prompt Chips */}
           <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -520,6 +737,38 @@ export function ChatsPanel({
             onSubmit={handleSend}
             className="rounded-2xl border border-zinc-800 bg-zinc-900/95 p-2 shadow-inner transition focus-within:border-indigo-500/70 focus-within:ring-2 focus-within:ring-indigo-500/20"
           >
+            {/* Attached File Preview Chips */}
+            {pendingFiles.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-1.5 border-b border-zinc-800/80 pb-2">
+                {pendingFiles.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex max-w-full items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
+                  >
+                    {item.previewUrl ? (
+                      <img
+                        src={item.previewUrl}
+                        alt={item.file.name}
+                        className="h-7 w-7 shrink-0 rounded-md object-cover"
+                      />
+                    ) : (
+                      <FileText className="h-4 w-4 shrink-0 text-indigo-400" />
+                    )}
+                    <span className="max-w-[140px] truncate font-medium">
+                      {item.file.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removePendingFile(item.id)}
+                      className="rounded-md p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <textarea
               ref={textareaRef}
               rows={2}
@@ -532,26 +781,52 @@ export function ChatsPanel({
                   ? "PC is offline — start pc-connector on your PC to chat"
                   : isStreamingHere
                   ? "Antigravity is working live..."
-                  : "Paste your full script, topic, or Reel URL..."
+                  : "Attach a photo/file or paste your script / Reel URL..."
               }
               className="max-h-40 min-h-[44px] w-full resize-none bg-transparent px-2 py-1 text-xs leading-relaxed text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
             />
             <div className="mt-1 flex items-center justify-between gap-2 border-t border-zinc-800/70 pt-1.5">
-              <div className="flex items-center gap-2 px-1 text-[10px] text-zinc-500">
-                <span>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*,.pdf,.txt,.md,.csv,.json,.doc,.docx"
+                  onChange={handleFilePicked}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={!pcOnline || sending || isStreamingHere}
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Attach photo, PDF, or text file"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:text-white disabled:opacity-40"
+                >
+                  <Paperclip className="h-3.5 w-3.5 text-indigo-400" />
+                  <span>Add File</span>
+                </button>
+                <span className="hidden text-[10px] text-zinc-500 sm:inline">
                   {promptInput.length > 0
                     ? `${promptInput.length} chars`
-                    : "Multi-line script & URL ready"}
+                    : "Photo, PDF, Script"}
                 </span>
               </div>
               <button
                 type="submit"
                 disabled={
-                  !pcOnline || sending || isStreamingHere || !promptInput.trim()
+                  !pcOnline ||
+                  sending ||
+                  isStreamingHere ||
+                  (!promptInput.trim() && pendingFiles.length === 0)
                 }
                 className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-900/40 transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-40"
               >
-                {sending || isStreamingHere ? (
+                {sending ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Sending...</span>
+                  </>
+                ) : isStreamingHere ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     <span>Live</span>

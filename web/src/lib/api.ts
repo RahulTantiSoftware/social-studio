@@ -292,6 +292,13 @@ export const mediaApi = {
     apiFetch<void>(`/api/media/${id}`, { method: "DELETE" }),
 };
 
+export interface ChatAttachmentRef {
+  fileName: string;
+  contentType: string;
+  r2Key: string;
+  sizeBytes?: number;
+}
+
 export const conversationsApi = {
   list: () => apiFetch<ConversationDto[]>("/api/conversations"),
   listAllAdmin: () => apiFetch<ConversationDto[]>("/api/admin/conversations"),
@@ -309,12 +316,31 @@ export const conversationsApi = {
     apiFetch<void>(`/api/conversations/${id}`, { method: "DELETE" }),
   messages: (id: string) =>
     apiFetch<ChatMessageDto[]>(`/api/conversations/${id}/messages`),
-  sendMessage: (id: string, content: string) =>
+  uploadAttachment: async (id: string, file: File): Promise<ChatAttachmentRef> => {
+    const token = getToken();
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${API_BASE}/api/conversations/${id}/attachments`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: form,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Upload failed (${res.status})`);
+    }
+    return data as ChatAttachmentRef;
+  },
+  sendMessage: (
+    id: string,
+    content: string,
+    attachments?: ChatAttachmentRef[]
+  ) =>
     apiFetch<{ requestId: string; message: ChatMessageDto }>(
       `/api/conversations/${id}/messages`,
       {
         method: "POST",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, attachments: attachments || [] }),
       }
     ),
 };
