@@ -41,6 +41,7 @@ export default function HomePage() {
     message: ChatMessageDto;
   } | null>(null);
   const [streamState, setStreamState] = useState<StreamState | null>(null);
+  const [sseConnected, setSseConnected] = useState(false);
   const [mediaRefresh, setMediaRefresh] = useState(0);
   const [oauthNotice, setOauthNotice] = useState<{
     type: "success" | "error";
@@ -90,6 +91,9 @@ export default function HomePage() {
     const es = new EventSource(
       `${API_BASE}/api/events?access_token=${encodeURIComponent(token)}`
     );
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+    es.addEventListener("connected", () => setSseConnected(true));
     es.addEventListener("pc.status", () => {
       connectorApi.status().then(setConnectorStatus).catch(() => {});
     });
@@ -102,10 +106,30 @@ export default function HomePage() {
             id: data.id,
             role: data.role,
             content: data.content,
-            mediaAssetId: null,
+            mediaAssetId: data.mediaAssetId || null,
             createdAt: data.createdAt,
           },
         });
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener("chat.status", (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        setStreamState((prev) => ({
+          conversationId: data.conversationId,
+          text:
+            prev && prev.conversationId === data.conversationId && prev.running
+              ? prev.text
+              : "",
+          status: data.status,
+          startedAt:
+            prev && prev.conversationId === data.conversationId && prev.running
+              ? prev.startedAt
+              : Date.now(),
+          running: true,
+        }));
       } catch {
         // ignore
       }
@@ -119,6 +143,11 @@ export default function HomePage() {
             prev && prev.conversationId === data.conversationId && prev.running
               ? prev.text + data.delta
               : data.delta,
+          status: "Writing response...",
+          startedAt:
+            prev && prev.conversationId === data.conversationId && prev.running
+              ? prev.startedAt
+              : Date.now(),
           running: true,
         }));
       } catch {
@@ -131,6 +160,7 @@ export default function HomePage() {
         setStreamState({
           conversationId: data.conversationId,
           text: "",
+          status: undefined,
           running: false,
         });
       } catch {
@@ -143,6 +173,7 @@ export default function HomePage() {
         setStreamState({
           conversationId: data.conversationId,
           text: "",
+          status: undefined,
           running: false,
           error: data.error,
         });
@@ -226,6 +257,7 @@ export default function HomePage() {
             connectorStatus={connectorStatus}
             lastSseMessage={lastSseMessage}
             streamState={streamState}
+            sseConnected={sseConnected}
           />
         )}
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   ChatMessageDto,
   ConnectorStatusDto,
@@ -13,13 +13,85 @@ import {
   Send,
   Loader2,
   Link2,
+  Sparkles,
+  Copy,
+  Check,
+  Radio,
+  Film,
+  FileText,
+  Globe,
+  Wand2,
 } from "lucide-react";
 
 export interface StreamState {
   conversationId: string;
   text: string;
+  status?: string;
+  startedAt?: number;
   running: boolean;
   error?: string;
+}
+
+const QUICK_PROMPTS = [
+  {
+    label: "New 9:16 Reel",
+    icon: Film,
+    template: "Create a new 9:16 viral Short/Reel on this topic/script:\n\nScene 01 [5s]: ",
+  },
+  {
+    label: "From Ref URL",
+    icon: Globe,
+    template: "Analyze this reference reel/short and create an original copyright-safe 9:16 video in our locked visual style:\n",
+  },
+  {
+    label: "YT / IG Captions",
+    icon: FileText,
+    template: "Write a high-retention Title, Description/Caption, and Hashtags for YouTube Shorts, Instagram Reels, and Facebook Reels for: ",
+  },
+  {
+    label: "Improve Visuals",
+    icon: Wand2,
+    template: "Regenerate the latest video with sharper Manim visuals, cleaner animations, and tighter audio sync.",
+  },
+];
+
+function formatTime(iso: string) {
+  try {
+    return new Date(iso).toLocaleTimeString(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function renderFormattedText(text: string) {
+  // Lightweight safe renderer for **bold** and http(s) links
+  const parts = text.split(/(\*\*[^*]+\*\*|https?:\/\/[^\s)]+)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (/^https?:\/\//i.test(part)) {
+      return (
+        <a
+          key={idx}
+          href={part}
+          target="_blank"
+          rel="noreferrer"
+          className="text-indigo-300 underline decoration-indigo-400/50 underline-offset-2 hover:text-indigo-200"
+        >
+          {part}
+        </a>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
 }
 
 export function ChatsPanel({
@@ -27,11 +99,13 @@ export function ChatsPanel({
   connectorStatus,
   lastSseMessage,
   streamState,
+  sseConnected = false,
 }: {
   isAdmin: boolean;
   connectorStatus: ConnectorStatusDto | null;
   lastSseMessage: { conversationId: string; message: ChatMessageDto } | null;
   streamState: StreamState | null;
+  sseConnected?: boolean;
 }) {
   const [selected, setSelected] = useState<ConversationDto | null>(null);
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
@@ -43,9 +117,14 @@ export function ChatsPanel({
   const [linking, setLinking] = useState(false);
   const [promptInput, setPromptInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [awaitingReply, setAwaitingReply] = useState(false);
+  const [waitStartedAt, setWaitStartedAt] = useState<number | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   async function loadUserChat() {
     setLoading(true);
@@ -80,6 +159,7 @@ export function ChatsPanel({
     }
   }
 
+  // Receive live SSE chat messages
   useEffect(() => {
     if (!lastSseMessage || !selected) return;
     if (lastSseMessage.conversationId === selected.id) {
@@ -88,12 +168,81 @@ export function ChatsPanel({
           ? prev
           : [...prev, lastSseMessage.message]
       );
+      if (lastSseMessage.message.role === "ASSISTANT") {
+        setAwaitingReply(false);
+        setWaitStartedAt(null);
+      }
     }
   }, [lastSseMessage, selected]);
 
+  // Clear local optimistic awaiting state when SSE stream finishes or errors
+  useEffect(() => {
+    if (!selected || !streamState) return;
+    if (streamState.conversationId === selected.id) {
+      if (streamState.running) {
+        setAwaitingReply(true);
+        if (streamState.startedAt) setWaitStartedAt(streamState.startedAt);
+      } else {
+        setAwaitingReply(false);
+        setWaitStartedAt(null);
+      }
+    }
+  }, [streamState, selected]);
+
+  const isStreamingHere =
+    Boolean(selected) &&
+    ((streamState?.conversationId === selected?.id && streamState?.running) ||
+      awaitingReply);
+
+  // Elapsed timer while Antigravity is working
+  useEffect(() => {
+    if (!isStreamingHere) {
+      setElapsedSec(0);
+      return;
+    }
+    const base = waitStartedAt || Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - base) / 1000)));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isStreamingHere, waitStartedAt]);
+
+  // Silent fallback sync every 4s while waiting (protects against mobile screen-lock SSE drops)
+  useEffect(() => {
+    if (!isStreamingHere || !selected) return;
+    const convId = selected.id;
+    const poll = setInterval(async () => {
+      try {
+        const latest = await conversationsApi.messages(convId);
+        setMessages((prev) => {
+          if (latest.length > prev.length) {
+            const lastMsg = latest[latest.length - 1];
+            if (lastMsg?.role === "ASSISTANT") {
+              setAwaitingReply(false);
+              setWaitStartedAt(null);
+            }
+            return latest;
+          }
+          return prev;
+        });
+      } catch {
+        // ignore transient errors
+      }
+    }, 4000);
+    return () => clearInterval(poll);
+  }, [isStreamingHere, selected]);
+
+  // Auto-grow multi-line textarea smoothly up to 160px
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [promptInput]);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, streamState?.text]);
+  }, [messages.length, streamState?.text, isStreamingHere]);
 
   async function handleAdminLink(e: React.FormEvent) {
     e.preventDefault();
@@ -115,22 +264,58 @@ export function ChatsPanel({
     }
   }
 
-  async function handleSend(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selected || !promptInput.trim() || sending) return;
+  async function submitPrompt() {
+    if (!selected || !promptInput.trim() || sending || isStreamingHere) return;
     const text = promptInput.trim();
     setSending(true);
     setError(null);
     try {
       const res = await conversationsApi.sendMessage(selected.id, text);
       setPromptInput("");
+      setAwaitingReply(true);
+      setWaitStartedAt(Date.now());
       setMessages((prev) =>
         prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send prompt");
+      setAwaitingReply(false);
+      setWaitStartedAt(null);
     } finally {
       setSending(false);
+    }
+  }
+
+  function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    submitPrompt();
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      // On desktop keyboards Enter sends; Shift+Enter inserts newline
+      const isTouch =
+        typeof window !== "undefined" &&
+        window.matchMedia("(pointer: coarse)").matches;
+      if (!isTouch) {
+        e.preventDefault();
+        submitPrompt();
+      }
+    }
+  }
+
+  function applyQuickPrompt(template: string) {
+    setPromptInput((prev) => (prev.trim() ? `${prev}\n${template}` : template));
+    textareaRef.current?.focus();
+  }
+
+  async function copyText(id: string, content: string) {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      // ignore clipboard errors
     }
   }
 
@@ -145,21 +330,42 @@ export function ChatsPanel({
   }
 
   if (selected) {
-    const isStreamingHere =
-      streamState?.conversationId === selected.id && streamState.running;
     const streamErrorHere =
       streamState?.conversationId === selected.id ? streamState.error : undefined;
+    const liveStatusText =
+      (streamState?.conversationId === selected.id && streamState.status) ||
+      "Antigravity is thinking...";
+    const elapsedFormatted = `${Math.floor(elapsedSec / 60)}:${String(
+      elapsedSec % 60
+    ).padStart(2, "0")}`;
 
     return (
-      <div className="flex w-full min-w-0 flex-col gap-3 overflow-x-hidden pb-16">
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400">
-              <MessageSquare className="h-4 w-4" />
+      <div className="flex w-full min-w-0 flex-col gap-3 overflow-x-hidden pb-44">
+        {/* Antigravity-Style Chat Header */}
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-zinc-800/90 bg-gradient-to-r from-zinc-900/95 via-zinc-900/80 to-indigo-950/30 px-3.5 py-2.5 shadow-sm">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/25 to-violet-500/20 text-indigo-300 ring-1 ring-indigo-500/30">
+              <Sparkles className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold text-white">
-                {selected.title}
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-semibold text-white">
+                  {selected.title}
+                </span>
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                    sseConnected
+                      ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                      : "bg-zinc-800 text-zinc-400"
+                  }`}
+                >
+                  <Radio
+                    className={`h-2.5 w-2.5 ${
+                      sseConnected ? "animate-pulse text-emerald-400" : ""
+                    }`}
+                  />
+                  {sseConnected ? "Live SSE" : "Syncing"}
+                </span>
               </div>
               <div className="truncate font-mono text-[10px] text-zinc-500">
                 {selected.agyConversationId}
@@ -169,9 +375,9 @@ export function ChatsPanel({
           <button
             onClick={() => openConversation(selected)}
             title="Refresh messages"
-            className="shrink-0 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+            className="shrink-0 rounded-xl border border-zinc-800 p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
           >
-            <RefreshCw className="h-4 w-4" />
+            <RefreshCw className="h-3.5 w-3.5" />
           </button>
         </div>
 
@@ -181,47 +387,107 @@ export function ChatsPanel({
           </div>
         )}
 
-        <div className="space-y-3 overflow-x-hidden">
+        {/* Messages Feed */}
+        <div className="space-y-3.5 overflow-x-hidden">
           {loadingMsgs ? (
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-4 text-center text-xs text-zinc-400">
-              Loading synced transcript...
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 text-center text-xs text-zinc-400">
+              Loading synced conversation...
             </div>
           ) : messages.length === 0 && !isStreamingHere ? (
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 text-center text-xs text-zinc-400">
-              No messages yet. Send a message below to chat with your Antigravity
-              studio!
+            <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 text-center">
+              <Sparkles className="mx-auto mb-2.5 h-7 w-7 text-indigo-400" />
+              <div className="text-sm font-semibold text-white">
+                Ready to create &amp; publish
+              </div>
+              <p className="mt-1 text-xs text-zinc-400">
+                Paste a full Hindi/English script, a reference Reel/Short URL, or
+                tap a quick prompt below.
+              </p>
             </div>
           ) : (
-            messages.map((m) => (
-              <div
-                key={m.id}
-                className={`flex min-w-0 ${
-                  m.role === "USER" ? "justify-end" : "justify-start"
-                }`}
-              >
+            messages.map((m) => {
+              const isUser = m.role === "USER";
+              return (
                 <div
-                  className={`max-w-[88%] min-w-0 overflow-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                    m.role === "USER"
-                      ? "bg-indigo-600 text-white"
-                      : "border border-zinc-800 bg-zinc-900 text-zinc-200"
+                  key={m.id}
+                  className={`flex min-w-0 gap-2 ${
+                    isUser ? "justify-end" : "justify-start"
                   }`}
                 >
-                  {m.content}
+                  {!isUser && (
+                    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/25">
+                      <Sparkles className="h-3.5 w-3.5" />
+                    </div>
+                  )}
+                  <div
+                    className={`group relative max-w-[86%] min-w-0 overflow-hidden rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-sm ${
+                      isUser
+                        ? "bg-gradient-to-br from-indigo-600 to-violet-600 text-white"
+                        : "border border-zinc-800/90 bg-zinc-900/90 text-zinc-200"
+                    }`}
+                  >
+                    <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                      {isUser ? m.content : renderFormattedText(m.content)}
+                    </div>
+                    <div
+                      className={`mt-1.5 flex items-center justify-between gap-3 text-[10px] ${
+                        isUser ? "text-indigo-200/75" : "text-zinc-500"
+                      }`}
+                    >
+                      <span>{formatTime(m.createdAt)}</span>
+                      {!isUser && (
+                        <button
+                          type="button"
+                          onClick={() => copyText(m.id, m.content)}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
+                        >
+                          {copiedId === m.id ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-400" />
+                              <span className="text-emerald-300">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
 
+          {/* Antigravity-Style Live SSE Streaming Card */}
           {isStreamingHere && (
-            <div className="flex min-w-0 justify-start">
-              <div className="max-w-[88%] min-w-0 overflow-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-2xl border border-indigo-500/40 bg-zinc-900 px-3.5 py-2.5 text-xs leading-relaxed text-zinc-200">
-                {streamState?.text ? (
-                  streamState.text
-                ) : (
-                  <span className="inline-flex items-center gap-2 text-indigo-300">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Antigravity is thinking on your PC...
+            <div className="flex min-w-0 justify-start gap-2">
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/40">
+                <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+              </div>
+              <div className="max-w-[88%] min-w-0 flex-1 overflow-hidden rounded-2xl border border-indigo-500/40 bg-gradient-to-b from-indigo-950/35 to-zinc-900/95 px-3.5 py-3 text-xs leading-relaxed text-zinc-200 shadow-lg shadow-indigo-950/30">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                    {liveStatusText}
                   </span>
+                  <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] text-indigo-200">
+                    {elapsedFormatted}
+                  </span>
+                </div>
+                {streamState?.conversationId === selected.id && streamState.text ? (
+                  <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-zinc-100">
+                    {renderFormattedText(streamState.text)}
+                    <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-indigo-400 align-middle" />
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:-0.2s]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:-0.1s]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400" />
+                  </div>
                 )}
               </div>
             </div>
@@ -229,37 +495,77 @@ export function ChatsPanel({
           <div ref={bottomRef} />
         </div>
 
-        {/* Sticky Composer */}
-        <form
-          onSubmit={handleSend}
-          className="fixed bottom-16 left-0 right-0 z-10 mx-auto flex max-w-2xl items-center gap-2 border-t border-zinc-800 bg-zinc-950/95 px-4 py-2.5 backdrop-blur"
-        >
-          <input
-            type="text"
-            disabled={!pcOnline || sending || isStreamingHere}
-            value={promptInput}
-            onChange={(e) => setPromptInput(e.target.value)}
-            placeholder={
-              !pcOnline
-                ? "PC is offline — connect pc-connector to chat"
-                : isStreamingHere
-                ? "Antigravity is responding..."
-                : "Message Antigravity (e.g. Generate a 15s reel)..."
-            }
-            className="min-w-0 flex-1 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs text-white placeholder-zinc-500 focus:border-indigo-500 focus:outline-none disabled:opacity-50"
-          />
-          <button
-            type="submit"
-            disabled={!pcOnline || sending || isStreamingHere || !promptInput.trim()}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white transition hover:bg-indigo-500 disabled:opacity-40"
+        {/* Premium Multi-Line Antigravity Composer */}
+        <div className="fixed bottom-16 left-0 right-0 z-10 mx-auto max-w-2xl border-t border-zinc-800/80 bg-zinc-950/95 px-3.5 pb-2.5 pt-2 backdrop-blur-xl">
+          {/* Quick-Prompt Chips */}
+          <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {QUICK_PROMPTS.map((qp) => {
+              const Icon = qp.icon;
+              return (
+                <button
+                  key={qp.label}
+                  type="button"
+                  disabled={!pcOnline || isStreamingHere}
+                  onClick={() => applyQuickPrompt(qp.template)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:bg-indigo-500/10 hover:text-indigo-200 disabled:opacity-40"
+                >
+                  <Icon className="h-3 w-3 text-indigo-400" />
+                  {qp.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <form
+            onSubmit={handleSend}
+            className="rounded-2xl border border-zinc-800 bg-zinc-900/95 p-2 shadow-inner transition focus-within:border-indigo-500/70 focus-within:ring-2 focus-within:ring-indigo-500/20"
           >
-            {sending || isStreamingHere ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Send className="h-4 w-4" />
-            )}
-          </button>
-        </form>
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              disabled={!pcOnline || sending || isStreamingHere}
+              value={promptInput}
+              onChange={(e) => setPromptInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                !pcOnline
+                  ? "PC is offline — start pc-connector on your PC to chat"
+                  : isStreamingHere
+                  ? "Antigravity is working live..."
+                  : "Paste your full script, topic, or Reel URL..."
+              }
+              className="max-h-40 min-h-[44px] w-full resize-none bg-transparent px-2 py-1 text-xs leading-relaxed text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
+            />
+            <div className="mt-1 flex items-center justify-between gap-2 border-t border-zinc-800/70 pt-1.5">
+              <div className="flex items-center gap-2 px-1 text-[10px] text-zinc-500">
+                <span>
+                  {promptInput.length > 0
+                    ? `${promptInput.length} chars`
+                    : "Multi-line script & URL ready"}
+                </span>
+              </div>
+              <button
+                type="submit"
+                disabled={
+                  !pcOnline || sending || isStreamingHere || !promptInput.trim()
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-900/40 transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-40"
+              >
+                {sending || isStreamingHere ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Live</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Send</span>
+                    <Send className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     );
   }

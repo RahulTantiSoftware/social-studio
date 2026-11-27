@@ -251,6 +251,14 @@ function connect() {
           conversationId,
           prompt,
           requestId,
+          onStatus: (status) => {
+            sendJson({
+              type: "chat.status",
+              requestId,
+              conversationId,
+              status,
+            });
+          },
           onChunk: (delta) => {
             sendJson({
               type: "chat.chunk",

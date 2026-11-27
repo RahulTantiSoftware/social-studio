@@ -121,6 +121,7 @@ public class ConnectorHubService {
                 case "connector.hello" -> handleHello(session, root);
                 case "heartbeat" -> handleHeartbeat(session);
                 case "transcript.delta" -> handleTranscriptDelta(root);
+                case "chat.status" -> handleChatStatus(root);
                 case "chat.chunk" -> handleChatChunk(root);
                 case "chat.done" -> handleChatDone(root);
                 case "chat.error" -> handleChatError(root);
@@ -246,6 +247,22 @@ public class ConnectorHubService {
         if (added > 0) {
             log.info("Synced {} new transcript messages for conversation {}", added, agyId);
         }
+    }
+
+    private void handleChatStatus(JsonNode root) {
+        String agyId = root.path("conversationId").asString("");
+        String requestId = root.path("requestId").asString("");
+        String status = root.path("status").asString("").trim();
+        if (status.isEmpty()) return;
+
+        conversationRepository.findByAgyConversationId(agyId).ifPresent(conv ->
+                sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.status", Map.of(
+                        "conversationId", conv.getId(),
+                        "agyConversationId", agyId,
+                        "requestId", requestId,
+                        "status", status
+                ))
+        );
     }
 
     private void handleChatChunk(JsonNode root) {

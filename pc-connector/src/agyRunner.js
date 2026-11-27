@@ -72,25 +72,67 @@ function inferWorkspaceCwd(brainDir, conversationId) {
   return process.cwd();
 }
 
+function friendlyToolStatus(toolName) {
+  const t = String(toolName || "").toLowerCase();
+  if (!t) return "";
+  if (t.includes("browser") || t.includes("search_web") || t.includes("url")) {
+    return "Browsing web reference...";
+  }
+  if (t.includes("image")) {
+    return "Generating 3D visuals...";
+  }
+  if (t.includes("run_command")) {
+    return "Rendering video & audio...";
+  }
+  if (t.includes("write") || t.includes("edit") || t.includes("replace")) {
+    return "Preparing scene & script...";
+  }
+  if (t.includes("read") || t.includes("view") || t.includes("list") || t.includes("find")) {
+    return "Reviewing studio assets...";
+  }
+  return "Working on your request...";
+}
+
 /**
- * Extracts visible assistant text & init conversation_id from a single NDJSON line
- * emitted by `agy --print --output-format stream-json`.
+ * Extracts visible assistant text, safe live status, & init conversation_id
+ * from a single NDJSON line emitted by `agy --print --output-format stream-json`.
  */
 function extractStreamEvent(line) {
   const trimmed = line.trim();
-  if (!trimmed) return { delta: "", finalText: "", initConvId: "", resultError: "" };
+  if (!trimmed) {
+    return { delta: "", finalText: "", initConvId: "", resultError: "", status: "" };
+  }
   try {
     const obj = JSON.parse(trimmed);
     if (obj.event === "init" && typeof obj.conversation_id === "string") {
-      return { delta: "", finalText: "", initConvId: obj.conversation_id, resultError: "" };
+      return {
+        delta: "",
+        finalText: "",
+        initConvId: obj.conversation_id,
+        resultError: "",
+        status: "Thinking...",
+      };
     }
-    if (
-      obj.event === "step_update" &&
-      obj.step_update &&
-      obj.step_update.step_type === "agent_response" &&
-      typeof obj.step_update.text_delta === "string"
-    ) {
-      return { delta: obj.step_update.text_delta, finalText: "", initConvId: "", resultError: "" };
+    if (obj.event === "step_update" && obj.step_update) {
+      const su = obj.step_update;
+      if (su.step_type === "tool" && su.state === "ACTIVE") {
+        return {
+          delta: "",
+          finalText: "",
+          initConvId: "",
+          resultError: "",
+          status: friendlyToolStatus(su.tool_name),
+        };
+      }
+      if (su.step_type === "agent_response" && typeof su.text_delta === "string") {
+        return {
+          delta: su.text_delta,
+          finalText: "",
+          initConvId: "",
+          resultError: "",
+          status: "Writing response...",
+        };
+      }
     }
     if (obj.event === "result" && obj.result) {
       return {
@@ -98,26 +140,27 @@ function extractStreamEvent(line) {
         finalText: typeof obj.result.response === "string" ? obj.result.response : "",
         initConvId: typeof obj.result.conversation_id === "string" ? obj.result.conversation_id : "",
         resultError: typeof obj.result.error === "string" ? obj.result.error : "",
+        status: "",
       };
     }
     if (typeof obj.delta === "string") {
-      return { delta: obj.delta, finalText: "", initConvId: "", resultError: "" };
+      return { delta: obj.delta, finalText: "", initConvId: "", resultError: "", status: "" };
     }
     if (obj.type === "text" && typeof obj.text === "string") {
-      return { delta: obj.text, finalText: "", initConvId: "", resultError: "" };
+      return { delta: obj.text, finalText: "", initConvId: "", resultError: "", status: "" };
     }
     if (obj.type === "assistant" && obj.message && typeof obj.message.content === "string") {
-      return { delta: "", finalText: obj.message.content, initConvId: "", resultError: "" };
+      return { delta: "", finalText: obj.message.content, initConvId: "", resultError: "", status: "" };
     }
     if (typeof obj.result === "string") {
-      return { delta: "", finalText: obj.result, initConvId: "", resultError: "" };
+      return { delta: "", finalText: obj.result, initConvId: "", resultError: "", status: "" };
     }
     if (typeof obj.content === "string" && obj.role !== "user") {
-      return { delta: obj.content, finalText: "", initConvId: "", resultError: "" };
+      return { delta: obj.content, finalText: "", initConvId: "", resultError: "", status: "" };
     }
-    return { delta: "", finalText: "", initConvId: "", resultError: "" };
+    return { delta: "", finalText: "", initConvId: "", resultError: "", status: "" };
   } catch {
-    return { delta: trimmed + "\n", finalText: "", initConvId: "", resultError: "" };
+    return { delta: trimmed + "\n", finalText: "", initConvId: "", resultError: "", status: "" };
   }
 }
 
@@ -128,6 +171,7 @@ function spawnAgyProcess({
   prompt,
   requestId,
   allowFallback,
+  onStatus,
   onChunk,
   onDone,
   onError,
@@ -165,10 +209,15 @@ function spawnAgyProcess({
   let resultError = "";
   let stderrBuf = "";
 
+  let lastStatus = "";
   function processLine(line) {
     const ev = extractStreamEvent(line);
     if (ev.initConvId) discoveredCliId = ev.initConvId;
     if (ev.resultError) resultError = ev.resultError;
+    if (ev.status && ev.status !== lastStatus && typeof onStatus === "function") {
+      lastStatus = ev.status;
+      onStatus(ev.status);
+    }
     if (ev.delta) {
       accumulated += ev.delta;
       onChunk(ev.delta);
@@ -219,6 +268,7 @@ function spawnAgyProcess({
         prompt,
         requestId,
         allowFallback: false,
+        onStatus,
         onChunk,
         onDone,
         onError,
@@ -254,6 +304,7 @@ export function runAgyTurn({
   conversationId,
   prompt,
   requestId,
+  onStatus,
   onChunk,
   onDone,
   onError,
@@ -277,6 +328,7 @@ export function runAgyTurn({
     prompt,
     requestId,
     allowFallback: true,
+    onStatus,
     onChunk,
     onDone,
     onError,
