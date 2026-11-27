@@ -166,13 +166,15 @@ public class SocialOAuthService {
                         + "?client_id=" + enc(metaAppId)
                         + "&redirect_uri=" + redirect
                         + "&response_type=code"
-                        + "&scope=" + enc("instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement")
+                        + "&auth_type=rerequest"
+                        + "&scope=" + enc("instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,business_management")
                         + "&state=" + enc(state);
             case FACEBOOK -> "https://www.facebook.com/v21.0/dialog/oauth"
                     + "?client_id=" + enc(metaAppId)
                     + "&redirect_uri=" + redirect
                     + "&response_type=code"
-                    + "&scope=" + enc("pages_show_list,pages_read_engagement,pages_manage_posts")
+                    + "&auth_type=rerequest"
+                    + "&scope=" + enc("pages_show_list,pages_read_engagement,pages_manage_posts,business_management")
                     + "&state=" + enc(state);
         };
     }
@@ -361,33 +363,73 @@ public class SocialOAuthService {
         long expiresIn = longRes.path("expires_in").asLong(5184000L);
 
         // Fetch managed Facebook Pages + linked Instagram Business Account
-        String fields = enc("id,name,access_token,instagram_business_account{id,username}");
+        String pageFields = "id,name,access_token,instagram_business_account{id,username}";
         JsonNode pagesRes = getJson(
-                "https://graph.facebook.com/v21.0/me/accounts?fields=" + fields + "&access_token=" + enc(userToken),
+                "https://graph.facebook.com/v21.0/me/accounts?fields=" + enc(pageFields) + "&limit=100&access_token=" + enc(userToken),
                 null
         );
-        if (!pagesRes.path("data").isArray() || pagesRes.path("data").isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No Facebook Pages found on this account");
+        if (pagesRes.has("error")) {
+            String errMsg = pagesRes.path("error").path("message").asString("Facebook Graph API error");
+            log.warn("Meta /me/accounts error: {}", errMsg);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Facebook error: " + errMsg);
         }
 
-        JsonNode page = pagesRes.path("data").get(0);
+        List<JsonNode> pages = new ArrayList<>();
+        if (pagesRes.path("data").isArray()) {
+            for (JsonNode p : pagesRes.path("data")) {
+                pages.add(p);
+            }
+        }
+
+        // Fallback: check Meta Business Portfolio owned/client pages when /me/accounts is empty
+        if (pages.isEmpty()) {
+            String bizFields = "id,name,owned_pages{" + pageFields + "},client_pages{" + pageFields + "}";
+            JsonNode bizRes = getJson(
+                    "https://graph.facebook.com/v21.0/me/businesses?fields=" + enc(bizFields) + "&access_token=" + enc(userToken),
+                    null
+            );
+            if (bizRes.path("data").isArray()) {
+                for (JsonNode biz : bizRes.path("data")) {
+                    if (biz.path("owned_pages").path("data").isArray()) {
+                        for (JsonNode p : biz.path("owned_pages").path("data")) pages.add(p);
+                    }
+                    if (biz.path("client_pages").path("data").isArray()) {
+                        for (JsonNode p : biz.path("client_pages").path("data")) pages.add(p);
+                    }
+                }
+            }
+        }
+
+        if (pages.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "No Facebook Pages returned. During Facebook Login, tap 'Opt in to all current and future Pages' (or select your Page) and make sure your account has Full Control of the Page."
+            );
+        }
+
+        if (platform == SocialAccount.Platform.INSTAGRAM) {
+            for (JsonNode page : pages) {
+                JsonNode ig = page.path("instagram_business_account");
+                String igId = ig.path("id").asString("");
+                if (!igId.isBlank()) {
+                    String pageName = page.path("name").asString("Facebook Page");
+                    String pageToken = page.path("access_token").asString(userToken);
+                    String igName = ig.path("username").asString(pageName + " (IG)");
+                    return saveEncryptedAccount(
+                            user, SocialAccount.Platform.INSTAGRAM, igId, "@" + igName.replaceFirst("^@", ""),
+                            pageToken, null, Instant.now().plusSeconds(expiresIn)
+                    );
+                }
+            }
+            String firstPageName = pages.get(0).path("name").asString("your Facebook Page");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "No Instagram Business/Creator account linked to \"" + firstPageName + "\" (found " + pages.size() + " Page(s)). Link your Instagram Professional account to the Page in Meta Business Suite.");
+        }
+
+        JsonNode page = pages.get(0);
         String pageId = page.path("id").asString("");
         String pageName = page.path("name").asString("Facebook Page");
         String pageToken = page.path("access_token").asString(userToken);
-
-        if (platform == SocialAccount.Platform.INSTAGRAM) {
-            JsonNode ig = page.path("instagram_business_account");
-            String igId = ig.path("id").asString("");
-            if (igId.isBlank()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "No Instagram Business/Creator account linked to Facebook Page \"" + pageName + "\"");
-            }
-            String igName = ig.path("username").asString(pageName + " (IG)");
-            return saveEncryptedAccount(
-                    user, SocialAccount.Platform.INSTAGRAM, igId, igName,
-                    pageToken, null, Instant.now().plusSeconds(expiresIn)
-            );
-        }
 
         return saveEncryptedAccount(
                 user, SocialAccount.Platform.FACEBOOK, pageId, pageName,
