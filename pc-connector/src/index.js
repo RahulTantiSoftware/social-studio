@@ -117,6 +117,15 @@ function connect() {
       console.log(
         `[connector] Watching ${linkedOffsets.size} linked conversation(s)`
       );
+      // Unstick any conversation left in RUNNING state from a previous connector restart
+      for (const id of linkedOffsets.keys()) {
+        sendJson({
+          type: "chat.done",
+          requestId: `reset-${Date.now()}`,
+          conversationId: id,
+          finalText: "",
+        });
+      }
       syncAllLinkedTranscripts();
       scanLinkedMedia(BRAIN_DIR, linkedOffsets.keys(), sendJson).catch(() => {});
     }

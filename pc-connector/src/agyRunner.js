@@ -41,9 +41,15 @@ function inferWorkspaceCwd(brainDir, conversationId) {
 
   try {
     const raw = fs.readFileSync(transcriptPath, "utf8");
-    const m = raw.match(/[A-Za-z]:(?:\\\\|\\|\/)[^"'\r\n<>|*?\]]+\.(?:mp4|mov|webm)/i);
-    if (m) {
-      const normalized = m[0].replace(/\\\\/g, "\\").replace(/\//g, "\\");
+    const matches = raw.match(/[A-Za-z]:(?:\\\\|\\|\/)[^"'\r\n<>|*?\]]+\.(?:mp4|mov|webm)/gi) || [];
+    for (const m of matches) {
+      let normalized = m.replace(/\\\\/g, "\\").replace(/\//g, "\\").replace(/[),.;]+$/, "");
+      try {
+        normalized = decodeURIComponent(normalized);
+      } catch {
+        // keep as-is
+      }
+      if (!fs.existsSync(normalized)) continue;
       let dir = path.dirname(normalized);
       // Walk up out of a per-reel subfolder (e.g. ...\reels\01_...) to the studio root if present
       if (path.basename(path.dirname(dir)).toLowerCase() === "reels") {
@@ -121,7 +127,14 @@ function spawnAgyProcess({
   if (cliConversationId) {
     args.push("--conversation", cliConversationId);
   }
-  args.push("--mode", "auto", "--output-format", "stream-json", `--print=${prompt}`);
+  args.push(
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "180s",
+    "--output-format",
+    "stream-json",
+    `--print=${prompt}`
+  );
 
   console.log(
     `[agy] Running turn ${requestId} on ${cliConversationId ? `cli=${cliConversationId}` : "new CLI session"} (linked=${linkedConversationId}, cwd=${cwd})`
@@ -131,6 +144,7 @@ function spawnAgyProcess({
     cwd,
     shell: false,
     windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
   });
 
   activeTurns.set(linkedConversationId, child);
