@@ -105,10 +105,10 @@ export function SocialPanel({
   const unconfigured = providers.filter((p) => !p.configured);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 overflow-x-hidden">
       {oauthNotice && (
         <div
-          className={`rounded-xl border px-3 py-2.5 text-xs ${
+          className={`break-words [overflow-wrap:anywhere] rounded-xl border px-3 py-2.5 text-xs ${
             oauthNotice.type === "success"
               ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
               : "border-red-500/30 bg-red-500/10 text-red-300"
@@ -119,7 +119,7 @@ export function SocialPanel({
       )}
 
       {error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+        <div className="break-words [overflow-wrap:anywhere] rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
           {error}
         </div>
       )}
@@ -140,16 +140,16 @@ export function SocialPanel({
             return (
               <div
                 key={p.platform}
-                className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5"
+                className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex min-w-0 items-start gap-3 sm:items-center">
                   <div
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${meta.color}`}
                   >
                     <PlatformIcon platform={p.platform} />
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium text-white">
                         {meta.label}
                       </span>
@@ -160,7 +160,7 @@ export function SocialPanel({
                         </span>
                       )}
                     </div>
-                    <div className="truncate text-[11px] text-zinc-400">
+                    <div className="mt-0.5 break-words [overflow-wrap:anywhere] text-[11px] leading-snug text-zinc-400">
                       {isConnected
                         ? connectedForPlatform.map((a) => a.accountName).join(", ")
                         : meta.hint}
@@ -170,18 +170,20 @@ export function SocialPanel({
                 <button
                   onClick={() => handleOAuthConnect(p.platform)}
                   disabled={connecting === p.platform}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:opacity-50 ${
+                  className={`inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:opacity-50 sm:w-auto ${
                     isConnected
                       ? "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                       : "bg-indigo-600 text-white hover:bg-indigo-500"
                   }`}
                 >
-                  <LogIn className="h-3.5 w-3.5" />
-                  {connecting === p.platform
-                    ? "Opening..."
-                    : isConnected
-                    ? "Add / Reconnect"
-                    : meta.buttonLabel}
+                  <LogIn className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {connecting === p.platform
+                      ? "Opening..."
+                      : isConnected
+                      ? "Add / Reconnect"
+                      : meta.buttonLabel}
+                  </span>
                 </button>
               </div>
             );
@@ -191,17 +193,20 @@ export function SocialPanel({
 
       {/* One-Time Admin OAuth App Setup Hint (only visible to Admin if keys missing) */}
       {isAdmin && unconfigured.length > 0 && (
-        <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2">
+        <section className="space-y-2 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-            <Settings2 className="h-4 w-4" />
-            Admin One-Time Setup (so all 4 phones can sign in with 1 tap)
+            <Settings2 className="h-4 w-4 shrink-0" />
+            <span>Admin One-Time Setup (so all 4 phones can sign in with 1 tap)</span>
           </div>
-          <p className="text-[11px] leading-relaxed text-zinc-300">
+          <p className="break-words text-[11px] leading-relaxed text-zinc-300">
             Users never paste tokens. Add your Google OAuth &amp; Meta App keys
-            once in <code>server/src/main/resources/application-local.yml</code>{" "}
+            once in{" "}
+            <code className="break-all">
+              server/src/main/resources/application-local.yml
+            </code>{" "}
             and register these redirect URIs:
           </p>
-          <ul className="space-y-1 font-mono text-[10px] text-zinc-400">
+          <ul className="space-y-1 break-all font-mono text-[10px] text-zinc-400">
             {unconfigured.map((p) => (
               <li key={p.platform}>
                 • {p.platform}: {p.callbackUri}
@@ -233,21 +238,21 @@ export function SocialPanel({
                 key={acc.id}
                 className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5"
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
                   <div
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${meta.color}`}
                   >
                     <PlatformIcon platform={acc.platform} />
                   </div>
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-white">
+                  <div className="min-w-0 flex-1">
+                    <div className="break-words [overflow-wrap:anywhere] text-sm font-medium text-white">
                       {acc.accountName}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
                       {acc.status === "CONNECTED" ? (
-                        <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                        <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
                       ) : (
-                        <AlertCircle className="h-3 w-3 text-amber-400" />
+                        <AlertCircle className="h-3 w-3 shrink-0 text-amber-400" />
                       )}
                       <span>{acc.platform}</span>
                       <span>•</span>
@@ -258,7 +263,7 @@ export function SocialPanel({
                 <button
                   onClick={() => handleDisconnect(acc)}
                   title="Disconnect account"
-                  className="rounded-lg border border-zinc-800 p-2 text-zinc-400 hover:bg-red-500/20 hover:text-red-400"
+                  className="shrink-0 rounded-lg border border-zinc-800 p-2 text-zinc-400 hover:bg-red-500/20 hover:text-red-400"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>

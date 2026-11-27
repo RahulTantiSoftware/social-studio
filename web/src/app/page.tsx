@@ -178,22 +178,22 @@ export default function HomePage() {
   return (
     <div className="mx-auto flex min-h-dvh max-w-2xl flex-col bg-zinc-950">
       {/* Top Header */}
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/90 px-4 py-3 backdrop-blur">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-400">
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/90 px-4 py-3 backdrop-blur">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-400">
             <Sparkles className="h-5 w-5" />
           </div>
-          <div>
-            <div className="text-sm font-semibold leading-tight text-white">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold leading-tight text-white">
               {user.channelName || user.username}
             </div>
-            <div className="text-[11px] text-zinc-400">
+            <div className="truncate text-[11px] text-zinc-400">
               @{user.username} • {user.role}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] ${
               pcOnline

@@ -242,7 +242,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                   <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
                     <div className="space-y-1.5">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="truncate text-xs font-semibold text-white">
+                        <div className="line-clamp-2 break-words [overflow-wrap:anywhere] text-xs font-semibold text-white">
                           {v.fileName}
                         </div>
                         <span
