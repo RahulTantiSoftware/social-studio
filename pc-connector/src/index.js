@@ -7,6 +7,10 @@ import {
   readTranscriptDelta,
 } from "./transcript.js";
 import { runAgyTurn } from "./agyRunner.js";
+import {
+  isDesktopApiAvailable,
+  runDesktopConversationTurn,
+} from "./desktopRunner.js";
 import { scanLinkedMedia, uploadMediaToR2 } from "./mediaWatcher.js";
 
 const SERVER_WS_URL =
@@ -136,37 +140,67 @@ function connect() {
 
     if (msg.type === "chat.send" && msg.conversationId && msg.prompt) {
       const { requestId, conversationId, prompt } = msg;
-      runAgyTurn({
-        brainDir: BRAIN_DIR,
-        conversationId,
-        prompt,
-        requestId,
-        onChunk: (delta) => {
-          sendJson({
-            type: "chat.chunk",
-            requestId,
-            conversationId,
-            delta,
-          });
-        },
-        onDone: (finalText) => {
-          sendJson({
-            type: "chat.done",
-            requestId,
-            conversationId,
-            finalText,
-          });
-          setTimeout(syncAllLinkedTranscripts, 1000);
-        },
-        onError: (error) => {
-          sendJson({
-            type: "chat.error",
-            requestId,
-            conversationId,
-            error,
-          });
-        },
-      });
+      const useDesktop = isDesktopApiAvailable();
+      if (useDesktop) {
+        runDesktopConversationTurn({
+          brainDir: BRAIN_DIR,
+          conversationId,
+          prompt,
+          requestId,
+          onDone: (finalText) => {
+            sendJson({
+              type: "chat.done",
+              requestId,
+              conversationId,
+              finalText,
+            });
+            setTimeout(() => {
+              syncAllLinkedTranscripts();
+              scanLinkedMedia(BRAIN_DIR, linkedOffsets.keys(), sendJson).catch(() => {});
+            }, 1000);
+          },
+          onError: (error) => {
+            sendJson({
+              type: "chat.error",
+              requestId,
+              conversationId,
+              error,
+            });
+          },
+        });
+      } else {
+        runAgyTurn({
+          brainDir: BRAIN_DIR,
+          conversationId,
+          prompt,
+          requestId,
+          onChunk: (delta) => {
+            sendJson({
+              type: "chat.chunk",
+              requestId,
+              conversationId,
+              delta,
+            });
+          },
+          onDone: (finalText) => {
+            sendJson({
+              type: "chat.done",
+              requestId,
+              conversationId,
+              finalText,
+            });
+            setTimeout(syncAllLinkedTranscripts, 1000);
+          },
+          onError: (error) => {
+            sendJson({
+              type: "chat.error",
+              requestId,
+              conversationId,
+              error,
+            });
+          },
+        });
+      }
     }
   });
 
