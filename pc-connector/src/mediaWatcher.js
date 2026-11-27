@@ -31,7 +31,22 @@ function isCandidateVideo(filePath) {
 function pickLatestVideoPerFolder(videoPaths) {
   const dirsToCheck = new Set();
   for (const vp of videoPaths) {
-    dirsToCheck.add(path.dirname(path.normalize(vp)));
+    const dir = path.dirname(path.normalize(vp));
+    dirsToCheck.add(dir);
+    // If this reel lives inside a parent "reels" folder, also check sibling reel folders
+    // so newly created reels (e.g. 05_...) auto-sync immediately without duplicates.
+    const parent = path.dirname(dir);
+    if (path.basename(parent).toLowerCase() === "reels" && fs.existsSync(parent)) {
+      try {
+        for (const sub of fs.readdirSync(parent, { withFileTypes: true })) {
+          if (sub.isDirectory() && !sub.name.startsWith(".")) {
+            dirsToCheck.add(path.join(parent, sub.name));
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
   }
 
   const latestByDir = new Map();

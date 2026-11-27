@@ -130,7 +130,7 @@ function spawnAgyProcess({
   args.push(
     "--dangerously-skip-permissions",
     "--print-timeout",
-    "180s",
+    "1800s",
     "--output-format",
     "stream-json",
     `--print=${prompt}`
