@@ -1,0 +1,488 @@
+package com.socialstudio.server.connector;
+
+import com.socialstudio.server.domain.ChatMessage;
+import com.socialstudio.server.domain.ConnectorNode;
+import com.socialstudio.server.domain.MediaAsset;
+import com.socialstudio.server.domain.UserConversation;
+import com.socialstudio.server.media.R2StorageService;
+import com.socialstudio.server.realtime.SseHubService;
+import com.socialstudio.server.repository.ChatMessageRepository;
+import com.socialstudio.server.repository.ConnectorNodeRepository;
+import com.socialstudio.server.repository.MediaAssetRepository;
+import com.socialstudio.server.repository.UserConversationRepository;
+import com.socialstudio.server.security.ResponseSanitizer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+
+@Service
+public class ConnectorHubService {
+
+    private static final Logger log = LoggerFactory.getLogger(ConnectorHubService.class);
+
+    public record DiscoveredConversation(String id, String title, String updatedAt) {}
+    public record ConnectorStatusDto(
+            boolean online,
+            String pcName,
+            Instant lastSeenAt,
+            List<DiscoveredConversation> availableConversations
+    ) {}
+
+    private final ObjectMapper objectMapper;
+    private final ConnectorNodeRepository connectorNodeRepository;
+    private final UserConversationRepository conversationRepository;
+    private final ChatMessageRepository chatMessageRepository;
+    private final MediaAssetRepository mediaAssetRepository;
+    private final R2StorageService r2StorageService;
+    private final SseHubService sseHubService;
+    private final ResponseSanitizer responseSanitizer;
+    private final String expectedToken;
+
+    private final AtomicReference<WebSocketSession> activeSession = new AtomicReference<>();
+    private final AtomicReference<String> activePcName = new AtomicReference<>("Main-PC");
+    private final AtomicReference<Instant> lastSeenAt = new AtomicReference<>();
+    private final List<DiscoveredConversation> discoveredConversations = new CopyOnWriteArrayList<>();
+
+    public ConnectorHubService(
+            ObjectMapper objectMapper,
+            ConnectorNodeRepository connectorNodeRepository,
+            UserConversationRepository conversationRepository,
+            ChatMessageRepository chatMessageRepository,
+            MediaAssetRepository mediaAssetRepository,
+            R2StorageService r2StorageService,
+            SseHubService sseHubService,
+            ResponseSanitizer responseSanitizer,
+            @Value("${app.connector.token}") String expectedToken
+    ) {
+        this.objectMapper = objectMapper;
+        this.connectorNodeRepository = connectorNodeRepository;
+        this.conversationRepository = conversationRepository;
+        this.chatMessageRepository = chatMessageRepository;
+        this.mediaAssetRepository = mediaAssetRepository;
+        this.r2StorageService = r2StorageService;
+        this.sseHubService = sseHubService;
+        this.responseSanitizer = responseSanitizer;
+        this.expectedToken = expectedToken;
+    }
+
+    public boolean verifyToken(String token) {
+        if (token == null || expectedToken == null) return false;
+        return MessageDigest.isEqual(
+                token.getBytes(StandardCharsets.UTF_8),
+                expectedToken.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    public void onConnected(WebSocketSession session) {
+        activeSession.set(session);
+        lastSeenAt.set(Instant.now());
+        log.info("PC Connector WebSocket connected: {}", session.getId());
+    }
+
+    public void onDisconnected(WebSocketSession session) {
+        if (activeSession.compareAndSet(session, null)) {
+            String pcName = activePcName.get();
+            connectorNodeRepository.findByName(pcName).ifPresent(node -> {
+                node.setStatus(ConnectorNode.Status.OFFLINE);
+                node.setLastSeenAt(Instant.now());
+                connectorNodeRepository.save(node);
+            });
+            sseHubService.broadcastAll("pc.status", Map.of("online", false, "pcName", pcName));
+            conversationRepository.findAll().stream()
+                    .filter(c -> c.getRunState() == UserConversation.RunState.RUNNING)
+                    .forEach(c -> {
+                        c.setRunState(UserConversation.RunState.IDLE);
+                        conversationRepository.save(c);
+                    });
+            log.info("PC Connector disconnected: {}", pcName);
+        }
+    }
+
+    @Transactional
+    public void handleIncomingMessage(WebSocketSession session, String payload) {
+        try {
+            JsonNode root = objectMapper.readTree(payload);
+            String type = root.path("type").asString("");
+            switch (type) {
+                case "connector.hello" -> handleHello(session, root);
+                case "heartbeat" -> handleHeartbeat(session);
+                case "transcript.delta" -> handleTranscriptDelta(root);
+                case "chat.chunk" -> handleChatChunk(root);
+                case "chat.done" -> handleChatDone(root);
+                case "chat.error" -> handleChatError(root);
+                case "media.detected" -> handleMediaDetected(session, root);
+                case "media.uploaded" -> handleMediaUploaded(root);
+                default -> log.debug("Unhandled connector event type: {}", type);
+            }
+        } catch (Exception e) {
+            log.warn("Failed to process connector message: {}", e.getMessage());
+        }
+    }
+
+    private void handleHello(WebSocketSession session, JsonNode root) {
+        String pcName = root.path("pcName").asString("Main-PC");
+        activePcName.set(pcName);
+        Instant now = Instant.now();
+        lastSeenAt.set(now);
+
+        ConnectorNode node = connectorNodeRepository.findByName(pcName).orElseGet(() -> {
+            ConnectorNode n = new ConnectorNode();
+            n.setName(pcName);
+            n.setTokenHash("configured");
+            return n;
+        });
+        node.setStatus(ConnectorNode.Status.ONLINE);
+        node.setLastSeenAt(now);
+        connectorNodeRepository.save(node);
+
+        List<DiscoveredConversation> list = new ArrayList<>();
+        JsonNode convs = root.path("conversations");
+        if (convs.isArray()) {
+            for (JsonNode c : convs) {
+                list.add(new DiscoveredConversation(
+                        c.path("id").asString(""),
+                        c.path("title").asString(""),
+                        c.path("updatedAt").asString("")
+                ));
+            }
+        }
+        discoveredConversations.clear();
+        discoveredConversations.addAll(list);
+
+        sseHubService.broadcastAll("pc.status", Map.of(
+                "online", true,
+                "pcName", pcName,
+                "availableCount", list.size()
+        ));
+
+        sendSyncConfig();
+    }
+
+    private void handleHeartbeat(WebSocketSession session) {
+        lastSeenAt.set(Instant.now());
+        sendRaw(session, Map.of("type", "heartbeat.ack", "ts", Instant.now().toString()));
+    }
+
+    @Transactional
+    public int ingestTranscriptDelta(String agyConversationId, long newOffset, List<Map<String, String>> messages) {
+        Optional<UserConversation> convOpt = conversationRepository.findByAgyConversationId(agyConversationId);
+        if (convOpt.isEmpty()) {
+            return 0;
+        }
+        UserConversation conv = convOpt.get();
+        int inserted = 0;
+        for (Map<String, String> m : messages) {
+            String sourceTurnId = m.getOrDefault("sourceTurnId", "");
+            if (!sourceTurnId.isBlank()
+                    && chatMessageRepository.existsByConversationIdAndSourceTurnId(conv.getId(), sourceTurnId)) {
+                continue;
+            }
+            String rawContent = m.getOrDefault("content", "");
+            boolean isUser = "USER".equalsIgnoreCase(m.get("role"));
+            String content = isUser ? rawContent.trim() : responseSanitizer.sanitizeForChat(rawContent);
+            if (content.isBlank()) continue;
+
+            ChatMessage msg = new ChatMessage();
+            msg.setConversation(conv);
+            msg.setRole(isUser ? ChatMessage.Role.USER : ChatMessage.Role.ASSISTANT);
+            msg.setContent(content);
+            msg.setSourceTurnId(sourceTurnId.isBlank() ? null : sourceTurnId);
+            String createdAtStr = m.get("createdAt");
+            if (createdAtStr != null && !createdAtStr.isBlank()) {
+                try {
+                    msg.setCreatedAt(Instant.parse(createdAtStr));
+                } catch (Exception ignored) {}
+            }
+            ChatMessage saved = chatMessageRepository.save(msg);
+            inserted++;
+
+            sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.message", Map.of(
+                    "conversationId", conv.getId(),
+                    "agyConversationId", conv.getAgyConversationId(),
+                    "id", saved.getId(),
+                    "role", saved.getRole().name(),
+                    "content", saved.getContent(),
+                    "createdAt", saved.getCreatedAt().toString()
+            ));
+        }
+
+        if (newOffset > conv.getLastSyncedOffset()) {
+            conv.setLastSyncedOffset(newOffset);
+            conversationRepository.save(conv);
+        }
+        return inserted;
+    }
+
+    private void handleTranscriptDelta(JsonNode root) {
+        String agyId = root.path("conversationId").asString("");
+        long offset = root.path("offset").asLong(0L);
+        List<Map<String, String>> parsed = new ArrayList<>();
+        JsonNode msgs = root.path("messages");
+        if (msgs.isArray()) {
+            for (JsonNode m : msgs) {
+                Map<String, String> map = new HashMap<>();
+                map.put("sourceTurnId", m.path("sourceTurnId").asString(""));
+                map.put("role", m.path("role").asString("ASSISTANT"));
+                map.put("content", m.path("content").asString(""));
+                map.put("createdAt", m.path("createdAt").asString(""));
+                parsed.add(map);
+            }
+        }
+        int added = ingestTranscriptDelta(agyId, offset, parsed);
+        if (added > 0) {
+            log.info("Synced {} new transcript messages for conversation {}", added, agyId);
+        }
+    }
+
+    private void handleChatChunk(JsonNode root) {
+        String agyId = root.path("conversationId").asString("");
+        String requestId = root.path("requestId").asString("");
+        String delta = responseSanitizer.sanitizeStreamChunk(root.path("delta").asString(""));
+        if (delta.isEmpty()) return;
+
+        conversationRepository.findByAgyConversationId(agyId).ifPresent(conv ->
+                sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.chunk", Map.of(
+                        "conversationId", conv.getId(),
+                        "agyConversationId", agyId,
+                        "requestId", requestId,
+                        "delta", delta
+                ))
+        );
+    }
+
+    @Transactional
+    public void completeChatTurn(String agyConversationId, String requestId, String finalText) {
+        conversationRepository.findByAgyConversationId(agyConversationId).ifPresent(conv -> {
+            conv.setRunState(UserConversation.RunState.IDLE);
+            conversationRepository.save(conv);
+
+            String cleanReply = responseSanitizer.sanitizeForChat(finalText);
+            String sourceTurnId = "mobile-reply-" + requestId;
+            if (!cleanReply.isBlank()
+                    && !chatMessageRepository.existsByConversationIdAndSourceTurnId(conv.getId(), sourceTurnId)) {
+                ChatMessage reply = new ChatMessage();
+                reply.setConversation(conv);
+                reply.setRole(ChatMessage.Role.ASSISTANT);
+                reply.setContent(cleanReply);
+                reply.setSourceTurnId(sourceTurnId);
+                ChatMessage saved = chatMessageRepository.save(reply);
+
+                sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.message", Map.of(
+                        "conversationId", conv.getId(),
+                        "agyConversationId", agyConversationId,
+                        "id", saved.getId(),
+                        "role", saved.getRole().name(),
+                        "content", saved.getContent(),
+                        "createdAt", saved.getCreatedAt().toString()
+                ));
+            }
+
+            sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.done", Map.of(
+                    "conversationId", conv.getId(),
+                    "agyConversationId", agyConversationId,
+                    "requestId", requestId
+            ));
+        });
+    }
+
+    private void handleChatDone(JsonNode root) {
+        completeChatTurn(
+                root.path("conversationId").asString(""),
+                root.path("requestId").asString(""),
+                root.path("finalText").asString("")
+        );
+    }
+
+    private void handleChatError(JsonNode root) {
+        String agyId = root.path("conversationId").asString("");
+        String requestId = root.path("requestId").asString("");
+        String error = root.path("error").asString("Antigravity turn failed");
+
+        conversationRepository.findByAgyConversationId(agyId).ifPresent(conv -> {
+            conv.setRunState(UserConversation.RunState.IDLE);
+            conversationRepository.save(conv);
+            sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.error", Map.of(
+                    "conversationId", conv.getId(),
+                    "agyConversationId", agyId,
+                    "requestId", requestId,
+                    "error", error
+            ));
+        });
+    }
+
+    @Transactional
+    public Map<String, Object> registerDetectedMedia(
+            String agyConversationId,
+            String localFilePath,
+            Integer durationSec,
+            String resolution,
+            String aspectRatio
+    ) {
+        Optional<UserConversation> convOpt = conversationRepository.findByAgyConversationId(agyConversationId);
+        if (convOpt.isEmpty()) return Map.of();
+
+        UserConversation conv = convOpt.get();
+        Optional<MediaAsset> existing = mediaAssetRepository
+                .findByConversationIdAndLocalFilePath(conv.getId(), localFilePath);
+        if (existing.isPresent() && existing.get().getSyncStatus() == MediaAsset.SyncStatus.READY) {
+            return Map.of(); // already uploaded
+        }
+
+        MediaAsset asset = existing.orElseGet(MediaAsset::new);
+        asset.setUser(conv.getUser());
+        asset.setConversation(conv);
+        asset.setLocalFilePath(localFilePath);
+        asset.setDurationSec(durationSec);
+        asset.setResolution(resolution);
+        asset.setAspectRatio(aspectRatio);
+        asset.setSyncStatus(MediaAsset.SyncStatus.UPLOADING);
+
+        String videoKey = r2StorageService.buildKey("videos", conv.getUser().getId(), asset.getId() + ".mp4");
+        String thumbKey = r2StorageService.buildKey("thumbs", conv.getUser().getId(), asset.getId() + ".jpg");
+        asset.setR2VideoKey(videoKey);
+        asset.setR2ThumbKey(thumbKey);
+        MediaAsset saved = mediaAssetRepository.save(asset);
+
+        String videoPutUrl = r2StorageService.presignPutUrl(videoKey, "video/mp4", Duration.ofMinutes(15));
+        String thumbPutUrl = r2StorageService.presignPutUrl(thumbKey, "image/jpeg", Duration.ofMinutes(15));
+
+        return Map.of(
+                "type", "media.upload_url",
+                "mediaId", saved.getId(),
+                "localFilePath", localFilePath,
+                "videoPutUrl", videoPutUrl,
+                "thumbPutUrl", thumbPutUrl
+        );
+    }
+
+    private void handleMediaDetected(WebSocketSession session, JsonNode root) {
+        String agyId = root.path("conversationId").asString("");
+        String localPath = root.path("localFilePath").asString("");
+        if (agyId.isBlank() || localPath.isBlank()) return;
+
+        Integer duration = root.has("durationSec") && !root.get("durationSec").isNull()
+                ? root.get("durationSec").asInt() : null;
+        String resolution = root.path("resolution").asString(null);
+        String aspectRatio = root.path("aspectRatio").asString(null);
+
+        Map<String, Object> uploadMsg = registerDetectedMedia(agyId, localPath, duration, resolution, aspectRatio);
+        if (!uploadMsg.isEmpty()) {
+            sendRaw(session, uploadMsg);
+        }
+    }
+
+    @Transactional
+    public void markMediaUploadComplete(String mediaId, boolean success) {
+        mediaAssetRepository.findById(mediaId).ifPresent(asset -> {
+            asset.setSyncStatus(success ? MediaAsset.SyncStatus.READY : MediaAsset.SyncStatus.FAILED);
+            MediaAsset saved = mediaAssetRepository.save(asset);
+
+            if (success) {
+                String fileName = "video.mp4";
+                if (saved.getLocalFilePath() != null) {
+                    String norm = saved.getLocalFilePath().replace('\\', '/');
+                    int slash = norm.lastIndexOf('/');
+                    fileName = slash >= 0 ? norm.substring(slash + 1) : norm;
+                }
+
+                // Attach clean video card message into chat if linked to a conversation
+                if (saved.getConversation() != null) {
+                    String turnId = "media-" + saved.getId();
+                    if (!chatMessageRepository.existsByConversationIdAndSourceTurnId(saved.getConversation().getId(), turnId)) {
+                        ChatMessage msg = new ChatMessage();
+                        msg.setConversation(saved.getConversation());
+                        msg.setRole(ChatMessage.Role.ASSISTANT);
+                        msg.setContent("Video ready: " + fileName);
+                        msg.setMediaAssetId(saved.getId());
+                        msg.setSourceTurnId(turnId);
+                        ChatMessage savedMsg = chatMessageRepository.save(msg);
+
+                        sseHubService.sendToUserOrAdmin(saved.getUser().getId(), "chat.message", Map.of(
+                                "conversationId", saved.getConversation().getId(),
+                                "agyConversationId", saved.getConversation().getAgyConversationId(),
+                                "id", savedMsg.getId(),
+                                "role", savedMsg.getRole().name(),
+                                "content", savedMsg.getContent(),
+                                "mediaAssetId", saved.getId(),
+                                "createdAt", savedMsg.getCreatedAt().toString()
+                        ));
+                    }
+                }
+
+                sseHubService.sendToUserOrAdmin(saved.getUser().getId(), "media.ready", Map.of(
+                        "mediaId", saved.getId(),
+                        "fileName", fileName
+                ));
+            }
+        });
+    }
+
+    private void handleMediaUploaded(JsonNode root) {
+        String mediaId = root.path("mediaId").asString("");
+        boolean success = root.path("success").asBoolean(false);
+        if (!mediaId.isBlank()) {
+            markMediaUploadComplete(mediaId, success);
+        }
+    }
+
+    public void sendSyncConfig() {
+        WebSocketSession session = activeSession.get();
+        if (session == null || !session.isOpen()) return;
+
+        List<Map<String, Object>> linked = conversationRepository.findAll().stream()
+                .map(c -> Map.<String, Object>of(
+                        "agyConversationId", c.getAgyConversationId(),
+                        "lastSyncedOffset", c.getLastSyncedOffset()
+                ))
+                .toList();
+
+        sendRaw(session, Map.of(
+                "type", "sync.config",
+                "linkedConversations", linked
+        ));
+    }
+
+    public boolean sendToConnector(Map<String, Object> message) {
+        WebSocketSession session = activeSession.get();
+        if (session == null || !session.isOpen()) return false;
+        return sendRaw(session, message);
+    }
+
+    private boolean sendRaw(WebSocketSession session, Map<String, Object> message) {
+        try {
+            String json = objectMapper.writeValueAsString(message);
+            synchronized (session) {
+                session.sendMessage(new TextMessage(json));
+            }
+            return true;
+        } catch (Exception e) {
+            log.warn("Failed to send WSS message to connector: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    public ConnectorStatusDto getStatus() {
+        WebSocketSession session = activeSession.get();
+        boolean online = session != null && session.isOpen();
+        return new ConnectorStatusDto(
+                online,
+                activePcName.get(),
+                lastSeenAt.get(),
+                List.copyOf(discoveredConversations)
+        );
+    }
+}

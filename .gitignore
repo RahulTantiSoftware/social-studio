@@ -1,0 +1,15 @@
+# Secrets & local configs
+dist/
+infra/.env.prod
+server/src/main/resources/application-local.yml
+web/.env.local
+pc-connector/.env
+
+# Build artifacts & local H2 data
+server/target/
+server/data/
+web/.next/
+web/node_modules/
+pc-connector/node_modules/
+.DS_Store
+Thumbs.db

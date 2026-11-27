@@ -1,0 +1,54 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  config:
+    import: optional:classpath:application-local.yml
+  application:
+    name: social-studio-server
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./data/socialdb;DB_CLOSE_ON_EXIT=FALSE;AUTO_RECONNECT=TRUE}
+    driver-class-name: ${DB_DRIVER:org.h2.Driver}
+    username: ${DB_USER:sa}
+    password: ${DB_PASS:}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  h2:
+    console:
+      enabled: ${H2_CONSOLE_ENABLED:true}
+      path: /h2-console
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:dev-only-super-secret-change-in-production-min-32-chars-2026}
+    expiration-seconds: ${JWT_EXPIRATION_SECONDS:604800}
+  admin:
+    default-username: ${APP_ADMIN_USERNAME:admin}
+    default-password: ${APP_ADMIN_PASSWORD:admin123}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
+  connector:
+    token: ${CONNECTOR_TOKEN:dev-pc-connector-token-change-in-prod}
+  r2:
+    endpoint: ${R2_ENDPOINT:}
+    bucket: ${R2_BUCKET:}
+    access-key-id: ${R2_ACCESS_KEY_ID:}
+    secret-access-key: ${R2_SECRET_ACCESS_KEY:}
+    public-url: ${R2_PUBLIC_URL:}
+    key-prefix: ${R2_KEY_PREFIX:social-studio}
+  crypto:
+    token-key: ${TOKEN_ENCRYPTION_KEY:dev-only-aes256-token-vault-key-change-in-prod-2026}
+  oauth:
+    public-base-url: ${PUBLIC_BASE_URL:http://localhost:8080}
+    frontend-url: ${FRONTEND_URL:http://localhost:3000}
+    google:
+      client-id: ${GOOGLE_OAUTH_CLIENT_ID:}
+      client-secret: ${GOOGLE_OAUTH_CLIENT_SECRET:}
+    meta:
+      app-id: ${META_APP_ID:}
+      app-secret: ${META_APP_SECRET:}
+    instagram:
+      app-id: ${INSTAGRAM_APP_ID:}
+      app-secret: ${INSTAGRAM_APP_SECRET:}

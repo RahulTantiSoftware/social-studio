@@ -1,0 +1,315 @@
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL !== undefined
+    ? process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "")
+    : "http://localhost:8080";
+
+export interface UserDto {
+  id: string;
+  username: string;
+  role: "ADMIN" | "OPERATOR";
+  channelName: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface LoginResponse {
+  token: string;
+  user: UserDto;
+}
+
+const TOKEN_KEY = "social_studio_token";
+const USER_KEY = "social_studio_user";
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function saveAuth(token: string, user: UserDto): void {
+  localStorage.setItem(TOKEN_KEY, token);
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
+
+export function clearAuth(): void {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+}
+
+export function getSavedUser(): UserDto | null {
+  if (typeof window === "undefined") return null;
+  const raw = localStorage.getItem(USER_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as UserDto;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {}
+): Promise<T> {
+  const token = getToken();
+  const headers = new Headers(init.headers);
+  if (!headers.has("Content-Type") && init.body) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+  });
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && typeof window !== "undefined") {
+      clearAuth();
+    }
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export const authApi = {
+  login: (username: string, password: string) =>
+    apiFetch<LoginResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  me: () => apiFetch<UserDto>("/api/auth/me"),
+};
+
+export interface DiscoveredConversation {
+  id: string;
+  title: string;
+  updatedAt: string;
+}
+
+export interface ConnectorStatusDto {
+  online: boolean;
+  pcName: string;
+  lastSeenAt: string | null;
+  availableConversations: DiscoveredConversation[];
+}
+
+export interface ConversationDto {
+  id: string;
+  userId: string;
+  username: string;
+  agyConversationId: string;
+  title: string;
+  watchedVideoDir: string | null;
+  runState: "IDLE" | "RUNNING";
+  lastSyncedOffset: number;
+  linkedAt: string;
+}
+
+export interface ChatMessageDto {
+  id: string;
+  role: "USER" | "ASSISTANT";
+  content: string;
+  mediaAssetId: string | null;
+  createdAt: string;
+}
+
+export const adminUsersApi = {
+  list: () => apiFetch<UserDto[]>("/api/admin/users"),
+  create: (payload: {
+    username: string;
+    password: string;
+    channelName: string;
+    role?: "ADMIN" | "OPERATOR";
+  }) =>
+    apiFetch<UserDto>("/api/admin/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  update: (
+    id: string,
+    payload: { channelName?: string; active?: boolean; newPassword?: string }
+  ) =>
+    apiFetch<UserDto>(`/api/admin/users/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  remove: (id: string) =>
+    apiFetch<void>(`/api/admin/users/${id}`, { method: "DELETE" }),
+};
+
+export const connectorApi = {
+  status: () => apiFetch<ConnectorStatusDto>("/api/connector/status"),
+};
+
+export interface MediaAssetDto {
+  id: string;
+  userId: string;
+  conversationId: string | null;
+  fileName: string;
+  durationSec: number | null;
+  fileSizeBytes: number | null;
+  resolution: string | null;
+  aspectRatio: string | null;
+  syncStatus: "PENDING" | "UPLOADING" | "READY" | "FAILED";
+  videoUrl: string | null;
+  thumbUrl: string | null;
+  createdAt: string;
+}
+
+export interface StorageStatusDto {
+  provider: string;
+  configured: boolean;
+  reachable: boolean;
+  bucket: string;
+  error: string;
+}
+
+export type SocialPlatform = "YOUTUBE" | "INSTAGRAM" | "FACEBOOK";
+
+export interface SocialProviderDto {
+  platform: SocialPlatform;
+  configured: boolean;
+  callbackUri: string;
+}
+
+export interface SocialAccountDto {
+  id: string;
+  userId: string;
+  platform: SocialPlatform;
+  platformAccountId: string;
+  accountName: string;
+  status: "CONNECTED" | "EXPIRED";
+  tokenExpiresAt: string | null;
+}
+
+export const socialApi = {
+  providers: () => apiFetch<SocialProviderDto[]>("/api/social/providers"),
+  accounts: () => apiFetch<SocialAccountDto[]>("/api/social/accounts"),
+  startOAuth: (platform: SocialPlatform) =>
+    apiFetch<{ authUrl: string }>(`/api/oauth/${platform.toLowerCase()}/start`),
+  connectManual: (payload: {
+    platform: SocialPlatform;
+    platformAccountId: string;
+    accountName: string;
+    accessToken: string;
+    refreshToken?: string;
+  }) =>
+    apiFetch<SocialAccountDto>("/api/social/accounts/manual", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  disconnect: (id: string) =>
+    apiFetch<void>(`/api/social/accounts/${id}`, { method: "DELETE" }),
+};
+
+export interface PublishJobDto {
+  id: string;
+  mediaAssetId: string;
+  socialAccountId: string;
+  platform: SocialPlatform;
+  accountName: string;
+  title: string;
+  caption: string;
+  visibility: "PUBLIC" | "UNLISTED" | "PRIVATE";
+  status: "QUEUED" | "UPLOADING" | "PROCESSING" | "PUBLISHED" | "FAILED";
+  platformPostId: string | null;
+  platformPostUrl: string | null;
+  errorMessage: string | null;
+  retryCount: number;
+  createdAt: string;
+  publishedAt: string | null;
+}
+
+export const publishApi = {
+  publishNow: (
+    mediaId: string,
+    payload: {
+      socialAccountIds: string[];
+      title: string;
+      caption: string;
+      visibility: "PUBLIC" | "UNLISTED" | "PRIVATE";
+    }
+  ) =>
+    apiFetch<PublishJobDto[]>(`/api/media/${mediaId}/publish`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  publishViaChat: (
+    mediaId: string,
+    payload: {
+      socialAccountIds: string[];
+      prompt: string;
+      conversationId?: string;
+      visibility: "PUBLIC" | "UNLISTED" | "PRIVATE";
+    }
+  ) =>
+    apiFetch<{ conversationId: string; jobs: PublishJobDto[] }>(
+      `/api/media/${mediaId}/publish-via-chat`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  listJobs: () => apiFetch<PublishJobDto[]>("/api/publish-jobs"),
+  retry: (jobId: string) =>
+    apiFetch<PublishJobDto>(`/api/publish-jobs/${jobId}/retry`, {
+      method: "POST",
+    }),
+};
+
+export const mediaApi = {
+  storageStatus: () => apiFetch<StorageStatusDto>("/api/media/storage/status"),
+  list: () => apiFetch<MediaAssetDto[]>("/api/media"),
+  presignUpload: (payload: {
+    fileName: string;
+    conversationId?: string;
+    durationSec?: number;
+    fileSizeBytes?: number;
+    resolution?: string;
+    aspectRatio?: string;
+  }) =>
+    apiFetch<{ mediaId: string; videoPutUrl: string; thumbPutUrl: string }>(
+      "/api/media/presign-upload",
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  completeUpload: (mediaId: string) =>
+    apiFetch<MediaAssetDto>(`/api/media/${mediaId}/complete`, {
+      method: "POST",
+    }),
+  remove: (id: string) =>
+    apiFetch<void>(`/api/media/${id}`, { method: "DELETE" }),
+};
+
+export const conversationsApi = {
+  list: () => apiFetch<ConversationDto[]>("/api/conversations"),
+  listAllAdmin: () => apiFetch<ConversationDto[]>("/api/admin/conversations"),
+  link: (payload: {
+    agyConversationId: string;
+    title?: string;
+    userId?: string;
+    watchedVideoDir?: string;
+  }) =>
+    apiFetch<ConversationDto>("/api/conversations/link", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  unlink: (id: string) =>
+    apiFetch<void>(`/api/conversations/${id}`, { method: "DELETE" }),
+  messages: (id: string) =>
+    apiFetch<ChatMessageDto[]>(`/api/conversations/${id}/messages`),
+  sendMessage: (id: string, content: string) =>
+    apiFetch<{ requestId: string; message: ChatMessageDto }>(
+      `/api/conversations/${id}/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({ content }),
+      }
+    ),
+};

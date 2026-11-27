@@ -1,0 +1,25 @@
+# Use this compose file when deploying on the SAME GCP VM as www.rivaanshprep.com.
+# Exposes server on 127.0.0.1:8090 and web on 127.0.0.1:3010 (zero conflict with ports 80/443/3000/8080).
+services:
+  server:
+    build:
+      context: ../server
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    ports:
+      - "127.0.0.1:8090:8080"
+    volumes:
+      - h2_data:/data
+
+  web:
+    build:
+      context: ../web
+      args:
+        NEXT_PUBLIC_API_URL: https://${APP_DOMAIN:-studio.rivaanshprep.com}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3010:3000"
+
+volumes:
+  h2_data:

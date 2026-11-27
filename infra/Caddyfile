@@ -1,0 +1,23 @@
+{$APP_DOMAIN:studio.rivaanshprep.com} {
+    # SSE live stream — disable response buffering
+    handle /api/events {
+        reverse_proxy server:8080 {
+            flush_interval -1
+        }
+    }
+
+    # REST API + OAuth callbacks
+    handle /api/* {
+        reverse_proxy server:8080
+    }
+
+    # Outbound PC Connector WebSocket (WSS)
+    handle /ws/* {
+        reverse_proxy server:8080
+    }
+
+    # Next.js Mobile PWA
+    handle {
+        reverse_proxy web:3000
+    }
+}

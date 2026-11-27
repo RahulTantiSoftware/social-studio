@@ -1,0 +1,272 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  socialApi,
+  SocialAccountDto,
+  SocialPlatform,
+  SocialProviderDto,
+} from "@/lib/api";
+import {
+  Youtube,
+  Instagram,
+  Facebook,
+  LogIn,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  Settings2,
+} from "lucide-react";
+
+const PLATFORM_META: Record<
+  SocialPlatform,
+  { label: string; buttonLabel: string; color: string; hint: string }
+> = {
+  YOUTUBE: {
+    label: "YouTube",
+    buttonLabel: "Sign in with Google",
+    color: "text-red-400 bg-red-500/15",
+    hint: "Sign in with your Google email or mobile — token saved automatically",
+  },
+  INSTAGRAM: {
+    label: "Instagram",
+    buttonLabel: "Sign in with Instagram",
+    color: "text-pink-400 bg-pink-500/15",
+    hint: "Sign in directly with your Instagram account — token saved automatically",
+  },
+  FACEBOOK: {
+    label: "Facebook",
+    buttonLabel: "Sign in with Facebook",
+    color: "text-blue-400 bg-blue-500/15",
+    hint: "Sign in with your Facebook email or mobile — token saved automatically",
+  },
+};
+
+function PlatformIcon({ platform }: { platform: SocialPlatform }) {
+  if (platform === "YOUTUBE") return <Youtube className="h-4 w-4" />;
+  if (platform === "INSTAGRAM") return <Instagram className="h-4 w-4" />;
+  return <Facebook className="h-4 w-4" />;
+}
+
+export function SocialPanel({
+  isAdmin,
+  oauthNotice,
+}: {
+  isAdmin: boolean;
+  oauthNotice: { type: "success" | "error"; text: string } | null;
+}) {
+  const [providers, setProviders] = useState<SocialProviderDto[]>([]);
+  const [accounts, setAccounts] = useState<SocialAccountDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState<SocialPlatform | null>(null);
+
+  async function loadAll() {
+    setLoading(true);
+    setError(null);
+    try {
+      const [p, a] = await Promise.all([
+        socialApi.providers(),
+        socialApi.accounts(),
+      ]);
+      setProviders(p);
+      setAccounts(a);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load social accounts"
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  async function handleOAuthConnect(platform: SocialPlatform) {
+    setError(null);
+    setConnecting(platform);
+    try {
+      const { authUrl } = await socialApi.startOAuth(platform);
+      window.location.href = authUrl;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "OAuth sign-in not configured yet");
+      setConnecting(null);
+    }
+  }
+
+  async function handleDisconnect(acc: SocialAccountDto) {
+    if (!confirm(`Disconnect ${acc.platform} (${acc.accountName})?`)) return;
+    await socialApi.disconnect(acc.id);
+    await loadAll();
+  }
+
+  const unconfigured = providers.filter((p) => !p.configured);
+
+  return (
+    <div className="space-y-5">
+      {oauthNotice && (
+        <div
+          className={`rounded-xl border px-3 py-2.5 text-xs ${
+            oauthNotice.type === "success"
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+              : "border-red-500/30 bg-red-500/10 text-red-300"
+          }`}
+        >
+          {oauthNotice.text}
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          {error}
+        </div>
+      )}
+
+      {/* One-Tap Email / Mobile Sign-In (Official OAuth 2.0 — No Token Pasting!) */}
+      <section className="space-y-2.5">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          Connect Accounts (Sign in with Email or Mobile)
+        </h2>
+
+        <div className="grid gap-2.5">
+          {providers.map((p) => {
+            const meta = PLATFORM_META[p.platform];
+            const connectedForPlatform = accounts.filter(
+              (a) => a.platform === p.platform && a.status === "CONNECTED"
+            );
+            const isConnected = connectedForPlatform.length > 0;
+            return (
+              <div
+                key={p.platform}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${meta.color}`}
+                  >
+                    <PlatformIcon platform={p.platform} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-white">
+                        {meta.label}
+                      </span>
+                      {isConnected && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Connected
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate text-[11px] text-zinc-400">
+                      {isConnected
+                        ? connectedForPlatform.map((a) => a.accountName).join(", ")
+                        : meta.hint}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => handleOAuthConnect(p.platform)}
+                  disabled={connecting === p.platform}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:opacity-50 ${
+                    isConnected
+                      ? "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                      : "bg-indigo-600 text-white hover:bg-indigo-500"
+                  }`}
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  {connecting === p.platform
+                    ? "Opening..."
+                    : isConnected
+                    ? "Add / Reconnect"
+                    : meta.buttonLabel}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* One-Time Admin OAuth App Setup Hint (only visible to Admin if keys missing) */}
+      {isAdmin && unconfigured.length > 0 && (
+        <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+            <Settings2 className="h-4 w-4" />
+            Admin One-Time Setup (so all 4 phones can sign in with 1 tap)
+          </div>
+          <p className="text-[11px] leading-relaxed text-zinc-300">
+            Users never paste tokens. Add your Google OAuth &amp; Meta App keys
+            once in <code>server/src/main/resources/application-local.yml</code>{" "}
+            and register these redirect URIs:
+          </p>
+          <ul className="space-y-1 font-mono text-[10px] text-zinc-400">
+            {unconfigured.map((p) => (
+              <li key={p.platform}>
+                • {p.platform}: {p.callbackUri}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Connected Accounts List */}
+      <section className="space-y-2.5">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          Connected Accounts ({accounts.length})
+        </h2>
+        {loading ? (
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-4 text-xs text-zinc-400">
+            Loading accounts...
+          </div>
+        ) : accounts.length === 0 ? (
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 text-center text-xs text-zinc-400">
+            No social accounts connected yet. Tap any platform above to sign in
+            with your email or mobile number.
+          </div>
+        ) : (
+          accounts.map((acc) => {
+            const meta = PLATFORM_META[acc.platform];
+            return (
+              <div
+                key={acc.id}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${meta.color}`}
+                  >
+                    <PlatformIcon platform={acc.platform} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium text-white">
+                      {acc.accountName}
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
+                      {acc.status === "CONNECTED" ? (
+                        <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <AlertCircle className="h-3 w-3 text-amber-400" />
+                      )}
+                      <span>{acc.platform}</span>
+                      <span>•</span>
+                      <span>Token saved securely</span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => handleDisconnect(acc)}
+                  title="Disconnect account"
+                  className="rounded-lg border border-zinc-800 p-2 text-zinc-400 hover:bg-red-500/20 hover:text-red-400"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            );
+          })
+        )}
+      </section>
+    </div>
+  );
+}

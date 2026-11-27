@@ -1,0 +1,11 @@
+package com.socialstudio.server.repository;
+
+import com.socialstudio.server.domain.PublishJob;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+
+public interface PublishJobRepository extends JpaRepository<PublishJob, String> {
+    List<PublishJob> findByMediaAssetIdOrderByCreatedAtDesc(String mediaAssetId);
+    List<PublishJob> findBySocialAccountUserIdOrderByCreatedAtDesc(String userId);
+    List<PublishJob> findAllByOrderByCreatedAtDesc();
+}

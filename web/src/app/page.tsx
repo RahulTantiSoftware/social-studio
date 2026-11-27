@@ -1,0 +1,306 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  API_BASE,
+  authApi,
+  ChatMessageDto,
+  clearAuth,
+  connectorApi,
+  ConnectorStatusDto,
+  getToken,
+  UserDto,
+} from "@/lib/api";
+import { TeamPanel } from "@/components/TeamPanel";
+import { ChatsPanel, StreamState } from "@/components/ChatsPanel";
+import { VideosPanel } from "@/components/VideosPanel";
+import { SocialPanel } from "@/components/SocialPanel";
+import {
+  MessageSquare,
+  Film,
+  Share2,
+  Users,
+  LogOut,
+  Wifi,
+  WifiOff,
+  Sparkles,
+} from "lucide-react";
+
+type Tab = "chats" | "videos" | "social" | "team";
+
+export default function HomePage() {
+  const router = useRouter();
+  const [user, setUser] = useState<UserDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<Tab>("chats");
+  const [connectorStatus, setConnectorStatus] =
+    useState<ConnectorStatusDto | null>(null);
+  const [lastSseMessage, setLastSseMessage] = useState<{
+    conversationId: string;
+    message: ChatMessageDto;
+  } | null>(null);
+  const [streamState, setStreamState] = useState<StreamState | null>(null);
+  const [mediaRefresh, setMediaRefresh] = useState(0);
+  const [oauthNotice, setOauthNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const reqTab = params.get("tab") as Tab | null;
+    const connected = params.get("connected");
+    const oauthErr = params.get("oauth_error");
+    if (reqTab && ["chats", "videos", "social", "team"].includes(reqTab)) {
+      setTab(reqTab);
+    }
+    if (connected) {
+      setTab("social");
+      setOauthNotice({
+        type: "success",
+        text: `${connected} connected! Your encrypted OAuth token has been saved securely.`,
+      });
+      window.history.replaceState({}, "", "/");
+    } else if (oauthErr) {
+      setTab("social");
+      setOauthNotice({ type: "error", text: `Sign-in failed: ${oauthErr}` });
+      window.history.replaceState({}, "", "/");
+    }
+  }, []);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+
+    authApi
+      .me()
+      .then((me) => {
+        setUser(me);
+        return connectorApi.status().then(setConnectorStatus).catch(() => {});
+      })
+      .catch(() => router.replace("/login"))
+      .finally(() => setLoading(false));
+
+    // Subscribe to live SSE events from Spring Boot
+    const es = new EventSource(
+      `${API_BASE}/api/events?access_token=${encodeURIComponent(token)}`
+    );
+    es.addEventListener("pc.status", () => {
+      connectorApi.status().then(setConnectorStatus).catch(() => {});
+    });
+    es.addEventListener("chat.message", (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        setLastSseMessage({
+          conversationId: data.conversationId,
+          message: {
+            id: data.id,
+            role: data.role,
+            content: data.content,
+            mediaAssetId: null,
+            createdAt: data.createdAt,
+          },
+        });
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener("chat.chunk", (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        setStreamState((prev) => ({
+          conversationId: data.conversationId,
+          text:
+            prev && prev.conversationId === data.conversationId && prev.running
+              ? prev.text + data.delta
+              : data.delta,
+          running: true,
+        }));
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener("chat.done", (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        setStreamState({
+          conversationId: data.conversationId,
+          text: "",
+          running: false,
+        });
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener("chat.error", (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        setStreamState({
+          conversationId: data.conversationId,
+          text: "",
+          running: false,
+          error: data.error,
+        });
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener("media.ready", () => {
+      setMediaRefresh((n) => n + 1);
+    });
+    es.addEventListener("publish.status", () => {
+      setMediaRefresh((n) => n + 1);
+    });
+
+    return () => es.close();
+  }, [router]);
+
+  function handleLogout() {
+    clearAuth();
+    router.replace("/login");
+  }
+
+  if (loading || !user) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center text-sm text-zinc-400">
+        Loading Social Studio...
+      </main>
+    );
+  }
+
+  const pcOnline = Boolean(connectorStatus?.online);
+
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-2xl flex-col bg-zinc-950">
+      {/* Top Header */}
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/90 px-4 py-3 backdrop-blur">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-400">
+            <Sparkles className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="text-sm font-semibold leading-tight text-white">
+              {user.channelName || user.username}
+            </div>
+            <div className="text-[11px] text-zinc-400">
+              @{user.username} • {user.role}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] ${
+              pcOnline
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                : "border-zinc-800 bg-zinc-900 text-zinc-400"
+            }`}
+          >
+            {pcOnline ? (
+              <Wifi className="h-3 w-3 text-emerald-400" />
+            ) : (
+              <WifiOff className="h-3 w-3 text-amber-400" />
+            )}
+            {pcOnline ? `PC Online` : "PC Offline"}
+          </span>
+          <button
+            onClick={handleLogout}
+            title="Sign out"
+            className="rounded-xl border border-zinc-800 p-2 text-zinc-400 hover:bg-zinc-900 hover:text-white"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 overflow-x-hidden px-4 pb-24 pt-5">
+        {tab === "chats" && (
+          <ChatsPanel
+            isAdmin={user.role === "ADMIN"}
+            connectorStatus={connectorStatus}
+            lastSseMessage={lastSseMessage}
+            streamState={streamState}
+          />
+        )}
+
+        {tab === "videos" && <VideosPanel refreshSignal={mediaRefresh} />}
+
+        {tab === "social" && (
+          <SocialPanel
+            isAdmin={user.role === "ADMIN"}
+            oauthNotice={oauthNotice}
+          />
+        )}
+
+        {tab === "team" && user.role === "ADMIN" && (
+          <TeamPanel
+            currentUserId={user.id}
+            connectorStatus={connectorStatus}
+          />
+        )}
+      </main>
+
+      {/* Mobile Bottom Tab Bar */}
+      <nav className="fixed bottom-0 left-0 right-0 z-20 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur">
+        <div className="mx-auto flex max-w-2xl items-center justify-around py-2">
+          <TabButton
+            active={tab === "chats"}
+            onClick={() => setTab("chats")}
+            icon={<MessageSquare className="h-5 w-5" />}
+            label="Chats"
+          />
+          <TabButton
+            active={tab === "videos"}
+            onClick={() => setTab("videos")}
+            icon={<Film className="h-5 w-5" />}
+            label="Videos"
+          />
+          <TabButton
+            active={tab === "social"}
+            onClick={() => setTab("social")}
+            icon={<Share2 className="h-5 w-5" />}
+            label="Social"
+          />
+          {user.role === "ADMIN" && (
+            <TabButton
+              active={tab === "team"}
+              onClick={() => setTab("team")}
+              icon={<Users className="h-5 w-5" />}
+              label="Team"
+            />
+          )}
+        </div>
+      </nav>
+    </div>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  icon,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`flex flex-col items-center gap-1 rounded-xl px-4 py-1 text-[11px] font-medium transition ${
+        active ? "text-indigo-400" : "text-zinc-500 hover:text-zinc-300"
+      }`}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+}

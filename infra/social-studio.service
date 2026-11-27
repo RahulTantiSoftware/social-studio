@@ -1,0 +1,15 @@
+[Unit]
+Description=Social Studio Server (studio.rivaanshprep.com)
+After=network.target
+
+[Service]
+Type=simple
+User=rivaanshprep
+WorkingDirectory=/home/rivaanshprep/social-studio
+EnvironmentFile=/home/rivaanshprep/social-studio/.env.prod
+ExecStart=/usr/bin/java -Xmx512m -jar /home/rivaanshprep/social-studio/social-studio.jar --server.port=8090 --server.address=127.0.0.1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

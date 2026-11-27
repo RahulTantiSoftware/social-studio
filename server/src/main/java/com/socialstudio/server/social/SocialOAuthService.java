@@ -1,0 +1,430 @@
+package com.socialstudio.server.social;
+
+import com.socialstudio.server.domain.SocialAccount;
+import com.socialstudio.server.domain.User;
+import com.socialstudio.server.repository.SocialAccountRepository;
+import com.socialstudio.server.repository.UserRepository;
+import com.socialstudio.server.security.TokenCryptoService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+
+@Service
+public class SocialOAuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(SocialOAuthService.class);
+
+    public record StatePayload(String userId, SocialAccount.Platform platform, long exp) {}
+
+    private final SocialAccountRepository socialAccountRepository;
+    private final UserRepository userRepository;
+    private final TokenCryptoService cryptoService;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
+
+    private final String publicBaseUrl;
+    private final String frontendUrl;
+    private final String googleClientId;
+    private final String googleClientSecret;
+    private final String metaAppId;
+    private final String metaAppSecret;
+    private final String instagramAppId;
+    private final String instagramAppSecret;
+    private final byte[] stateKeyBytes;
+
+    public SocialOAuthService(
+            SocialAccountRepository socialAccountRepository,
+            UserRepository userRepository,
+            TokenCryptoService cryptoService,
+            ObjectMapper objectMapper,
+            @Value("${app.oauth.public-base-url:http://localhost:8080}") String publicBaseUrl,
+            @Value("${app.oauth.frontend-url:http://localhost:3000}") String frontendUrl,
+            @Value("${app.oauth.google.client-id:}") String googleClientId,
+            @Value("${app.oauth.google.client-secret:}") String googleClientSecret,
+            @Value("${app.oauth.meta.app-id:}") String metaAppId,
+            @Value("${app.oauth.meta.app-secret:}") String metaAppSecret,
+            @Value("${app.oauth.instagram.app-id:}") String instagramAppId,
+            @Value("${app.oauth.instagram.app-secret:}") String instagramAppSecret,
+            @Value("${app.jwt.secret}") String stateSecret
+    ) {
+        this.socialAccountRepository = socialAccountRepository;
+        this.userRepository = userRepository;
+        this.cryptoService = cryptoService;
+        this.objectMapper = objectMapper;
+        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+        this.publicBaseUrl = publicBaseUrl.replaceAll("/+$", "");
+        this.frontendUrl = frontendUrl.replaceAll("/+$", "");
+        this.googleClientId = googleClientId == null ? "" : googleClientId.trim();
+        this.googleClientSecret = googleClientSecret == null ? "" : googleClientSecret.trim();
+        this.metaAppId = metaAppId == null ? "" : metaAppId.trim();
+        this.metaAppSecret = metaAppSecret == null ? "" : metaAppSecret.trim();
+        this.instagramAppId = instagramAppId == null ? "" : instagramAppId.trim();
+        this.instagramAppSecret = instagramAppSecret == null ? "" : instagramAppSecret.trim();
+        this.stateKeyBytes = stateSecret.getBytes(StandardCharsets.UTF_8);
+    }
+
+    public boolean isDirectInstagramLoginConfigured() {
+        return !instagramAppId.isEmpty() && !instagramAppSecret.isEmpty();
+    }
+
+    public String getFrontendUrl() {
+        return frontendUrl;
+    }
+
+    public String callbackUri(SocialAccount.Platform platform) {
+        return publicBaseUrl + "/api/oauth/" + platform.name().toLowerCase() + "/callback";
+    }
+
+    public boolean isProviderConfigured(SocialAccount.Platform platform) {
+        return switch (platform) {
+            case YOUTUBE -> !googleClientId.isEmpty() && !googleClientSecret.isEmpty();
+            case INSTAGRAM -> isDirectInstagramLoginConfigured()
+                    || (!metaAppId.isEmpty() && !metaAppSecret.isEmpty());
+            case FACEBOOK -> !metaAppId.isEmpty() && !metaAppSecret.isEmpty();
+        };
+    }
+
+    public String createSignedState(String userId, SocialAccount.Platform platform) {
+        long exp = Instant.now().getEpochSecond() + 600;
+        String payload = userId + "|" + platform.name() + "|" + exp + "|" + UUID.randomUUID();
+        String b64 = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(payload.getBytes(StandardCharsets.UTF_8));
+        return b64 + "." + sign(b64);
+    }
+
+    public Optional<StatePayload> verifySignedState(String state) {
+        if (state == null || !state.contains(".")) return Optional.empty();
+        String[] parts = state.split("\\.", 2);
+        String expectedSig = sign(parts[0]);
+        if (!MessageDigest.isEqual(
+                expectedSig.getBytes(StandardCharsets.UTF_8),
+                parts[1].getBytes(StandardCharsets.UTF_8))) {
+            return Optional.empty();
+        }
+        try {
+            String decoded = new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8);
+            String[] fields = decoded.split("\\|");
+            if (fields.length < 3) return Optional.empty();
+            long exp = Long.parseLong(fields[2]);
+            if (Instant.now().getEpochSecond() > exp) return Optional.empty();
+            return Optional.of(new StatePayload(fields[0], SocialAccount.Platform.valueOf(fields[1]), exp));
+        } catch (Exception e) {
+            return Optional.empty();
+        }
+    }
+
+    public String buildAuthorizationUrl(User user, SocialAccount.Platform platform) {
+        if (!isProviderConfigured(platform)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    platform == SocialAccount.Platform.YOUTUBE
+                            ? "Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET first"
+                            : "Set META_APP_ID and META_APP_SECRET first"
+            );
+        }
+        String state = createSignedState(user.getId(), platform);
+        String redirect = enc(callbackUri(platform));
+
+        return switch (platform) {
+            case YOUTUBE -> "https://accounts.google.com/o/oauth2/v2/auth"
+                    + "?client_id=" + enc(googleClientId)
+                    + "&redirect_uri=" + redirect
+                    + "&response_type=code"
+                    + "&scope=" + enc("https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly")
+                    + "&access_type=offline"
+                    + "&prompt=consent"
+                    + "&state=" + enc(state);
+            case INSTAGRAM -> isDirectInstagramLoginConfigured()
+                    ? "https://www.instagram.com/oauth/authorize"
+                        + "?enable_fb_login=0"
+                        + "&force_authentication=1"
+                        + "&client_id=" + enc(instagramAppId)
+                        + "&redirect_uri=" + redirect
+                        + "&response_type=code"
+                        + "&scope=" + enc("instagram_business_basic,instagram_business_content_publish")
+                        + "&state=" + enc(state)
+                    : "https://www.facebook.com/v21.0/dialog/oauth"
+                        + "?client_id=" + enc(metaAppId)
+                        + "&redirect_uri=" + redirect
+                        + "&response_type=code"
+                        + "&scope=" + enc("instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement")
+                        + "&state=" + enc(state);
+            case FACEBOOK -> "https://www.facebook.com/v21.0/dialog/oauth"
+                    + "?client_id=" + enc(metaAppId)
+                    + "&redirect_uri=" + redirect
+                    + "&response_type=code"
+                    + "&scope=" + enc("pages_show_list,pages_read_engagement,pages_manage_posts")
+                    + "&state=" + enc(state);
+        };
+    }
+
+    @Transactional
+    public SocialAccount handleOAuthCallback(SocialAccount.Platform platform, String code, String state) {
+        StatePayload verified = verifySignedState(state)
+                .filter(s -> s.platform() == platform)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired OAuth state"));
+
+        User user = userRepository.findById(verified.userId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+        try {
+            return switch (platform) {
+                case YOUTUBE -> exchangeYouTubeCode(user, code);
+                case INSTAGRAM -> isDirectInstagramLoginConfigured()
+                        ? exchangeDirectInstagramCode(user, code)
+                        : exchangeMetaCode(user, platform, code);
+                case FACEBOOK -> exchangeMetaCode(user, platform, code);
+            };
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            String safeMsg = e.getMessage() != null
+                    ? e.getMessage().replaceAll("(?i)(access_token|client_secret|fb_exchange_token)=[^&\\s]+", "$1=[redacted]")
+                    : "OAuth exchange error";
+            log.error("OAuth callback failed for {}: {}", platform, safeMsg);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "OAuth exchange failed: " + safeMsg);
+        }
+    }
+
+    @Transactional
+    public SocialAccount saveEncryptedAccount(
+            User user,
+            SocialAccount.Platform platform,
+            String platformAccountId,
+            String accountName,
+            String accessToken,
+            String refreshToken,
+            Instant expiresAt
+    ) {
+        SocialAccount account = socialAccountRepository
+                .findByUserIdAndPlatformAndPlatformAccountId(user.getId(), platform, platformAccountId)
+                .orElseGet(SocialAccount::new);
+
+        account.setUser(user);
+        account.setPlatform(platform);
+        account.setPlatformAccountId(platformAccountId);
+        account.setAccountName(accountName);
+        account.setAccessTokenEnc(cryptoService.encrypt(accessToken));
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            account.setRefreshTokenEnc(cryptoService.encrypt(refreshToken));
+        }
+        account.setTokenExpiresAt(expiresAt);
+        account.setStatus(SocialAccount.Status.CONNECTED);
+        return socialAccountRepository.save(account);
+    }
+
+    /**
+     * Returns a decrypted, valid access token (auto-refreshing YouTube tokens if near expiry).
+     */
+    @Transactional
+    public String getValidAccessToken(SocialAccount account) {
+        String current = cryptoService.decrypt(account.getAccessTokenEnc());
+        if (account.getPlatform() == SocialAccount.Platform.YOUTUBE
+                && account.getTokenExpiresAt() != null
+                && account.getTokenExpiresAt().isBefore(Instant.now().plusSeconds(120))
+                && account.getRefreshTokenEnc() != null) {
+            String refreshToken = cryptoService.decrypt(account.getRefreshTokenEnc());
+            try {
+                String body = "client_id=" + enc(googleClientId)
+                        + "&client_secret=" + enc(googleClientSecret)
+                        + "&refresh_token=" + enc(refreshToken)
+                        + "&grant_type=refresh_token";
+                JsonNode res = postForm("https://oauth2.googleapis.com/token", body);
+                String newAccess = res.path("access_token").asString("");
+                long expiresIn = res.path("expires_in").asLong(3600);
+                if (!newAccess.isBlank()) {
+                    account.setAccessTokenEnc(cryptoService.encrypt(newAccess));
+                    account.setTokenExpiresAt(Instant.now().plusSeconds(expiresIn));
+                    account.setStatus(SocialAccount.Status.CONNECTED);
+                    socialAccountRepository.save(account);
+                    return newAccess;
+                }
+            } catch (Exception e) {
+                log.warn("Failed to refresh YouTube token for {}: {}", account.getId(), e.getMessage());
+                account.setStatus(SocialAccount.Status.EXPIRED);
+                socialAccountRepository.save(account);
+            }
+        }
+        return current;
+    }
+
+    private SocialAccount exchangeYouTubeCode(User user, String code) throws Exception {
+        String body = "code=" + enc(code)
+                + "&client_id=" + enc(googleClientId)
+                + "&client_secret=" + enc(googleClientSecret)
+                + "&redirect_uri=" + enc(callbackUri(SocialAccount.Platform.YOUTUBE))
+                + "&grant_type=authorization_code";
+
+        JsonNode tokenJson = postForm("https://oauth2.googleapis.com/token", body);
+        String accessToken = tokenJson.path("access_token").asString("");
+        String refreshToken = tokenJson.path("refresh_token").asString("");
+        long expiresIn = tokenJson.path("expires_in").asLong(3600);
+        if (accessToken.isBlank()) {
+            throw new IllegalStateException("Google did not return an access_token");
+        }
+
+        // Fetch YouTube channel ID & title
+        JsonNode chJson = getJson("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", accessToken);
+        String channelId = "yt-default";
+        String channelTitle = "YouTube Channel";
+        if (chJson.path("items").isArray() && !chJson.path("items").isEmpty()) {
+            JsonNode first = chJson.path("items").get(0);
+            channelId = first.path("id").asString(channelId);
+            channelTitle = first.path("snippet").path("title").asString(channelTitle);
+        }
+
+        return saveEncryptedAccount(
+                user, SocialAccount.Platform.YOUTUBE, channelId, channelTitle,
+                accessToken, refreshToken, Instant.now().plusSeconds(expiresIn)
+        );
+    }
+
+    private SocialAccount exchangeDirectInstagramCode(User user, String code) throws Exception {
+        // Strip trailing #_ if Instagram appended fragment artifact
+        String cleanCode = code.replaceAll("#_$", "");
+        String body = "client_id=" + enc(instagramAppId)
+                + "&client_secret=" + enc(instagramAppSecret)
+                + "&grant_type=authorization_code"
+                + "&redirect_uri=" + enc(callbackUri(SocialAccount.Platform.INSTAGRAM))
+                + "&code=" + enc(cleanCode);
+
+        JsonNode shortRes = postForm("https://api.instagram.com/oauth/access_token", body);
+        String shortToken = shortRes.path("access_token").asString("");
+        if (shortToken.isBlank()) {
+            throw new IllegalStateException("Instagram did not return an access_token");
+        }
+
+        // Upgrade to 60-day long-lived Instagram token
+        String longUrl = "https://graph.instagram.com/access_token"
+                + "?grant_type=ig_exchange_token"
+                + "&client_secret=" + enc(instagramAppSecret)
+                + "&access_token=" + enc(shortToken);
+        JsonNode longRes = getJson(longUrl, null);
+        String longToken = longRes.path("access_token").asString(shortToken);
+        long expiresIn = longRes.path("expires_in").asLong(5184000L);
+
+        // Fetch Instagram Business/Creator profile id & username
+        String meUrl = "https://graph.instagram.com/v21.0/me?fields="
+                + enc("user_id,username") + "&access_token=" + enc(longToken);
+        JsonNode me = getJson(meUrl, null);
+        String igUserId = me.path("user_id").asString(shortRes.path("user_id").asString(""));
+        String igUsername = me.path("username").asString("Instagram Account");
+        if (igUserId.isBlank()) {
+            throw new IllegalStateException("Instagram profile missing user_id");
+        }
+
+        return saveEncryptedAccount(
+                user, SocialAccount.Platform.INSTAGRAM, igUserId, "@" + igUsername,
+                longToken, null, Instant.now().plusSeconds(expiresIn)
+        );
+    }
+
+    private SocialAccount exchangeMetaCode(User user, SocialAccount.Platform platform, String code) throws Exception {
+        String tokenUrl = "https://graph.facebook.com/v21.0/oauth/access_token"
+                + "?client_id=" + enc(metaAppId)
+                + "&redirect_uri=" + enc(callbackUri(platform))
+                + "&client_secret=" + enc(metaAppSecret)
+                + "&code=" + enc(code);
+        JsonNode shortRes = getJson(tokenUrl, null);
+        String shortToken = shortRes.path("access_token").asString("");
+        if (shortToken.isBlank()) {
+            throw new IllegalStateException("Meta did not return an access_token");
+        }
+
+        // Exchange for 60-day long-lived user token
+        String longUrl = "https://graph.facebook.com/v21.0/oauth/access_token"
+                + "?grant_type=fb_exchange_token"
+                + "&client_id=" + enc(metaAppId)
+                + "&client_secret=" + enc(metaAppSecret)
+                + "&fb_exchange_token=" + enc(shortToken);
+        JsonNode longRes = getJson(longUrl, null);
+        String userToken = longRes.path("access_token").asString(shortToken);
+        long expiresIn = longRes.path("expires_in").asLong(5184000L);
+
+        // Fetch managed Facebook Pages + linked Instagram Business Account
+        String fields = enc("id,name,access_token,instagram_business_account{id,username}");
+        JsonNode pagesRes = getJson(
+                "https://graph.facebook.com/v21.0/me/accounts?fields=" + fields + "&access_token=" + enc(userToken),
+                null
+        );
+        if (!pagesRes.path("data").isArray() || pagesRes.path("data").isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No Facebook Pages found on this account");
+        }
+
+        JsonNode page = pagesRes.path("data").get(0);
+        String pageId = page.path("id").asString("");
+        String pageName = page.path("name").asString("Facebook Page");
+        String pageToken = page.path("access_token").asString(userToken);
+
+        if (platform == SocialAccount.Platform.INSTAGRAM) {
+            JsonNode ig = page.path("instagram_business_account");
+            String igId = ig.path("id").asString("");
+            if (igId.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "No Instagram Business/Creator account linked to Facebook Page \"" + pageName + "\"");
+            }
+            String igName = ig.path("username").asString(pageName + " (IG)");
+            return saveEncryptedAccount(
+                    user, SocialAccount.Platform.INSTAGRAM, igId, igName,
+                    pageToken, null, Instant.now().plusSeconds(expiresIn)
+            );
+        }
+
+        return saveEncryptedAccount(
+                user, SocialAccount.Platform.FACEBOOK, pageId, pageName,
+                pageToken, null, Instant.now().plusSeconds(expiresIn)
+        );
+    }
+
+    private JsonNode postForm(String url, String formBody) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(formBody))
+                .build();
+        HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+        return objectMapper.readTree(res.body());
+    }
+
+    private JsonNode getJson(String url, String bearerToken) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create(url)).GET();
+        if (bearerToken != null) {
+            builder.header("Authorization", "Bearer " + bearerToken);
+        }
+        HttpResponse<String> res = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        return objectMapper.readTree(res.body());
+    }
+
+    private String sign(String data) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(stateKeyBytes, "HmacSHA256"));
+            return Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to sign OAuth state", e);
+        }
+    }
+
+    private String enc(String v) {
+        return URLEncoder.encode(v, StandardCharsets.UTF_8);
+    }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Social Studio",
+  "short_name": "SocialStudio",
+  "description": "Mobile AI Video Studio & Social Publisher connected to Antigravity",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "orientation": "portrait"
+}

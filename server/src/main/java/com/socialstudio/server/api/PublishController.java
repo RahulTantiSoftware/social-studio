@@ -1,0 +1,310 @@
+package com.socialstudio.server.api;
+
+import com.socialstudio.server.connector.ConnectorHubService;
+import com.socialstudio.server.domain.ChatMessage;
+import com.socialstudio.server.domain.MediaAsset;
+import com.socialstudio.server.domain.PublishJob;
+import com.socialstudio.server.domain.SocialAccount;
+import com.socialstudio.server.domain.User;
+import com.socialstudio.server.domain.UserConversation;
+import com.socialstudio.server.media.R2StorageService;
+import com.socialstudio.server.realtime.SseHubService;
+import com.socialstudio.server.repository.ChatMessageRepository;
+import com.socialstudio.server.repository.MediaAssetRepository;
+import com.socialstudio.server.repository.PublishJobRepository;
+import com.socialstudio.server.repository.SocialAccountRepository;
+import com.socialstudio.server.repository.UserConversationRepository;
+import com.socialstudio.server.security.PromptSafetyService;
+import com.socialstudio.server.social.SocialPublishService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api")
+public class PublishController {
+
+    public record PublishRequest(
+            @NotEmpty List<String> socialAccountIds,
+            String title,
+            String caption,
+            PublishJob.Visibility visibility
+    ) {}
+
+    public record PublishViaChatRequest(
+            @NotEmpty List<String> socialAccountIds,
+            @NotBlank String prompt,
+            String conversationId,
+            PublishJob.Visibility visibility
+    ) {}
+
+    public record PublishJobDto(
+            String id,
+            String mediaAssetId,
+            String socialAccountId,
+            String platform,
+            String accountName,
+            String title,
+            String caption,
+            String visibility,
+            String status,
+            String platformPostId,
+            String platformPostUrl,
+            String errorMessage,
+            int retryCount,
+            Instant createdAt,
+            Instant publishedAt
+    ) {
+        public static PublishJobDto from(PublishJob j) {
+            return new PublishJobDto(
+                    j.getId(),
+                    j.getMediaAsset().getId(),
+                    j.getSocialAccount().getId(),
+                    j.getSocialAccount().getPlatform().name(),
+                    j.getSocialAccount().getAccountName(),
+                    j.getTitle(),
+                    j.getCaption(),
+                    j.getVisibility().name(),
+                    j.getStatus().name(),
+                    j.getPlatformPostId(),
+                    j.getPlatformPostUrl(),
+                    j.getErrorMessage(),
+                    j.getRetryCount(),
+                    j.getCreatedAt(),
+                    j.getPublishedAt()
+            );
+        }
+    }
+
+    private final MediaAssetRepository mediaAssetRepository;
+    private final SocialAccountRepository socialAccountRepository;
+    private final PublishJobRepository publishJobRepository;
+    private final UserConversationRepository conversationRepository;
+    private final ChatMessageRepository chatMessageRepository;
+    private final PromptSafetyService promptSafetyService;
+    private final SseHubService sseHubService;
+    private final SocialPublishService publishService;
+    private final ConnectorHubService connectorHubService;
+    private final R2StorageService r2StorageService;
+
+    public PublishController(
+            MediaAssetRepository mediaAssetRepository,
+            SocialAccountRepository socialAccountRepository,
+            PublishJobRepository publishJobRepository,
+            UserConversationRepository conversationRepository,
+            ChatMessageRepository chatMessageRepository,
+            PromptSafetyService promptSafetyService,
+            SseHubService sseHubService,
+            SocialPublishService publishService,
+            ConnectorHubService connectorHubService,
+            R2StorageService r2StorageService
+    ) {
+        this.mediaAssetRepository = mediaAssetRepository;
+        this.socialAccountRepository = socialAccountRepository;
+        this.publishJobRepository = publishJobRepository;
+        this.conversationRepository = conversationRepository;
+        this.chatMessageRepository = chatMessageRepository;
+        this.promptSafetyService = promptSafetyService;
+        this.sseHubService = sseHubService;
+        this.publishService = publishService;
+        this.connectorHubService = connectorHubService;
+        this.r2StorageService = r2StorageService;
+    }
+
+    /**
+     * "Upload Now" button ONLY sends a message into the user's linked Antigravity Chat.
+     * The Chat itself crafts the title, description, hashtags, and handles uploading to
+     * the selected YouTube / Facebook / Instagram accounts.
+     */
+    @PostMapping("/media/{mediaId}/publish-via-chat")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public Map<String, Object> publishViaChat(
+            @AuthenticationPrincipal User user,
+            @PathVariable String mediaId,
+            @Valid @RequestBody PublishViaChatRequest req
+    ) {
+        var safety = promptSafetyService.checkPrompt(req.prompt());
+        if (!safety.safe()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsafe prompt blocked: " + safety.reason());
+        }
+
+        MediaAsset media = mediaAssetRepository.findById(mediaId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Video not found"));
+        if (user.getRole() != User.Role.ADMIN && !media.getUser().getId().equals(user.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied to video");
+        }
+        if (media.getSyncStatus() != MediaAsset.SyncStatus.READY) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Video is not synced to Cloudflare R2 yet");
+        }
+
+        // Resolve target linked conversation
+        UserConversation conv = null;
+        if (req.conversationId() != null && !req.conversationId().isBlank()) {
+            conv = conversationRepository.findById(req.conversationId()).orElse(null);
+        }
+        if (conv == null && media.getConversation() != null) {
+            conv = media.getConversation();
+        }
+        if (conv == null) {
+            List<UserConversation> userConvs = conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId());
+            if (!userConvs.isEmpty()) conv = userConvs.getFirst();
+        }
+        if (conv == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "No Antigravity conversation linked yet. Link a conversation in the Chats tab first.");
+        }
+        if (media.getConversation() == null) {
+            media.setConversation(conv);
+            mediaAssetRepository.save(media);
+        }
+
+        List<String> targetLabels = new ArrayList<>();
+        List<String> validAccountIds = new ArrayList<>();
+        for (String accId : req.socialAccountIds()) {
+            SocialAccount account = socialAccountRepository.findById(accId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Social account not found"));
+            if (!account.getUser().getId().equals(user.getId()) && user.getRole() != User.Role.ADMIN) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot use another user's social account");
+            }
+            targetLabels.add(account.getPlatform().name() + " (" + account.getAccountName() + ", accountId=" + account.getId() + ")");
+            validAccountIds.add(account.getId());
+        }
+
+        String visibility = (req.visibility() != null ? req.visibility() : PublishJob.Visibility.PRIVATE).name();
+        String videoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(2));
+        String userVisibleMsg = "📤 Upload Request (" + String.join(", ", targetLabels) + "): " + req.prompt().trim();
+
+        // 1. Save user's upload message in Chat
+        String requestId = UUID.randomUUID().toString();
+        ChatMessage userMsg = new ChatMessage();
+        userMsg.setConversation(conv);
+        userMsg.setRole(ChatMessage.Role.USER);
+        userMsg.setContent(userVisibleMsg);
+        userMsg.setMediaAssetId(media.getId());
+        userMsg.setSourceTurnId("upload-chat-" + requestId);
+        ChatMessage savedUserMsg = chatMessageRepository.save(userMsg);
+        emitChatMessage(conv, savedUserMsg);
+
+        // 2. Dispatch structured upload task to the linked Antigravity Chat over WebSocket
+        String chatPrompt = promptSafetyService.wrapForSafeExecution(
+                "UPLOAD VIDEO TASK:\n"
+                        + "- Media ID: " + media.getId() + "\n"
+                        + "- File: " + media.getLocalFilePath() + " (" + media.getResolution() + ", " + media.getDurationSec() + "s)\n"
+                        + "- Cloudflare R2 Video URL: " + (videoUrl != null ? videoUrl : "N/A") + "\n"
+                        + "- Target Accounts: " + String.join("; ", targetLabels) + "\n"
+                        + "- Visibility: " + visibility + "\n"
+                        + "- User Request: " + req.prompt().trim() + "\n\n"
+                        + "Please create an engaging Title, Description, and Hashtags for this video, then trigger the upload via "
+                        + "POST /api/media/" + media.getId() + "/publish with socialAccountIds=" + validAccountIds
+                        + " and visibility=" + visibility + ", and reply ONLY with the title, description, and live post link."
+        );
+
+        boolean dispatched = false;
+        if (connectorHubService.getStatus().online() && conv.getRunState() != UserConversation.RunState.RUNNING) {
+            conv.setRunState(UserConversation.RunState.RUNNING);
+            conversationRepository.save(conv);
+            dispatched = connectorHubService.sendToConnector(Map.of(
+                    "type", "chat.send",
+                    "requestId", requestId,
+                    "conversationId", conv.getAgyConversationId(),
+                    "prompt", chatPrompt
+            ));
+            if (!dispatched) {
+                conv.setRunState(UserConversation.RunState.IDLE);
+                conversationRepository.save(conv);
+            }
+        }
+
+        return Map.of(
+                "conversationId", conv.getId(),
+                "dispatchedToChat", dispatched,
+                "requestId", requestId,
+                "jobs", List.of()
+        );
+    }
+
+    private void emitChatMessage(UserConversation conv, ChatMessage msg) {
+        sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.message", Map.of(
+                "conversationId", conv.getId(),
+                "agyConversationId", conv.getAgyConversationId(),
+                "id", msg.getId(),
+                "role", msg.getRole().name(),
+                "content", msg.getContent(),
+                "mediaAssetId", msg.getMediaAssetId() != null ? msg.getMediaAssetId() : "",
+                "createdAt", msg.getCreatedAt().toString()
+        ));
+    }
+
+    @PostMapping("/media/{mediaId}/publish")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public List<PublishJobDto> publishNow(
+            @AuthenticationPrincipal User user,
+            @PathVariable String mediaId,
+            @Valid @RequestBody PublishRequest req
+    ) {
+        MediaAsset media = mediaAssetRepository.findById(mediaId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Video not found"));
+        if (user.getRole() != User.Role.ADMIN && !media.getUser().getId().equals(user.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied to video");
+        }
+        if (media.getSyncStatus() != MediaAsset.SyncStatus.READY) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Video is not synced to Cloudflare R2 yet");
+        }
+
+        List<PublishJobDto> created = new ArrayList<>();
+        for (String accId : req.socialAccountIds()) {
+            SocialAccount account = socialAccountRepository.findById(accId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Social account not found: " + accId));
+            // Strict per-user isolation: users can only publish to their own connected accounts
+            if (!account.getUser().getId().equals(user.getId()) && user.getRole() != User.Role.ADMIN) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot publish to another user's social account");
+            }
+
+            PublishJob job = new PublishJob();
+            job.setMediaAsset(media);
+            job.setSocialAccount(account);
+            job.setTitle(req.title() != null ? req.title().trim() : "New Video");
+            job.setCaption(req.caption() != null ? req.caption().trim() : "");
+            job.setVisibility(req.visibility() != null ? req.visibility() : PublishJob.Visibility.PUBLIC);
+            job.setStatus(PublishJob.Status.QUEUED);
+            PublishJob saved = publishJobRepository.save(job);
+
+            publishService.executeJobAsync(saved.getId());
+            created.add(PublishJobDto.from(saved));
+        }
+        return created;
+    }
+
+    @GetMapping("/publish-jobs")
+    public List<PublishJobDto> listJobs(@AuthenticationPrincipal User user) {
+        List<PublishJob> jobs = publishJobRepository.findBySocialAccountUserIdOrderByCreatedAtDesc(user.getId());
+        return jobs.stream().map(PublishJobDto::from).toList();
+    }
+
+    @PostMapping("/publish-jobs/{id}/retry")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public PublishJobDto retryJob(@AuthenticationPrincipal User user, @PathVariable String id) {
+        PublishJob job = publishJobRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Publish job not found"));
+        if (!job.getSocialAccount().getUser().getId().equals(user.getId()) && user.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+        job.setRetryCount(job.getRetryCount() + 1);
+        job.setStatus(PublishJob.Status.QUEUED);
+        job.setErrorMessage(null);
+        PublishJob saved = publishJobRepository.save(job);
+        publishService.executeJobAsync(saved.getId());
+        return PublishJobDto.from(saved);
+    }
+}
