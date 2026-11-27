@@ -6,7 +6,9 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm"]);
-const IGNORED_NAME_REGEX = /(?:backup|vo_only|partial|preview|temp|tmp|raw_scene)/i;
+const IGNORED_NAME_REGEX = /^(?:ref\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene)/i;
+const IGNORED_DIR_REGEX = /^_ref/i;
+const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
 const reportedFiles = new Set();
 
 // Matches Windows absolute paths (escaped or unescaped) and file:/// URIs ending in .mp4/.mov/.webm
@@ -28,24 +30,36 @@ function isCandidateVideo(filePath) {
  * for any newer renders (e.g. _v3_DarkStudio.mp4) and returns ONLY the single latest
  * non-backup video per folder so duplicate older versions are never uploaded.
  */
-function pickLatestVideoPerFolder(videoPaths) {
+function pickLatestVideoPerFolder(videoPaths, extraRootDirs = []) {
   const dirsToCheck = new Set();
   for (const vp of videoPaths) {
     const dir = path.dirname(path.normalize(vp));
-    dirsToCheck.add(dir);
-    // If this reel lives inside a parent "reels" folder, also check sibling reel folders
-    // so newly created reels (e.g. 05_...) auto-sync immediately without duplicates.
+    if (!IGNORED_DIR_REGEX.test(path.basename(dir))) {
+      dirsToCheck.add(dir);
+    }
     const parent = path.dirname(dir);
-    if (path.basename(parent).toLowerCase() === "reels" && fs.existsSync(parent)) {
+    if (SIBLING_ROOT_NAMES.has(path.basename(parent).toLowerCase()) && fs.existsSync(parent)) {
       try {
         for (const sub of fs.readdirSync(parent, { withFileTypes: true })) {
-          if (sub.isDirectory() && !sub.name.startsWith(".")) {
+          if (sub.isDirectory() && !sub.name.startsWith(".") && !IGNORED_DIR_REGEX.test(sub.name)) {
             dirsToCheck.add(path.join(parent, sub.name));
           }
         }
       } catch {
         // ignore
       }
+    }
+  }
+  for (const rootDir of extraRootDirs) {
+    if (!rootDir || !fs.existsSync(rootDir)) continue;
+    try {
+      for (const sub of fs.readdirSync(rootDir, { withFileTypes: true })) {
+        if (sub.isDirectory() && !sub.name.startsWith(".") && !IGNORED_DIR_REGEX.test(sub.name)) {
+          dirsToCheck.add(path.join(rootDir, sub.name));
+        }
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -201,7 +215,8 @@ export async function scanLinkedMedia(
       ...findVideoFilesInTranscript(brainDir, convId),
     ];
 
-    // Also scan the mapped persistent CLI session's brain folder & transcript
+    // Also scan the mapped persistent CLI session's brain folder, transcript, and workspace cwd
+    const extraRoots = [];
     if (cliBrainDir && typeof getCliSession === "function") {
       const cliSession = getCliSession(convId);
       const cliId = cliSession?.cliConversationId;
@@ -211,9 +226,12 @@ export async function scanLinkedMedia(
           ...findVideoFilesInTranscript(cliBrainDir, cliId)
         );
       }
+      if (cliSession?.cwd) {
+        extraRoots.push(cliSession.cwd);
+      }
     }
 
-    const allVideos = pickLatestVideoPerFolder(candidates);
+    const allVideos = pickLatestVideoPerFolder(candidates, extraRoots);
 
     for (const filePath of allVideos) {
       const key = `${convId}|${filePath}`;
