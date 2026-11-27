@@ -248,7 +248,8 @@ export const publishApi = {
   publishViaChat: (
     mediaId: string,
     payload: {
-      socialAccountIds: string[];
+      socialAccountIds?: string[];
+      platforms: SocialPlatform[];
       prompt: string;
       conversationId?: string;
       visibility: "PUBLIC" | "UNLISTED" | "PRIVATE";

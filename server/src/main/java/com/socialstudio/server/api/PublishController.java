@@ -43,7 +43,8 @@ public class PublishController {
     ) {}
 
     public record PublishViaChatRequest(
-            @NotEmpty List<String> socialAccountIds,
+            List<String> socialAccountIds,
+            List<String> platforms,
             @NotBlank String prompt,
             String conversationId,
             PublishJob.Visibility visibility
@@ -170,20 +171,55 @@ public class PublishController {
         }
 
         List<String> targetLabels = new ArrayList<>();
+        List<String> targetPlatforms = new ArrayList<>();
         List<String> validAccountIds = new ArrayList<>();
-        for (String accId : req.socialAccountIds()) {
-            SocialAccount account = socialAccountRepository.findById(accId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Social account not found"));
-            if (!account.getUser().getId().equals(user.getId()) && user.getRole() != User.Role.ADMIN) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot use another user's social account");
+
+        if (req.socialAccountIds() != null) {
+            for (String accId : req.socialAccountIds()) {
+                SocialAccount account = socialAccountRepository.findById(accId)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Social account not found"));
+                if (!account.getUser().getId().equals(user.getId()) && user.getRole() != User.Role.ADMIN) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot use another user's social account");
+                }
+                String pName = account.getPlatform().name();
+                if (!targetPlatforms.contains(pName)) {
+                    targetPlatforms.add(pName);
+                }
+                targetLabels.add(pName + " (" + account.getAccountName() + ", accountId=" + account.getId() + ")");
+                validAccountIds.add(account.getId());
             }
-            targetLabels.add(account.getPlatform().name() + " (" + account.getAccountName() + ", accountId=" + account.getId() + ")");
-            validAccountIds.add(account.getId());
+        }
+
+        if (req.platforms() != null) {
+            List<SocialAccount> userAccounts = socialAccountRepository.findByUserId(user.getId());
+            for (String rawPlatform : req.platforms()) {
+                if (rawPlatform == null || rawPlatform.isBlank()) continue;
+                String normalized = rawPlatform.trim().toUpperCase();
+                if (targetPlatforms.contains(normalized)) continue;
+                targetPlatforms.add(normalized);
+
+                SocialAccount matched = userAccounts.stream()
+                        .filter(a -> a.getPlatform().name().equalsIgnoreCase(normalized))
+                        .findFirst()
+                        .orElse(null);
+                if (matched != null) {
+                    targetLabels.add(normalized + " (" + matched.getAccountName() + ", accountId=" + matched.getId() + ")");
+                    if (!validAccountIds.contains(matched.getId())) {
+                        validAccountIds.add(matched.getId());
+                    }
+                } else {
+                    targetLabels.add(normalized);
+                }
+            }
+        }
+
+        if (targetPlatforms.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select at least one platform (YouTube, Facebook, or Instagram)");
         }
 
         String visibility = (req.visibility() != null ? req.visibility() : PublishJob.Visibility.PRIVATE).name();
         String videoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(2));
-        String userVisibleMsg = "📤 Upload Request (" + String.join(", ", targetLabels) + "): " + req.prompt().trim();
+        String userVisibleMsg = "📤 Upload Request (" + String.join(", ", targetPlatforms) + "): " + req.prompt().trim();
 
         // 1. Save user's upload message in Chat
         String requestId = UUID.randomUUID().toString();
@@ -197,17 +233,23 @@ public class PublishController {
         emitChatMessage(conv, savedUserMsg);
 
         // 2. Dispatch structured upload task to the linked Antigravity Chat over WebSocket
+        String publishAction = validAccountIds.isEmpty()
+                ? "Prepare platform-tailored Title, Description/Caption, and Hashtags for " + String.join(", ", targetPlatforms)
+                  + " and proceed with uploading using your configured channel tools."
+                : "Create platform-tailored Title, Description/Caption, and Hashtags for " + String.join(", ", targetPlatforms)
+                  + ", then trigger the upload via POST /api/media/" + media.getId() + "/publish with socialAccountIds=" + validAccountIds
+                  + " and visibility=" + visibility + ", and reply ONLY with the title, description, and live post link.";
+
         String chatPrompt = promptSafetyService.wrapForSafeExecution(
                 "UPLOAD VIDEO TASK:\n"
                         + "- Media ID: " + media.getId() + "\n"
                         + "- File: " + media.getLocalFilePath() + " (" + media.getResolution() + ", " + media.getDurationSec() + "s)\n"
                         + "- Cloudflare R2 Video URL: " + (videoUrl != null ? videoUrl : "N/A") + "\n"
+                        + "- Selected Platforms: " + String.join(", ", targetPlatforms) + "\n"
                         + "- Target Accounts: " + String.join("; ", targetLabels) + "\n"
                         + "- Visibility: " + visibility + "\n"
                         + "- User Request: " + req.prompt().trim() + "\n\n"
-                        + "Please create an engaging Title, Description, and Hashtags for this video, then trigger the upload via "
-                        + "POST /api/media/" + media.getId() + "/publish with socialAccountIds=" + validAccountIds
-                        + " and visibility=" + visibility + ", and reply ONLY with the title, description, and live post link."
+                        + publishAction
         );
 
         boolean dispatched = false;

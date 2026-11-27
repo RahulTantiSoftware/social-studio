@@ -8,6 +8,7 @@ import {
   PublishJobDto,
   socialApi,
   SocialAccountDto,
+  SocialPlatform,
   StorageStatusDto,
 } from "@/lib/api";
 import {
@@ -25,7 +26,36 @@ import {
   Clock,
   Maximize2,
   HardDrive,
+  Youtube,
+  Facebook,
+  Instagram,
 } from "lucide-react";
+
+const PLATFORM_OPTIONS: {
+  key: SocialPlatform;
+  label: string;
+  shortLabel: string;
+  accent: string;
+}[] = [
+  {
+    key: "YOUTUBE",
+    label: "YouTube",
+    shortLabel: "YT",
+    accent: "border-red-500/60 bg-red-500/15 text-red-200",
+  },
+  {
+    key: "FACEBOOK",
+    label: "Facebook",
+    shortLabel: "FB",
+    accent: "border-blue-500/60 bg-blue-500/15 text-blue-200",
+  },
+  {
+    key: "INSTAGRAM",
+    label: "Instagram",
+    shortLabel: "Insta",
+    accent: "border-pink-500/60 bg-pink-500/15 text-pink-200",
+  },
+];
 
 export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
   const [videos, setVideos] = useState<MediaAssetDto[]>([]);
@@ -40,7 +70,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
 
   // Upload Now modal state
   const [publishingVideo, setPublishingVideo] = useState<MediaAssetDto | null>(null);
-  const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<SocialPlatform[]>(["YOUTUBE"]);
   const [uploadPrompt, setUploadPrompt] = useState("");
   const [visibility, setVisibility] = useState<"PUBLIC" | "UNLISTED" | "PRIVATE">("PRIVATE");
   const [submitting, setSubmitting] = useState(false);
@@ -79,31 +109,53 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
       v.fileName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ")
     );
     setVisibility("PRIVATE");
-    setSelectedAccounts(
-      accounts.filter((a) => a.status === "CONNECTED").map((a) => a.id)
+    const connectedPlatforms = Array.from(
+      new Set(
+        accounts
+          .filter((a) => a.status === "CONNECTED")
+          .map((a) => a.platform)
+      )
+    );
+    setSelectedPlatforms(
+      connectedPlatforms.length > 0 ? connectedPlatforms : ["YOUTUBE"]
     );
     setError(null);
   }
 
-  function toggleAccount(id: string) {
-    setSelectedAccounts((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+  function togglePlatform(platform: SocialPlatform) {
+    setSelectedPlatforms((prev) =>
+      prev.includes(platform)
+        ? prev.filter((x) => x !== platform)
+        : [...prev, platform]
     );
   }
 
   async function handlePublishSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!publishingVideo || selectedAccounts.length === 0 || !uploadPrompt.trim()) return;
+    if (!publishingVideo || selectedPlatforms.length === 0 || !uploadPrompt.trim()) return;
     setSubmitting(true);
     setError(null);
     try {
+      const matchedAccountIds = accounts
+        .filter(
+          (a) =>
+            a.status === "CONNECTED" && selectedPlatforms.includes(a.platform)
+        )
+        .map((a) => a.id);
+
       await publishApi.publishViaChat(publishingVideo.id, {
-        socialAccountIds: selectedAccounts,
+        platforms: selectedPlatforms,
+        socialAccountIds: matchedAccountIds,
         prompt: uploadPrompt.trim(),
         visibility,
       });
+      const chosenNames = PLATFORM_OPTIONS.filter((p) =>
+        selectedPlatforms.includes(p.key)
+      )
+        .map((p) => p.label)
+        .join(", ");
       setChatNotice(
-        "Sent upload prompt to your linked Chat! Chat will craft title, description & hashtags and handle the upload."
+        `Sent upload prompt for ${chosenNames} to your linked Chat! Chat will craft title, description & hashtags and handle the upload.`
       );
       setPublishingVideo(null);
       await loadAll();
@@ -437,54 +489,56 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
               </button>
             </div>
 
-            {accounts.length === 0 ? (
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
-                No social accounts connected for your user yet. Go to the{" "}
-                <strong>Social</strong> tab first to connect YouTube, Instagram,
-                or Facebook.
-              </div>
-            ) : (
-              <form onSubmit={handlePublishSubmit} className="space-y-3.5">
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-medium text-zinc-400">
-                    Select Target Platforms
-                  </label>
-                  <div className="space-y-1.5">
-                    {accounts.map((acc) => (
-                      <label
-                        key={acc.id}
-                        className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
+            <form onSubmit={handlePublishSubmit} className="space-y-3.5">
+              <div className="space-y-2">
+                <label className="block text-[11px] font-medium text-zinc-400">
+                  Select Platforms (YT, Facebook, Insta)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {PLATFORM_OPTIONS.map((opt) => {
+                    const active = selectedPlatforms.includes(opt.key);
+                    const connected = accounts.find(
+                      (a) => a.platform === opt.key && a.status === "CONNECTED"
+                    );
+                    return (
+                      <button
+                        type="button"
+                        key={opt.key}
+                        onClick={() => togglePlatform(opt.key)}
+                        className={`flex flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2.5 text-center transition ${
+                          active
+                            ? opt.accent
+                            : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                        }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={selectedAccounts.includes(acc.id)}
-                          onChange={() => toggleAccount(acc.id)}
-                          className="accent-indigo-500"
-                        />
-                        <span className="font-semibold">{acc.platform}</span>
-                        <span className="truncate text-zinc-400">
-                          — {acc.accountName}
+                        {opt.key === "YOUTUBE" && <Youtube className="h-4 w-4" />}
+                        {opt.key === "FACEBOOK" && <Facebook className="h-4 w-4" />}
+                        {opt.key === "INSTAGRAM" && <Instagram className="h-4 w-4" />}
+                        <span className="text-xs font-semibold">{opt.label}</span>
+                        <span className="max-w-full truncate text-[9px] opacity-80">
+                          {connected ? connected.accountName : "Via Chat"}
                         </span>
-                      </label>
-                    ))}
-                  </div>
+                      </button>
+                    );
+                  })}
                 </div>
+              </div>
 
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-zinc-400">
-                    Chat Upload Prompt (sent to your Chat — Chat handles title,
-                    description &amp; upload)
-                  </label>
-                  <textarea
-                    rows={3}
-                    required
-                    value={uploadPrompt}
-                    onChange={(e) => setUploadPrompt(e.target.value)}
-                    placeholder="e.g. Class 10 Trigonometry Full Chapter Mario Style #shorts"
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-600"
-                  />
-                </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                  Chat Upload Prompt (sent to your Chat for selected platforms)
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={uploadPrompt}
+                  onChange={(e) => setUploadPrompt(e.target.value)}
+                  placeholder="e.g. Class 10 Tangent 90 Degree Spark Secret #shorts"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-600"
+                />
+              </div>
 
+              {selectedPlatforms.includes("YOUTUBE") && (
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-zinc-400">
                     Visibility (YouTube)
@@ -503,22 +557,26 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                     <option value="PUBLIC">Public</option>
                   </select>
                 </div>
+              )}
 
-                <button
-                  type="submit"
-                  disabled={
-                    submitting ||
-                    selectedAccounts.length === 0 ||
-                    !uploadPrompt.trim()
-                  }
-                  className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-                >
-                  {submitting
-                    ? "Sending to Chat..."
-                    : `Send to Chat (${selectedAccounts.length} platform)`}
-                </button>
-              </form>
-            )}
+              <button
+                type="submit"
+                disabled={
+                  submitting ||
+                  selectedPlatforms.length === 0 ||
+                  !uploadPrompt.trim()
+                }
+                className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                {submitting
+                  ? "Sending to Chat..."
+                  : `Send to Chat (${PLATFORM_OPTIONS.filter((p) =>
+                      selectedPlatforms.includes(p.key)
+                    )
+                      .map((p) => p.shortLabel)
+                      .join(" + ")})`}
+              </button>
+            </form>
           </div>
         </div>
       )}
