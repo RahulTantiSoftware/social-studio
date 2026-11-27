@@ -6,7 +6,11 @@ import {
   discoverLocalConversations,
   readTranscriptDelta,
 } from "./transcript.js";
-import { runAgyTurn } from "./agyRunner.js";
+import {
+  getMappedCliSession,
+  isTurnActive,
+  runAgyTurn,
+} from "./agyRunner.js";
 import {
   isDesktopApiAvailable,
   runDesktopConversationTurn,
@@ -21,9 +25,14 @@ const PC_NAME = process.env.PC_NAME || os.hostname() || "Main-PC";
 const BRAIN_DIR =
   process.env.AGY_BRAIN_DIR ||
   path.join(os.homedir(), ".gemini", "antigravity", "brain");
+const CLI_BRAIN_DIR =
+  process.env.AGY_CLI_BRAIN_DIR ||
+  path.join(os.homedir(), ".gemini", "antigravity-cli", "brain");
 
 /** Map<agyConversationId, number (byte offset)> */
 const linkedOffsets = new Map();
+/** Map<cliConversationId, number (byte offset)> for 2-way PC CLI -> Web App sync */
+const cliOffsets = new Map();
 
 let ws = null;
 let heartbeatTimer = null;
@@ -61,6 +70,59 @@ function syncAllLinkedTranscripts() {
     } catch (err) {
       console.warn(`[sync] Error reading ${convId}:`, err.message);
     }
+
+    // Also sync 2-way from the mapped PC `agy` CLI transcript (skip while web turn is running to avoid duplicates)
+    try {
+      const cliSession = getMappedCliSession(convId);
+      const cliId = cliSession?.cliConversationId;
+      if (cliId && !isTurnActive(convId)) {
+        const cliTranscriptPath = path.join(
+          CLI_BRAIN_DIR,
+          cliId,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl"
+        );
+        if (fs.existsSync(cliTranscriptPath)) {
+          if (!cliOffsets.has(cliId)) {
+            // Start tailing from current EOF on connector startup so old training turns aren't replayed
+            cliOffsets.set(cliId, fs.statSync(cliTranscriptPath).size);
+          } else {
+            const curCliOffset = cliOffsets.get(cliId);
+            const { offset: nextCliOffset, messages: cliMsgs } =
+              readTranscriptDelta(CLI_BRAIN_DIR, cliId, curCliOffset);
+            if (nextCliOffset > curCliOffset) {
+              cliOffsets.set(cliId, nextCliOffset);
+              const filtered = cliMsgs
+                .filter(
+                  (m) =>
+                    !(
+                      m.role === "USER" &&
+                      /SYSTEM TRAINING|\[SOCIAL STUDIO/i.test(m.content)
+                    )
+                )
+                .map((m) => ({
+                  ...m,
+                  sourceTurnId: m.sourceTurnId ? `cli-${m.sourceTurnId}` : null,
+                }));
+              if (filtered.length > 0) {
+                console.log(
+                  `[sync-cli] Sending ${filtered.length} PC CLI message(s) from ${cliId} -> ${convId}`
+                );
+                sendJson({
+                  type: "transcript.delta",
+                  conversationId: convId,
+                  offset: linkedOffsets.get(convId) || 0,
+                  messages: filtered,
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`[sync-cli] Error reading CLI transcript:`, err.message);
+    }
   }
 }
 
@@ -94,7 +156,13 @@ function connect() {
     // Poll linked transcripts & videos every 3s (reliable across Windows NTFS)
     syncTimer = setInterval(() => {
       syncAllLinkedTranscripts();
-      scanLinkedMedia(BRAIN_DIR, linkedOffsets.keys(), sendJson).catch(() => {});
+      scanLinkedMedia(
+        BRAIN_DIR,
+        linkedOffsets.keys(),
+        sendJson,
+        CLI_BRAIN_DIR,
+        getMappedCliSession
+      ).catch(() => {});
     }, 3000);
   });
 
@@ -131,7 +199,13 @@ function connect() {
         });
       }
       syncAllLinkedTranscripts();
-      scanLinkedMedia(BRAIN_DIR, linkedOffsets.keys(), sendJson).catch(() => {});
+      scanLinkedMedia(
+        BRAIN_DIR,
+        linkedOffsets.keys(),
+        sendJson,
+        CLI_BRAIN_DIR,
+        getMappedCliSession
+      ).catch(() => {});
     }
 
     if (msg.type === "media.upload_url") {
@@ -186,13 +260,36 @@ function connect() {
             });
           },
           onDone: (finalText) => {
+            // Advance CLI offset past this web-originated turn so CLI tailer doesn't duplicate it
+            const cliSession = getMappedCliSession(conversationId);
+            if (cliSession?.cliConversationId) {
+              const p = path.join(
+                CLI_BRAIN_DIR,
+                cliSession.cliConversationId,
+                ".system_generated",
+                "logs",
+                "transcript.jsonl"
+              );
+              if (fs.existsSync(p)) {
+                cliOffsets.set(cliSession.cliConversationId, fs.statSync(p).size);
+              }
+            }
             sendJson({
               type: "chat.done",
               requestId,
               conversationId,
               finalText,
             });
-            setTimeout(syncAllLinkedTranscripts, 1000);
+            setTimeout(() => {
+              syncAllLinkedTranscripts();
+              scanLinkedMedia(
+                BRAIN_DIR,
+                linkedOffsets.keys(),
+                sendJson,
+                CLI_BRAIN_DIR,
+                getMappedCliSession
+              ).catch(() => {});
+            }, 1000);
           },
           onError: (error) => {
             sendJson({

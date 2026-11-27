@@ -24,6 +24,15 @@ function saveSessionMap(map) {
   }
 }
 
+export function getMappedCliSession(linkedConversationId) {
+  const map = loadSessionMap();
+  return map[linkedConversationId] || null;
+}
+
+export function isTurnActive(linkedConversationId) {
+  return activeTurns.has(linkedConversationId);
+}
+
 /**
  * Infers the workspace directory for a linked conversation by scanning its
  * transcript.jsonl for video or workspace paths (e.g. D:\rivaanshprep\...).
@@ -50,12 +59,12 @@ function inferWorkspaceCwd(brainDir, conversationId) {
         // keep as-is
       }
       if (!fs.existsSync(normalized)) continue;
-      let dir = path.dirname(normalized);
+      let dir = path.dirname(path.normalize(normalized));
       // Walk up out of a per-reel subfolder (e.g. ...\reels\01_...) to the studio root if present
       if (path.basename(path.dirname(dir)).toLowerCase() === "reels") {
         dir = path.dirname(path.dirname(dir));
       }
-      if (fs.existsSync(dir)) return dir;
+      if (fs.existsSync(dir)) return path.normalize(dir);
     }
   } catch {
     // fallback to cwd

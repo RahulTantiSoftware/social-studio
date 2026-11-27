@@ -187,12 +187,33 @@ async function generateThumbnail(videoPath) {
   return null;
 }
 
-export async function scanLinkedMedia(brainDir, linkedConvIds, sendJson) {
+export async function scanLinkedMedia(
+  brainDir,
+  linkedConvIds,
+  sendJson,
+  cliBrainDir = null,
+  getCliSession = null
+) {
   for (const convId of linkedConvIds) {
     const convDir = path.join(brainDir, convId);
-    const fromDir = findVideoFilesInDir(convDir);
-    const fromTranscript = findVideoFilesInTranscript(brainDir, convId);
-    const allVideos = pickLatestVideoPerFolder([...fromDir, ...fromTranscript]);
+    const candidates = [
+      ...findVideoFilesInDir(convDir),
+      ...findVideoFilesInTranscript(brainDir, convId),
+    ];
+
+    // Also scan the mapped persistent CLI session's brain folder & transcript
+    if (cliBrainDir && typeof getCliSession === "function") {
+      const cliSession = getCliSession(convId);
+      const cliId = cliSession?.cliConversationId;
+      if (cliId) {
+        candidates.push(
+          ...findVideoFilesInDir(path.join(cliBrainDir, cliId)),
+          ...findVideoFilesInTranscript(cliBrainDir, cliId)
+        );
+      }
+    }
+
+    const allVideos = pickLatestVideoPerFolder(candidates);
 
     for (const filePath of allVideos) {
       const key = `${convId}|${filePath}`;
