@@ -160,16 +160,22 @@ public class SocialPublishService {
         String metaJson = objectMapper.writeValueAsString(metadata);
 
         // Step 1: Initiate YouTube Resumable Upload session
-        HttpRequest initReq = HttpRequest.newBuilder(
-                        URI.create("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"))
-                .header("Authorization", "Bearer " + accessToken)
-                .header("Content-Type", "application/json; charset=UTF-8")
-                .header("X-Upload-Content-Length", String.valueOf(videoBytes.length))
-                .header("X-Upload-Content-Type", "video/mp4")
-                .POST(HttpRequest.BodyPublishers.ofString(metaJson))
-                .build();
-
-        HttpResponse<String> initRes = httpClient.send(initReq, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> initRes = initYouTubeResumable(accessToken, videoBytes.length, metadata);
+        // Auto-fallback if YouTube rejects tags (400 invalidTags): retry with safe ASCII tags
+        if (initRes.statusCode() == 400 && initRes.body() != null && initRes.body().contains("invalidTags")) {
+            log.warn("YouTube rejected tags for job {}; retrying with simplified ASCII tags", job.getId());
+            snippet.put("tags", ytTags.stream()
+                    .map(t -> t.replaceAll("[^a-zA-Z0-9 ]", "").replaceAll("\\s+", " ").trim())
+                    .filter(t -> t.length() >= 2 && t.length() <= 30)
+                    .distinct()
+                    .limit(12)
+                    .toList());
+            initRes = initYouTubeResumable(accessToken, videoBytes.length, Map.of("snippet", snippet, "status", statusMap));
+            if (initRes.statusCode() == 400 && initRes.body() != null && initRes.body().contains("invalidTags")) {
+                snippet.remove("tags");
+                initRes = initYouTubeResumable(accessToken, videoBytes.length, Map.of("snippet", snippet, "status", statusMap));
+            }
+        }
         if (initRes.statusCode() < 200 || initRes.statusCode() >= 300) {
             throw new IllegalStateException("YouTube upload init failed (" + initRes.statusCode() + "): " + initRes.body());
         }
@@ -238,32 +244,60 @@ public class SocialPublishService {
 
     private static final Pattern HASHTAG_PATTERN = Pattern.compile("#([\\p{L}\\p{N}_]{2,40})");
 
+    private HttpResponse<String> initYouTubeResumable(
+            String accessToken,
+            long contentLength,
+            Map<String, Object> metadata
+    ) throws Exception {
+        String metaJson = objectMapper.writeValueAsString(metadata);
+        HttpRequest initReq = HttpRequest.newBuilder(
+                        URI.create("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"))
+                .header("Authorization", "Bearer " + accessToken)
+                .header("Content-Type", "application/json; charset=UTF-8")
+                .header("X-Upload-Content-Length", String.valueOf(contentLength))
+                .header("X-Upload-Content-Type", "video/mp4")
+                .POST(HttpRequest.BodyPublishers.ofString(metaJson))
+                .build();
+        return httpClient.send(initReq, HttpResponse.BodyHandlers.ofString());
+    }
+
     private static List<String> buildYouTubeTags(String csvTags, String description, boolean isShort) {
         Set<String> set = new LinkedHashSet<>();
         if (isShort) set.add("shorts");
         if (csvTags != null && !csvTags.isBlank()) {
             for (String raw : csvTags.split(",")) {
-                String t = raw.trim().replaceFirst("^#+", "").replace("<", "").replace(">", "");
-                if (t.length() >= 2 && t.length() <= 60) set.add(t);
+                String t = cleanTag(raw);
+                if (t.length() >= 2 && t.length() <= 40) set.add(t);
             }
         }
         if (description != null && !description.isBlank()) {
             Matcher m = HASHTAG_PATTERN.matcher(description);
             while (m.find()) {
-                String tag = m.group(1).trim();
-                if (tag.length() >= 2 && tag.length() <= 60) set.add(tag);
+                String t = cleanTag(m.group(1));
+                if (t.length() >= 2 && t.length() <= 40) set.add(t);
             }
         }
-        // Respect YouTube's 500-char combined tags limit
+        // Respect YouTube's strict 500-char limit (multi-word tags add 2 quote chars + UTF-8 byte safety)
         List<String> result = new ArrayList<>();
-        int totalChars = 0;
+        int totalCost = 0;
         for (String tag : set) {
-            int nextCost = tag.length() + (result.isEmpty() ? 0 : 1);
-            if (totalChars + nextCost > 480) break;
+            int utf8Bytes = tag.getBytes(StandardCharsets.UTF_8).length;
+            int quotedCost = Math.max(tag.length(), utf8Bytes) + (tag.contains(" ") ? 2 : 0);
+            int nextCost = quotedCost + (result.isEmpty() ? 0 : 1);
+            if (totalCost + nextCost > 380) break;
             result.add(tag);
-            totalChars += nextCost;
+            totalCost += nextCost;
         }
         return result;
+    }
+
+    private static String cleanTag(String raw) {
+        if (raw == null) return "";
+        return raw.trim()
+                .replaceFirst("^#+", "")
+                .replaceAll("[<>\"'`|\\\\]", "")
+                .replaceAll("\\s+", " ")
+                .trim();
     }
 
     private void publishToInstagram(PublishJob job, MediaAsset media, String igUserId, String accessToken) throws Exception {
