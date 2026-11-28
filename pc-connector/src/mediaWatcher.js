@@ -275,8 +275,14 @@ export async function scanLinkedMedia(
       } catch {
         continue;
       }
-      // Wait until the file hasn't been modified for at least 3s (avoids uploading half-written FFmpeg renders)
-      if (Date.now() - stat.mtimeMs < 3000) continue;
+      // Wait until the file hasn't been modified for at least 8s AND is not write-locked by FFmpeg
+      if (Date.now() - stat.mtimeMs < 8000) continue;
+      try {
+        const fd = fs.openSync(filePath, "r+");
+        fs.closeSync(fd);
+      } catch {
+        continue; // still locked by FFmpeg / encoder — wait for next scan
+      }
 
       const key = `${convId}|${filePath.toLowerCase()}`;
       const fingerprint = `${stat.size}:${Math.floor(stat.mtimeMs)}`;
