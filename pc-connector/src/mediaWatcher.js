@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const VIDEO_EXTS = new Set([".mp4"]);
-const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|_subbed)/i;
+const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4|recording_\d+\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|_subbed)/i;
 const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|\.)/i;
 const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
 const MAX_VIDEOS_PER_CONV = 10;
@@ -347,6 +347,16 @@ export async function uploadMediaToR2(msg, sendJson) {
       driveVideoId,
       driveThumbId,
     });
+
+    // Clean local .mp4 copy ONLY after verified Google Drive upload (keeps .py scripts, AGENTS.md, & assets intact)
+    if (storage === "GOOGLE_DRIVE" && driveVideoId && fs.existsSync(localFilePath)) {
+      try {
+        fs.unlinkSync(localFilePath);
+        console.log(`[media] Cleaned local copy after Google Drive upload: ${path.basename(localFilePath)}`);
+      } catch (e) {
+        console.warn(`[media] Could not clean local copy ${localFilePath}:`, e.message);
+      }
+    }
   } catch (err) {
     console.warn(`[media] Upload failed for ${mediaId}:`, err.message);
     sendJson({ type: "media.uploaded", mediaId, success: false, error: err.message });
