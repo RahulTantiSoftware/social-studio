@@ -1,5 +1,6 @@
 package com.socialstudio.server.realtime;
 
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -43,6 +44,20 @@ public class SseHubService {
         for (ClientEmitter client : clients) {
             if (client.isAdmin() || client.userId().equals(targetUserId)) {
                 sendSafe(client, eventName, payload);
+            }
+        }
+    }
+
+    /**
+     * Keep mobile 4G/5G & Nginx SSE connections alive indefinitely during long video renders.
+     */
+    @Scheduled(fixedRate = 15000)
+    public void sendHeartbeats() {
+        for (ClientEmitter client : clients) {
+            try {
+                client.emitter().send(SseEmitter.event().comment("keepalive"));
+            } catch (Exception e) {
+                clients.remove(client);
             }
         }
     }

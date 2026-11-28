@@ -18,7 +18,7 @@ public class PromptSafetyService {
         public static SafetyResult blocked(String reason) { return new SafetyResult(false, reason); }
     }
 
-    private static final int MAX_PROMPT_LENGTH = 30000;
+    private static final int MAX_PROMPT_LENGTH = 100000;
 
     private record Rule(Pattern pattern, String reason) {}
 
