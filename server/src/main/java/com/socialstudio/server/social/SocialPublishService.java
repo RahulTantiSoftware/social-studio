@@ -18,6 +18,7 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -32,6 +33,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -91,24 +93,26 @@ public class SocialPublishService {
         }
     }
 
-    private void publishToYouTube(PublishJob job, MediaAsset media, String accessToken) throws Exception {
-        byte[] videoBytes;
+    private byte[] loadVideoBytes(MediaAsset media) throws Exception {
         if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
             String fileId = GoogleDriveStorageService.extractFileId(media.getR2VideoKey());
             SocialAccount driveAcc = googleDriveStorageService.findDriveAccount(media.getUser().getId())
                     .orElseThrow(() -> new IllegalStateException("Google Drive account is not connected for this user"));
-            videoBytes = googleDriveStorageService.downloadBytes(driveAcc, fileId);
-        } else {
-            if (!r2StorageService.isConfigured() || media.getR2VideoKey() == null) {
-                throw new IllegalStateException("Video storage is not ready");
-            }
-            videoBytes = r2StorageService.getS3Client().getObjectAsBytes(
-                    GetObjectRequest.builder()
-                            .bucket(r2StorageService.getBucket())
-                            .key(media.getR2VideoKey())
-                            .build()
-            ).asByteArray();
+            return googleDriveStorageService.downloadBytes(driveAcc, fileId);
         }
+        if (!r2StorageService.isConfigured() || media.getR2VideoKey() == null) {
+            throw new IllegalStateException("Video storage is not ready");
+        }
+        return r2StorageService.getS3Client().getObjectAsBytes(
+                GetObjectRequest.builder()
+                        .bucket(r2StorageService.getBucket())
+                        .key(media.getR2VideoKey())
+                        .build()
+        ).asByteArray();
+    }
+
+    private void publishToYouTube(PublishJob job, MediaAsset media, String accessToken) throws Exception {
+        byte[] videoBytes = loadVideoBytes(media);
 
         String privacy = job.getVisibility().name().toLowerCase();
         boolean isShort = "9:16".equals(media.getAspectRatio())
@@ -263,25 +267,51 @@ public class SocialPublishService {
     }
 
     private void publishToInstagram(PublishJob job, MediaAsset media, String igUserId, String accessToken) throws Exception {
-        String signedVideoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(1));
-        if (signedVideoUrl == null) {
-            throw new IllegalStateException("Could not generate Cloudflare R2 video URL for Instagram");
-        }
-
         String graphBase = oauthService.isDirectInstagramLoginConfigured()
                 ? "https://graph.instagram.com/v21.0/"
                 : "https://graph.facebook.com/v21.0/";
 
         String caption = buildCaption(job);
-        String createForm = "media_type=REELS"
-                + "&video_url=" + enc(signedVideoUrl)
-                + "&caption=" + enc(caption)
-                + "&access_token=" + enc(accessToken);
+        String creationId;
 
-        JsonNode container = postForm(graphBase + igUserId + "/media", createForm);
-        String creationId = container.path("id").asString("");
-        if (creationId.isBlank()) {
-            throw new IllegalStateException("Instagram container creation failed: " + container);
+        if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
+            // Direct resumable binary upload from Google Drive bytes (no public URL needed!)
+            byte[] videoBytes = loadVideoBytes(media);
+            String createForm = "media_type=REELS"
+                    + "&upload_type=resumable"
+                    + "&caption=" + enc(caption)
+                    + "&access_token=" + enc(accessToken);
+            JsonNode container = postForm(graphBase + igUserId + "/media", createForm);
+            creationId = container.path("id").asString("");
+            String uploadUri = container.path("uri").asString("https://rupload.facebook.com/ig-api-upload/v21.0/" + creationId);
+            if (creationId.isBlank()) {
+                throw new IllegalStateException("Instagram resumable container creation failed: " + container);
+            }
+            HttpRequest uploadReq = HttpRequest.newBuilder(URI.create(uploadUri))
+                    .header("Authorization", "OAuth " + accessToken)
+                    .header("offset", "0")
+                    .header("file_size", String.valueOf(videoBytes.length))
+                    .header("Content-Type", "application/octet-stream")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(videoBytes))
+                    .build();
+            HttpResponse<String> uploadRes = httpClient.send(uploadReq, HttpResponse.BodyHandlers.ofString());
+            if (uploadRes.statusCode() >= 300) {
+                throw new IllegalStateException("Instagram video upload failed (" + uploadRes.statusCode() + "): " + uploadRes.body());
+            }
+        } else {
+            String signedVideoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(1));
+            if (signedVideoUrl == null) {
+                throw new IllegalStateException("Could not generate video URL for Instagram");
+            }
+            String createForm = "media_type=REELS"
+                    + "&video_url=" + enc(signedVideoUrl)
+                    + "&caption=" + enc(caption)
+                    + "&access_token=" + enc(accessToken);
+            JsonNode container = postForm(graphBase + igUserId + "/media", createForm);
+            creationId = container.path("id").asString("");
+            if (creationId.isBlank()) {
+                throw new IllegalStateException("Instagram container creation failed: " + container);
+            }
         }
 
         updateStatus(job, PublishJob.Status.PROCESSING, null, null, null);
@@ -308,25 +338,69 @@ public class SocialPublishService {
     }
 
     private void publishToFacebook(PublishJob job, MediaAsset media, String pageId, String accessToken) throws Exception {
-        String signedVideoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(1));
-        if (signedVideoUrl == null) {
-            throw new IllegalStateException("Could not generate Cloudflare R2 video URL for Facebook");
+        String title = job.getTitle() != null ? job.getTitle() : "New Video";
+        String description = job.getCaption() != null ? job.getCaption() : "";
+        boolean isScheduled = job.getScheduledAt() != null && job.getScheduledAt().isAfter(Instant.now().plusSeconds(600));
+
+        JsonNode res;
+        if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
+            // Direct multipart binary upload from Google Drive bytes to graph-video.facebook.com
+            byte[] videoBytes = loadVideoBytes(media);
+            updateStatus(job, PublishJob.Status.PROCESSING, null, null, null);
+
+            String boundary = "----SocialStudioFB" + UUID.randomUUID().toString().replace("-", "");
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            writeFormField(baos, boundary, "access_token", accessToken);
+            writeFormField(baos, boundary, "title", title);
+            writeFormField(baos, boundary, "description", description);
+            if (isScheduled) {
+                writeFormField(baos, boundary, "published", "false");
+                writeFormField(baos, boundary, "scheduled_publish_time", String.valueOf(job.getScheduledAt().getEpochSecond()));
+            }
+            String fileName = media.getDisplayTitle() != null && !media.getDisplayTitle().isBlank()
+                    ? media.getDisplayTitle().replaceAll("[^a-zA-Z0-9._-]", "_") + ".mp4"
+                    : "video.mp4";
+            baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(("Content-Disposition: form-data; name=\"source\"; filename=\"" + fileName + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write("Content-Type: video/mp4\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            baos.write(videoBytes);
+            baos.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+            HttpRequest req = HttpRequest.newBuilder(
+                            URI.create("https://graph-video.facebook.com/v21.0/" + pageId + "/videos"))
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .timeout(Duration.ofMinutes(5))
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))
+                    .build();
+            HttpResponse<String> httpRes = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            res = objectMapper.readTree(httpRes.body());
+        } else {
+            String signedVideoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(1));
+            if (signedVideoUrl == null) {
+                throw new IllegalStateException("Could not generate video URL for Facebook");
+            }
+            String form = "file_url=" + enc(signedVideoUrl)
+                    + "&title=" + enc(title)
+                    + "&description=" + enc(description)
+                    + "&access_token=" + enc(accessToken);
+            if (isScheduled) {
+                form += "&published=false&scheduled_publish_time=" + job.getScheduledAt().getEpochSecond();
+            }
+            res = postForm("https://graph.facebook.com/v21.0/" + pageId + "/videos", form);
         }
 
-        String form = "file_url=" + enc(signedVideoUrl)
-                + "&title=" + enc(job.getTitle() != null ? job.getTitle() : "New Video")
-                + "&description=" + enc(job.getCaption() != null ? job.getCaption() : "")
-                + "&access_token=" + enc(accessToken);
-        if (job.getScheduledAt() != null && job.getScheduledAt().isAfter(Instant.now().plusSeconds(600))) {
-            form += "&published=false&scheduled_publish_time=" + job.getScheduledAt().getEpochSecond();
-        }
-
-        JsonNode res = postForm("https://graph.facebook.com/v21.0/" + pageId + "/videos", form);
         String videoId = res.path("id").asString("");
         if (videoId.isBlank()) {
             throw new IllegalStateException("Facebook video upload failed: " + res);
         }
         updateStatus(job, PublishJob.Status.PUBLISHED, videoId, "https://www.facebook.com/watch/?v=" + videoId, null);
+    }
+
+    private static void writeFormField(ByteArrayOutputStream out, String boundary, String name, String value) throws Exception {
+        out.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+        out.write(("Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        out.write((value != null ? value : "").getBytes(StandardCharsets.UTF_8));
+        out.write("\r\n".getBytes(StandardCharsets.UTF_8));
     }
 
     private void updateStatus(
