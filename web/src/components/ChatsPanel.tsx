@@ -24,6 +24,7 @@ import {
   Wand2,
   Paperclip,
   X,
+  Maximize2,
 } from "lucide-react";
 
 export interface StreamState {
@@ -160,6 +161,140 @@ function CopyableCodeBlock({
   );
 }
 
+interface CopyableSection {
+  label: string;
+  value: string;
+}
+
+/**
+ * Automatically extracts YouTube/Reels Title, Description, Caption, Hashtags, and Tags
+ * from assistant responses so users can copy-paste each field with 1 tap on mobile.
+ */
+function extractCopyableFields(text: string): CopyableSection[] {
+  if (!text) return [];
+  // Strip fenced code blocks first so we don't duplicate code-block content
+  const clean = text.replace(/```[\s\S]*?```/g, "").trim();
+  const lines = clean.split(/\r?\n/);
+
+  const headerPattern =
+    /^(?:#{1,4}\s*)?(?:\*\*|__)?\s*(YouTube\s+Title|YT\s+Title|Video\s+Title|Title|YouTube\s+Description|YT\s+Description|Description|Facebook\s+Caption|Instagram\s+Caption|Reels?\s+Caption|Caption|SEO\s+Tags|YouTube\s+Tags|Tags|Hashtags)\s*(?:\*\*|__)?\s*[:\-–]\s*(.*)$/i;
+  const sectionStopPattern =
+    /^(?:#{1,4}\s+|(?:\*\*|__)?(?:Platform|Visibility|Status|Review\s+link|Video\s+ready|Live\s+link|Notes?|Summary|Next\s+Steps?)\s*(?:\*\*|__)?\s*:|-{3,})/i;
+
+  const sections: CopyableSection[] = [];
+  let currentLabel: string | null = null;
+  let buffer: string[] = [];
+
+  const flush = () => {
+    if (currentLabel) {
+      const val = buffer
+        .join("\n")
+        .replace(/^\*\*|\*\*$/g, "")
+        .trim();
+      if (val.length >= 2) {
+        sections.push({ label: currentLabel, value: val });
+      }
+    }
+    currentLabel = null;
+    buffer = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    const match = trimmed.match(headerPattern);
+    if (match) {
+      flush();
+      const rawLabel = match[1].replace(/\s+/g, " ").trim();
+      currentLabel =
+        rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
+      const inlineVal = (match[2] || "").replace(/^\*\*|\*\*$/g, "").trim();
+      if (inlineVal) buffer.push(inlineVal);
+      continue;
+    }
+    if (currentLabel) {
+      if (sectionStopPattern.test(trimmed)) {
+        flush();
+      } else {
+        // For single-line fields like Title, stop on blank line if we already have text
+        if (!trimmed && /title/i.test(currentLabel) && buffer.length > 0) {
+          flush();
+        } else {
+          buffer.push(rawLine);
+        }
+      }
+    }
+  }
+  flush();
+
+  // Deduplicate by label+value
+  const seen = new Set<string>();
+  return sections.filter((s) => {
+    const key = `${s.label.toLowerCase()}::${s.value}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function QuickCopyFieldsBox({ sections }: { sections: CopyableSection[] }) {
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  if (sections.length === 0) return null;
+
+  async function handleCopy(idx: number, val: string) {
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopiedIdx(idx);
+      setTimeout(() => setCopiedIdx(null), 1800);
+    } catch {
+      // ignore
+    }
+  }
+
+  return (
+    <div className="mt-2.5 space-y-2 rounded-xl border border-indigo-500/30 bg-zinc-950/90 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+          Quick Copy-Paste ({sections.length})
+        </span>
+      </div>
+      <div className="space-y-1.5">
+        {sections.map((sec, idx) => (
+          <div
+            key={`${sec.label}-${idx}`}
+            className="rounded-xl border border-zinc-800/90 bg-zinc-900/80 p-2"
+          >
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-zinc-400">
+                {sec.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleCopy(idx, sec.value)}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-indigo-600/90 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-indigo-500"
+              >
+                {copiedIdx === idx ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-300" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>Copy {sec.label.split(" ").pop()}</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg bg-zinc-950/80 px-2 py-1.5 text-[11px] leading-relaxed text-zinc-100">
+              {sec.value}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function AntigravityMarkdown({ text }: { text: string }) {
   // Split into fenced code blocks (```lang\n...\n```) and prose segments
   const segments: { type: "prose" | "code"; content: string; lang?: string }[] = [];
@@ -292,6 +427,7 @@ export function ChatsPanel({
   const [waitStartedAt, setWaitStartedAt] = useState<number | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [fullViewMessage, setFullViewMessage] = useState<ChatMessageDto | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -663,34 +799,51 @@ export function ChatsPanel({
                         {m.content}
                       </div>
                     ) : (
-                      <AntigravityMarkdown text={m.content} />
+                      <>
+                        <AntigravityMarkdown text={m.content} />
+                        <QuickCopyFieldsBox
+                          sections={extractCopyableFields(m.content)}
+                        />
+                      </>
                     )}
                     <div
-                      className={`mt-2 flex items-center justify-between gap-3 border-t pt-1.5 text-[10px] ${
+                      className={`mt-2 flex items-center justify-between gap-2 border-t pt-1.5 text-[10px] ${
                         isUser
                           ? "border-white/15 text-indigo-200/80"
                           : "border-zinc-800/80 text-zinc-500"
                       }`}
                     >
-                      <span>{formatTime(m.createdAt)}</span>
+                      <span className="whitespace-nowrap">
+                        {formatTime(m.createdAt)}
+                      </span>
                       {!isUser && (
-                        <button
-                          type="button"
-                          onClick={() => copyText(m.id, m.content)}
-                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
-                        >
-                          {copiedId === m.id ? (
-                            <>
-                              <Check className="h-3 w-3 text-emerald-400" />
-                              <span className="text-emerald-300">Copied all</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3 w-3" />
-                              <span>Copy all</span>
-                            </>
-                          )}
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setFullViewMessage(m)}
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-950/70 px-2 py-0.5 font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:bg-indigo-500/15 hover:text-indigo-200"
+                          >
+                            <Maximize2 className="h-3 w-3" />
+                            <span>Full View</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyText(m.id, m.content)}
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
+                          >
+                            {copiedId === m.id ? (
+                              <>
+                                <Check className="h-3 w-3 text-emerald-400" />
+                                <span className="text-emerald-300">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                <span>Copy all</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -732,6 +885,68 @@ export function ChatsPanel({
           )}
           <div ref={bottomRef} />
         </div>
+
+        {/* Full-Screen Response Reader Modal */}
+        {fullViewMessage && (
+          <div
+            onClick={() => setFullViewMessage(null)}
+            className="fixed inset-0 z-50 flex flex-col bg-zinc-950/98 backdrop-blur-md"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mx-auto flex h-full w-full max-w-2xl flex-col"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/90 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Sparkles className="h-4 w-4 shrink-0 text-indigo-400" />
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-bold text-white">
+                      Full Response
+                    </div>
+                    <div className="truncate text-[10px] text-zinc-400">
+                      {formatTime(fullViewMessage.createdAt)}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyText(`full-${fullViewMessage.id}`, fullViewMessage.content)
+                    }
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500"
+                  >
+                    {copiedId === `full-${fullViewMessage.id}` ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-300" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copy All</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFullViewMessage(null)}
+                    className="rounded-xl border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 text-[13px] leading-relaxed text-zinc-100">
+                <QuickCopyFieldsBox
+                  sections={extractCopyableFields(fullViewMessage.content)}
+                />
+                <AntigravityMarkdown text={fullViewMessage.content} />
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Premium Multi-Line Antigravity Composer with File Attachments */}
         <div className="fixed bottom-16 left-0 right-0 z-10 mx-auto max-w-2xl border-t border-zinc-800/80 bg-zinc-950/95 px-3.5 pb-2.5 pt-2 backdrop-blur-xl">
