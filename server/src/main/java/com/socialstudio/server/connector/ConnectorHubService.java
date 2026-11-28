@@ -3,7 +3,9 @@ package com.socialstudio.server.connector;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.ConnectorNode;
 import com.socialstudio.server.domain.MediaAsset;
+import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.UserConversation;
+import com.socialstudio.server.media.GoogleDriveStorageService;
 import com.socialstudio.server.media.R2StorageService;
 import com.socialstudio.server.realtime.SseHubService;
 import com.socialstudio.server.repository.ChatMessageRepository;
@@ -48,6 +50,7 @@ public class ConnectorHubService {
     private final ChatMessageRepository chatMessageRepository;
     private final MediaAssetRepository mediaAssetRepository;
     private final R2StorageService r2StorageService;
+    private final GoogleDriveStorageService googleDriveStorageService;
     private final SseHubService sseHubService;
     private final ResponseSanitizer responseSanitizer;
     private final String expectedToken;
@@ -67,6 +70,7 @@ public class ConnectorHubService {
             ChatMessageRepository chatMessageRepository,
             MediaAssetRepository mediaAssetRepository,
             R2StorageService r2StorageService,
+            GoogleDriveStorageService googleDriveStorageService,
             SseHubService sseHubService,
             ResponseSanitizer responseSanitizer,
             @Value("${app.connector.token}") String expectedToken
@@ -77,6 +81,7 @@ public class ConnectorHubService {
         this.chatMessageRepository = chatMessageRepository;
         this.mediaAssetRepository = mediaAssetRepository;
         this.r2StorageService = r2StorageService;
+        this.googleDriveStorageService = googleDriveStorageService;
         this.sseHubService = sseHubService;
         this.responseSanitizer = responseSanitizer;
         this.expectedToken = expectedToken;
@@ -393,8 +398,13 @@ public class ConnectorHubService {
                 .findFirst()
                 .orElse(null);
 
+        Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccount(conv.getUser().getId());
+        boolean alreadyInDrive = existing != null && GoogleDriveStorageService.isDriveKey(existing.getR2VideoKey());
+
+        // If user connected Google Drive and this video was previously only in R2, re-upload to Google Drive!
         if (existing != null
                 && existing.getSyncStatus() == MediaAsset.SyncStatus.READY
+                && (driveOpt.isEmpty() || alreadyInDrive)
                 && (fileSizeBytes == null
                     || Objects.equals(existing.getFileSizeBytes(), fileSizeBytes))) {
             return Map.of(); // already uploaded & unchanged
@@ -411,7 +421,29 @@ public class ConnectorHubService {
         asset.setCreatedAt(Instant.now());
         asset.setSyncStatus(MediaAsset.SyncStatus.UPLOADING);
 
-        // Versioned R2 keys bust browser/CDN caches whenever a video is re-rendered in place
+        if (driveOpt.isPresent()) {
+            SocialAccount driveAcc = driveOpt.get();
+            String baseName = extractFileName(localFilePath);
+            String thumbName = baseName.replaceAll("\\.[^.]+$", "") + "_thumb.jpg";
+            try {
+                String videoPutUrl = googleDriveStorageService.initiateResumableUpload(driveAcc, baseName, "video/mp4");
+                String thumbPutUrl = googleDriveStorageService.initiateResumableUpload(driveAcc, thumbName, "image/jpeg");
+                MediaAsset saved = mediaAssetRepository.save(asset);
+                return Map.of(
+                        "type", "media.upload_url",
+                        "storage", "GOOGLE_DRIVE",
+                        "mediaId", saved.getId(),
+                        "localFilePath", localFilePath,
+                        "videoPutUrl", videoPutUrl,
+                        "thumbPutUrl", thumbPutUrl
+                );
+            } catch (Exception e) {
+                log.warn("Failed to initiate Google Drive upload for {}: {}", baseName, e.getMessage());
+                return Map.of();
+            }
+        }
+
+        // Fallback (when user hasn't connected Google Drive yet)
         long ver = System.currentTimeMillis();
         String videoKey = r2StorageService.buildKey("videos", conv.getUser().getId(), asset.getId() + "_" + ver + ".mp4");
         String thumbKey = r2StorageService.buildKey("thumbs", conv.getUser().getId(), asset.getId() + "_" + ver + ".jpg");
@@ -424,6 +456,7 @@ public class ConnectorHubService {
 
         return Map.of(
                 "type", "media.upload_url",
+                "storage", "R2",
                 "mediaId", saved.getId(),
                 "localFilePath", localFilePath,
                 "videoPutUrl", videoPutUrl,
@@ -451,7 +484,18 @@ public class ConnectorHubService {
 
     @Transactional
     public void markMediaUploadComplete(String mediaId, boolean success) {
+        markMediaUploadComplete(mediaId, success, null, null);
+    }
+
+    @Transactional
+    public void markMediaUploadComplete(String mediaId, boolean success, String driveVideoId, String driveThumbId) {
         mediaAssetRepository.findById(mediaId).ifPresent(asset -> {
+            if (success && driveVideoId != null && !driveVideoId.isBlank()) {
+                asset.setR2VideoKey(GoogleDriveStorageService.GDRIVE_PREFIX + driveVideoId.trim());
+            }
+            if (success && driveThumbId != null && !driveThumbId.isBlank()) {
+                asset.setR2ThumbKey(GoogleDriveStorageService.GDRIVE_PREFIX + driveThumbId.trim());
+            }
             asset.setSyncStatus(success ? MediaAsset.SyncStatus.READY : MediaAsset.SyncStatus.FAILED);
             MediaAsset saved = mediaAssetRepository.save(asset);
 
@@ -470,21 +514,21 @@ public class ConnectorHubService {
                     }
                 }
 
-                String fileName = "video.mp4";
-                if (saved.getLocalFilePath() != null) {
-                    String norm = saved.getLocalFilePath().replace('\\', '/');
-                    int slash = norm.lastIndexOf('/');
-                    fileName = slash >= 0 ? norm.substring(slash + 1) : norm;
-                }
+                String fileName = extractFileName(saved.getLocalFilePath());
+                String driveUrl = GoogleDriveStorageService.isDriveKey(saved.getR2VideoKey())
+                        ? GoogleDriveStorageService.viewUrl(GoogleDriveStorageService.extractFileId(saved.getR2VideoKey()))
+                        : null;
 
-                // Attach clean video card message into chat if linked to a conversation
+                // Attach clean video card message (with Google Drive review link) into chat
                 if (saved.getConversation() != null) {
-                    String turnId = "media-" + saved.getId();
+                    String turnId = "media-" + saved.getId() + "-" + (driveVideoId != null ? driveVideoId : "r2");
                     if (!chatMessageRepository.existsByConversationIdAndSourceTurnId(saved.getConversation().getId(), turnId)) {
                         ChatMessage msg = new ChatMessage();
                         msg.setConversation(saved.getConversation());
                         msg.setRole(ChatMessage.Role.ASSISTANT);
-                        msg.setContent("Video ready: " + fileName);
+                        msg.setContent(driveUrl != null
+                                ? "🎬 Video ready on Google Drive: **" + fileName + "**\nReview link: " + driveUrl
+                                : "Video ready: " + fileName);
                         msg.setMediaAssetId(saved.getId());
                         msg.setSourceTurnId(turnId);
                         ChatMessage savedMsg = chatMessageRepository.save(msg);
@@ -512,8 +556,10 @@ public class ConnectorHubService {
     private void handleMediaUploaded(JsonNode root) {
         String mediaId = root.path("mediaId").asString("");
         boolean success = root.path("success").asBoolean(false);
+        String driveVideoId = root.path("driveVideoId").asString(null);
+        String driveThumbId = root.path("driveThumbId").asString(null);
         if (!mediaId.isBlank()) {
-            markMediaUploadComplete(mediaId, success);
+            markMediaUploadComplete(mediaId, success, driveVideoId, driveThumbId);
         }
     }
 
@@ -551,6 +597,13 @@ public class ConnectorHubService {
             log.warn("Failed to send WSS message to connector: {}", e.getMessage());
             return false;
         }
+    }
+
+    private String extractFileName(String filePath) {
+        if (filePath == null || filePath.isBlank()) return "video.mp4";
+        String norm = filePath.replace('\\', '/').trim();
+        int slash = norm.lastIndexOf('/');
+        return slash >= 0 ? norm.substring(slash + 1) : norm;
     }
 
     private String normalizePathKey(String filePath) {

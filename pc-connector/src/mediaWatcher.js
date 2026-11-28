@@ -282,40 +282,71 @@ export async function scanLinkedMedia(
 }
 
 export async function uploadMediaToR2(msg, sendJson) {
-  const { mediaId, localFilePath, videoPutUrl, thumbPutUrl } = msg;
+  const { mediaId, localFilePath, videoPutUrl, thumbPutUrl, storage } = msg;
   if (!mediaId || !localFilePath || !videoPutUrl) return;
   if (videoPutUrl.includes("r2-not-configured.local")) {
-    console.warn(`[media] R2 not configured on server; skipping upload for ${mediaId}`);
+    console.warn(`[media] Storage not configured on server; skipping upload for ${mediaId}`);
     return;
   }
 
+  const label = storage === "GOOGLE_DRIVE" ? "Google Drive" : "Cloud Storage";
   let thumbPath = null;
+  let driveVideoId = null;
+  let driveThumbId = null;
   try {
-    console.log(`[media] Uploading ${path.basename(localFilePath)} to Cloudflare R2...`);
+    console.log(`[media] Uploading ${path.basename(localFilePath)} to ${label}...`);
     const videoBuf = fs.readFileSync(localFilePath);
     const putVideo = await fetch(videoPutUrl, {
       method: "PUT",
-      headers: { "Content-Type": "video/mp4" },
+      headers: {
+        "Content-Type": "video/mp4",
+        "Content-Length": String(videoBuf.length),
+      },
       body: videoBuf,
     });
     if (!putVideo.ok) {
-      throw new Error(`R2 video PUT failed (${putVideo.status})`);
+      throw new Error(`${label} video PUT failed (${putVideo.status})`);
+    }
+    if (storage === "GOOGLE_DRIVE") {
+      try {
+        const j = await putVideo.json();
+        driveVideoId = j?.id || null;
+      } catch {
+        // ignore
+      }
     }
 
     if (thumbPutUrl) {
       thumbPath = await generateThumbnail(localFilePath);
       if (thumbPath) {
         const thumbBuf = fs.readFileSync(thumbPath);
-        await fetch(thumbPutUrl, {
+        const putThumb = await fetch(thumbPutUrl, {
           method: "PUT",
-          headers: { "Content-Type": "image/jpeg" },
+          headers: {
+            "Content-Type": "image/jpeg",
+            "Content-Length": String(thumbBuf.length),
+          },
           body: thumbBuf,
         });
+        if (putThumb.ok && storage === "GOOGLE_DRIVE") {
+          try {
+            const tj = await putThumb.json();
+            driveThumbId = tj?.id || null;
+          } catch {
+            // ignore
+          }
+        }
       }
     }
 
-    console.log(`[media] Uploaded media ${mediaId} to Cloudflare R2!`);
-    sendJson({ type: "media.uploaded", mediaId, success: true });
+    console.log(`[media] Uploaded media ${mediaId} to ${label}!${driveVideoId ? ` (driveId=${driveVideoId})` : ""}`);
+    sendJson({
+      type: "media.uploaded",
+      mediaId,
+      success: true,
+      driveVideoId,
+      driveThumbId,
+    });
   } catch (err) {
     console.warn(`[media] Upload failed for ${mediaId}:`, err.message);
     sendJson({ type: "media.uploaded", mediaId, success: false, error: err.message });

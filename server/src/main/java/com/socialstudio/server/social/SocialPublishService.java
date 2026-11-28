@@ -5,6 +5,7 @@ import com.socialstudio.server.domain.MediaAsset;
 import com.socialstudio.server.domain.PublishJob;
 import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.UserConversation;
+import com.socialstudio.server.media.GoogleDriveStorageService;
 import com.socialstudio.server.media.R2StorageService;
 import com.socialstudio.server.realtime.SseHubService;
 import com.socialstudio.server.repository.ChatMessageRepository;
@@ -36,6 +37,7 @@ public class SocialPublishService {
     private final ChatMessageRepository chatMessageRepository;
     private final SocialOAuthService oauthService;
     private final R2StorageService r2StorageService;
+    private final GoogleDriveStorageService googleDriveStorageService;
     private final SseHubService sseHubService;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -45,6 +47,7 @@ public class SocialPublishService {
             ChatMessageRepository chatMessageRepository,
             SocialOAuthService oauthService,
             R2StorageService r2StorageService,
+            GoogleDriveStorageService googleDriveStorageService,
             SseHubService sseHubService,
             ObjectMapper objectMapper
     ) {
@@ -52,6 +55,7 @@ public class SocialPublishService {
         this.chatMessageRepository = chatMessageRepository;
         this.oauthService = oauthService;
         this.r2StorageService = r2StorageService;
+        this.googleDriveStorageService = googleDriveStorageService;
         this.sseHubService = sseHubService;
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
@@ -81,16 +85,23 @@ public class SocialPublishService {
     }
 
     private void publishToYouTube(PublishJob job, MediaAsset media, String accessToken) throws Exception {
-        if (!r2StorageService.isConfigured() || media.getR2VideoKey() == null) {
-            throw new IllegalStateException("Cloudflare R2 video is not ready");
+        byte[] videoBytes;
+        if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
+            String fileId = GoogleDriveStorageService.extractFileId(media.getR2VideoKey());
+            SocialAccount driveAcc = googleDriveStorageService.findDriveAccount(media.getUser().getId())
+                    .orElseThrow(() -> new IllegalStateException("Google Drive account is not connected for this user"));
+            videoBytes = googleDriveStorageService.downloadBytes(driveAcc, fileId);
+        } else {
+            if (!r2StorageService.isConfigured() || media.getR2VideoKey() == null) {
+                throw new IllegalStateException("Video storage is not ready");
+            }
+            videoBytes = r2StorageService.getS3Client().getObjectAsBytes(
+                    GetObjectRequest.builder()
+                            .bucket(r2StorageService.getBucket())
+                            .key(media.getR2VideoKey())
+                            .build()
+            ).asByteArray();
         }
-
-        byte[] videoBytes = r2StorageService.getS3Client().getObjectAsBytes(
-                GetObjectRequest.builder()
-                        .bucket(r2StorageService.getBucket())
-                        .key(media.getR2VideoKey())
-                        .build()
-        ).asByteArray();
 
         String privacy = job.getVisibility().name().toLowerCase();
         Map<String, Object> metadata = Map.of(

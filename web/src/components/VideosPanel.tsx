@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import {
+  API_BASE,
+  getToken,
   mediaApi,
   MediaAssetDto,
   publishApi,
@@ -280,9 +282,19 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     });
   }
 
+  function resolveMediaUrl(url: string | null | undefined) {
+    if (!url) return undefined;
+    if (url.startsWith("/api/")) {
+      const token = getToken();
+      const sep = url.includes("?") ? "&" : "?";
+      return `${API_BASE}${url}${token ? `${sep}access_token=${encodeURIComponent(token)}` : ""}`;
+    }
+    return url;
+  }
+
   return (
     <div className="space-y-4">
-      {/* Cloudflare R2 Status Banner */}
+      {/* Google Drive Storage Status Banner */}
       <div className="flex items-center justify-between rounded-2xl border border-zinc-800 bg-zinc-900/70 px-4 py-3">
         <div className="flex items-center gap-2.5 min-w-0">
           {storage?.reachable ? (
@@ -292,17 +304,16 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
           )}
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold text-white">
-              Cloudflare R2 {storage?.bucket ? `(${storage.bucket})` : ""} •{" "}
+              {storage?.provider || "Google Drive"}{" "}
+              {storage?.bucket ? `(${storage.bucket})` : ""} •{" "}
               <span className="text-zinc-400 font-normal">
                 {videos.length} video{videos.length === 1 ? "" : "s"}
               </span>
             </div>
             <div className="truncate text-[11px] text-zinc-400">
               {storage?.reachable
-                ? "Connected — tap any video card to play"
-                : storage?.configured
-                ? `Configured (${storage.error || "checking..."})`
-                : "Not configured yet"}
+                ? "Connected — tap any video to play or open Drive review link"
+                : storage?.error || "Connect Google Drive in the Social tab"}
             </div>
           </div>
         </div>
@@ -357,7 +368,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                   <div className="relative h-28 w-20 shrink-0 overflow-hidden rounded-xl bg-zinc-950 border border-zinc-800">
                     {v.thumbUrl ? (
                       <img
-                        src={v.thumbUrl}
+                        src={resolveMediaUrl(v.thumbUrl)}
                         alt={v.fileName}
                         className="h-full w-full object-cover"
                       />
@@ -437,6 +448,19 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                         <UploadCloud className="h-3.5 w-3.5" />
                         Upload Now
                       </button>
+                      {v.driveUrl && (
+                        <a
+                          href={v.driveUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          title="Open in Google Drive"
+                          className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Drive
+                        </a>
+                      )}
                       <button
                         onClick={(e) => handleDelete(v, e)}
                         title="Delete video"
@@ -542,8 +566,8 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
             </div>
             {playingVideo.videoUrl && (
               <video
-                src={playingVideo.videoUrl}
-                poster={playingVideo.thumbUrl || undefined}
+                src={resolveMediaUrl(playingVideo.videoUrl)}
+                poster={resolveMediaUrl(playingVideo.thumbUrl)}
                 controls
                 autoPlay
                 playsInline
@@ -551,6 +575,17 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
               />
             )}
             <div className="flex items-center justify-end gap-2 border-t border-zinc-800 p-3">
+              {playingVideo.driveUrl && (
+                <a
+                  href={playingVideo.driveUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open in Drive
+                </a>
+              )}
               <button
                 onClick={() => openPublishModal(playingVideo)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-500"

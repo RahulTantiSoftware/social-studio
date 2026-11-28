@@ -168,6 +168,7 @@ export interface MediaAssetDto {
   syncStatus: "PENDING" | "UPLOADING" | "READY" | "FAILED";
   videoUrl: string | null;
   thumbUrl: string | null;
+  driveUrl?: string | null;
   createdAt: string;
 }
 
