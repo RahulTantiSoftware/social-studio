@@ -272,6 +272,7 @@ export interface PublishJobDto {
   retryCount: number;
   createdAt: string;
   publishedAt: string | null;
+  scheduledAt?: string | null;
 }
 
 export const publishApi = {
@@ -281,6 +282,7 @@ export const publishApi = {
       socialAccountIds: string[];
       title: string;
       caption: string;
+      scheduledAt?: string | null;
       visibility: "PUBLIC" | "UNLISTED" | "PRIVATE";
     }
   ) =>
@@ -295,6 +297,7 @@ export const publishApi = {
       platforms: SocialPlatform[];
       prompt: string;
       conversationId?: string;
+      scheduledAt?: string | null;
       visibility: "PUBLIC" | "UNLISTED" | "PRIVATE";
     }
   ) =>

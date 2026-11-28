@@ -70,6 +70,8 @@ public class PublishJob {
 
     private Instant publishedAt;
 
+    private Instant scheduledAt;
+
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
 
@@ -120,4 +122,7 @@ public class PublishJob {
 
     public Instant getPublishedAt() { return publishedAt; }
     public void setPublishedAt(Instant publishedAt) { this.publishedAt = publishedAt; }
+
+    public Instant getScheduledAt() { return scheduledAt; }
+    public void setScheduledAt(Instant scheduledAt) { this.scheduledAt = scheduledAt; }
 }

@@ -140,7 +140,14 @@ public class SocialPublishService {
         }
 
         Map<String, Object> statusMap = new LinkedHashMap<>();
-        statusMap.put("privacyStatus", privacy);
+        boolean isScheduled = job.getScheduledAt() != null && job.getScheduledAt().isAfter(Instant.now().plusSeconds(60));
+        if (isScheduled) {
+            // YouTube Data API v3 requires privacyStatus="private" when publishAt is set
+            statusMap.put("privacyStatus", "private");
+            statusMap.put("publishAt", job.getScheduledAt().toString());
+        } else {
+            statusMap.put("privacyStatus", privacy);
+        }
         statusMap.put("selfDeclaredMadeForKids", madeForKids);
         statusMap.put("embeddable", true);
         statusMap.put("publicStatsViewable", true);
@@ -310,6 +317,9 @@ public class SocialPublishService {
                 + "&title=" + enc(job.getTitle() != null ? job.getTitle() : "New Video")
                 + "&description=" + enc(job.getCaption() != null ? job.getCaption() : "")
                 + "&access_token=" + enc(accessToken);
+        if (job.getScheduledAt() != null && job.getScheduledAt().isAfter(Instant.now().plusSeconds(600))) {
+            form += "&published=false&scheduled_publish_time=" + job.getScheduledAt().getEpochSecond();
+        }
 
         JsonNode res = postForm("https://graph.facebook.com/v21.0/" + pageId + "/videos", form);
         String videoId = res.path("id").asString("");
@@ -350,8 +360,14 @@ public class SocialPublishService {
             updateMsg.setRole(ChatMessage.Role.ASSISTANT);
             updateMsg.setMediaAssetId(saved.getMediaAsset().getId());
             if (status == PublishJob.Status.PUBLISHED) {
-                updateMsg.setContent("✅ Published to " + saved.getSocialAccount().getPlatform().name()
-                        + " (" + saved.getSocialAccount().getAccountName() + "): " + saved.getPlatformPostUrl());
+                if (saved.getScheduledAt() != null && saved.getScheduledAt().isAfter(Instant.now())) {
+                    updateMsg.setContent("🗓️ Scheduled on " + saved.getSocialAccount().getPlatform().name()
+                            + " (" + saved.getSocialAccount().getAccountName() + ") for " + saved.getScheduledAt()
+                            + ": " + saved.getPlatformPostUrl());
+                } else {
+                    updateMsg.setContent("✅ Published to " + saved.getSocialAccount().getPlatform().name()
+                            + " (" + saved.getSocialAccount().getAccountName() + "): " + saved.getPlatformPostUrl());
+                }
             } else {
                 updateMsg.setContent("❌ Upload to " + saved.getSocialAccount().getPlatform().name()
                         + " failed: " + (saved.getErrorMessage() != null ? saved.getErrorMessage() : "Unknown error"));

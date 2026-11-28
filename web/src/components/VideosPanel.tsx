@@ -67,7 +67,8 @@ const PLATFORM_OPTIONS: {
 function buildUploadPromptTemplate(
   fileName: string,
   platforms: SocialPlatform[],
-  visibility: "PUBLIC" | "UNLISTED" | "PRIVATE"
+  visibility: "PUBLIC" | "UNLISTED" | "PRIVATE",
+  scheduledLocal?: string | null
 ): string {
   const hasYT = platforms.includes("YOUTUBE");
   const hasFB = platforms.includes("FACEBOOK");
@@ -82,6 +83,16 @@ function buildUploadPromptTemplate(
     return `Upload video "${fileName}". Select at least one platform above.`;
   }
 
+  const scheduleLine = scheduledLocal
+    ? `- Schedule Publish Time: ${new Date(scheduledLocal).toLocaleString(undefined, {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })} (pass scheduledAt="${new Date(scheduledLocal).toISOString()}" to publish API).`
+    : null;
+
   const targetPhrase =
     targets.length === 1
       ? targets[0]
@@ -92,32 +103,36 @@ function buildUploadPromptTemplate(
   if (targets.length === 1) {
     if (hasYT) {
       return [
-        `Upload video "${fileName}" to YouTube Shorts with a FULL viral SEO package:`,
+        `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to YouTube Shorts with a FULL viral SEO package:`,
         `- High-CTR Hook Title (<=70 chars, curiosity/power words, #shorts, NO < or >).`,
         `- Viral SEO Description (2-line hook, key takeaways, Comment/Homework CTA, Subscribe CTA, and 10-15 niche #hashtags).`,
         `- 15-20 high-search YouTube SEO tags (Hindi + Hinglish + English keywords), best categoryId (27=Education), defaultLanguage (hi), madeForKids=false.`,
-        `- Visibility: ${visibility}.`,
-        `- Upload to YouTube now and reply with the final Title, Description, Tags, and live YouTube Shorts link.`,
+        ...(scheduleLine ? [scheduleLine] : [`- Visibility: ${visibility}.`]),
+        `- ${scheduledLocal ? "Schedule on YouTube now" : "Upload to YouTube now"} and reply with the final Title, Description, Tags, and live YouTube Shorts link.`,
       ].join("\n");
     }
     if (hasFB) {
       return [
-        `Upload video "${fileName}" to Facebook Reels.`,
+        `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to Facebook Reels.`,
         `- Create a viral Facebook Reels Caption with a strong hook, Comment CTA, and 10+ trending Hashtags.`,
-        `- Upload to Facebook Page now and reply with the final Caption and live Facebook link.`,
+        ...(scheduleLine ? [scheduleLine] : []),
+        `- ${scheduledLocal ? "Schedule on Facebook Page now" : "Upload to Facebook Page now"} and reply with the final Caption and live Facebook link.`,
       ].join("\n");
     }
     return [
-      `Upload video "${fileName}" to Instagram Reels.`,
+      `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to Instagram Reels.`,
       `- Create a viral Instagram Reels Caption with a hook, save/share/comment CTA, and 15+ niche Hashtags (#reels + topic tags).`,
+      ...(scheduleLine ? [scheduleLine] : []),
       `- Upload to Instagram now and reply with the final Caption and live Instagram link.`,
     ].join("\n");
   }
 
-  const lines = [`Upload video "${fileName}" to ${targetPhrase} with FULL viral SEO:`];
+  const lines = [`${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to ${targetPhrase} with FULL viral SEO:`];
   if (hasYT) {
     lines.push(
-      `- YouTube: High-CTR Hook Title (<=70 chars, no < or >), Viral SEO Description + Comment CTA, 15-20 Hindi/English search tags, categoryId=27, defaultLanguage=hi, madeForKids=false, Visibility: ${visibility}.`
+      `- YouTube: High-CTR Hook Title (<=70 chars, no < or >), Viral SEO Description + Comment CTA, 15-20 Hindi/English search tags, categoryId=27, defaultLanguage=hi, madeForKids=false${
+        scheduledLocal ? "" : `, Visibility: ${visibility}`
+      }.`
     );
   }
   if (hasFB) {
@@ -126,11 +141,27 @@ function buildUploadPromptTemplate(
   if (hasIG) {
     lines.push(`- Instagram: Viral Reels Caption with save/share CTA & #reels niche hashtags.`);
   }
+  if (scheduleLine) {
+    lines.push(scheduleLine);
+  }
   const pluralLabel = targets.length === 3 ? "all 3 platforms" : "both platforms";
   lines.push(
-    `- Upload to ${pluralLabel} now and reply with each platform's Title/Caption, Tags, and live link.`
+    `- ${scheduledLocal ? "Schedule on" : "Upload to"} ${pluralLabel} now and reply with each platform's Title/Caption, Tags, and live link.`
   );
   return lines.join("\n");
+}
+
+function toDatetimeLocalValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate()
+  )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function defaultScheduleLocal(): string {
+  const d = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  d.setMinutes(0, 0, 0);
+  return toDatetimeLocalValue(d);
 }
 
 function formatDuration(sec?: number | null): string | null {
@@ -229,6 +260,8 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
   const [visibility, setVisibility] = useState<
     "PUBLIC" | "UNLISTED" | "PRIVATE"
   >("PRIVATE");
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduledLocal, setScheduledLocal] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [chatNotice, setChatNotice] = useState<string | null>(null);
 
@@ -287,8 +320,10 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     if (e) e.stopPropagation();
     setPlayingVideo(null);
     setPublishingVideo(v);
-    const defaultVisibility: "PUBLIC" | "UNLISTED" | "PRIVATE" = "PRIVATE";
+    const defaultVisibility: "PUBLIC" | "UNLISTED" | "PRIVATE" = "PUBLIC";
     setVisibility(defaultVisibility);
+    setScheduleEnabled(false);
+    setScheduledLocal(defaultScheduleLocal());
     const connectedPlatforms = Array.from(
       new Set(
         accounts
@@ -303,7 +338,12 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
       connectedPlatforms.length > 0 ? connectedPlatforms : ["YOUTUBE"];
     setSelectedPlatforms(initialPlatforms);
     setUploadPrompt(
-      buildUploadPromptTemplate(v.fileName, initialPlatforms, defaultVisibility)
+      buildUploadPromptTemplate(
+        v.fileName,
+        initialPlatforms,
+        defaultVisibility,
+        null
+      )
     );
     setError(null);
   }
@@ -315,7 +355,12 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
         : [...prev, platform];
       if (publishingVideo) {
         setUploadPrompt(
-          buildUploadPromptTemplate(publishingVideo.fileName, next, visibility)
+          buildUploadPromptTemplate(
+            publishingVideo.fileName,
+            next,
+            visibility,
+            scheduleEnabled ? scheduledLocal : null
+          )
         );
       }
       return next;
@@ -329,10 +374,47 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
         buildUploadPromptTemplate(
           publishingVideo.fileName,
           selectedPlatforms,
-          nextVis
+          nextVis,
+          scheduleEnabled ? scheduledLocal : null
         )
       );
     }
+  }
+
+  function handleScheduleModeChange(enabled: boolean, customLocal?: string) {
+    const nextLocal = customLocal ?? (scheduledLocal || defaultScheduleLocal());
+    setScheduleEnabled(enabled);
+    if (enabled) setScheduledLocal(nextLocal);
+    if (publishingVideo) {
+      setUploadPrompt(
+        buildUploadPromptTemplate(
+          publishingVideo.fileName,
+          selectedPlatforms,
+          visibility,
+          enabled ? nextLocal : null
+        )
+      );
+    }
+  }
+
+  function applySchedulePreset(kind: "2h" | "today19" | "tom9" | "tom18") {
+    const d = new Date();
+    if (kind === "2h") {
+      d.setTime(Date.now() + 2 * 60 * 60 * 1000);
+      d.setSeconds(0, 0);
+    } else if (kind === "today19") {
+      d.setHours(19, 0, 0, 0);
+      if (d.getTime() <= Date.now() + 15 * 60 * 1000) {
+        d.setDate(d.getDate() + 1);
+      }
+    } else if (kind === "tom9") {
+      d.setDate(d.getDate() + 1);
+      d.setHours(9, 0, 0, 0);
+    } else {
+      d.setDate(d.getDate() + 1);
+      d.setHours(18, 0, 0, 0);
+    }
+    handleScheduleModeChange(true, toDatetimeLocalValue(d));
   }
 
   async function handlePublishSubmit(e: React.FormEvent) {
@@ -343,6 +425,15 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
       !uploadPrompt.trim()
     )
       return;
+    let scheduledIso: string | null = null;
+    if (scheduleEnabled) {
+      const parsed = new Date(scheduledLocal);
+      if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now() + 60_000) {
+        setError("Please pick a future schedule date & time (at least 2 minutes from now).");
+        return;
+      }
+      scheduledIso = parsed.toISOString();
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -357,6 +448,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
         platforms: selectedPlatforms,
         socialAccountIds: matchedAccountIds,
         prompt: uploadPrompt.trim(),
+        scheduledAt: scheduledIso,
         visibility,
       });
       const chosenNames = PLATFORM_OPTIONS.filter((p) =>
@@ -365,7 +457,9 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
         .map((p) => p.label)
         .join(", ");
       setChatNotice(
-        `Sent upload prompt for ${chosenNames} to your linked Chat.`
+        scheduledIso
+          ? `Sent scheduled upload (${formatDateTime(scheduledIso)}) for ${chosenNames} to your linked Chat.`
+          : `Sent upload prompt for ${chosenNames} to your linked Chat.`
       );
       setPublishingVideo(null);
       await loadAll(true);
@@ -538,16 +632,18 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
               <span
                 className={`shrink-0 whitespace-nowrap ${
                   j.status === "PUBLISHED"
-                    ? "text-emerald-400"
+                    ? j.scheduledAt
+                      ? "text-sky-400"
+                      : "text-emerald-400"
                     : j.status === "FAILED"
                     ? "text-red-400"
                     : "text-amber-300"
                 }`}
               >
-                • {j.status}
+                • {j.status === "PUBLISHED" && j.scheduledAt ? "SCHEDULED" : j.status}
               </span>
               <span className="truncate text-[10px] text-zinc-500">
-                {formatDateTime(j.publishedAt || j.createdAt)}
+                {formatDateTime(j.scheduledAt || j.publishedAt || j.createdAt)}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -1238,7 +1334,8 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                         buildUploadPromptTemplate(
                           publishingVideo.fileName,
                           selectedPlatforms,
-                          visibility
+                          visibility,
+                          scheduleEnabled ? scheduledLocal : null
                         )
                       )
                     }
@@ -1256,7 +1353,72 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                 />
               </div>
 
-              {selectedPlatforms.includes("YOUTUBE") && (
+              {/* Timing: Upload Now vs Schedule */}
+              <div className="space-y-2">
+                <label className="block text-[11px] font-medium text-zinc-400">
+                  Publish Timing
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleScheduleModeChange(false)}
+                    className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      !scheduleEnabled
+                        ? "border-indigo-500/60 bg-indigo-500/15 text-indigo-200"
+                        : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700"
+                    }`}
+                  >
+                    <UploadCloud className="h-3.5 w-3.5 shrink-0" />
+                    Upload Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleScheduleModeChange(true)}
+                    className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      scheduleEnabled
+                        ? "border-sky-500/60 bg-sky-500/15 text-sky-200"
+                        : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700"
+                    }`}
+                  >
+                    <Calendar className="h-3.5 w-3.5 shrink-0" />
+                    Schedule
+                  </button>
+                </div>
+
+                {scheduleEnabled && (
+                  <div className="space-y-2 rounded-2xl border border-sky-500/30 bg-sky-950/20 p-3">
+                    <input
+                      type="datetime-local"
+                      required
+                      value={scheduledLocal}
+                      min={toDatetimeLocalValue(new Date(Date.now() + 5 * 60 * 1000))}
+                      onChange={(e) =>
+                        handleScheduleModeChange(true, e.target.value)
+                      }
+                      className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                    />
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                      {[
+                        { id: "2h" as const, label: "+2 Hours" },
+                        { id: "today19" as const, label: "Today 7 PM" },
+                        { id: "tom9" as const, label: "Tomorrow 9 AM" },
+                        { id: "tom18" as const, label: "Tomorrow 6 PM" },
+                      ].map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => applySchedulePreset(preset.id)}
+                          className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[10px] font-medium text-sky-300 hover:border-sky-500/50 hover:bg-sky-500/15"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {selectedPlatforms.includes("YOUTUBE") && !scheduleEnabled && (
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-zinc-400">
                     Visibility (YouTube)
@@ -1270,9 +1432,9 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                     }
                     className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white"
                   >
-                    <option value="PRIVATE">Private (safe for testing)</option>
-                    <option value="UNLISTED">Unlisted</option>
                     <option value="PUBLIC">Public</option>
+                    <option value="UNLISTED">Unlisted</option>
+                    <option value="PRIVATE">Private (safe for testing)</option>
                   </select>
                 </div>
               )}
@@ -1288,8 +1450,8 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
               >
                 {submitting
                   ? "Sending to Chat..."
-                  : `Send to Chat (${PLATFORM_OPTIONS.filter((p) =>
-                      selectedPlatforms.includes(p.key)
+                  : `${scheduleEnabled ? "Schedule Upload" : "Upload Now"} (${PLATFORM_OPTIONS.filter(
+                      (p) => selectedPlatforms.includes(p.key)
                     )
                       .map((p) => p.shortLabel)
                       .join(" + ")})`}

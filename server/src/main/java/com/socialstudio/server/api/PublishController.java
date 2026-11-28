@@ -45,6 +45,7 @@ public class PublishController {
             String categoryId,
             String defaultLanguage,
             Boolean madeForKids,
+            Instant scheduledAt,
             PublishJob.Visibility visibility
     ) {}
 
@@ -53,6 +54,7 @@ public class PublishController {
             List<String> platforms,
             @NotBlank String prompt,
             String conversationId,
+            Instant scheduledAt,
             PublishJob.Visibility visibility
     ) {}
 
@@ -71,7 +73,8 @@ public class PublishController {
             String errorMessage,
             int retryCount,
             Instant createdAt,
-            Instant publishedAt
+            Instant publishedAt,
+            Instant scheduledAt
     ) {
         public static PublishJobDto from(PublishJob j) {
             return new PublishJobDto(
@@ -89,7 +92,8 @@ public class PublishController {
                     j.getErrorMessage(),
                     j.getRetryCount(),
                     j.getCreatedAt(),
-                    j.getPublishedAt()
+                    j.getPublishedAt(),
+                    j.getScheduledAt()
             );
         }
     }
@@ -224,10 +228,12 @@ public class PublishController {
         }
 
         String visibility = (req.visibility() != null ? req.visibility() : PublishJob.Visibility.PRIVATE).name();
+        String scheduledIso = req.scheduledAt() != null ? req.scheduledAt().toString() : null;
         String videoUrl = media.getDriveWebUrl() != null && !media.getDriveWebUrl().isBlank()
                 ? media.getDriveWebUrl()
                 : r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(2));
-        String userVisibleMsg = "📤 Upload Request (" + String.join(", ", targetPlatforms) + "): " + req.prompt().trim();
+        String userVisibleMsg = (scheduledIso != null ? "🗓️ Schedule Upload (" : "📤 Upload Request (")
+                + String.join(", ", targetPlatforms) + "): " + req.prompt().trim();
 
         // 1. Save user's upload message in Chat
         String requestId = UUID.randomUUID().toString();
@@ -241,6 +247,7 @@ public class PublishController {
         emitChatMessage(conv, savedUserMsg);
 
         // 2. Dispatch structured upload task to the linked Antigravity Chat over WebSocket
+        String scheduleField = scheduledIso != null ? ", scheduledAt:\"" + scheduledIso + "\"" : "";
         String publishAction = validAccountIds.isEmpty()
                 ? "Prepare a FULL viral SEO package (High-CTR Hook Title <=70 chars with no < or >, engaging Description with hook + Comment CTA + Subscribe CTA + 10-15 hashtags, 15-20 Hindi+English search tags, categoryId, defaultLanguage, madeForKids=false) for "
                   + String.join(", ", targetPlatforms) + " and proceed with uploading using your configured channel tools."
@@ -252,7 +259,8 @@ public class PublishController {
                   + "4) Best YouTube `categoryId` ('27' Education, '28' Science & Tech, '24' Entertainment), `defaultLanguage` ('hi' or 'en'), and `madeForKids`: false\n"
                   + "Then trigger the upload via POST https://studio.rivaanshprep.com/api/media/" + media.getId()
                   + "/publish with header 'Authorization: Bearer $CONNECTOR_TOKEN' and JSON body "
-                  + "{socialAccountIds:" + validAccountIds + ", title, caption, tags, categoryId, defaultLanguage, madeForKids:false, visibility:\"" + visibility
+                  + "{socialAccountIds:" + validAccountIds + ", title, caption, tags, categoryId, defaultLanguage, madeForKids:false"
+                  + scheduleField + ", visibility:\"" + visibility
                   + "\"}. Reply ONLY with the final Title, Description, Tags, Category, and live post link.";
 
         String chatPrompt = promptSafetyService.wrapForSafeExecution(
@@ -263,6 +271,7 @@ public class PublishController {
                         + "- Selected Platforms: " + String.join(", ", targetPlatforms) + "\n"
                         + "- Target Accounts: " + String.join("; ", targetLabels) + "\n"
                         + "- Visibility: " + visibility + "\n"
+                        + (scheduledIso != null ? "- Scheduled Publish Time (UTC ISO-8601): " + scheduledIso + "\n" : "")
                         + "- User Request: " + req.prompt().trim() + "\n\n"
                         + publishAction
         );
@@ -351,6 +360,7 @@ public class PublishController {
             job.setCategoryId(req.categoryId() != null && !req.categoryId().isBlank() ? req.categoryId().trim() : "27");
             job.setDefaultLanguage(req.defaultLanguage() != null && !req.defaultLanguage().isBlank() ? req.defaultLanguage().trim() : "hi");
             job.setMadeForKids(req.madeForKids() != null ? req.madeForKids() : Boolean.FALSE);
+            job.setScheduledAt(req.scheduledAt());
             job.setVisibility(req.visibility() != null ? req.visibility() : PublishJob.Visibility.PUBLIC);
             job.setStatus(PublishJob.Status.QUEUED);
             PublishJob saved = publishJobRepository.save(job);
