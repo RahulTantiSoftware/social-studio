@@ -95,7 +95,7 @@ public class ConversationController {
 
     public record AttachmentRef(String fileName, String contentType, String r2Key) {}
     public record AttachmentUploadResponse(String fileName, String contentType, String r2Key, long sizeBytes) {}
-    public record SendMessageRequest(String content, List<AttachmentRef> attachments) {}
+    public record SendMessageRequest(String content, List<AttachmentRef> attachments, String executionMode) {}
     public record SendMessageResponse(String requestId, ChatMessageDto message) {}
 
     private final UserConversationRepository conversationRepository;
@@ -310,12 +310,15 @@ public class ConversationController {
         conversationRepository.save(conv);
         connectorHubService.markTurnStarted(conv.getAgyConversationId(), "Thinking...");
 
+        String execMode = "REMOTE".equalsIgnoreCase(request.executionMode()) ? "REMOTE" : "LOCAL";
+
         boolean dispatched = connectorHubService.sendToConnector(Map.of(
                 "type", "chat.send",
                 "requestId", requestId,
                 "conversationId", conv.getAgyConversationId(),
                 "prompt", promptSafetyService.wrapForSafeExecution(prompt),
-                "attachments", attachmentPayloads
+                "attachments", attachmentPayloads,
+                "executionMode", execMode
         ));
 
         if (!dispatched) {

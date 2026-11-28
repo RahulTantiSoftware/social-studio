@@ -221,7 +221,13 @@ function connect() {
     }
 
     if (msg.type === "chat.send" && msg.conversationId && msg.prompt) {
-      const { requestId, conversationId, prompt, attachments = [] } = msg;
+      const {
+        requestId,
+        conversationId,
+        prompt,
+        attachments = [],
+        executionMode = "LOCAL",
+      } = msg;
       // Default: always reuse the single persistent CLI conversation (never creates a new chat per prompt).
       // Set USE_DESKTOP_NEW_CHAT=true in .env only if you want a new Desktop App chat per prompt.
       const useDesktop =
@@ -259,6 +265,7 @@ function connect() {
           conversationId,
           prompt,
           attachments,
+          executionMode,
           requestId,
           onStatus: (status) => {
             sendJson({

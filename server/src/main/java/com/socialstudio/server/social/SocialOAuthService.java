@@ -96,7 +96,7 @@ public class SocialOAuthService {
 
     public boolean isProviderConfigured(SocialAccount.Platform platform) {
         return switch (platform) {
-            case YOUTUBE -> !googleClientId.isEmpty() && !googleClientSecret.isEmpty();
+            case YOUTUBE, GOOGLE_DRIVE -> !googleClientId.isEmpty() && !googleClientSecret.isEmpty();
             case INSTAGRAM -> isDirectInstagramLoginConfigured()
                     || (!metaAppId.isEmpty() && !metaAppSecret.isEmpty());
             case FACEBOOK -> !metaAppId.isEmpty() && !metaAppSecret.isEmpty();
@@ -136,7 +136,7 @@ public class SocialOAuthService {
         if (!isProviderConfigured(platform)) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    platform == SocialAccount.Platform.YOUTUBE
+                    (platform == SocialAccount.Platform.YOUTUBE || platform == SocialAccount.Platform.GOOGLE_DRIVE)
                             ? "Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET first"
                             : "Set META_APP_ID and META_APP_SECRET first"
             );
@@ -150,6 +150,14 @@ public class SocialOAuthService {
                     + "&redirect_uri=" + redirect
                     + "&response_type=code"
                     + "&scope=" + enc("https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly")
+                    + "&access_type=offline"
+                    + "&prompt=consent"
+                    + "&state=" + enc(state);
+            case GOOGLE_DRIVE -> "https://accounts.google.com/o/oauth2/v2/auth"
+                    + "?client_id=" + enc(googleClientId)
+                    + "&redirect_uri=" + redirect
+                    + "&response_type=code"
+                    + "&scope=" + enc("https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email")
                     + "&access_type=offline"
                     + "&prompt=consent"
                     + "&state=" + enc(state);
@@ -191,6 +199,7 @@ public class SocialOAuthService {
         try {
             return switch (platform) {
                 case YOUTUBE -> exchangeYouTubeCode(user, code);
+                case GOOGLE_DRIVE -> exchangeGoogleDriveCode(user, code);
                 case INSTAGRAM -> isDirectInstagramLoginConfigured()
                         ? exchangeDirectInstagramCode(user, code)
                         : exchangeMetaCode(user, platform, code);
@@ -240,7 +249,8 @@ public class SocialOAuthService {
     @Transactional
     public String getValidAccessToken(SocialAccount account) {
         String current = cryptoService.decrypt(account.getAccessTokenEnc());
-        if (account.getPlatform() == SocialAccount.Platform.YOUTUBE
+        if ((account.getPlatform() == SocialAccount.Platform.YOUTUBE
+                || account.getPlatform() == SocialAccount.Platform.GOOGLE_DRIVE)
                 && account.getTokenExpiresAt() != null
                 && account.getTokenExpiresAt().isBefore(Instant.now().plusSeconds(120))
                 && account.getRefreshTokenEnc() != null) {
@@ -296,6 +306,31 @@ public class SocialOAuthService {
 
         return saveEncryptedAccount(
                 user, SocialAccount.Platform.YOUTUBE, channelId, channelTitle,
+                accessToken, refreshToken, Instant.now().plusSeconds(expiresIn)
+        );
+    }
+
+    private SocialAccount exchangeGoogleDriveCode(User user, String code) throws Exception {
+        String body = "code=" + enc(code)
+                + "&client_id=" + enc(googleClientId)
+                + "&client_secret=" + enc(googleClientSecret)
+                + "&redirect_uri=" + enc(callbackUri(SocialAccount.Platform.GOOGLE_DRIVE))
+                + "&grant_type=authorization_code";
+
+        JsonNode tokenJson = postForm("https://oauth2.googleapis.com/token", body);
+        String accessToken = tokenJson.path("access_token").asString("");
+        String refreshToken = tokenJson.path("refresh_token").asString("");
+        long expiresIn = tokenJson.path("expires_in").asLong(3600);
+        if (accessToken.isBlank()) {
+            throw new IllegalStateException("Google did not return an access_token for Drive");
+        }
+
+        JsonNode userInfo = getJson("https://www.googleapis.com/oauth2/v2/userinfo", accessToken);
+        String driveAccountId = userInfo.path("id").asString("gdrive-" + user.getId());
+        String email = userInfo.path("email").asString("Google Drive");
+
+        return saveEncryptedAccount(
+                user, SocialAccount.Platform.GOOGLE_DRIVE, driveAccountId, email,
                 accessToken, refreshToken, Instant.now().plusSeconds(expiresIn)
         );
     }

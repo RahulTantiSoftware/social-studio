@@ -166,9 +166,11 @@ function extractStreamEvent(line) {
 
 function spawnAgyProcess({
   linkedConversationId,
+  sessionKey,
   cliConversationId,
   cwd,
   prompt,
+  executionMode = "LOCAL",
   requestId,
   allowFallback,
   onStatus,
@@ -176,7 +178,11 @@ function spawnAgyProcess({
   onDone,
   onError,
 }) {
+  const isRemote = executionMode === "REMOTE";
   const args = [];
+  if (isRemote) {
+    args.push("--remote-agent");
+  }
   if (cliConversationId) {
     args.push("--conversation", cliConversationId);
   }
@@ -190,7 +196,7 @@ function spawnAgyProcess({
   );
 
   console.log(
-    `[agy] Running turn ${requestId} on ${cliConversationId ? `cli=${cliConversationId}` : "new CLI session"} (linked=${linkedConversationId}, cwd=${cwd})`
+    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}] on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
   );
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   const child = spawn(agyBin, args, {
@@ -263,9 +269,11 @@ function spawnAgyProcess({
       );
       spawnAgyProcess({
         linkedConversationId,
+        sessionKey,
         cliConversationId: null,
         cwd,
         prompt,
+        executionMode,
         requestId,
         allowFallback: false,
         onStatus,
@@ -279,7 +287,7 @@ function spawnAgyProcess({
     if (code === 0) {
       if (discoveredCliId) {
         const map = loadSessionMap();
-        map[linkedConversationId] = { cliConversationId: discoveredCliId, cwd };
+        map[sessionKey || linkedConversationId] = { cliConversationId: discoveredCliId, cwd };
         saveSessionMap(map);
       }
       const finalReply = (explicitFinal || accumulated).trim();
@@ -330,6 +338,7 @@ export async function runAgyTurn({
   conversationId,
   prompt,
   attachments = [],
+  executionMode = "LOCAL",
   requestId,
   onStatus,
   onChunk,
@@ -341,12 +350,17 @@ export async function runAgyTurn({
     return;
   }
 
+  const isRemote = executionMode === "REMOTE";
+  const sessionKey = isRemote ? `${conversationId}:REMOTE` : conversationId;
   const map = loadSessionMap();
-  const saved = map[conversationId];
-  const cwd = saved?.cwd && fs.existsSync(saved.cwd)
+  const saved = map[sessionKey];
+  const localSaved = map[conversationId];
+  const cwd = (saved?.cwd && fs.existsSync(saved.cwd))
     ? saved.cwd
+    : (localSaved?.cwd && fs.existsSync(localSaved.cwd))
+    ? localSaved.cwd
     : inferWorkspaceCwd(brainDir, conversationId);
-  const targetCliId = saved?.cliConversationId || conversationId;
+  const targetCliId = saved?.cliConversationId || (isRemote ? null : conversationId);
 
   let effectivePrompt = prompt;
   if (Array.isArray(attachments) && attachments.length > 0) {
@@ -364,9 +378,11 @@ export async function runAgyTurn({
 
   spawnAgyProcess({
     linkedConversationId: conversationId,
+    sessionKey,
     cliConversationId: targetCliId,
     cwd,
     prompt: effectivePrompt,
+    executionMode,
     requestId,
     allowFallback: true,
     onStatus,

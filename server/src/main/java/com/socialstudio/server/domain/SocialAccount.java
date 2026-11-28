@@ -9,7 +9,7 @@ import java.util.UUID;
 public class SocialAccount {
 
     public enum Platform {
-        YOUTUBE, INSTAGRAM, FACEBOOK
+        YOUTUBE, INSTAGRAM, FACEBOOK, GOOGLE_DRIVE
     }
 
     public enum Status {

@@ -72,7 +72,8 @@ public class SocialAccountController {
         return List.of(
                 SocialAccount.Platform.YOUTUBE,
                 SocialAccount.Platform.INSTAGRAM,
-                SocialAccount.Platform.FACEBOOK
+                SocialAccount.Platform.FACEBOOK,
+                SocialAccount.Platform.GOOGLE_DRIVE
         ).stream().map(p -> Map.<String, Object>of(
                 "platform", p.name(),
                 "configured", oauthService.isProviderConfigured(p),

@@ -11,6 +11,7 @@ import {
   Youtube,
   Instagram,
   Facebook,
+  HardDrive,
   LogIn,
   Trash2,
   CheckCircle2,
@@ -40,11 +41,18 @@ const PLATFORM_META: Record<
     color: "text-blue-400 bg-blue-500/15",
     hint: "Sign in with your Facebook email or mobile — token saved automatically",
   },
+  GOOGLE_DRIVE: {
+    label: "Google Drive",
+    buttonLabel: "Connect Google Drive",
+    color: "text-emerald-400 bg-emerald-500/15",
+    hint: "Store & sync channel videos, scripts, and assets to your Google Drive",
+  },
 };
 
 function PlatformIcon({ platform }: { platform: SocialPlatform }) {
   if (platform === "YOUTUBE") return <Youtube className="h-4 w-4" />;
   if (platform === "INSTAGRAM") return <Instagram className="h-4 w-4" />;
+  if (platform === "GOOGLE_DRIVE") return <HardDrive className="h-4 w-4" />;
   return <Facebook className="h-4 w-4" />;
 }
 

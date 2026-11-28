@@ -177,7 +177,10 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     const connectedPlatforms = Array.from(
       new Set(
         accounts
-          .filter((a) => a.status === "CONNECTED")
+          .filter(
+            (a) =>
+              a.status === "CONNECTED" && a.platform !== "GOOGLE_DRIVE"
+          )
           .map((a) => a.platform)
       )
     );

@@ -178,7 +178,7 @@ export interface StorageStatusDto {
   error: string;
 }
 
-export type SocialPlatform = "YOUTUBE" | "INSTAGRAM" | "FACEBOOK";
+export type SocialPlatform = "YOUTUBE" | "INSTAGRAM" | "FACEBOOK" | "GOOGLE_DRIVE";
 
 export interface SocialProviderDto {
   platform: SocialPlatform;
@@ -337,13 +337,18 @@ export const conversationsApi = {
   sendMessage: (
     id: string,
     content: string,
-    attachments?: ChatAttachmentRef[]
+    attachments?: ChatAttachmentRef[],
+    executionMode: "LOCAL" | "REMOTE" = "LOCAL"
   ) =>
     apiFetch<{ requestId: string; message: ChatMessageDto }>(
       `/api/conversations/${id}/messages`,
       {
         method: "POST",
-        body: JSON.stringify({ content, attachments: attachments || [] }),
+        body: JSON.stringify({
+          content,
+          attachments: attachments || [],
+          executionMode,
+        }),
       }
     ),
 };

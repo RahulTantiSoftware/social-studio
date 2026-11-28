@@ -92,7 +92,7 @@ class SocialOAuthVaultTest {
         mockMvc.perform(get("/api/social/providers")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(3));
+                .andExpect(jsonPath("$.length()").value(4));
 
         // Connect an Instagram Business account via manual token
         String rawSecret = "EAAG-live-meta-token-secret-999";
