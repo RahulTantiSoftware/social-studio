@@ -169,6 +169,7 @@ function spawnAgyProcess({
   sessionKey,
   cliConversationId,
   cwd,
+  model = null,
   prompt,
   executionMode = "LOCAL",
   requestId,
@@ -183,6 +184,9 @@ function spawnAgyProcess({
   if (isRemote) {
     args.push("--remote-agent");
   }
+  if (model) {
+    args.push("--model", model);
+  }
   if (cliConversationId) {
     args.push("--conversation", cliConversationId);
   }
@@ -196,7 +200,7 @@ function spawnAgyProcess({
   );
 
   console.log(
-    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}] on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
+    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${model ? ` [model=${model}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
   );
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   const child = spawn(agyBin, args, {
@@ -272,6 +276,7 @@ function spawnAgyProcess({
         sessionKey,
         cliConversationId: null,
         cwd,
+        model,
         prompt,
         executionMode,
         requestId,
@@ -287,7 +292,9 @@ function spawnAgyProcess({
     if (code === 0) {
       if (discoveredCliId) {
         const map = loadSessionMap();
-        map[sessionKey || linkedConversationId] = { cliConversationId: discoveredCliId, cwd };
+        const key = sessionKey || linkedConversationId;
+        const prev = map[key] || {};
+        map[key] = { ...prev, cliConversationId: discoveredCliId, cwd, ...(model ? { model } : {}) };
         saveSessionMap(map);
       }
       const finalReply = (explicitFinal || accumulated).trim();
@@ -361,6 +368,7 @@ export async function runAgyTurn({
     ? localSaved.cwd
     : inferWorkspaceCwd(brainDir, conversationId);
   const targetCliId = saved?.cliConversationId || (isRemote ? null : conversationId);
+  const targetModel = saved?.model || localSaved?.model || null;
 
   let effectivePrompt = prompt;
   if (Array.isArray(attachments) && attachments.length > 0) {
@@ -381,6 +389,7 @@ export async function runAgyTurn({
     sessionKey,
     cliConversationId: targetCliId,
     cwd,
+    model: targetModel,
     prompt: effectivePrompt,
     executionMode,
     requestId,
