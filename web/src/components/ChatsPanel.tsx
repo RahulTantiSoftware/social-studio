@@ -509,10 +509,7 @@ export function ChatsPanel({
     }
   }, [streamState, selected]);
 
-  const isStreamingHere =
-    Boolean(selected) &&
-    ((streamState?.conversationId === selected?.id && streamState?.running) ||
-      awaitingReply);
+  const isStreamingHere = Boolean(selected) && awaitingReply;
 
   useEffect(() => {
     if (!isStreamingHere) {
@@ -526,12 +523,46 @@ export function ChatsPanel({
     return () => clearInterval(timer);
   }, [isStreamingHere, waitStartedAt]);
 
+  const [refreshingChat, setRefreshingChat] = useState(false);
+
+  async function refreshActiveConversation() {
+    if (!selected) {
+      await loadUserChat();
+      return;
+    }
+    setRefreshingChat(true);
+    try {
+      const list = await conversationsApi.list();
+      const fresh = list.find((c) => c.id === selected.id) || list[0];
+      if (fresh) {
+        await openConversation(fresh);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refresh chat");
+    } finally {
+      setRefreshingChat(false);
+    }
+  }
+
   useEffect(() => {
     if (!isStreamingHere || !selected) return;
     const convId = selected.id;
     const poll = setInterval(async () => {
       try {
-        const latest = await conversationsApi.messages(convId);
+        const [list, latest] = await Promise.all([
+          conversationsApi.list(),
+          conversationsApi.messages(convId),
+        ]);
+        const fresh = list.find((c) => c.id === convId);
+        if (fresh) {
+          setSelected(fresh);
+          if (fresh.runState !== "RUNNING") {
+            setAwaitingReply(false);
+            setHydratedStatus(null);
+            setHydratedText("");
+            setWaitStartedAt(null);
+          }
+        }
         setMessages((prev) => {
           if (latest.length > prev.length) {
             const lastMsg = latest[latest.length - 1];
@@ -548,7 +579,7 @@ export function ChatsPanel({
       }
     }, 4000);
     return () => clearInterval(poll);
-  }, [isStreamingHere, selected]);
+  }, [isStreamingHere, selected?.id]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -741,11 +772,13 @@ export function ChatsPanel({
             </div>
           </div>
           <button
-            onClick={() => openConversation(selected)}
+            onClick={refreshActiveConversation}
             title="Refresh messages"
             className="shrink-0 rounded-xl border border-zinc-800 p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${refreshingChat ? "animate-spin" : ""}`}
+            />
           </button>
         </div>
 
