@@ -113,6 +113,7 @@ export interface ConversationDto {
   watchedVideoDir: string | null;
   runState: "IDLE" | "RUNNING";
   executionMode?: "LOCAL" | "REMOTE";
+  model?: string | null;
   lastSyncedOffset: number;
   linkedAt: string;
   liveStatus?: string | null;
@@ -369,6 +370,11 @@ export const conversationsApi = {
     apiFetch<ConversationDto>(`/api/admin/conversations/${id}/execution-mode`, {
       method: "PATCH",
       body: JSON.stringify({ executionMode }),
+    }),
+  setModel: (id: string, model: string) =>
+    apiFetch<ConversationDto>(`/api/admin/conversations/${id}/model`, {
+      method: "PATCH",
+      body: JSON.stringify({ model }),
     }),
   messages: (id: string) =>
     apiFetch<ChatMessageDto[]>(`/api/conversations/${id}/messages`),

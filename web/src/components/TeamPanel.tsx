@@ -20,6 +20,22 @@ import {
   Cloud,
 } from "lucide-react";
 
+const MODEL_OPTIONS: { value: string; label: string }[] = [
+  { value: "", label: "Auto (PC Default)" },
+  { value: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)" },
+  { value: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)" },
+  { value: "gemini-4-carbon-low", label: "Gemini 4 Carbon (Low)" },
+  { value: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
+  { value: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+  { value: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
+  { value: "gemini-4-argon-high", label: "Gemini 4 Argon (High)" },
+  { value: "gemini-4-hydrogen-xhigh", label: "Gemini 4 Hydrogen (XHigh)" },
+  { value: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" },
+  { value: "gemini-3.8-flash-high", label: "Gemini 3.8 Flash (High)" },
+  { value: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
+  { value: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
+];
+
 export function TeamPanel({
   currentUserId,
   connectorStatus,
@@ -133,6 +149,23 @@ export function TeamPanel({
       setError(
         err instanceof Error ? err.message : "Failed to update execution mode"
       );
+    }
+  }
+
+  async function handleSetModel(convId: string, model: string) {
+    setError(null);
+    try {
+      const updated = await conversationsApi.setModel(convId, model);
+      setAllConvs((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c))
+      );
+      setNotice(
+        `Model updated to ${
+          MODEL_OPTIONS.find((m) => m.value === model)?.label || model || "Auto"
+        }`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update model");
     }
   }
 
@@ -332,33 +365,50 @@ export function TeamPanel({
                 </div>
 
                 {linked && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2 text-[11px]">
-                    <span className="text-zinc-400">Agent Runner (Admin-only)</span>
-                    <div className="inline-flex items-center rounded-xl border border-zinc-800 bg-zinc-950 p-0.5 text-[10px] font-medium">
-                      <button
-                        type="button"
-                        onClick={() => handleSetExecMode(linked.id, "LOCAL")}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
-                          (linked.executionMode || "LOCAL") === "LOCAL"
-                            ? "bg-indigo-600 text-white"
-                            : "text-zinc-400 hover:text-zinc-200"
-                        }`}
+                  <div className="space-y-2 border-t border-zinc-800/80 pt-2 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-zinc-400">Agent Runner (Admin-only)</span>
+                      <div className="inline-flex items-center rounded-xl border border-zinc-800 bg-zinc-950 p-0.5 text-[10px] font-medium">
+                        <button
+                          type="button"
+                          onClick={() => handleSetExecMode(linked.id, "LOCAL")}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                            (linked.executionMode || "LOCAL") === "LOCAL"
+                              ? "bg-indigo-600 text-white"
+                              : "text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          <Laptop className="h-3 w-3" />
+                          <span>Local PC</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSetExecMode(linked.id, "REMOTE")}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                            linked.executionMode === "REMOTE"
+                              ? "bg-emerald-600 text-white"
+                              : "text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          <Cloud className="h-3 w-3" />
+                          <span>Remote</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-zinc-400">AI Model (Per-Chat)</span>
+                      <select
+                        value={linked.model || ""}
+                        onChange={(e) => handleSetModel(linked.id, e.target.value)}
+                        className="rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-indigo-200 focus:border-indigo-500 focus:outline-none"
                       >
-                        <Laptop className="h-3 w-3" />
-                        <span>Local PC</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSetExecMode(linked.id, "REMOTE")}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
-                          linked.executionMode === "REMOTE"
-                            ? "bg-emerald-600 text-white"
-                            : "text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        <Cloud className="h-3 w-3" />
-                        <span>Remote</span>
-                      </button>
+                        {MODEL_OPTIONS.map((opt) => (
+                          <option key={opt.value || "auto"} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                 )}

@@ -346,6 +346,7 @@ export async function runAgyTurn({
   prompt,
   attachments = [],
   executionMode = "LOCAL",
+  model = null,
   requestId,
   onStatus,
   onChunk,
@@ -368,7 +369,7 @@ export async function runAgyTurn({
     ? localSaved.cwd
     : inferWorkspaceCwd(brainDir, conversationId);
   const targetCliId = saved?.cliConversationId || (isRemote ? null : conversationId);
-  const targetModel = saved?.model || localSaved?.model || null;
+  const targetModel = (model && String(model).trim()) || saved?.model || localSaved?.model || null;
 
   let effectivePrompt = prompt;
   if (Array.isArray(attachments) && attachments.length > 0) {

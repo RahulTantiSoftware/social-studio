@@ -48,6 +48,7 @@ public class ConversationController {
             String watchedVideoDir,
             String runState,
             String executionMode,
+            String model,
             long lastSyncedOffset,
             Instant linkedAt,
             String liveStatus,
@@ -64,6 +65,7 @@ public class ConversationController {
                     c.getWatchedVideoDir(),
                     c.getRunState().name(),
                     c.getExecutionMode(),
+                    c.getModel(),
                     c.getLastSyncedOffset(),
                     c.getLinkedAt(),
                     live != null ? live.status() : null,
@@ -135,6 +137,7 @@ public class ConversationController {
     }
 
     public record ExecutionModeRequest(@NotBlank String executionMode) {}
+    public record ModelRequest(String model) {}
 
     @GetMapping("/admin/conversations")
     public List<ConversationDto> listAllConversationsAdmin() {
@@ -156,6 +159,23 @@ public class ConversationController {
         UserConversation conv = conversationRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found"));
         conv.setExecutionMode(req.executionMode());
+        UserConversation saved = conversationRepository.save(conv);
+        return ConversationDto.from(saved, connectorHubService.getLiveTurn(saved.getAgyConversationId()));
+    }
+
+    @PatchMapping("/admin/conversations/{id}/model")
+    @Transactional
+    public ConversationDto setModel(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id,
+            @RequestBody ModelRequest req
+    ) {
+        if (currentUser.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can change chat model");
+        }
+        UserConversation conv = conversationRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found"));
+        conv.setModel(req != null ? req.model() : null);
         UserConversation saved = conversationRepository.save(conv);
         return ConversationDto.from(saved, connectorHubService.getLiveTurn(saved.getAgyConversationId()));
     }
@@ -340,7 +360,8 @@ public class ConversationController {
                 "conversationId", conv.getAgyConversationId(),
                 "prompt", promptSafetyService.wrapForSafeExecution(prompt),
                 "attachments", attachmentPayloads,
-                "executionMode", execMode
+                "executionMode", execMode,
+                "model", conv.getModel() != null ? conv.getModel() : ""
         ));
 
         if (!dispatched) {

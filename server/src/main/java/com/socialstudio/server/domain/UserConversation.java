@@ -40,6 +40,9 @@ public class UserConversation {
     @Column(length = 16)
     private String executionMode = "LOCAL";
 
+    @Column(length = 80)
+    private String model;
+
     @Column(nullable = false)
     private long lastSyncedOffset = 0L;
 
@@ -72,6 +75,11 @@ public class UserConversation {
     }
     public void setExecutionMode(String executionMode) {
         this.executionMode = "REMOTE".equalsIgnoreCase(executionMode) ? "REMOTE" : "LOCAL";
+    }
+
+    public String getModel() { return model; }
+    public void setModel(String model) {
+        this.model = (model != null && !model.isBlank()) ? model.trim() : null;
     }
 
     public long getLastSyncedOffset() { return lastSyncedOffset; }

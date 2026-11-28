@@ -284,7 +284,9 @@ public class PublishController {
                     "type", "chat.send",
                     "requestId", requestId,
                     "conversationId", conv.getAgyConversationId(),
-                    "prompt", chatPrompt
+                    "prompt", chatPrompt,
+                    "executionMode", conv.getExecutionMode(),
+                    "model", conv.getModel() != null ? conv.getModel() : ""
             ));
             if (!dispatched) {
                 conv.setRunState(UserConversation.RunState.IDLE);
