@@ -384,7 +384,7 @@ public class ConnectorHubService {
             String aspectRatio,
             Long fileSizeBytes
     ) {
-        return registerDetectedMedia(agyConversationId, localFilePath, durationSec, resolution, aspectRatio, fileSizeBytes, null, null, null);
+        return registerDetectedMedia(agyConversationId, localFilePath, durationSec, resolution, aspectRatio, fileSizeBytes, null, null, null, null);
     }
 
     @Transactional
@@ -397,7 +397,8 @@ public class ConnectorHubService {
             Long fileSizeBytes,
             Double fps,
             String videoCodec,
-            String audioCodec
+            String audioCodec,
+            Long fileModifiedAtMs
     ) {
         Optional<UserConversation> convOpt = conversationRepository.findByAgyConversationId(agyConversationId);
         if (convOpt.isEmpty()) return Map.of();
@@ -415,6 +416,9 @@ public class ConnectorHubService {
 
         Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccount(conv.getUser().getId());
         boolean alreadyInDrive = existing != null && GoogleDriveStorageService.isDriveKey(existing.getR2VideoKey());
+        Instant generatedAt = (fileModifiedAtMs != null && fileModifiedAtMs > 0)
+                ? Instant.ofEpochMilli(fileModifiedAtMs)
+                : Instant.now();
 
         // If user connected Google Drive and this video was previously only in R2, re-upload to Google Drive!
         if (existing != null
@@ -422,17 +426,22 @@ public class ConnectorHubService {
                 && (driveOpt.isEmpty() || alreadyInDrive)
                 && (fileSizeBytes == null
                     || Objects.equals(existing.getFileSizeBytes(), fileSizeBytes))) {
-            // Backfill missing metadata fields if newly probed
+            // Backfill missing metadata fields AND sync real file generation timestamp to DB
             boolean dirty = false;
             if (existing.getFps() == null && fps != null) { existing.setFps(fps); dirty = true; }
             if (existing.getVideoCodec() == null && videoCodec != null) { existing.setVideoCodec(videoCodec); dirty = true; }
             if (existing.getAudioCodec() == null && audioCodec != null) { existing.setAudioCodec(audioCodec); dirty = true; }
             if (existing.getDisplayTitle() == null) { existing.setDisplayTitle(prettyTitleFromPath(localFilePath)); dirty = true; }
+            if (fileModifiedAtMs != null && fileModifiedAtMs > 0
+                    && !generatedAt.equals(existing.getCreatedAt())) {
+                existing.setCreatedAt(generatedAt);
+                existing.setUpdatedAt(generatedAt);
+                dirty = true;
+            }
             if (dirty) mediaAssetRepository.save(existing);
             return Map.of(); // already uploaded & unchanged
         }
 
-        Instant now = Instant.now();
         MediaAsset asset = existing != null ? existing : new MediaAsset();
         asset.setUser(conv.getUser());
         asset.setConversation(conv);
@@ -445,8 +454,8 @@ public class ConnectorHubService {
         asset.setAudioCodec(audioCodec);
         asset.setResolution(resolution);
         asset.setAspectRatio(aspectRatio);
-        asset.setCreatedAt(now);
-        asset.setUpdatedAt(now);
+        asset.setCreatedAt(generatedAt);
+        asset.setUpdatedAt(generatedAt);
         asset.setSyncStatus(MediaAsset.SyncStatus.UPLOADING);
 
         if (driveOpt.isPresent()) {
@@ -509,9 +518,11 @@ public class ConnectorHubService {
         String audioCodec = root.path("audioCodec").asString(null);
         String resolution = root.path("resolution").asString(null);
         String aspectRatio = root.path("aspectRatio").asString(null);
+        Long fileModifiedAt = root.has("fileModifiedAt") && !root.get("fileModifiedAt").isNull()
+                ? root.get("fileModifiedAt").asLong() : null;
 
         Map<String, Object> uploadMsg = registerDetectedMedia(
-                agyId, localPath, duration, resolution, aspectRatio, fileSize, fps, videoCodec, audioCodec);
+                agyId, localPath, duration, resolution, aspectRatio, fileSize, fps, videoCodec, audioCodec, fileModifiedAt);
         if (!uploadMsg.isEmpty()) {
             sendRaw(session, uploadMsg);
         }
@@ -535,9 +546,14 @@ public class ConnectorHubService {
             if (success && driveThumbId != null && !driveThumbId.isBlank()) {
                 asset.setR2ThumbKey(GoogleDriveStorageService.GDRIVE_PREFIX + driveThumbId.trim());
             }
-            Instant now = Instant.now();
-            asset.setCreatedAt(now);
-            asset.setUpdatedAt(now);
+            // Preserve the file's real generation timestamp (createdAt) so older videos never jump ahead of newer ones
+            if (asset.getCreatedAt() == null) {
+                Instant now = Instant.now();
+                asset.setCreatedAt(now);
+                asset.setUpdatedAt(now);
+            } else if (asset.getUpdatedAt() == null) {
+                asset.setUpdatedAt(asset.getCreatedAt());
+            }
             asset.setSyncStatus(success ? MediaAsset.SyncStatus.READY : MediaAsset.SyncStatus.FAILED);
             MediaAsset saved = mediaAssetRepository.save(asset);
 

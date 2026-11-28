@@ -184,7 +184,6 @@ function formatDateTime(iso?: string | null): string {
   return new Date(iso).toLocaleString(undefined, {
     day: "2-digit",
     month: "short",
-    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -200,9 +199,8 @@ function formatCodecLabel(v: MediaAssetDto): string | null {
 }
 
 function formatStorageLabel(provider?: string | null): string {
-  if (!provider) return "Google Drive";
-  if (provider === "GOOGLE_DRIVE") return "Google Drive";
-  if (provider === "CLOUDFLARE_R2") return "Cloud Storage";
+  if (!provider || provider === "GOOGLE_DRIVE") return "Drive";
+  if (provider === "CLOUDFLARE_R2") return "Cloud";
   return provider.replace(/_/g, " ");
 }
 
@@ -215,7 +213,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Video Player modal state (click card to play)
+  // Video Player modal state
   const [playingVideo, setPlayingVideo] = useState<MediaAssetDto | null>(null);
 
   // Upload Now modal state
@@ -263,11 +261,11 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     loadAll(refreshSignal > 0);
   }, [refreshSignal]);
 
-  // Always guarantee the most recently generated/updated video is #1 at the top
+  // Sort strictly by real file generation timestamp (newest first)
   const sortedVideos = useMemo(() => {
     return [...videos].sort((a, b) => {
-      const ta = new Date(a.updatedAt || a.createdAt).getTime();
-      const tb = new Date(b.updatedAt || b.createdAt).getTime();
+      const ta = new Date(a.createdAt).getTime();
+      const tb = new Date(b.createdAt).getTime();
       return tb - ta;
     });
   }, [videos]);
@@ -280,7 +278,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
       (sum, v) => sum + (v.fileSizeBytes || 0),
       0
     );
-    return totalBytes > 0 ? `${(totalBytes / (1024 * 1024)).toFixed(1)} MB` : null;
+    return totalBytes > 0 ? formatBytesPrecise(totalBytes) : null;
   }, [sortedVideos]);
 
   function openPublishModal(v: MediaAssetDto, e?: React.MouseEvent) {
@@ -365,7 +363,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
         .map((p) => p.label)
         .join(", ");
       setChatNotice(
-        `Sent upload prompt for ${chosenNames} to your linked Chat! Chat will craft title, description & hashtags and handle the upload.`
+        `Sent upload prompt for ${chosenNames} to your linked Chat.`
       );
       setPublishingVideo(null);
       await loadAll(true);
@@ -406,7 +404,9 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     const label =
       keepLatest === 0
         ? `ALL ${toDelete.length} video${toDelete.length === 1 ? "" : "s"}`
-        : `${toDelete.length} older video${toDelete.length === 1 ? "" : "s"} (keeping latest ${keepLatest})`;
+        : `${toDelete.length} older video${
+            toDelete.length === 1 ? "" : "s"
+          } (keeping latest ${keepLatest})`;
     if (
       !confirm(
         `Permanently delete ${label} from your Google Drive to free up space?`
@@ -423,7 +423,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
       setChatNotice(
         `Cleaned ${res.deletedVideos} video${
           res.deletedVideos === 1 ? "" : "s"
-        } from Google Drive — freed ${formatBytesPrecise(res.freedBytes)}!`
+        } from Google Drive — freed ${formatBytesPrecise(res.freedBytes)}.`
       );
       await loadAll(true);
     } catch (err) {
@@ -454,7 +454,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
         : "border-amber-500/30 bg-amber-500/15 text-amber-300";
     return (
       <span
-        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${cls}`}
+        className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${cls}`}
       >
         <span
           className={`h-1.5 w-1.5 rounded-full ${
@@ -470,40 +470,85 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     );
   }
 
+  // Single-row horizontal scrollable spec strip — ZERO awkward wrapping on any mobile screen
+  function renderSpecStrip(v: MediaAssetDto) {
+    const duration = formatDuration(v.durationSec);
+    const size = formatSize(v.fileSizeBytes);
+    const codec = formatCodecLabel(v);
+    const chip =
+      "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-800 bg-zinc-950/85 px-2 py-1 text-[10px] font-medium text-zinc-200";
+
+    return (
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {v.resolution && (
+          <span className={chip}>
+            <Maximize2 className="h-3 w-3 shrink-0 text-indigo-400" />
+            {v.resolution}
+          </span>
+        )}
+        {duration && (
+          <span className={chip}>
+            <Clock className="h-3 w-3 shrink-0 text-sky-400" />
+            {duration}
+          </span>
+        )}
+        {v.fps ? (
+          <span className={chip}>
+            <Gauge className="h-3 w-3 shrink-0 text-violet-400" />
+            {Math.round(v.fps)} fps
+          </span>
+        ) : null}
+        {codec && (
+          <span className={chip}>
+            <Cpu className="h-3 w-3 shrink-0 text-amber-400" />
+            {codec}
+          </span>
+        )}
+        {size && (
+          <span className={chip}>
+            <HardDrive className="h-3 w-3 shrink-0 text-emerald-400" />
+            {size}
+          </span>
+        )}
+        <span className={chip}>
+          <Cloud className="h-3 w-3 shrink-0 text-emerald-400" />
+          {formatStorageLabel(v.storageProvider)}
+        </span>
+      </div>
+    );
+  }
+
   function renderPublishJobs(videoId: string) {
     const videoJobs = jobs.filter((j) => j.mediaAssetId === videoId);
     if (videoJobs.length === 0) return null;
     return (
-      <div className="mt-3 space-y-1.5 border-t border-zinc-800/80 pt-2.5">
+      <div className="mt-2.5 space-y-1.5 border-t border-zinc-800/80 pt-2.5">
         {videoJobs.map((j) => (
           <div
             key={j.id}
             onClick={(e) => e.stopPropagation()}
             className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/70 bg-zinc-950/75 px-3 py-1.5 text-[11px]"
           >
-            <div className="min-w-0">
-              <span className="font-semibold text-zinc-200">{j.platform}</span>{" "}
+            <div className="flex min-w-0 items-center gap-1.5 truncate">
+              <span className="shrink-0 font-semibold text-zinc-200">
+                {j.platform}
+              </span>
               <span
-                className={
+                className={`shrink-0 whitespace-nowrap ${
                   j.status === "PUBLISHED"
                     ? "text-emerald-400"
                     : j.status === "FAILED"
                     ? "text-red-400"
                     : "text-amber-300"
-                }
+                }`}
               >
                 • {j.status}
               </span>
-              <span className="ml-2 text-[10px] text-zinc-500">
+              <span className="truncate text-[10px] text-zinc-500">
                 {formatDateTime(j.publishedAt || j.createdAt)}
               </span>
-              {j.errorMessage && (
-                <div className="truncate text-[10px] text-red-400">
-                  {j.errorMessage}
-                </div>
-              )}
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               {j.platformPostUrl && (
                 <a
                   href={j.platformPostUrl}
@@ -530,63 +575,24 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     );
   }
 
-  function renderMetadataChips(v: MediaAssetDto, compact = false) {
-    const duration = formatDuration(v.durationSec);
-    const size = formatSize(v.fileSizeBytes);
-    const codec = formatCodecLabel(v);
-    const chipClass = compact
-      ? "inline-flex items-center gap-1 rounded-lg border border-zinc-800/90 bg-zinc-950/80 px-2 py-0.5 text-[10px] text-zinc-300"
-      : "inline-flex items-center gap-1.5 rounded-xl border border-zinc-800/90 bg-zinc-950/75 px-2.5 py-1 text-[11px] text-zinc-200";
-
-    return (
-      <div className="flex flex-wrap items-center gap-1.5">
-        {v.resolution && (
-          <span className={chipClass}>
-            <Maximize2 className="h-3 w-3 text-indigo-400" />
-            {v.resolution}
-            {v.aspectRatio ? (
-              <span className="text-zinc-400">({v.aspectRatio})</span>
-            ) : null}
-          </span>
-        )}
-        {duration && (
-          <span className={chipClass}>
-            <Clock className="h-3 w-3 text-sky-400" />
-            {duration}
-          </span>
-        )}
-        {v.fps ? (
-          <span className={chipClass}>
-            <Gauge className="h-3 w-3 text-violet-400" />
-            {Math.round(v.fps)} fps
-          </span>
-        ) : null}
-        {codec && (
-          <span className={chipClass}>
-            <Cpu className="h-3 w-3 text-amber-400" />
-            {codec}
-          </span>
-        )}
-        {size && (
-          <span className={chipClass}>
-            <HardDrive className="h-3 w-3 text-emerald-400" />
-            {size}
-          </span>
-        )}
-        <span className={chipClass}>
-          <Cloud className="h-3 w-3 text-emerald-400" />
-          {formatStorageLabel(v.storageProvider)}
-        </span>
-      </div>
-    );
-  }
+  const hasQuota =
+    storage?.reachable &&
+    typeof storage.totalBytes === "number" &&
+    storage.totalBytes > 0;
+  const totalBytes = storage?.totalBytes || 0;
+  const usedBytes = storage?.usedBytes || 0;
+  const remainingBytes =
+    storage?.remainingBytes ?? Math.max(0, totalBytes - usedBytes);
+  const usedPct =
+    totalBytes > 0 ? Math.min(100, Math.round((usedBytes / totalBytes) * 100)) : 0;
 
   return (
     <div className="space-y-4">
-      {/* Studio Google Drive Storage Header Bar */}
-      <div className="rounded-2xl border border-zinc-800/90 bg-gradient-to-r from-zinc-900/95 via-zinc-900/80 to-indigo-950/35 px-4 py-3.5 shadow-sm">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
+      {/* Premium Google Drive Storage Card — Zero Text Wrapping */}
+      <div className="rounded-2xl border border-zinc-800/90 bg-gradient-to-br from-zinc-900 via-zinc-900/95 to-indigo-950/35 p-3.5 shadow-sm">
+        {/* Row 1: Drive Identity + Refresh */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
             <div
               className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
                 storage?.reachable
@@ -601,113 +607,102 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
               )}
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-white">
-                <span className="truncate">
-                  {storage?.provider || "Google Drive"}
-                </span>
-                {storage?.bucket && (
-                  <span className="rounded-md bg-zinc-800/80 px-1.5 py-0.5 text-[10px] font-normal text-zinc-300">
-                    {storage.bucket}
-                  </span>
-                )}
-                <span className="text-zinc-500">•</span>
-                <span className="font-normal text-zinc-300">
-                  {sortedVideos.length} video
-                  {sortedVideos.length === 1 ? "" : "s"}
-                  {totalLibraryMb ? ` (${totalLibraryMb})` : ""}
-                </span>
+              <div className="truncate text-xs font-bold text-white">
+                {storage?.provider || "Google Drive"}
               </div>
-              <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+              <div className="truncate text-[11px] text-zinc-400">
                 {storage?.reachable
-                  ? "Auto-synced to your Google Drive • latest render pinned at top"
-                  : storage?.error ||
-                    "Connect Google Drive in the Social tab for auto-sync"}
+                  ? storage?.bucket || "Connected"
+                  : storage?.error || "Connect Google Drive in Social tab"}
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {sortedVideos.length > 0 && (
-              <button
-                onClick={() => setCleanModalOpen(true)}
-                title="Clean Google Drive videos to free space"
-                className="inline-flex items-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20"
-              >
-                <Eraser className="h-3.5 w-3.5" />
-                Clean Drive
-              </button>
-            )}
-            <button
-              onClick={() => loadAll(true)}
-              title="Refresh videos & Drive space"
-              className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-2 text-zinc-300 transition hover:border-indigo-500/40 hover:bg-zinc-800 hover:text-white"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
-              />
-            </button>
-          </div>
+          <button
+            onClick={() => loadAll(true)}
+            title="Refresh videos & Drive space"
+            className="shrink-0 rounded-xl border border-zinc-800 bg-zinc-950/80 p-2 text-zinc-300 transition hover:border-indigo-500/40 hover:text-white"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
+            />
+          </button>
         </div>
 
-        {/* Google Drive Quota Bar (Total / Used / Remaining) */}
-        {storage?.reachable &&
-          typeof storage.totalBytes === "number" &&
-          storage.totalBytes > 0 && (
-            <div className="mt-3 border-t border-zinc-800/80 pt-2.5">
-              {(() => {
-                const total = storage.totalBytes || 0;
-                const used = storage.usedBytes || 0;
-                const remaining =
-                  storage.remainingBytes ?? Math.max(0, total - used);
-                const pct = Math.min(100, Math.round((used / total) * 100));
-                const barColor =
-                  pct >= 90
-                    ? "bg-red-500"
-                    : pct >= 75
-                    ? "bg-amber-400"
-                    : "bg-gradient-to-r from-emerald-500 to-indigo-500";
-                return (
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="font-medium text-zinc-300">
-                        Drive Space:{" "}
-                        <span className="font-semibold text-white">
-                          {formatBytesPrecise(used)}
-                        </span>{" "}
-                        used of{" "}
-                        <span className="font-semibold text-white">
-                          {formatBytesPrecise(total)}
-                        </span>
-                      </span>
-                      <span
-                        className={`font-semibold ${
-                          pct >= 90
-                            ? "text-red-400"
-                            : pct >= 75
-                            ? "text-amber-300"
-                            : "text-emerald-400"
-                        }`}
-                      >
-                        {formatBytesPrecise(remaining)} remaining ({100 - pct}%
-                        free)
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800/90">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${barColor}`}
-                        style={{ width: `${Math.max(2, pct)}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })()}
+        {/* Row 2: Total / Used / Remaining Space Grid + Progress Bar */}
+        {hasQuota && (
+          <div className="mt-3 space-y-2 border-t border-zinc-800/80 pt-2.5">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1.5">
+                <div className="whitespace-nowrap text-[9px] font-medium uppercase tracking-wider text-zinc-500">
+                  Total
+                </div>
+                <div className="whitespace-nowrap text-xs font-bold text-white">
+                  {formatBytesPrecise(totalBytes)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1.5">
+                <div className="whitespace-nowrap text-[9px] font-medium uppercase tracking-wider text-zinc-500">
+                  Used
+                </div>
+                <div className="whitespace-nowrap text-xs font-bold text-amber-300">
+                  {formatBytesPrecise(usedBytes)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1.5">
+                <div className="whitespace-nowrap text-[9px] font-medium uppercase tracking-wider text-zinc-500">
+                  Remaining
+                </div>
+                <div
+                  className={`whitespace-nowrap text-xs font-bold ${
+                    usedPct >= 90
+                      ? "text-red-400"
+                      : usedPct >= 75
+                      ? "text-amber-300"
+                      : "text-emerald-400"
+                  }`}
+                >
+                  {formatBytesPrecise(remainingBytes)}
+                </div>
+              </div>
             </div>
+
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800/90">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  usedPct >= 90
+                    ? "bg-red-500"
+                    : usedPct >= 75
+                    ? "bg-amber-400"
+                    : "bg-gradient-to-r from-emerald-500 to-indigo-500"
+                }`}
+                style={{ width: `${Math.max(2, usedPct)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Row 3: Library Summary + Clean Drive Action */}
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-zinc-800/70 pt-2.5">
+          <div className="truncate text-[11px] font-medium text-zinc-300">
+            {sortedVideos.length} video{sortedVideos.length === 1 ? "" : "s"}
+            {totalLibraryMb ? ` • ${totalLibraryMb}` : ""}
+          </div>
+          {sortedVideos.length > 0 && (
+            <button
+              onClick={() => setCleanModalOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20"
+            >
+              <Eraser className="h-3.5 w-3.5 shrink-0" />
+              Clean Drive
+            </button>
           )}
+        </div>
       </div>
 
       {chatNotice && (
-        <div className="flex items-start justify-between gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
-          <span>{chatNotice}</span>
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+          <span className="min-w-0 truncate">{chatNotice}</span>
           <button
             onClick={() => setChatNotice(null)}
             className="shrink-0 text-emerald-400 hover:text-white"
@@ -737,39 +732,35 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
             No generated videos yet
           </div>
           <p className="mx-auto mt-1.5 max-w-xs text-xs leading-relaxed text-zinc-400">
-            Ask your AI studio in the Chats tab to generate a video. Every
-            render automatically saves its metadata to the database, uploads to
-            your Google Drive, and appears right here.
+            Generate a video in Chats — it automatically saves metadata in DB,
+            uploads to your Google Drive, and appears here.
           </p>
         </div>
       ) : (
-        <div className="space-y-5">
+        <div className="space-y-4">
           {/* #1 LATEST FEATURED HERO CARD */}
           <div
             onClick={() => latestVideo.videoUrl && setPlayingVideo(latestVideo)}
-            className="group relative cursor-pointer overflow-hidden rounded-3xl border border-indigo-500/40 bg-gradient-to-b from-indigo-950/45 via-zinc-900/95 to-zinc-950 p-4 shadow-xl shadow-indigo-950/20 transition hover:border-indigo-400/70"
+            className="group cursor-pointer overflow-hidden rounded-3xl border border-indigo-500/45 bg-gradient-to-b from-indigo-950/45 via-zinc-900/95 to-zinc-950 p-3.5 shadow-xl shadow-indigo-950/20 transition hover:border-indigo-400/70"
           >
-            {/* Top Badge Row */}
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white shadow-sm shadow-indigo-500/40">
-                  <Sparkles className="h-3 w-3" />
-                  Latest Render
+            {/* Header Row: LATEST + Relative Time + Status */}
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white shadow-sm shadow-indigo-500/40">
+                  <Sparkles className="h-3 w-3 shrink-0" />
+                  Latest
                 </span>
-                <span className="text-[11px] font-medium text-zinc-400">
-                  {formatRelativeTime(
-                    latestVideo.updatedAt || latestVideo.createdAt
-                  )}
+                <span className="truncate whitespace-nowrap text-[11px] font-medium text-zinc-400">
+                  {formatRelativeTime(latestVideo.createdAt)}
                 </span>
               </div>
               {renderStatusPill(latestVideo.syncStatus)}
             </div>
 
-            {/* Hero Preview Stage (handles both 9:16 vertical & 16:9 landscape cleanly) */}
-            <div className="relative mb-3.5 h-52 w-full overflow-hidden rounded-2xl border border-zinc-800/90 bg-zinc-950">
+            {/* Cinematic Preview Stage */}
+            <div className="relative mb-3 h-48 w-full overflow-hidden rounded-2xl border border-zinc-800/90 bg-zinc-950">
               {latestVideo.thumbUrl ? (
                 <>
-                  {/* Soft blurred backdrop so vertical 9:16 Reels look cinematic */}
                   <img
                     src={resolveMediaUrl(latestVideo.thumbUrl)}
                     alt=""
@@ -783,78 +774,68 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                   />
                 </>
               ) : (
-                <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-zinc-600">
+                <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-zinc-600">
                   <Film className="h-8 w-8" />
-                  <span className="text-[11px]">Preview ready on play</span>
+                  <span className="text-[11px]">Tap to play video</span>
                 </div>
               )}
 
-              {/* Subtle gradient scrim + Play button */}
               <div className="absolute inset-0 z-20 flex items-center justify-center bg-gradient-to-t from-black/70 via-black/15 to-transparent transition group-hover:from-black/55">
                 {latestVideo.videoUrl && (
-                  <div className="flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-indigo-600/90 text-white shadow-2xl shadow-indigo-600/50 backdrop-blur-sm transition duration-200 group-hover:scale-110 group-hover:bg-indigo-500">
-                    <Play className="h-6 w-6 translate-x-0.5 fill-current" />
+                  <div className="flex h-13 w-13 items-center justify-center rounded-full border border-white/25 bg-indigo-600/90 text-white shadow-2xl shadow-indigo-600/50 backdrop-blur-sm transition duration-200 group-hover:scale-110 group-hover:bg-indigo-500">
+                    <Play className="h-5 w-5 translate-x-0.5 fill-current" />
                   </div>
                 )}
               </div>
 
-              {/* Corner overlays */}
               {latestVideo.aspectRatio && (
-                <span className="absolute left-2.5 top-2.5 z-20 rounded-lg border border-white/10 bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-zinc-100 backdrop-blur-md">
+                <span className="absolute left-2.5 top-2.5 z-20 whitespace-nowrap rounded-lg border border-white/10 bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-zinc-100 backdrop-blur-md">
                   {latestVideo.aspectRatio}
                 </span>
               )}
               {formatDuration(latestVideo.durationSec) && (
-                <span className="absolute bottom-2.5 right-2.5 z-20 rounded-lg border border-white/10 bg-black/80 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md">
+                <span className="absolute bottom-2.5 right-2.5 z-20 whitespace-nowrap rounded-lg border border-white/10 bg-black/80 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md">
                   {formatDuration(latestVideo.durationSec)}
                 </span>
               )}
             </div>
 
-            {/* Title + File Name + Timestamp */}
-            <div className="space-y-1">
-              <h2 className="line-clamp-2 break-words [overflow-wrap:anywhere] text-base font-bold leading-snug text-white">
+            {/* Single-line Title & Date (Zero Wrapping) */}
+            <div className="space-y-0.5">
+              <h2 className="truncate text-[15px] font-bold text-white">
                 {latestVideo.displayTitle || latestVideo.fileName}
               </h2>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-zinc-400">
-                {latestVideo.displayTitle &&
-                  latestVideo.displayTitle !== latestVideo.fileName && (
-                    <span className="max-w-full truncate font-mono text-[10px] text-zinc-500">
-                      {latestVideo.fileName}
-                    </span>
-                  )}
-                <span className="inline-flex items-center gap-1">
-                  <Calendar className="h-3 w-3 text-zinc-500" />
-                  {formatDateTime(
-                    latestVideo.updatedAt || latestVideo.createdAt
-                  )}
+              <div className="flex items-center gap-1.5 truncate text-[11px] text-zinc-400">
+                <Calendar className="h-3 w-3 shrink-0 text-zinc-500" />
+                <span className="truncate">
+                  {formatDateTime(latestVideo.createdAt)}
                 </span>
               </div>
             </div>
 
-            {/* Full Saved DB Metadata Chips */}
-            <div className="mt-3">{renderMetadataChips(latestVideo)}</div>
+            {/* Single-row Scrollable Metadata Spec Strip */}
+            <div className="mt-2.5">{renderSpecStrip(latestVideo)}</div>
 
-            {/* Hero Action Bar */}
-            <div className="mt-4 flex flex-wrap items-center gap-2">
+            {/* Single-row Action Bar */}
+            <div className="mt-3 flex items-center gap-2">
               {latestVideo.videoUrl && (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     setPlayingVideo(latestVideo);
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800/90 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-zinc-700"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-800/90 px-3 py-2 text-xs font-semibold text-white transition hover:bg-zinc-700"
                 >
-                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
                   Play
                 </button>
               )}
               <button
                 onClick={(e) => openPublishModal(latestVideo, e)}
                 disabled={latestVideo.syncStatus !== "READY"}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-600/25 transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
+                className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-600/25 transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
               >
-                <UploadCloud className="h-4 w-4" />
+                <UploadCloud className="h-3.5 w-3.5 shrink-0" />
                 Upload Now
               </button>
               {latestVideo.driveUrl && (
@@ -864,16 +845,16 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                   rel="noreferrer"
                   onClick={(e) => e.stopPropagation()}
                   title="Review in Google Drive"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                   Drive
                 </a>
               )}
               <button
                 onClick={(e) => handleDelete(latestVideo, e)}
                 title="Delete video"
-                className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-2 text-zinc-400 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-400"
+                className="shrink-0 rounded-xl border border-zinc-800 bg-zinc-900/80 p-2 text-zinc-400 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-400"
               >
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -886,11 +867,11 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
           {olderVideos.length > 0 && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between px-1">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                <h3 className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                   Previous Videos ({olderVideos.length})
                 </h3>
-                <span className="text-[10px] text-zinc-500">
-                  Newest first
+                <span className="whitespace-nowrap text-[10px] text-zinc-500">
+                  Sorted by generated time
                 </span>
               </div>
 
@@ -901,9 +882,9 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                     onClick={() => v.videoUrl && setPlayingVideo(v)}
                     className="group cursor-pointer rounded-2xl border border-zinc-800/90 bg-zinc-900/75 p-3 transition hover:border-indigo-500/45 hover:bg-zinc-900"
                   >
-                    <div className="flex gap-3">
-                      {/* Compact Clickable Thumbnail */}
-                      <div className="relative h-28 w-20 shrink-0 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
+                    {/* Top Row: Thumbnail + Single-Line Title & Date + Status */}
+                    <div className="flex items-center gap-3">
+                      <div className="relative h-16 w-14 shrink-0 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
                         {v.thumbUrl ? (
                           <img
                             src={resolveMediaUrl(v.thumbUrl)}
@@ -912,81 +893,67 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                           />
                         ) : (
                           <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                            <Film className="h-5 w-5" />
+                            <Film className="h-4 w-4" />
                           </div>
                         )}
                         {v.videoUrl && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/35 transition group-hover:bg-black/20">
-                            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-600/90 text-white shadow-lg transition group-hover:scale-110">
-                              <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" />
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600/90 text-white shadow">
+                              <Play className="h-3 w-3 translate-x-0.5 fill-current" />
                             </div>
                           </div>
                         )}
-                        {formatDuration(v.durationSec) && (
-                          <span className="absolute bottom-1 right-1 rounded-md bg-black/80 px-1.5 py-0.5 text-[9px] font-semibold text-white">
-                            {formatDuration(v.durationSec)}
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="truncate text-xs font-bold text-white">
+                            {v.displayTitle || v.fileName}
+                          </div>
+                          {renderStatusPill(v.syncStatus)}
+                        </div>
+                        <div className="flex items-center gap-1.5 truncate text-[11px] text-zinc-400">
+                          <Calendar className="h-3 w-3 shrink-0 text-zinc-500" />
+                          <span className="truncate">
+                            {formatDateTime(v.createdAt)}
                           </span>
-                        )}
-                      </div>
-
-                      {/* Metadata & Actions */}
-                      <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
-                        <div className="space-y-1.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="line-clamp-2 break-words [overflow-wrap:anywhere] text-xs font-semibold text-white">
-                                {v.displayTitle || v.fileName}
-                              </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-zinc-400">
-                                <span>
-                                  {formatDateTime(v.updatedAt || v.createdAt)}
-                                </span>
-                                {v.displayTitle &&
-                                  v.displayTitle !== v.fileName && (
-                                    <span className="truncate font-mono text-[9px] text-zinc-500">
-                                      • {v.fileName}
-                                    </span>
-                                  )}
-                              </div>
-                            </div>
-                            {renderStatusPill(v.syncStatus)}
-                          </div>
-
-                          {renderMetadataChips(v, true)}
-                        </div>
-
-                        {/* Action Row */}
-                        <div className="flex items-center gap-2 pt-0.5">
-                          <button
-                            onClick={(e) => openPublishModal(v, e)}
-                            disabled={v.syncStatus !== "READY"}
-                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-                          >
-                            <UploadCloud className="h-3.5 w-3.5" />
-                            Upload Now
-                          </button>
-                          {v.driveUrl && (
-                            <a
-                              href={v.driveUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              title="Open in Google Drive"
-                              className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                              Drive
-                            </a>
-                          )}
-                          <button
-                            onClick={(e) => handleDelete(v, e)}
-                            title="Delete video"
-                            className="rounded-xl border border-zinc-800 p-1.5 text-zinc-400 hover:border-red-500/40 hover:bg-red-500/20 hover:text-red-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
                         </div>
                       </div>
+                    </div>
+
+                    {/* Middle Row: Single-Row Scrollable Metadata Specs */}
+                    <div className="mt-2.5">{renderSpecStrip(v)}</div>
+
+                    {/* Bottom Row: Full-Width Action Bar (Zero Wrapping) */}
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        onClick={(e) => openPublishModal(v, e)}
+                        disabled={v.syncStatus !== "READY"}
+                        className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                      >
+                        <UploadCloud className="h-3.5 w-3.5 shrink-0" />
+                        Upload Now
+                      </button>
+                      {v.driveUrl && (
+                        <a
+                          href={v.driveUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          title="Open in Google Drive"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                          Drive
+                        </a>
+                      )}
+                      <button
+                        onClick={(e) => handleDelete(v, e)}
+                        title="Delete video"
+                        className="shrink-0 rounded-xl border border-zinc-800 p-1.5 text-zinc-400 hover:border-red-500/40 hover:bg-red-500/20 hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
 
                     {renderPublishJobs(v.id)}
@@ -1008,16 +975,14 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-zinc-800 px-4 py-3">
+            <div className="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
               <div className="min-w-0">
                 <div className="truncate text-sm font-bold text-white">
                   {playingVideo.displayTitle || playingVideo.fileName}
                 </div>
-                <div className="mt-0.5 truncate text-[10px] text-zinc-400">
-                  {playingVideo.fileName} •{" "}
-                  {formatDateTime(
-                    playingVideo.updatedAt || playingVideo.createdAt
-                  )}
+                <div className="truncate text-[10px] text-zinc-400">
+                  {formatDateTime(playingVideo.createdAt)} •{" "}
+                  {playingVideo.fileName}
                 </div>
               </div>
               <button
@@ -1035,12 +1000,12 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                 controls
                 autoPlay
                 playsInline
-                className="max-h-[60dvh] w-full bg-black object-contain"
+                className="max-h-[58dvh] w-full bg-black object-contain"
               />
             )}
 
             <div className="border-t border-zinc-800/80 bg-zinc-900/50 px-4 py-2.5">
-              {renderMetadataChips(playingVideo, true)}
+              {renderSpecStrip(playingVideo)}
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-zinc-800 p-3">
@@ -1049,17 +1014,17 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                   href={playingVideo.driveUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                   Open in Drive
                 </a>
               )}
               <button
                 onClick={() => openPublishModal(playingVideo)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white hover:from-indigo-500 hover:to-violet-500"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white hover:from-indigo-500 hover:to-violet-500"
               >
-                <UploadCloud className="h-3.5 w-3.5" />
+                <UploadCloud className="h-3.5 w-3.5 shrink-0" />
                 Upload Now
               </button>
             </div>
@@ -1078,50 +1043,56 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
             className="w-full max-w-md rounded-3xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl"
           >
             <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-amber-500/35 bg-amber-500/15 text-amber-300">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-amber-500/35 bg-amber-500/15 text-amber-300">
                   <Eraser className="h-4 w-4" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-white">
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-bold text-white">
                     Clean Google Drive
                   </h3>
-                  <p className="text-[11px] text-zinc-400">
-                    Permanently removes videos from Drive to free space
+                  <p className="truncate text-[11px] text-zinc-400">
+                    Permanently deletes videos from Drive
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setCleanModalOpen(false)}
                 disabled={cleaningDrive}
-                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                className="shrink-0 rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            {storage?.totalBytes && storage.totalBytes > 0 ? (
+            {hasQuota && (
               <div className="mb-4 grid grid-cols-3 gap-2 rounded-2xl border border-zinc-800 bg-zinc-950/80 p-3 text-center">
                 <div>
-                  <div className="text-[10px] text-zinc-400">Total</div>
-                  <div className="text-xs font-bold text-white">
-                    {formatBytesPrecise(storage.totalBytes)}
+                  <div className="whitespace-nowrap text-[10px] text-zinc-400">
+                    Total
+                  </div>
+                  <div className="whitespace-nowrap text-xs font-bold text-white">
+                    {formatBytesPrecise(totalBytes)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-zinc-400">Used</div>
-                  <div className="text-xs font-bold text-amber-300">
-                    {formatBytesPrecise(storage.usedBytes)}
+                  <div className="whitespace-nowrap text-[10px] text-zinc-400">
+                    Used
+                  </div>
+                  <div className="whitespace-nowrap text-xs font-bold text-amber-300">
+                    {formatBytesPrecise(usedBytes)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-zinc-400">Remaining</div>
-                  <div className="text-xs font-bold text-emerald-400">
-                    {formatBytesPrecise(storage.remainingBytes)}
+                  <div className="whitespace-nowrap text-[10px] text-zinc-400">
+                    Remaining
+                  </div>
+                  <div className="whitespace-nowrap text-xs font-bold text-emerald-400">
+                    {formatBytesPrecise(remainingBytes)}
                   </div>
                 </div>
               </div>
-            ) : null}
+            )}
 
             <div className="space-y-2">
               {[
@@ -1132,7 +1103,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                 },
                 {
                   keep: 1,
-                  title: "Keep Only Latest Video (#1)",
+                  title: "Keep Only Latest (#1)",
                   desc: "Clean all previous renders from Drive & DB",
                 },
                 {
@@ -1162,22 +1133,22 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                   >
                     <div className="min-w-0">
                       <div
-                        className={`text-xs font-semibold ${
+                        className={`truncate text-xs font-semibold ${
                           isDanger ? "text-red-300" : "text-white"
                         }`}
                       >
                         {opt.title}
                       </div>
-                      <div className="text-[10px] text-zinc-400">
+                      <div className="truncate text-[10px] text-zinc-400">
                         {opt.desc}
                       </div>
                     </div>
                     <div className="shrink-0 text-right">
-                      <div className="text-[11px] font-bold text-zinc-200">
+                      <div className="whitespace-nowrap text-[11px] font-bold text-zinc-200">
                         {targetVideos.length} video
                         {targetVideos.length === 1 ? "" : "s"}
                       </div>
-                      <div className="text-[10px] text-emerald-400">
+                      <div className="whitespace-nowrap text-[10px] text-emerald-400">
                         Free {formatBytesPrecise(bytesToFree)}
                       </div>
                     </div>
@@ -1241,7 +1212,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                         {opt.key === "INSTAGRAM" && (
                           <Instagram className="h-4 w-4" />
                         )}
-                        <span className="text-xs font-semibold">
+                        <span className="whitespace-nowrap text-xs font-semibold">
                           {opt.label}
                         </span>
                         <span className="max-w-full truncate text-[9px] opacity-80">
@@ -1255,8 +1226,8 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
 
               <div>
                 <div className="mb-1 flex items-center justify-between gap-2">
-                  <label className="text-[11px] font-medium text-zinc-400">
-                    Full Chat Upload Prompt (auto-updates per platform)
+                  <label className="truncate text-[11px] font-medium text-zinc-400">
+                    Full Chat Upload Prompt
                   </label>
                   <button
                     type="button"
@@ -1269,7 +1240,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                         )
                       )
                     }
-                    className="text-[10px] font-medium text-indigo-400 hover:text-indigo-300"
+                    className="shrink-0 whitespace-nowrap text-[10px] font-medium text-indigo-400 hover:text-indigo-300"
                   >
                     Reset template
                   </button>
@@ -1311,7 +1282,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                   selectedPlatforms.length === 0 ||
                   !uploadPrompt.trim()
                 }
-                className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-xs font-semibold text-white hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
+                className="w-full whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-xs font-semibold text-white hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
               >
                 {submitting
                   ? "Sending to Chat..."

@@ -287,6 +287,7 @@ export async function scanLinkedMedia(
         type: "media.detected",
         conversationId: convId,
         localFilePath: filePath,
+        fileModifiedAt: Math.floor(stat.mtimeMs),
         ...meta,
       });
       if (sent) {
