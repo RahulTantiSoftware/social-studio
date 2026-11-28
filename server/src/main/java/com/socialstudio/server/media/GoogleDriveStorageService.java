@@ -186,4 +186,72 @@ public class GoogleDriveStorageService {
             log.debug("Client closed Drive stream early for {}: {}", fileId, e.getMessage());
         }
     }
+
+    public record DriveQuota(
+            long totalBytes,
+            long usedBytes,
+            long remainingBytes,
+            long usedInDriveBytes,
+            long usedInTrashBytes
+    ) {}
+
+    public Optional<DriveQuota> getStorageQuota(SocialAccount driveAcc) {
+        try {
+            String accessToken = oauthService.getValidAccessToken(driveAcc);
+            HttpRequest req = HttpRequest.newBuilder(
+                            URI.create("https://www.googleapis.com/drive/v3/about?fields=storageQuota"))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() >= 300) {
+                log.warn("Google Drive quota check failed ({}): {}", res.statusCode(), res.body());
+                return Optional.empty();
+            }
+            JsonNode q = objectMapper.readTree(res.body()).path("storageQuota");
+            long limit = parseLong(q.path("limit").asString("0"));
+            long usage = parseLong(q.path("usage").asString("0"));
+            long usageInDrive = parseLong(q.path("usageInDrive").asString("0"));
+            long usageInTrash = parseLong(q.path("usageInDriveTrash").asString("0"));
+            long remaining = limit > 0 ? Math.max(0L, limit - usage) : 0L;
+            return Optional.of(new DriveQuota(limit, usage, remaining, usageInDrive, usageInTrash));
+        } catch (Exception e) {
+            log.warn("Failed to read Google Drive storageQuota: {}", e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Permanently deletes a file from Google Drive (immediately freeing quota).
+     * Returns true if deleted or already missing (404).
+     */
+    public boolean deleteFile(SocialAccount driveAcc, String fileId) {
+        if (fileId == null || fileId.isBlank()) return false;
+        try {
+            String accessToken = oauthService.getValidAccessToken(driveAcc);
+            HttpRequest req = HttpRequest.newBuilder(
+                            URI.create("https://www.googleapis.com/drive/v3/files/" + fileId))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .DELETE()
+                    .build();
+            HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() < 300 || res.statusCode() == 404) {
+                return true;
+            }
+            log.warn("Google Drive delete failed for {} ({}): {}", fileId, res.statusCode(), res.body());
+            return false;
+        } catch (Exception e) {
+            log.warn("Failed to delete Google Drive file {}: {}", fileId, e.getMessage());
+            return false;
+        }
+    }
+
+    private static long parseLong(String value) {
+        if (value == null || value.isBlank()) return 0L;
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
 }

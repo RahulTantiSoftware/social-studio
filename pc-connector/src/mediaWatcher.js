@@ -167,15 +167,16 @@ async function probeVideo(filePath) {
   try {
     const { stdout } = await execFileAsync("ffprobe", [
       "-v", "error",
-      "-select_streams", "v:0",
-      "-show_entries", "stream=width,height:format=duration",
+      "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate:format=duration",
       "-of", "json",
       filePath,
     ]);
     const info = JSON.parse(stdout);
-    const stream = info.streams?.[0] || {};
-    const width = Number(stream.width || 0);
-    const height = Number(stream.height || 0);
+    const streams = Array.isArray(info.streams) ? info.streams : [];
+    const vStream = streams.find((s) => s.codec_type === "video") || streams[0] || {};
+    const aStream = streams.find((s) => s.codec_type === "audio") || {};
+    const width = Number(vStream.width || 0);
+    const height = Number(vStream.height || 0);
     const durationSec = Math.round(Number(info.format?.duration || 0)) || null;
     const resolution = width && height ? `${width}x${height}` : null;
     let aspectRatio = null;
@@ -185,10 +186,25 @@ async function probeVideo(filePath) {
       else if (Math.abs(width / height - 1) < 0.08) aspectRatio = "1:1";
       else aspectRatio = `${width}:${height}`;
     }
+    let fps = null;
+    if (typeof vStream.r_frame_rate === "string" && vStream.r_frame_rate.includes("/")) {
+      const [num, den] = vStream.r_frame_rate.split("/").map(Number);
+      if (num > 0 && den > 0) fps = Math.round((num / den) * 10) / 10;
+    }
+    const videoCodec = vStream.codec_name || null;
+    const audioCodec = aStream.codec_name || null;
     const fileSizeBytes = fs.statSync(filePath).size;
-    return { durationSec, resolution, aspectRatio, fileSizeBytes };
+    return { durationSec, resolution, aspectRatio, fileSizeBytes, fps, videoCodec, audioCodec };
   } catch {
-    return { durationSec: null, resolution: null, aspectRatio: null, fileSizeBytes: null };
+    return {
+      durationSec: null,
+      resolution: null,
+      aspectRatio: null,
+      fileSizeBytes: null,
+      fps: null,
+      videoCodec: null,
+      audioCodec: null,
+    };
   }
 }
 

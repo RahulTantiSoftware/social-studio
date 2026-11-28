@@ -161,8 +161,13 @@ export interface MediaAssetDto {
   userId: string;
   conversationId: string | null;
   fileName: string;
+  displayTitle?: string | null;
+  storageProvider?: string | null;
   durationSec: number | null;
   fileSizeBytes: number | null;
+  fps?: number | null;
+  videoCodec?: string | null;
+  audioCodec?: string | null;
   resolution: string | null;
   aspectRatio: string | null;
   syncStatus: "PENDING" | "UPLOADING" | "READY" | "FAILED";
@@ -170,6 +175,7 @@ export interface MediaAssetDto {
   thumbUrl: string | null;
   driveUrl?: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface StorageStatusDto {
@@ -178,6 +184,19 @@ export interface StorageStatusDto {
   reachable: boolean;
   bucket: string;
   error: string;
+  totalBytes?: number;
+  usedBytes?: number;
+  remainingBytes?: number;
+  usedInDriveBytes?: number;
+  usedInTrashBytes?: number;
+}
+
+export interface CleanDriveResultDto {
+  deletedVideos: number;
+  deletedDriveFiles: number;
+  freedBytes: number;
+  remainingVideos: number;
+  storage: StorageStatusDto;
 }
 
 export type SocialPlatform = "YOUTUBE" | "INSTAGRAM" | "FACEBOOK" | "GOOGLE_DRIVE";
@@ -295,6 +314,11 @@ export const mediaApi = {
     }),
   remove: (id: string) =>
     apiFetch<void>(`/api/media/${id}`, { method: "DELETE" }),
+  cleanDrive: (keepLatest: number) =>
+    apiFetch<CleanDriveResultDto>("/api/media/storage/clean", {
+      method: "POST",
+      body: JSON.stringify({ keepLatest }),
+    }),
 };
 
 export interface ChatAttachmentRef {

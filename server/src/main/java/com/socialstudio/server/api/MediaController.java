@@ -18,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -31,15 +32,21 @@ public class MediaController {
             String userId,
             String conversationId,
             String fileName,
+            String displayTitle,
+            String storageProvider,
             Integer durationSec,
             Long fileSizeBytes,
+            Double fps,
+            String videoCodec,
+            String audioCodec,
             String resolution,
             String aspectRatio,
             String syncStatus,
             String videoUrl,
             String thumbUrl,
             String driveUrl,
-            Instant createdAt
+            Instant createdAt,
+            Instant updatedAt
     ) {
         public static MediaAssetDto from(MediaAsset m, R2StorageService r2) {
             String fileName = "video.mp4";
@@ -48,19 +55,33 @@ public class MediaController {
                 int slash = normalized.lastIndexOf('/');
                 fileName = slash >= 0 ? normalized.substring(slash + 1) : normalized;
             }
+            String title = m.getDisplayTitle();
+            if (title == null || title.isBlank()) {
+                title = fileName.replaceAll("\\.[^.]+$", "")
+                        .replaceFirst("^(?:RivaanshPrep|GramGyanKendra|BrainoraSP|Brainora)[_-]+", "")
+                        .replaceAll("[_-]+(?:1080x1920|1920x1080|9x16|16x9)$", "")
+                        .replaceAll("[_-]+", " ")
+                        .trim();
+                if (title.isBlank()) title = fileName;
+            }
             boolean ready = m.getSyncStatus() == MediaAsset.SyncStatus.READY;
             boolean inDrive = GoogleDriveStorageService.isDriveKey(m.getR2VideoKey());
+            String provider = m.getStorageProvider() != null
+                    ? m.getStorageProvider()
+                    : (inDrive ? "GOOGLE_DRIVE" : "CLOUD");
             String videoUrl = null;
             String thumbUrl = null;
-            String driveUrl = null;
+            String driveUrl = m.getDriveWebUrl();
             if (ready) {
                 if (inDrive) {
                     videoUrl = "/api/media/" + m.getId() + "/stream";
                     thumbUrl = GoogleDriveStorageService.isDriveKey(m.getR2ThumbKey())
                             ? "/api/media/" + m.getId() + "/thumb"
                             : null;
-                    driveUrl = GoogleDriveStorageService.viewUrl(
-                            GoogleDriveStorageService.extractFileId(m.getR2VideoKey()));
+                    if (driveUrl == null || driveUrl.isBlank()) {
+                        driveUrl = GoogleDriveStorageService.viewUrl(
+                                GoogleDriveStorageService.extractFileId(m.getR2VideoKey()));
+                    }
                 } else {
                     videoUrl = r2.presignGetUrl(m.getR2VideoKey(), Duration.ofHours(1));
                     thumbUrl = r2.presignGetUrl(m.getR2ThumbKey(), Duration.ofHours(1));
@@ -71,15 +92,21 @@ public class MediaController {
                     m.getUser().getId(),
                     m.getConversation() != null ? m.getConversation().getId() : null,
                     fileName,
+                    title,
+                    provider,
                     m.getDurationSec(),
                     m.getFileSizeBytes(),
+                    m.getFps(),
+                    m.getVideoCodec(),
+                    m.getAudioCodec(),
                     m.getResolution(),
                     m.getAspectRatio(),
                     m.getSyncStatus().name(),
                     videoUrl,
                     thumbUrl,
                     driveUrl,
-                    m.getCreatedAt()
+                    m.getCreatedAt(),
+                    m.getUpdatedAt() != null ? m.getUpdatedAt() : m.getCreatedAt()
             );
         }
     }
@@ -158,22 +185,67 @@ public class MediaController {
         Optional<SocialAccount> drive = user != null
                 ? googleDriveStorageService.findDriveAccount(user.getId())
                 : Optional.empty();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "Google Drive");
+        out.put("configured", true);
         if (drive.isPresent()) {
-            return Map.of(
-                    "provider", "Google Drive",
-                    "configured", true,
-                    "reachable", true,
-                    "bucket", drive.get().getAccountName() != null ? drive.get().getAccountName() : "Social Studio",
-                    "error", ""
-            );
+            out.put("reachable", true);
+            out.put("bucket", drive.get().getAccountName() != null ? drive.get().getAccountName() : "Social Studio");
+            out.put("error", "");
+            googleDriveStorageService.getStorageQuota(drive.get()).ifPresent(q -> {
+                out.put("totalBytes", q.totalBytes());
+                out.put("usedBytes", q.usedBytes());
+                out.put("remainingBytes", q.remainingBytes());
+                out.put("usedInDriveBytes", q.usedInDriveBytes());
+                out.put("usedInTrashBytes", q.usedInTrashBytes());
+            });
+            return out;
         }
-        return Map.of(
-                "provider", "Google Drive",
-                "configured", true,
-                "reachable", false,
-                "bucket", "",
-                "error", "Connect Google Drive in the Social tab to store & review videos"
-        );
+        out.put("reachable", false);
+        out.put("bucket", "");
+        out.put("error", "Connect Google Drive in the Social tab to store & review videos");
+        return out;
+    }
+
+    public record CleanDriveRequest(Integer keepLatest) {}
+
+    @PostMapping("/storage/clean")
+    public Map<String, Object> cleanDrive(
+            @AuthenticationPrincipal User user,
+            @RequestBody(required = false) CleanDriveRequest req
+    ) {
+        int keepLatest = req != null && req.keepLatest() != null ? Math.max(0, req.keepLatest()) : 0;
+        Optional<SocialAccount> driveAcc = googleDriveStorageService.findDriveAccount(user.getId());
+        List<MediaAsset> all = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+
+        int deletedVideos = 0;
+        int deletedDriveFiles = 0;
+        long freedBytes = 0L;
+
+        for (int i = keepLatest; i < all.size(); i++) {
+            MediaAsset asset = all.get(i);
+            if (driveAcc.isPresent()) {
+                deletedDriveFiles += deleteAssetFromDrive(driveAcc.get(), asset);
+            }
+            if (asset.getFileSizeBytes() != null && asset.getFileSizeBytes() > 0) {
+                freedBytes += asset.getFileSizeBytes();
+            }
+            mediaAssetRepository.delete(asset);
+            deletedVideos++;
+        }
+
+        sseHubService.sendToUserOrAdmin(user.getId(), "media.cleaned", Map.of(
+                "deletedVideos", deletedVideos,
+                "freedBytes", freedBytes
+        ));
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("deletedVideos", deletedVideos);
+        out.put("deletedDriveFiles", deletedDriveFiles);
+        out.put("freedBytes", freedBytes);
+        out.put("remainingVideos", Math.min(keepLatest, all.size()));
+        out.put("storage", storageStatus(user));
+        return out;
     }
 
     @GetMapping("/{id}/stream")
@@ -225,7 +297,26 @@ public class MediaController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteMedia(@AuthenticationPrincipal User user, @PathVariable String id) {
         MediaAsset asset = requireAccess(user, id);
+        googleDriveStorageService.findDriveAccount(asset.getUser().getId())
+                .ifPresent(driveAcc -> deleteAssetFromDrive(driveAcc, asset));
         mediaAssetRepository.delete(asset);
+    }
+
+    private int deleteAssetFromDrive(SocialAccount driveAcc, MediaAsset asset) {
+        int count = 0;
+        String videoFileId = asset.getDriveFileId();
+        if (videoFileId == null || videoFileId.isBlank()) {
+            videoFileId = GoogleDriveStorageService.extractFileId(asset.getR2VideoKey());
+        }
+        if (videoFileId != null && googleDriveStorageService.deleteFile(driveAcc, videoFileId)) {
+            count++;
+        }
+        String thumbFileId = GoogleDriveStorageService.extractFileId(asset.getR2ThumbKey());
+        if (thumbFileId != null && !thumbFileId.equals(videoFileId)
+                && googleDriveStorageService.deleteFile(driveAcc, thumbFileId)) {
+            count++;
+        }
+        return count;
     }
 
     private MediaAsset requireAccess(User user, String mediaId) {

@@ -33,9 +33,29 @@ public class MediaAsset {
     @Column(length = 300)
     private String r2ThumbKey;
 
+    @Column(length = 240)
+    private String displayTitle;
+
+    @Column(length = 32)
+    private String storageProvider;
+
+    @Column(length = 128)
+    private String driveFileId;
+
+    @Column(length = 500)
+    private String driveWebUrl;
+
     private Integer durationSec;
 
     private Long fileSizeBytes;
+
+    private Double fps;
+
+    @Column(length = 32)
+    private String videoCodec;
+
+    @Column(length = 32)
+    private String audioCodec;
 
     @Column(length = 32)
     private String resolution;
@@ -47,8 +67,10 @@ public class MediaAsset {
     @Column(nullable = false, length = 20)
     private SyncStatus syncStatus = SyncStatus.PENDING;
 
-    @Column(nullable = false, updatable = false)
+    @Column(nullable = false)
     private Instant createdAt = Instant.now();
+
+    private Instant updatedAt = Instant.now();
 
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
@@ -68,11 +90,32 @@ public class MediaAsset {
     public String getR2ThumbKey() { return r2ThumbKey; }
     public void setR2ThumbKey(String r2ThumbKey) { this.r2ThumbKey = r2ThumbKey; }
 
+    public String getDisplayTitle() { return displayTitle; }
+    public void setDisplayTitle(String displayTitle) { this.displayTitle = displayTitle; }
+
+    public String getStorageProvider() { return storageProvider; }
+    public void setStorageProvider(String storageProvider) { this.storageProvider = storageProvider; }
+
+    public String getDriveFileId() { return driveFileId; }
+    public void setDriveFileId(String driveFileId) { this.driveFileId = driveFileId; }
+
+    public String getDriveWebUrl() { return driveWebUrl; }
+    public void setDriveWebUrl(String driveWebUrl) { this.driveWebUrl = driveWebUrl; }
+
     public Integer getDurationSec() { return durationSec; }
     public void setDurationSec(Integer durationSec) { this.durationSec = durationSec; }
 
     public Long getFileSizeBytes() { return fileSizeBytes; }
     public void setFileSizeBytes(Long fileSizeBytes) { this.fileSizeBytes = fileSizeBytes; }
+
+    public Double getFps() { return fps; }
+    public void setFps(Double fps) { this.fps = fps; }
+
+    public String getVideoCodec() { return videoCodec; }
+    public void setVideoCodec(String videoCodec) { this.videoCodec = videoCodec; }
+
+    public String getAudioCodec() { return audioCodec; }
+    public void setAudioCodec(String audioCodec) { this.audioCodec = audioCodec; }
 
     public String getResolution() { return resolution; }
     public void setResolution(String resolution) { this.resolution = resolution; }
@@ -85,4 +128,7 @@ public class MediaAsset {
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+
+    public Instant getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
 }

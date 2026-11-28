@@ -384,6 +384,21 @@ public class ConnectorHubService {
             String aspectRatio,
             Long fileSizeBytes
     ) {
+        return registerDetectedMedia(agyConversationId, localFilePath, durationSec, resolution, aspectRatio, fileSizeBytes, null, null, null);
+    }
+
+    @Transactional
+    public Map<String, Object> registerDetectedMedia(
+            String agyConversationId,
+            String localFilePath,
+            Integer durationSec,
+            String resolution,
+            String aspectRatio,
+            Long fileSizeBytes,
+            Double fps,
+            String videoCodec,
+            String audioCodec
+    ) {
         Optional<UserConversation> convOpt = conversationRepository.findByAgyConversationId(agyConversationId);
         if (convOpt.isEmpty()) return Map.of();
 
@@ -407,18 +422,31 @@ public class ConnectorHubService {
                 && (driveOpt.isEmpty() || alreadyInDrive)
                 && (fileSizeBytes == null
                     || Objects.equals(existing.getFileSizeBytes(), fileSizeBytes))) {
+            // Backfill missing metadata fields if newly probed
+            boolean dirty = false;
+            if (existing.getFps() == null && fps != null) { existing.setFps(fps); dirty = true; }
+            if (existing.getVideoCodec() == null && videoCodec != null) { existing.setVideoCodec(videoCodec); dirty = true; }
+            if (existing.getAudioCodec() == null && audioCodec != null) { existing.setAudioCodec(audioCodec); dirty = true; }
+            if (existing.getDisplayTitle() == null) { existing.setDisplayTitle(prettyTitleFromPath(localFilePath)); dirty = true; }
+            if (dirty) mediaAssetRepository.save(existing);
             return Map.of(); // already uploaded & unchanged
         }
 
+        Instant now = Instant.now();
         MediaAsset asset = existing != null ? existing : new MediaAsset();
         asset.setUser(conv.getUser());
         asset.setConversation(conv);
         asset.setLocalFilePath(localFilePath);
+        asset.setDisplayTitle(prettyTitleFromPath(localFilePath));
         asset.setDurationSec(durationSec);
         asset.setFileSizeBytes(fileSizeBytes);
+        asset.setFps(fps);
+        asset.setVideoCodec(videoCodec);
+        asset.setAudioCodec(audioCodec);
         asset.setResolution(resolution);
         asset.setAspectRatio(aspectRatio);
-        asset.setCreatedAt(Instant.now());
+        asset.setCreatedAt(now);
+        asset.setUpdatedAt(now);
         asset.setSyncStatus(MediaAsset.SyncStatus.UPLOADING);
 
         if (driveOpt.isPresent()) {
@@ -428,6 +456,7 @@ public class ConnectorHubService {
             try {
                 String videoPutUrl = googleDriveStorageService.initiateResumableUpload(driveAcc, baseName, "video/mp4");
                 String thumbPutUrl = googleDriveStorageService.initiateResumableUpload(driveAcc, thumbName, "image/jpeg");
+                asset.setStorageProvider("GOOGLE_DRIVE");
                 MediaAsset saved = mediaAssetRepository.save(asset);
                 return Map.of(
                         "type", "media.upload_url",
@@ -447,6 +476,7 @@ public class ConnectorHubService {
         long ver = System.currentTimeMillis();
         String videoKey = r2StorageService.buildKey("videos", conv.getUser().getId(), asset.getId() + "_" + ver + ".mp4");
         String thumbKey = r2StorageService.buildKey("thumbs", conv.getUser().getId(), asset.getId() + "_" + ver + ".jpg");
+        asset.setStorageProvider("CLOUD");
         asset.setR2VideoKey(videoKey);
         asset.setR2ThumbKey(thumbKey);
         MediaAsset saved = mediaAssetRepository.save(asset);
@@ -473,10 +503,15 @@ public class ConnectorHubService {
                 ? root.get("durationSec").asInt() : null;
         Long fileSize = root.has("fileSizeBytes") && !root.get("fileSizeBytes").isNull()
                 ? root.get("fileSizeBytes").asLong() : null;
+        Double fps = root.has("fps") && !root.get("fps").isNull()
+                ? root.get("fps").asDouble() : null;
+        String videoCodec = root.path("videoCodec").asString(null);
+        String audioCodec = root.path("audioCodec").asString(null);
         String resolution = root.path("resolution").asString(null);
         String aspectRatio = root.path("aspectRatio").asString(null);
 
-        Map<String, Object> uploadMsg = registerDetectedMedia(agyId, localPath, duration, resolution, aspectRatio, fileSize);
+        Map<String, Object> uploadMsg = registerDetectedMedia(
+                agyId, localPath, duration, resolution, aspectRatio, fileSize, fps, videoCodec, audioCodec);
         if (!uploadMsg.isEmpty()) {
             sendRaw(session, uploadMsg);
         }
@@ -491,11 +526,18 @@ public class ConnectorHubService {
     public void markMediaUploadComplete(String mediaId, boolean success, String driveVideoId, String driveThumbId) {
         mediaAssetRepository.findById(mediaId).ifPresent(asset -> {
             if (success && driveVideoId != null && !driveVideoId.isBlank()) {
-                asset.setR2VideoKey(GoogleDriveStorageService.GDRIVE_PREFIX + driveVideoId.trim());
+                String cleanId = driveVideoId.trim();
+                asset.setR2VideoKey(GoogleDriveStorageService.GDRIVE_PREFIX + cleanId);
+                asset.setStorageProvider("GOOGLE_DRIVE");
+                asset.setDriveFileId(cleanId);
+                asset.setDriveWebUrl(GoogleDriveStorageService.viewUrl(cleanId));
             }
             if (success && driveThumbId != null && !driveThumbId.isBlank()) {
                 asset.setR2ThumbKey(GoogleDriveStorageService.GDRIVE_PREFIX + driveThumbId.trim());
             }
+            Instant now = Instant.now();
+            asset.setCreatedAt(now);
+            asset.setUpdatedAt(now);
             asset.setSyncStatus(success ? MediaAsset.SyncStatus.READY : MediaAsset.SyncStatus.FAILED);
             MediaAsset saved = mediaAssetRepository.save(asset);
 
@@ -604,6 +646,14 @@ public class ConnectorHubService {
         String norm = filePath.replace('\\', '/').trim();
         int slash = norm.lastIndexOf('/');
         return slash >= 0 ? norm.substring(slash + 1) : norm;
+    }
+
+    private String prettyTitleFromPath(String filePath) {
+        String name = extractFileName(filePath).replaceAll("\\.[^.]+$", "");
+        name = name.replaceFirst("^(?:RivaanshPrep|GramGyanKendra|BrainoraSP|Brainora)[_-]+", "");
+        name = name.replaceAll("[_-]+(?:1080x1920|1920x1080|9x16|16x9)$", "");
+        name = name.replaceAll("[_-]+", " ").trim();
+        return name.isBlank() ? extractFileName(filePath) : name;
     }
 
     private String normalizePathKey(String filePath) {
