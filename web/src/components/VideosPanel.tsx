@@ -92,41 +92,43 @@ function buildUploadPromptTemplate(
   if (targets.length === 1) {
     if (hasYT) {
       return [
-        `Upload video "${fileName}" to YouTube Shorts.`,
-        `- Create a catchy YouTube Shorts Title (under 70 chars), SEO Description, and Hashtags (#shorts + topic tags).`,
+        `Upload video "${fileName}" to YouTube Shorts with a FULL viral SEO package:`,
+        `- High-CTR Hook Title (<=70 chars, curiosity/power words, #shorts, NO < or >).`,
+        `- Viral SEO Description (2-line hook, key takeaways, Comment/Homework CTA, Subscribe CTA, and 10-15 niche #hashtags).`,
+        `- 15-20 high-search YouTube SEO tags (Hindi + Hinglish + English keywords), best categoryId (27=Education), defaultLanguage (hi), madeForKids=false.`,
         `- Visibility: ${visibility}.`,
-        `- Upload to YouTube now and reply with the final Title, Description, and live YouTube link.`,
+        `- Upload to YouTube now and reply with the final Title, Description, Tags, and live YouTube Shorts link.`,
       ].join("\n");
     }
     if (hasFB) {
       return [
         `Upload video "${fileName}" to Facebook Reels.`,
-        `- Create an engaging Facebook Reels Caption with a hook and relevant Hashtags.`,
+        `- Create a viral Facebook Reels Caption with a strong hook, Comment CTA, and 10+ trending Hashtags.`,
         `- Upload to Facebook Page now and reply with the final Caption and live Facebook link.`,
       ].join("\n");
     }
     return [
       `Upload video "${fileName}" to Instagram Reels.`,
-      `- Create a short punchy Instagram Reels Caption with CTA (save/share/follow) and Hashtags (#reels + niche tags).`,
+      `- Create a viral Instagram Reels Caption with a hook, save/share/comment CTA, and 15+ niche Hashtags (#reels + topic tags).`,
       `- Upload to Instagram now and reply with the final Caption and live Instagram link.`,
     ].join("\n");
   }
 
-  const lines = [`Upload video "${fileName}" to ${targetPhrase}.`];
+  const lines = [`Upload video "${fileName}" to ${targetPhrase} with FULL viral SEO:`];
   if (hasYT) {
     lines.push(
-      `- YouTube: Catchy Title (<70 chars), SEO Description, #shorts hashtags, Visibility: ${visibility}.`
+      `- YouTube: High-CTR Hook Title (<=70 chars, no < or >), Viral SEO Description + Comment CTA, 15-20 Hindi/English search tags, categoryId=27, defaultLanguage=hi, madeForKids=false, Visibility: ${visibility}.`
     );
   }
   if (hasFB) {
-    lines.push(`- Facebook: Engaging Reels Caption with hook & hashtags.`);
+    lines.push(`- Facebook: Viral Reels Caption with hook, CTA & trending hashtags.`);
   }
   if (hasIG) {
-    lines.push(`- Instagram: Punchy Reels Caption with CTA & #reels hashtags.`);
+    lines.push(`- Instagram: Viral Reels Caption with save/share CTA & #reels niche hashtags.`);
   }
   const pluralLabel = targets.length === 3 ? "all 3 platforms" : "both platforms";
   lines.push(
-    `- Upload to ${pluralLabel} now and reply with each platform's Title/Caption and live link.`
+    `- Upload to ${pluralLabel} now and reply with each platform's Title/Caption, Tags, and live link.`
   );
   return lines.join("\n");
 }

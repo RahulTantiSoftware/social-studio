@@ -34,6 +34,17 @@ public class PublishJob {
     @Lob
     private String caption;
 
+    @Lob
+    private String tags;
+
+    @Column(length = 16)
+    private String categoryId = "27";
+
+    @Column(length = 16)
+    private String defaultLanguage = "hi";
+
+    private Boolean madeForKids = false;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private Visibility visibility = Visibility.PUBLIC;
@@ -73,6 +84,18 @@ public class PublishJob {
 
     public String getCaption() { return caption; }
     public void setCaption(String caption) { this.caption = caption; }
+
+    public String getTags() { return tags; }
+    public void setTags(String tags) { this.tags = tags; }
+
+    public String getCategoryId() { return categoryId; }
+    public void setCategoryId(String categoryId) { this.categoryId = categoryId; }
+
+    public String getDefaultLanguage() { return defaultLanguage; }
+    public void setDefaultLanguage(String defaultLanguage) { this.defaultLanguage = defaultLanguage; }
+
+    public Boolean getMadeForKids() { return madeForKids; }
+    public void setMadeForKids(Boolean madeForKids) { this.madeForKids = madeForKids; }
 
     public Visibility getVisibility() { return visibility; }
     public void setVisibility(Visibility visibility) { this.visibility = visibility; }

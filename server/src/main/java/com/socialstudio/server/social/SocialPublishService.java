@@ -26,7 +26,14 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class SocialPublishService {
@@ -104,13 +111,41 @@ public class SocialPublishService {
         }
 
         String privacy = job.getVisibility().name().toLowerCase();
-        Map<String, Object> metadata = Map.of(
-                "snippet", Map.of(
-                        "title", job.getTitle() != null && !job.getTitle().isBlank() ? job.getTitle() : "New Video",
-                        "description", job.getCaption() != null ? job.getCaption() : ""
-                ),
-                "status", Map.of("privacyStatus", privacy)
+        boolean isShort = "9:16".equals(media.getAspectRatio())
+                || (media.getDurationSec() != null && media.getDurationSec() > 0 && media.getDurationSec() <= 60);
+
+        String cleanTitle = sanitizeYouTubeText(
+                job.getTitle() != null && !job.getTitle().isBlank() ? job.getTitle() : "New Video",
+                100
         );
+        String cleanDesc = sanitizeYouTubeText(job.getCaption() != null ? job.getCaption() : "", 4900);
+        if (isShort && !cleanDesc.toLowerCase().contains("#shorts")) {
+            cleanDesc = (cleanDesc.isBlank() ? "" : cleanDesc + "\n\n") + "#shorts";
+        }
+        List<String> ytTags = buildYouTubeTags(job.getTags(), cleanDesc, isShort);
+        String categoryId = job.getCategoryId() != null && !job.getCategoryId().isBlank()
+                ? job.getCategoryId().trim() : "27";
+        String lang = job.getDefaultLanguage() != null && !job.getDefaultLanguage().isBlank()
+                ? job.getDefaultLanguage().trim() : "hi";
+        boolean madeForKids = Boolean.TRUE.equals(job.getMadeForKids());
+
+        Map<String, Object> snippet = new LinkedHashMap<>();
+        snippet.put("title", cleanTitle);
+        snippet.put("description", cleanDesc);
+        snippet.put("categoryId", categoryId);
+        snippet.put("defaultLanguage", lang);
+        snippet.put("defaultAudioLanguage", lang);
+        if (!ytTags.isEmpty()) {
+            snippet.put("tags", ytTags);
+        }
+
+        Map<String, Object> statusMap = new LinkedHashMap<>();
+        statusMap.put("privacyStatus", privacy);
+        statusMap.put("selfDeclaredMadeForKids", madeForKids);
+        statusMap.put("embeddable", true);
+        statusMap.put("publicStatsViewable", true);
+
+        Map<String, Object> metadata = Map.of("snippet", snippet, "status", statusMap);
         String metaJson = objectMapper.writeValueAsString(metadata);
 
         // Step 1: Initiate YouTube Resumable Upload session
@@ -147,7 +182,77 @@ public class SocialPublishService {
         if (videoId.isBlank()) {
             throw new IllegalStateException("YouTube response missing video id");
         }
-        updateStatus(job, PublishJob.Status.PUBLISHED, videoId, "https://www.youtube.com/watch?v=" + videoId, null);
+
+        // Step 3: Best-effort custom thumbnail upload from Drive (especially helpful for 16:9 videos)
+        tryUploadYouTubeThumbnail(media, videoId, accessToken);
+
+        String postUrl = isShort
+                ? "https://www.youtube.com/shorts/" + videoId
+                : "https://www.youtube.com/watch?v=" + videoId;
+        updateStatus(job, PublishJob.Status.PUBLISHED, videoId, postUrl, null);
+    }
+
+    private void tryUploadYouTubeThumbnail(MediaAsset media, String videoId, String accessToken) {
+        if (!GoogleDriveStorageService.isDriveKey(media.getR2ThumbKey())) return;
+        try {
+            String thumbFileId = GoogleDriveStorageService.extractFileId(media.getR2ThumbKey());
+            var driveAccOpt = googleDriveStorageService.findDriveAccount(media.getUser().getId());
+            if (driveAccOpt.isEmpty() || thumbFileId == null) return;
+            byte[] thumbBytes = googleDriveStorageService.downloadBytes(driveAccOpt.get(), thumbFileId);
+            if (thumbBytes == null || thumbBytes.length == 0) return;
+
+            HttpRequest thumbReq = HttpRequest.newBuilder(
+                            URI.create("https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=" + enc(videoId) + "&uploadType=media"))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Content-Type", "image/jpeg")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(thumbBytes))
+                    .build();
+            HttpResponse<String> thumbRes = httpClient.send(thumbReq, HttpResponse.BodyHandlers.ofString());
+            if (thumbRes.statusCode() >= 300) {
+                log.debug("YouTube custom thumbnail skipped for {} ({}): {}", videoId, thumbRes.statusCode(), thumbRes.body());
+            }
+        } catch (Exception e) {
+            log.debug("YouTube custom thumbnail best-effort failed for {}: {}", videoId, e.getMessage());
+        }
+    }
+
+    private static String sanitizeYouTubeText(String input, int maxLen) {
+        if (input == null) return "";
+        String cleaned = input.replace("<", "").replace(">", "").trim();
+        if (cleaned.length() > maxLen) {
+            cleaned = cleaned.substring(0, maxLen).trim();
+        }
+        return cleaned;
+    }
+
+    private static final Pattern HASHTAG_PATTERN = Pattern.compile("#([\\p{L}\\p{N}_]{2,40})");
+
+    private static List<String> buildYouTubeTags(String csvTags, String description, boolean isShort) {
+        Set<String> set = new LinkedHashSet<>();
+        if (isShort) set.add("shorts");
+        if (csvTags != null && !csvTags.isBlank()) {
+            for (String raw : csvTags.split(",")) {
+                String t = raw.trim().replaceFirst("^#+", "").replace("<", "").replace(">", "");
+                if (t.length() >= 2 && t.length() <= 60) set.add(t);
+            }
+        }
+        if (description != null && !description.isBlank()) {
+            Matcher m = HASHTAG_PATTERN.matcher(description);
+            while (m.find()) {
+                String tag = m.group(1).trim();
+                if (tag.length() >= 2 && tag.length() <= 60) set.add(tag);
+            }
+        }
+        // Respect YouTube's 500-char combined tags limit
+        List<String> result = new ArrayList<>();
+        int totalChars = 0;
+        for (String tag : set) {
+            int nextCost = tag.length() + (result.isEmpty() ? 0 : 1);
+            if (totalChars + nextCost > 480) break;
+            result.add(tag);
+            totalChars += nextCost;
+        }
+        return result;
     }
 
     private void publishToInstagram(PublishJob job, MediaAsset media, String igUserId, String accessToken) throws Exception {

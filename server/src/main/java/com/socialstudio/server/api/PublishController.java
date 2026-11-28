@@ -40,6 +40,11 @@ public class PublishController {
             String title,
             String caption,
             String description,
+            List<String> tags,
+            List<String> hashtags,
+            String categoryId,
+            String defaultLanguage,
+            Boolean madeForKids,
             PublishJob.Visibility visibility
     ) {}
 
@@ -237,13 +242,18 @@ public class PublishController {
 
         // 2. Dispatch structured upload task to the linked Antigravity Chat over WebSocket
         String publishAction = validAccountIds.isEmpty()
-                ? "Prepare platform-tailored Title, Description/Caption, and Hashtags for " + String.join(", ", targetPlatforms)
-                  + " and proceed with uploading using your configured channel tools."
-                : "Create platform-tailored Title, Description/Caption, and Hashtags for " + String.join(", ", targetPlatforms)
-                  + ", then trigger the upload via POST https://studio.rivaanshprep.com/api/media/" + media.getId()
-                  + "/publish with header 'Authorization: Bearer $CONNECTOR_TOKEN' and JSON body {socialAccountIds:"
-                  + validAccountIds + ", title, caption, visibility:\"" + visibility
-                  + "\"}, and reply ONLY with the title, description, hashtags, and live post status/link.";
+                ? "Prepare a FULL viral SEO package (High-CTR Hook Title <=70 chars with no < or >, engaging Description with hook + Comment CTA + Subscribe CTA + 10-15 hashtags, 15-20 Hindi+English search tags, categoryId, defaultLanguage, madeForKids=false) for "
+                  + String.join(", ", targetPlatforms) + " and proceed with uploading using your configured channel tools."
+                : "Create a FULL viral SEO package for " + String.join(", ", targetPlatforms)
+                  + ":\n"
+                  + "1) High-CTR curiosity/hook Title (<=70 chars, NO '<' or '>', include #shorts if 9:16)\n"
+                  + "2) Viral SEO Description (strong 2-line hook, key points, Comment/Homework CTA, Subscribe CTA, and 10-15 niche #hashtags)\n"
+                  + "3) 15-20 high-search YouTube SEO `tags` (mix of Hindi, Hinglish, and English keywords without '#')\n"
+                  + "4) Best YouTube `categoryId` ('27' Education, '28' Science & Tech, '24' Entertainment), `defaultLanguage` ('hi' or 'en'), and `madeForKids`: false\n"
+                  + "Then trigger the upload via POST https://studio.rivaanshprep.com/api/media/" + media.getId()
+                  + "/publish with header 'Authorization: Bearer $CONNECTOR_TOKEN' and JSON body "
+                  + "{socialAccountIds:" + validAccountIds + ", title, caption, tags, categoryId, defaultLanguage, madeForKids:false, visibility:\"" + visibility
+                  + "\"}. Reply ONLY with the final Title, Description, Tags, Category, and live post link.";
 
         String chatPrompt = promptSafetyService.wrapForSafeExecution(
                 "UPLOAD VIDEO TASK:\n"
@@ -326,6 +336,21 @@ public class PublishController {
                     ? req.caption().trim()
                     : (req.description() != null ? req.description().trim() : "");
             job.setCaption(bodyCaption);
+
+            List<String> mergedTags = new ArrayList<>();
+            if (req.tags() != null) mergedTags.addAll(req.tags());
+            if (req.hashtags() != null) mergedTags.addAll(req.hashtags());
+            String cleanTagsCsv = mergedTags.stream()
+                    .filter(t -> t != null && !t.isBlank())
+                    .map(t -> t.trim().replaceFirst("^#+", ""))
+                    .filter(t -> !t.isBlank())
+                    .distinct()
+                    .reduce((a, b) -> a + "," + b)
+                    .orElse(null);
+            job.setTags(cleanTagsCsv);
+            job.setCategoryId(req.categoryId() != null && !req.categoryId().isBlank() ? req.categoryId().trim() : "27");
+            job.setDefaultLanguage(req.defaultLanguage() != null && !req.defaultLanguage().isBlank() ? req.defaultLanguage().trim() : "hi");
+            job.setMadeForKids(req.madeForKids() != null ? req.madeForKids() : Boolean.FALSE);
             job.setVisibility(req.visibility() != null ? req.visibility() : PublishJob.Visibility.PUBLIC);
             job.setStatus(PublishJob.Status.QUEUED);
             PublishJob saved = publishJobRepository.save(job);
