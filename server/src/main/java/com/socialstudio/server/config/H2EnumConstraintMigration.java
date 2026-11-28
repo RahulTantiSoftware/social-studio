@@ -7,13 +7,11 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
-
 /**
- * Hibernate ddl-auto=update creates an H2 CHECK constraint for @Enumerated(STRING)
- * columns on initial table creation, but does NOT update that CHECK constraint when
- * new enum values (e.g. GOOGLE_DRIVE) are added later. This migration safely drops
- * any outdated CHECK constraint on SOCIAL_ACCOUNTS so all current/future enum values save cleanly.
+ * Hibernate 7 creates @Enumerated(STRING) columns in H2 2.x as native H2
+ * ENUM('FACEBOOK','INSTAGRAM','YOUTUBE') columns, which ddl-auto=update does
+ * NOT alter when new enum values like GOOGLE_DRIVE are added later.
+ * Converting PLATFORM to VARCHAR(32) fixes existing H2 databases cleanly.
  */
 @Component
 public class H2EnumConstraintMigration implements ApplicationRunner {
@@ -28,19 +26,10 @@ public class H2EnumConstraintMigration implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         try {
-            List<String> constraints = jdbcTemplate.queryForList(
-                    "SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS "
-                            + "WHERE TABLE_NAME = 'SOCIAL_ACCOUNTS' AND CONSTRAINT_TYPE = 'CHECK'",
-                    String.class
-            );
-            for (String name : constraints) {
-                if (name != null && name.matches("[A-Za-z0-9_]+")) {
-                    jdbcTemplate.execute("ALTER TABLE SOCIAL_ACCOUNTS DROP CONSTRAINT IF EXISTS " + name);
-                    log.info("Dropped outdated H2 CHECK constraint {} on SOCIAL_ACCOUNTS", name);
-                }
-            }
+            jdbcTemplate.execute("ALTER TABLE SOCIAL_ACCOUNTS ALTER COLUMN PLATFORM VARCHAR(32) NOT NULL");
+            log.info("Ensured SOCIAL_ACCOUNTS.PLATFORM is VARCHAR(32) (supports GOOGLE_DRIVE)");
         } catch (Exception e) {
-            log.debug("Skipping H2 CHECK constraint migration: {}", e.getMessage());
+            log.debug("Skipping SOCIAL_ACCOUNTS.PLATFORM migration: {}", e.getMessage());
         }
     }
 }

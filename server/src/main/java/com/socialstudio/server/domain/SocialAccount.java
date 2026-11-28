@@ -25,7 +25,7 @@ public class SocialAccount {
     private User user;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
+    @Column(nullable = false, length = 32, columnDefinition = "varchar(32)")
     private Platform platform;
 
     @Column(nullable = false, length = 128)
