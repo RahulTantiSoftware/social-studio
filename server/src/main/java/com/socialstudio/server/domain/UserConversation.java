@@ -37,6 +37,9 @@ public class UserConversation {
     @Column(nullable = false, length = 20)
     private RunState runState = RunState.IDLE;
 
+    @Column(length = 16)
+    private String executionMode = "LOCAL";
+
     @Column(nullable = false)
     private long lastSyncedOffset = 0L;
 
@@ -63,6 +66,13 @@ public class UserConversation {
 
     public RunState getRunState() { return runState; }
     public void setRunState(RunState runState) { this.runState = runState; }
+
+    public String getExecutionMode() {
+        return "REMOTE".equalsIgnoreCase(executionMode) ? "REMOTE" : "LOCAL";
+    }
+    public void setExecutionMode(String executionMode) {
+        this.executionMode = "REMOTE".equalsIgnoreCase(executionMode) ? "REMOTE" : "LOCAL";
+    }
 
     public long getLastSyncedOffset() { return lastSyncedOffset; }
     public void setLastSyncedOffset(long lastSyncedOffset) { this.lastSyncedOffset = lastSyncedOffset; }

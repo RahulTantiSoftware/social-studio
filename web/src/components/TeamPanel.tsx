@@ -16,6 +16,8 @@ import {
   CheckCircle2,
   Ban,
   Link2,
+  Laptop,
+  Cloud,
 } from "lucide-react";
 
 export function TeamPanel({
@@ -117,6 +119,20 @@ export function TeamPanel({
       );
     } finally {
       setSavingAssign(false);
+    }
+  }
+
+  async function handleSetExecMode(convId: string, mode: "LOCAL" | "REMOTE") {
+    setError(null);
+    try {
+      const updated = await conversationsApi.setExecutionMode(convId, mode);
+      setAllConvs((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c))
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update execution mode"
+      );
     }
   }
 
@@ -314,6 +330,38 @@ export function TeamPanel({
                     )}
                   </div>
                 </div>
+
+                {linked && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2 text-[11px]">
+                    <span className="text-zinc-400">Agent Runner (Admin-only)</span>
+                    <div className="inline-flex items-center rounded-xl border border-zinc-800 bg-zinc-950 p-0.5 text-[10px] font-medium">
+                      <button
+                        type="button"
+                        onClick={() => handleSetExecMode(linked.id, "LOCAL")}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                          (linked.executionMode || "LOCAL") === "LOCAL"
+                            ? "bg-indigo-600 text-white"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        <Laptop className="h-3 w-3" />
+                        <span>Local PC</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetExecMode(linked.id, "REMOTE")}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                          linked.executionMode === "REMOTE"
+                            ? "bg-emerald-600 text-white"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        <Cloud className="h-3 w-3" />
+                        <span>Remote</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {isEditingConv && (
                   <div className="space-y-2 border-t border-zinc-800 pt-2.5">

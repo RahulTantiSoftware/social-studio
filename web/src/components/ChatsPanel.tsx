@@ -24,8 +24,6 @@ import {
   Wand2,
   Paperclip,
   X,
-  Laptop,
-  Cloud,
 } from "lucide-react";
 
 export interface StreamState {
@@ -286,7 +284,6 @@ export function ChatsPanel({
   const [titleInput, setTitleInput] = useState("");
   const [linking, setLinking] = useState(false);
   const [promptInput, setPromptInput] = useState("");
-  const [executionMode, setExecutionMode] = useState<"LOCAL" | "REMOTE">("LOCAL");
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [awaitingReply, setAwaitingReply] = useState(false);
@@ -496,8 +493,7 @@ export function ChatsPanel({
       const res = await conversationsApi.sendMessage(
         selected.id,
         text,
-        uploadedRefs,
-        executionMode
+        uploadedRefs
       );
       setPromptInput("");
       filesToSend.forEach((f) => {
@@ -830,37 +826,11 @@ export function ChatsPanel({
                   <Paperclip className="h-3.5 w-3.5 text-indigo-400" />
                   <span>Add File</span>
                 </button>
-                {/* Local PC / Remote Cloud Agent Selector (like Antigravity) */}
-                <div className="inline-flex items-center rounded-xl border border-zinc-800 bg-zinc-950 p-0.5 text-[10px] font-medium">
-                  <button
-                    type="button"
-                    disabled={sending || isStreamingHere}
-                    onClick={() => setExecutionMode("LOCAL")}
-                    title="Run on your Local PC workspace"
-                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition ${
-                      executionMode === "LOCAL"
-                        ? "bg-indigo-600/90 text-white"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    <Laptop className="h-3 w-3" />
-                    <span>Local</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={sending || isStreamingHere}
-                    onClick={() => setExecutionMode("REMOTE")}
-                    title="Run using Antigravity Remote Cloud Agent"
-                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition ${
-                      executionMode === "REMOTE"
-                        ? "bg-emerald-600/90 text-white"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    <Cloud className="h-3 w-3" />
-                    <span>Remote</span>
-                  </button>
-                </div>
+                <span className="hidden text-[10px] text-zinc-500 sm:inline">
+                  {promptInput.length > 0
+                    ? `${promptInput.length} chars`
+                    : "Photo, PDF, Script"}
+                </span>
               </div>
               <button
                 type="submit"

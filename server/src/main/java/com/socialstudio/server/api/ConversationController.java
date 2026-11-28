@@ -47,6 +47,7 @@ public class ConversationController {
             String title,
             String watchedVideoDir,
             String runState,
+            String executionMode,
             long lastSyncedOffset,
             Instant linkedAt,
             String liveStatus,
@@ -62,6 +63,7 @@ public class ConversationController {
                     c.getTitle(),
                     c.getWatchedVideoDir(),
                     c.getRunState().name(),
+                    c.getExecutionMode(),
                     c.getLastSyncedOffset(),
                     c.getLinkedAt(),
                     live != null ? live.status() : null,
@@ -132,11 +134,30 @@ public class ConversationController {
         return connectorHubService.getStatus();
     }
 
+    public record ExecutionModeRequest(@NotBlank String executionMode) {}
+
     @GetMapping("/admin/conversations")
     public List<ConversationDto> listAllConversationsAdmin() {
         return conversationRepository.findAll().stream()
                 .map(ConversationDto::from)
                 .toList();
+    }
+
+    @PatchMapping("/admin/conversations/{id}/execution-mode")
+    @Transactional
+    public ConversationDto setExecutionMode(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id,
+            @Valid @RequestBody ExecutionModeRequest req
+    ) {
+        if (currentUser.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can change execution mode");
+        }
+        UserConversation conv = conversationRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found"));
+        conv.setExecutionMode(req.executionMode());
+        UserConversation saved = conversationRepository.save(conv);
+        return ConversationDto.from(saved, connectorHubService.getLiveTurn(saved.getAgyConversationId()));
     }
 
     @GetMapping("/conversations")
@@ -310,7 +331,8 @@ public class ConversationController {
         conversationRepository.save(conv);
         connectorHubService.markTurnStarted(conv.getAgyConversationId(), "Thinking...");
 
-        String execMode = "REMOTE".equalsIgnoreCase(request.executionMode()) ? "REMOTE" : "LOCAL";
+        // Execution mode is controlled strictly by Admin in Team settings (never overridable by operators)
+        String execMode = conv.getExecutionMode();
 
         boolean dispatched = connectorHubService.sendToConnector(Map.of(
                 "type", "chat.send",

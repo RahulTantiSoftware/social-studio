@@ -112,6 +112,7 @@ export interface ConversationDto {
   title: string;
   watchedVideoDir: string | null;
   runState: "IDLE" | "RUNNING";
+  executionMode?: "LOCAL" | "REMOTE";
   lastSyncedOffset: number;
   linkedAt: string;
   liveStatus?: string | null;
@@ -317,6 +318,11 @@ export const conversationsApi = {
     }),
   unlink: (id: string) =>
     apiFetch<void>(`/api/conversations/${id}`, { method: "DELETE" }),
+  setExecutionMode: (id: string, executionMode: "LOCAL" | "REMOTE") =>
+    apiFetch<ConversationDto>(`/api/admin/conversations/${id}/execution-mode`, {
+      method: "PATCH",
+      body: JSON.stringify({ executionMode }),
+    }),
   messages: (id: string) =>
     apiFetch<ChatMessageDto[]>(`/api/conversations/${id}/messages`),
   uploadAttachment: async (id: string, file: File): Promise<ChatAttachmentRef> => {
@@ -337,8 +343,7 @@ export const conversationsApi = {
   sendMessage: (
     id: string,
     content: string,
-    attachments?: ChatAttachmentRef[],
-    executionMode: "LOCAL" | "REMOTE" = "LOCAL"
+    attachments?: ChatAttachmentRef[]
   ) =>
     apiFetch<{ requestId: string; message: ChatMessageDto }>(
       `/api/conversations/${id}/messages`,
@@ -347,7 +352,6 @@ export const conversationsApi = {
         body: JSON.stringify({
           content,
           attachments: attachments || [],
-          executionMode,
         }),
       }
     ),
