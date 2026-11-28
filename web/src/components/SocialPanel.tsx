@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  PendingOAuthSelectionDto,
   socialApi,
   SocialAccountDto,
   SocialPlatform,
@@ -17,6 +18,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Settings2,
+  X,
 } from "lucide-react";
 
 const PLATFORM_META: Record<
@@ -59,15 +61,22 @@ function PlatformIcon({ platform }: { platform: SocialPlatform }) {
 export function SocialPanel({
   isAdmin,
   oauthNotice,
+  pendingPickId,
+  onPickComplete,
 }: {
   isAdmin: boolean;
   oauthNotice: { type: "success" | "error"; text: string } | null;
+  pendingPickId?: string | null;
+  onPickComplete?: (connectedName?: string) => void;
 }) {
   const [providers, setProviders] = useState<SocialProviderDto[]>([]);
   const [accounts, setAccounts] = useState<SocialAccountDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState<SocialPlatform | null>(null);
+  const [pendingSelection, setPendingSelection] =
+    useState<PendingOAuthSelectionDto | null>(null);
+  const [selectingId, setSelectingId] = useState<string | null>(null);
 
   async function loadAll() {
     setLoading(true);
@@ -91,6 +100,45 @@ export function SocialPanel({
   useEffect(() => {
     loadAll();
   }, []);
+
+  useEffect(() => {
+    if (!pendingPickId) {
+      setPendingSelection(null);
+      return;
+    }
+    socialApi
+      .getPendingSelection(pendingPickId)
+      .then(setPendingSelection)
+      .catch((err) => {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Page selection expired — please tap Sign in again"
+        );
+        onPickComplete?.();
+      });
+  }, [pendingPickId]);
+
+  async function handleSelectCandidate(candidateId: string) {
+    if (!pendingSelection) return;
+    setSelectingId(candidateId);
+    setError(null);
+    try {
+      const saved = await socialApi.selectPendingCandidate(
+        pendingSelection.pickId,
+        candidateId
+      );
+      setPendingSelection(null);
+      await loadAll();
+      onPickComplete?.(saved.accountName);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to connect selected Page"
+      );
+    } finally {
+      setSelectingId(null);
+    }
+  }
 
   async function handleOAuthConnect(platform: SocialPlatform) {
     setError(null);
@@ -280,6 +328,80 @@ export function SocialPanel({
           })
         )}
       </section>
+
+      {/* Mobile Facebook Page / Instagram Account Picker Modal */}
+      {pendingSelection && (
+        <div
+          onClick={() => {
+            if (!selectingId) {
+              setPendingSelection(null);
+              onPickComplete?.();
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-4 backdrop-blur-sm sm:items-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-white">
+                  Choose Your{" "}
+                  {pendingSelection.platform === "INSTAGRAM"
+                    ? "Instagram Account"
+                    : "Facebook Page"}
+                </h3>
+                <p className="truncate text-[11px] text-zinc-400">
+                  Tap the exact account to connect for this channel
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setPendingSelection(null);
+                  onPickComplete?.();
+                }}
+                disabled={!!selectingId}
+                className="shrink-0 rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="max-h-72 space-y-2 overflow-y-auto">
+              {pendingSelection.candidates.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  disabled={!!selectingId}
+                  onClick={() => handleSelectCandidate(c.id)}
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/90 px-3.5 py-3 text-left transition hover:border-blue-500/50 hover:bg-zinc-800/80 disabled:opacity-50"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-bold text-white">
+                      {c.name}
+                    </div>
+                    {c.subtitle && (
+                      <div className="truncate text-[10px] text-zinc-400">
+                        {c.subtitle}
+                      </div>
+                    )}
+                  </div>
+                  <span className="shrink-0 whitespace-nowrap rounded-xl bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white">
+                    {selectingId === c.id ? "Connecting..." : "Select"}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <p className="mt-3 text-[10px] leading-relaxed text-zinc-500">
+              Don&apos;t see your Page? Make sure you&apos;re signed into the
+              right Facebook account in your phone browser (or tap &ldquo;Edit
+              access&rdquo; on the Facebook screen to select your Page).
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

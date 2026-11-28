@@ -27,6 +27,7 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class SocialOAuthService {
@@ -34,6 +35,21 @@ public class SocialOAuthService {
     private static final Logger log = LoggerFactory.getLogger(SocialOAuthService.class);
 
     public record StatePayload(String userId, SocialAccount.Platform platform, long exp) {}
+
+    public record OAuthCandidate(String id, String name, String subtitle, String accessToken) {}
+
+    public record PendingOAuthSelection(
+            String pickId,
+            String userId,
+            SocialAccount.Platform platform,
+            List<OAuthCandidate> candidates,
+            Instant tokenExpiresAt,
+            Instant createdAt
+    ) {}
+
+    public record OAuthCallbackOutcome(SocialAccount connectedAccount, String pendingPickId) {}
+
+    private final Map<String, PendingOAuthSelection> pendingSelections = new ConcurrentHashMap<>();
 
     private final SocialAccountRepository socialAccountRepository;
     private final UserRepository userRepository;
@@ -189,6 +205,12 @@ public class SocialOAuthService {
 
     @Transactional
     public SocialAccount handleOAuthCallback(SocialAccount.Platform platform, String code, String state) {
+        OAuthCallbackOutcome outcome = handleOAuthCallbackWithPicker(platform, code, state);
+        return outcome.connectedAccount();
+    }
+
+    @Transactional
+    public OAuthCallbackOutcome handleOAuthCallbackWithPicker(SocialAccount.Platform platform, String code, String state) {
         StatePayload verified = verifySignedState(state)
                 .filter(s -> s.platform() == platform)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired OAuth state"));
@@ -198,12 +220,12 @@ public class SocialOAuthService {
 
         try {
             return switch (platform) {
-                case YOUTUBE -> exchangeYouTubeCode(user, code);
-                case GOOGLE_DRIVE -> exchangeGoogleDriveCode(user, code);
+                case YOUTUBE -> new OAuthCallbackOutcome(exchangeYouTubeCode(user, code), null);
+                case GOOGLE_DRIVE -> new OAuthCallbackOutcome(exchangeGoogleDriveCode(user, code), null);
                 case INSTAGRAM -> isDirectInstagramLoginConfigured()
-                        ? exchangeDirectInstagramCode(user, code)
-                        : exchangeMetaCode(user, platform, code);
-                case FACEBOOK -> exchangeMetaCode(user, platform, code);
+                        ? new OAuthCallbackOutcome(exchangeDirectInstagramCode(user, code), null)
+                        : exchangeMetaCodeWithPicker(user, platform, code);
+                case FACEBOOK -> exchangeMetaCodeWithPicker(user, platform, code);
             };
         } catch (ResponseStatusException e) {
             throw e;
@@ -214,6 +236,44 @@ public class SocialOAuthService {
             log.error("OAuth callback failed for {}: {}", platform, safeMsg);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "OAuth exchange failed: " + safeMsg);
         }
+    }
+
+    public PendingOAuthSelection getPendingSelection(User user, String pickId) {
+        purgeExpiredSelections();
+        PendingOAuthSelection sel = pendingSelections.get(pickId);
+        if (sel == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Page selection expired. Please tap Sign in again.");
+        }
+        if (!sel.userId().equals(user.getId()) && user.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+        return sel;
+    }
+
+    @Transactional
+    public SocialAccount confirmPendingSelection(User user, String pickId, String candidateId) {
+        PendingOAuthSelection sel = getPendingSelection(user, pickId);
+        OAuthCandidate chosen = sel.candidates().stream()
+                .filter(c -> c.id().equals(candidateId))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected Page/account not found"));
+        User owner = userRepository.findById(sel.userId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        pendingSelections.remove(pickId);
+        return saveEncryptedAccount(
+                owner,
+                sel.platform(),
+                chosen.id(),
+                chosen.name(),
+                chosen.accessToken(),
+                null,
+                sel.tokenExpiresAt()
+        );
+    }
+
+    private void purgeExpiredSelections() {
+        Instant cutoff = Instant.now().minusSeconds(600);
+        pendingSelections.entrySet().removeIf(e -> e.getValue().createdAt().isBefore(cutoff));
     }
 
     @Transactional
@@ -375,7 +435,7 @@ public class SocialOAuthService {
         );
     }
 
-    private SocialAccount exchangeMetaCode(User user, SocialAccount.Platform platform, String code) throws Exception {
+    private OAuthCallbackOutcome exchangeMetaCodeWithPicker(User user, SocialAccount.Platform platform, String code) throws Exception {
         String tokenUrl = "https://graph.facebook.com/v21.0/oauth/access_token"
                 + "?client_id=" + enc(metaAppId)
                 + "&redirect_uri=" + enc(callbackUri(platform))
@@ -396,9 +456,10 @@ public class SocialOAuthService {
         JsonNode longRes = getJson(longUrl, null);
         String userToken = longRes.path("access_token").asString(shortToken);
         long expiresIn = longRes.path("expires_in").asLong(5184000L);
+        Instant expiresAt = Instant.now().plusSeconds(expiresIn);
 
         // Fetch managed Facebook Pages + linked Instagram Business Account
-        String pageFields = "id,name,access_token,instagram_business_account{id,username}";
+        String pageFields = "id,name,category,access_token,instagram_business_account{id,username}";
         JsonNode pagesRes = getJson(
                 "https://graph.facebook.com/v21.0/me/accounts?fields=" + enc(pageFields) + "&limit=100&access_token=" + enc(userToken),
                 null
@@ -409,15 +470,16 @@ public class SocialOAuthService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Facebook error: " + errMsg);
         }
 
-        List<JsonNode> pages = new ArrayList<>();
+        Map<String, JsonNode> uniquePages = new LinkedHashMap<>();
         if (pagesRes.path("data").isArray()) {
             for (JsonNode p : pagesRes.path("data")) {
-                pages.add(p);
+                String pid = p.path("id").asString("");
+                if (!pid.isBlank()) uniquePages.putIfAbsent(pid, p);
             }
         }
 
-        // Fallback: check Meta Business Portfolio owned/client pages when /me/accounts is empty
-        if (pages.isEmpty()) {
+        // Also include Meta Business Portfolio owned/client pages so user can pick ANY Page they manage
+        try {
             String bizFields = "id,name,owned_pages{" + pageFields + "},client_pages{" + pageFields + "}";
             JsonNode bizRes = getJson(
                     "https://graph.facebook.com/v21.0/me/businesses?fields=" + enc(bizFields) + "&access_token=" + enc(userToken),
@@ -426,15 +488,24 @@ public class SocialOAuthService {
             if (bizRes.path("data").isArray()) {
                 for (JsonNode biz : bizRes.path("data")) {
                     if (biz.path("owned_pages").path("data").isArray()) {
-                        for (JsonNode p : biz.path("owned_pages").path("data")) pages.add(p);
+                        for (JsonNode p : biz.path("owned_pages").path("data")) {
+                            String pid = p.path("id").asString("");
+                            if (!pid.isBlank()) uniquePages.putIfAbsent(pid, p);
+                        }
                     }
                     if (biz.path("client_pages").path("data").isArray()) {
-                        for (JsonNode p : biz.path("client_pages").path("data")) pages.add(p);
+                        for (JsonNode p : biz.path("client_pages").path("data")) {
+                            String pid = p.path("id").asString("");
+                            if (!pid.isBlank()) uniquePages.putIfAbsent(pid, p);
+                        }
                     }
                 }
             }
+        } catch (Exception ignored) {
+            // Optional fallback when business_management isn't granted
         }
 
+        List<JsonNode> pages = new ArrayList<>(uniquePages.values());
         if (pages.isEmpty()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -443,33 +514,63 @@ public class SocialOAuthService {
         }
 
         if (platform == SocialAccount.Platform.INSTAGRAM) {
+            List<OAuthCandidate> igCandidates = new ArrayList<>();
             for (JsonNode page : pages) {
                 JsonNode ig = page.path("instagram_business_account");
                 String igId = ig.path("id").asString("");
                 if (!igId.isBlank()) {
                     String pageName = page.path("name").asString("Facebook Page");
                     String pageToken = page.path("access_token").asString(userToken);
-                    String igName = ig.path("username").asString(pageName + " (IG)");
-                    return saveEncryptedAccount(
-                            user, SocialAccount.Platform.INSTAGRAM, igId, "@" + igName.replaceFirst("^@", ""),
-                            pageToken, null, Instant.now().plusSeconds(expiresIn)
-                    );
+                    String igName = "@" + ig.path("username").asString(pageName + " (IG)").replaceFirst("^@", "");
+                    igCandidates.add(new OAuthCandidate(igId, igName, "Linked to " + pageName, pageToken));
                 }
             }
-            String firstPageName = pages.get(0).path("name").asString("your Facebook Page");
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "No Instagram Business/Creator account linked to \"" + firstPageName + "\" (found " + pages.size() + " Page(s)). Link your Instagram Professional account to the Page in Meta Business Suite.");
+            if (igCandidates.isEmpty()) {
+                String firstPageName = pages.get(0).path("name").asString("your Facebook Page");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "No Instagram Business/Creator account linked to \"" + firstPageName + "\" (found " + pages.size() + " Page(s)). Link your Instagram Professional account to the Page in Meta Business Suite.");
+            }
+            if (igCandidates.size() == 1) {
+                OAuthCandidate c = igCandidates.get(0);
+                SocialAccount saved = saveEncryptedAccount(
+                        user, SocialAccount.Platform.INSTAGRAM, c.id(), c.name(),
+                        c.accessToken(), null, expiresAt
+                );
+                return new OAuthCallbackOutcome(saved, null);
+            }
+            purgeExpiredSelections();
+            String pickId = UUID.randomUUID().toString();
+            pendingSelections.put(pickId, new PendingOAuthSelection(
+                    pickId, user.getId(), SocialAccount.Platform.INSTAGRAM, igCandidates, expiresAt, Instant.now()
+            ));
+            return new OAuthCallbackOutcome(null, pickId);
         }
 
-        JsonNode page = pages.get(0);
-        String pageId = page.path("id").asString("");
-        String pageName = page.path("name").asString("Facebook Page");
-        String pageToken = page.path("access_token").asString(userToken);
+        // FACEBOOK: If multiple Pages exist, let the user choose their exact Page on mobile!
+        List<OAuthCandidate> fbCandidates = new ArrayList<>();
+        for (JsonNode page : pages) {
+            String pageId = page.path("id").asString("");
+            String pageName = page.path("name").asString("Facebook Page");
+            String category = page.path("category").asString("Facebook Page");
+            String pageToken = page.path("access_token").asString(userToken);
+            fbCandidates.add(new OAuthCandidate(pageId, pageName, category, pageToken));
+        }
 
-        return saveEncryptedAccount(
-                user, SocialAccount.Platform.FACEBOOK, pageId, pageName,
-                pageToken, null, Instant.now().plusSeconds(expiresIn)
-        );
+        if (fbCandidates.size() == 1) {
+            OAuthCandidate c = fbCandidates.get(0);
+            SocialAccount saved = saveEncryptedAccount(
+                    user, SocialAccount.Platform.FACEBOOK, c.id(), c.name(),
+                    c.accessToken(), null, expiresAt
+            );
+            return new OAuthCallbackOutcome(saved, null);
+        }
+
+        purgeExpiredSelections();
+        String pickId = UUID.randomUUID().toString();
+        pendingSelections.put(pickId, new PendingOAuthSelection(
+                pickId, user.getId(), SocialAccount.Platform.FACEBOOK, fbCandidates, expiresAt, Instant.now()
+        ));
+        return new OAuthCallbackOutcome(null, pickId);
     }
 
     private JsonNode postForm(String url, String formBody) throws Exception {

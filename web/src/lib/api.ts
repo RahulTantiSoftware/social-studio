@@ -217,11 +217,30 @@ export interface SocialAccountDto {
   tokenExpiresAt: string | null;
 }
 
+export interface PendingOAuthCandidate {
+  id: string;
+  name: string;
+  subtitle: string;
+}
+
+export interface PendingOAuthSelectionDto {
+  pickId: string;
+  platform: SocialPlatform;
+  candidates: PendingOAuthCandidate[];
+}
+
 export const socialApi = {
   providers: () => apiFetch<SocialProviderDto[]>("/api/social/providers"),
   accounts: () => apiFetch<SocialAccountDto[]>("/api/social/accounts"),
   startOAuth: (platform: SocialPlatform) =>
     apiFetch<{ authUrl: string }>(`/api/oauth/${platform.toLowerCase()}/start`),
+  getPendingSelection: (pickId: string) =>
+    apiFetch<PendingOAuthSelectionDto>(`/api/social/oauth/pending/${pickId}`),
+  selectPendingCandidate: (pickId: string, candidateId: string) =>
+    apiFetch<SocialAccountDto>(`/api/social/oauth/pending/${pickId}/select`, {
+      method: "POST",
+      body: JSON.stringify({ candidateId }),
+    }),
   connectManual: (payload: {
     platform: SocialPlatform;
     platformAccountId: string;

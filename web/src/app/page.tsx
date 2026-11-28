@@ -47,6 +47,7 @@ export default function HomePage() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+  const [pendingPickId, setPendingPickId] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -54,10 +55,15 @@ export default function HomePage() {
     const reqTab = params.get("tab") as Tab | null;
     const connected = params.get("connected");
     const oauthErr = params.get("oauth_error");
+    const pick = params.get("pick");
     if (reqTab && ["chats", "videos", "social", "team"].includes(reqTab)) {
       setTab(reqTab);
     }
-    if (connected) {
+    if (pick) {
+      setTab("social");
+      setPendingPickId(pick);
+      window.history.replaceState({}, "", "/");
+    } else if (connected) {
       setTab("social");
       setOauthNotice({
         type: "success",
@@ -267,6 +273,16 @@ export default function HomePage() {
           <SocialPanel
             isAdmin={user.role === "ADMIN"}
             oauthNotice={oauthNotice}
+            pendingPickId={pendingPickId}
+            onPickComplete={(connectedName) => {
+              setPendingPickId(null);
+              if (connectedName) {
+                setOauthNotice({
+                  type: "success",
+                  text: `Connected "${connectedName}"! Your encrypted OAuth token has been saved securely.`,
+                });
+              }
+            }}
           />
         )}
 

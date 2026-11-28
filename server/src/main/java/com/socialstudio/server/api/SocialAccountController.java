@@ -121,11 +121,47 @@ public class SocialAccountController {
             return;
         }
         try {
-            oauthService.handleOAuthCallback(p, code, state);
-            response.sendRedirect(frontend + "/?tab=social&connected=" + p.name());
+            var outcome = oauthService.handleOAuthCallbackWithPicker(p, code, state);
+            if (outcome.pendingPickId() != null) {
+                response.sendRedirect(frontend + "/?tab=social&pick=" + URLEncoder.encode(outcome.pendingPickId(), StandardCharsets.UTF_8));
+            } else {
+                response.sendRedirect(frontend + "/?tab=social&connected=" + p.name());
+            }
         } catch (Exception e) {
             response.sendRedirect(frontend + "/?tab=social&oauth_error=" + URLEncoder.encode(e.getMessage(), StandardCharsets.UTF_8));
         }
+    }
+
+    public record SelectCandidateRequest(@NotBlank String candidateId) {}
+
+    @GetMapping("/social/oauth/pending/{pickId}")
+    public Map<String, Object> getPendingOAuthSelection(
+            @AuthenticationPrincipal User user,
+            @PathVariable String pickId
+    ) {
+        var sel = oauthService.getPendingSelection(user, pickId);
+        List<Map<String, String>> candidates = sel.candidates().stream()
+                .map(c -> Map.of(
+                        "id", c.id(),
+                        "name", c.name(),
+                        "subtitle", c.subtitle() != null ? c.subtitle() : ""
+                ))
+                .toList();
+        return Map.of(
+                "pickId", sel.pickId(),
+                "platform", sel.platform().name(),
+                "candidates", candidates
+        );
+    }
+
+    @PostMapping("/social/oauth/pending/{pickId}/select")
+    public SocialAccountDto selectPendingOAuthCandidate(
+            @AuthenticationPrincipal User user,
+            @PathVariable String pickId,
+            @Valid @RequestBody SelectCandidateRequest req
+    ) {
+        SocialAccount saved = oauthService.confirmPendingSelection(user, pickId, req.candidateId().trim());
+        return SocialAccountDto.from(saved);
     }
 
     @PostMapping("/social/accounts/manual")
