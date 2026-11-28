@@ -39,6 +39,7 @@ public class PublishController {
             @NotEmpty List<String> socialAccountIds,
             String title,
             String caption,
+            String description,
             PublishJob.Visibility visibility
     ) {}
 
@@ -218,7 +219,9 @@ public class PublishController {
         }
 
         String visibility = (req.visibility() != null ? req.visibility() : PublishJob.Visibility.PRIVATE).name();
-        String videoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(2));
+        String videoUrl = media.getDriveWebUrl() != null && !media.getDriveWebUrl().isBlank()
+                ? media.getDriveWebUrl()
+                : r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(2));
         String userVisibleMsg = "📤 Upload Request (" + String.join(", ", targetPlatforms) + "): " + req.prompt().trim();
 
         // 1. Save user's upload message in Chat
@@ -237,14 +240,16 @@ public class PublishController {
                 ? "Prepare platform-tailored Title, Description/Caption, and Hashtags for " + String.join(", ", targetPlatforms)
                   + " and proceed with uploading using your configured channel tools."
                 : "Create platform-tailored Title, Description/Caption, and Hashtags for " + String.join(", ", targetPlatforms)
-                  + ", then trigger the upload via POST /api/media/" + media.getId() + "/publish with socialAccountIds=" + validAccountIds
-                  + " and visibility=" + visibility + ", and reply ONLY with the title, description, and live post link.";
+                  + ", then trigger the upload via POST https://studio.rivaanshprep.com/api/media/" + media.getId()
+                  + "/publish with header 'Authorization: Bearer $CONNECTOR_TOKEN' and JSON body {socialAccountIds:"
+                  + validAccountIds + ", title, caption, visibility:\"" + visibility
+                  + "\"}, and reply ONLY with the title, description, hashtags, and live post status/link.";
 
         String chatPrompt = promptSafetyService.wrapForSafeExecution(
                 "UPLOAD VIDEO TASK:\n"
                         + "- Media ID: " + media.getId() + "\n"
                         + "- File: " + media.getLocalFilePath() + " (" + media.getResolution() + ", " + media.getDurationSec() + "s)\n"
-                        + "- Cloudflare R2 Video URL: " + (videoUrl != null ? videoUrl : "N/A") + "\n"
+                        + "- Google Drive Review URL: " + (videoUrl != null ? videoUrl : "N/A") + "\n"
                         + "- Selected Platforms: " + String.join(", ", targetPlatforms) + "\n"
                         + "- Target Accounts: " + String.join("; ", targetLabels) + "\n"
                         + "- Visibility: " + visibility + "\n"
@@ -317,7 +322,10 @@ public class PublishController {
             job.setMediaAsset(media);
             job.setSocialAccount(account);
             job.setTitle(req.title() != null ? req.title().trim() : "New Video");
-            job.setCaption(req.caption() != null ? req.caption().trim() : "");
+            String bodyCaption = req.caption() != null && !req.caption().isBlank()
+                    ? req.caption().trim()
+                    : (req.description() != null ? req.description().trim() : "");
+            job.setCaption(bodyCaption);
             job.setVisibility(req.visibility() != null ? req.visibility() : PublishJob.Visibility.PUBLIC);
             job.setStatus(PublishJob.Status.QUEUED);
             PublishJob saved = publishJobRepository.save(job);
