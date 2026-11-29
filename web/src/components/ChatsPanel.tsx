@@ -1311,9 +1311,9 @@ export function ChatsPanel({
 
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
-        {/* Reels-Style Right-Side Vertical Floating Rail (0px stolen from top/bottom -> 84%+ pure chat!) */}
+        {/* Reels-Style Right-Side Floating Overlay Rail (0px reserved width -> 100% full-width chat!) */}
         {((videoConv && analyzeConv) || (isAdmin && adminUsers.length > 1)) && (
-          <div className="pointer-events-none fixed right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-2">
+          <div className="pointer-events-none fixed bottom-[108px] right-1.5 z-20 flex flex-col items-center gap-1.5 opacity-80 transition-opacity hover:opacity-100">
             {videoConv && (
               <button
                 type="button"
@@ -1322,18 +1322,18 @@ export function ChatsPanel({
                 className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
                 <span
-                  className={`relative flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${
+                  className={`relative flex h-8 w-8 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition ${
                     !isAnalyzeTab && !isPromptEngTab
-                      ? "border-indigo-400/70 bg-indigo-600/90 text-white shadow-indigo-950/60"
-                      : "border-zinc-700/80 bg-zinc-900/80 text-zinc-300 hover:bg-zinc-800/90 hover:text-white"
+                      ? "border-indigo-400/70 bg-indigo-600/85 text-white"
+                      : "border-zinc-700/70 bg-zinc-900/65 text-zinc-200 hover:bg-zinc-800/90"
                   }`}
                 >
-                  <Film className="h-4 w-4" />
+                  <Film className="h-3.5 w-3.5" />
                   {videoConv.runState === "RUNNING" && (
-                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-pulse rounded-full border-2 border-zinc-950 bg-emerald-400" />
+                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full border border-zinc-950 bg-emerald-400" />
                   )}
                 </span>
-                <span className="rounded bg-black/60 px-1 text-[9px] font-semibold text-zinc-200">
+                <span className="rounded bg-black/55 px-1 text-[8px] font-semibold text-zinc-200">
                   Video
                 </span>
               </button>
@@ -1347,18 +1347,18 @@ export function ChatsPanel({
                 className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
                 <span
-                  className={`relative flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${
+                  className={`relative flex h-8 w-8 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition ${
                     isAnalyzeTab
-                      ? "border-violet-400/70 bg-violet-600/90 text-white shadow-violet-950/60"
-                      : "border-zinc-700/80 bg-zinc-900/80 text-zinc-300 hover:bg-zinc-800/90 hover:text-white"
+                      ? "border-violet-400/70 bg-violet-600/85 text-white"
+                      : "border-zinc-700/70 bg-zinc-900/65 text-zinc-200 hover:bg-zinc-800/90"
                   }`}
                 >
-                  <Sparkles className="h-4 w-4" />
+                  <Sparkles className="h-3.5 w-3.5" />
                   {analyzeConv.runState === "RUNNING" && (
-                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-pulse rounded-full border-2 border-zinc-950 bg-emerald-400" />
+                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full border border-zinc-950 bg-emerald-400" />
                   )}
                 </span>
-                <span className="rounded bg-black/60 px-1 text-[9px] font-semibold text-zinc-200">
+                <span className="rounded bg-black/55 px-1 text-[8px] font-semibold text-zinc-200">
                   Analyze
                 </span>
               </button>
@@ -1372,18 +1372,18 @@ export function ChatsPanel({
                 className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
                 <span
-                  className={`relative flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${
+                  className={`relative flex h-8 w-8 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition ${
                     isPromptEngTab
-                      ? "border-amber-400/70 bg-amber-600/90 text-white shadow-amber-950/60"
-                      : "border-zinc-700/80 bg-zinc-900/80 text-amber-300 hover:bg-zinc-800/90"
+                      ? "border-amber-400/70 bg-amber-600/85 text-white"
+                      : "border-zinc-700/70 bg-zinc-900/65 text-amber-300 hover:bg-zinc-800/90"
                   }`}
                 >
-                  <Wand2 className="h-4 w-4" />
+                  <Wand2 className="h-3.5 w-3.5" />
                   {promptEngConv.runState === "RUNNING" && (
-                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-pulse rounded-full border-2 border-zinc-950 bg-emerald-400" />
+                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full border border-zinc-950 bg-emerald-400" />
                   )}
                 </span>
-                <span className="rounded bg-black/60 px-1 text-[9px] font-semibold text-amber-200">
+                <span className="rounded bg-black/55 px-1 text-[8px] font-semibold text-amber-200">
                   Prompt
                 </span>
               </button>
@@ -1395,20 +1395,20 @@ export function ChatsPanel({
                   type="button"
                   onClick={() => setChannelMenuOpen((v) => !v)}
                   title="Switch user channel (Admin)"
-                  className={`flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${
+                  className={`flex h-8 w-8 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition ${
                     channelMenuOpen
-                      ? "border-sky-400/70 bg-sky-600/90 text-white"
-                      : "border-zinc-700/80 bg-zinc-900/80 text-sky-300 hover:bg-zinc-800/90"
+                      ? "border-sky-400/70 bg-sky-600/85 text-white"
+                      : "border-zinc-700/70 bg-zinc-900/65 text-sky-300 hover:bg-zinc-800/90"
                   }`}
                 >
-                  <Users className="h-4 w-4" />
+                  <Users className="h-3.5 w-3.5" />
                 </button>
-                <span className="max-w-[46px] truncate rounded bg-black/60 px-1 text-[9px] font-semibold text-sky-200">
+                <span className="max-w-[42px] truncate rounded bg-black/55 px-1 text-[8px] font-semibold text-sky-200">
                   {adminUsers.find((u) => u.id === (viewingUserId || user?.id))?.username || "User"}
                 </span>
 
                 {channelMenuOpen && (
-                  <div className="absolute right-11 top-0 z-30 w-44 overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-xl">
+                  <div className="absolute bottom-0 right-10 z-30 w-44 overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-xl">
                     <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                       Switch Channel
                     </div>
@@ -1457,8 +1457,8 @@ export function ChatsPanel({
           </div>
         )}
 
-        {/* Independent Scrollable Messages Feed (right padding leaves clean room for Reels vertical rail) */}
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-2 pr-12">
+        {/* Independent Full-Width Scrollable Messages Feed (Reels rail floats cleanly over edge) */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-2">
           {loadingMsgs ? (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 text-center text-xs text-zinc-400">
               Loading synced conversation...
@@ -1490,10 +1490,10 @@ export function ChatsPanel({
                     </div>
                   )}
                   <div
-                    className={`group relative max-w-[88%] min-w-0 overflow-hidden rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-sm ${
+                    className={`group relative min-w-0 overflow-hidden rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-sm ${
                       isUser
-                        ? "bg-gradient-to-br from-indigo-600 to-violet-600 text-white"
-                        : "border border-zinc-800/90 bg-zinc-900/90 text-zinc-200"
+                        ? "max-w-[90%] bg-gradient-to-br from-indigo-600 to-violet-600 text-white"
+                        : "max-w-[96%] flex-1 border border-zinc-800/90 bg-zinc-900/90 text-zinc-200"
                     }`}
                   >
                     {(() => {
