@@ -34,6 +34,7 @@ import {
   Crown,
   Lock,
   ArrowRight,
+  Users,
 } from "lucide-react";
 
 export interface StreamState {
@@ -753,6 +754,8 @@ export function ChatsPanel({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [fullViewMessage, setFullViewMessage] = useState<ChatMessageDto | null>(null);
   const [lightboxImage, setLightboxImage] = useState<ExtractedMediaItem | null>(null);
+  const [showQuickPrompts, setShowQuickPrompts] = useState(false);
+  const [channelMenuOpen, setChannelMenuOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -1307,86 +1310,137 @@ export function ChatsPanel({
     const activeQuickPrompts = isAnalyzeTab ? ANALYZER_QUICK_PROMPTS : QUICK_PROMPTS;
 
     return (
-      <div className="flex h-full min-h-0 w-full flex-col gap-2">
-        {/* Admin-only: Open & inspect any user's chats seamlessly */}
-        {isAdmin && adminUsers.length > 1 && (
-          <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-zinc-800/90 bg-zinc-900/70 px-2.5 py-1.5 text-[11px]">
-            <span className="shrink-0 font-medium text-zinc-400">
-              Channel:
-            </span>
-            <select
-              value={viewingUserId || user?.id || ""}
-              onChange={(e) => {
-                const nextUid = e.target.value;
-                setViewingUserId(nextUid);
-                loadUserChat("VIDEO", nextUid);
-              }}
-              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-white focus:border-indigo-500 focus:outline-none"
-            >
-              {adminUsers.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.channelName || u.username} (@{u.username})
-                  {u.id === user?.id ? " — You" : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+      <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
+        {/* Reels-Style Right-Side Vertical Floating Rail (0px stolen from top/bottom -> 84%+ pure chat!) */}
+        {((videoConv && analyzeConv) || (isAdmin && adminUsers.length > 1)) && (
+          <div className="pointer-events-none fixed right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-2">
+            {videoConv && (
+              <button
+                type="button"
+                onClick={() => openConversation(videoConv)}
+                title="Video Studio Chat"
+                className="pointer-events-auto flex flex-col items-center gap-0.5"
+              >
+                <span
+                  className={`relative flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${
+                    !isAnalyzeTab && !isPromptEngTab
+                      ? "border-indigo-400/70 bg-indigo-600/90 text-white shadow-indigo-950/60"
+                      : "border-zinc-700/80 bg-zinc-900/80 text-zinc-300 hover:bg-zinc-800/90 hover:text-white"
+                  }`}
+                >
+                  <Film className="h-4 w-4" />
+                  {videoConv.runState === "RUNNING" && (
+                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-pulse rounded-full border-2 border-zinc-950 bg-emerald-400" />
+                  )}
+                </span>
+                <span className="rounded bg-black/60 px-1 text-[9px] font-semibold text-zinc-200">
+                  Video
+                </span>
+              </button>
+            )}
 
-        {/* Compact Linked Tab Switcher: Video Studio <-> Script & Analyze (+ Prompt Eng for Admin only) */}
-        {videoConv && analyzeConv && (
-          <div
-            className={`grid shrink-0 gap-1 rounded-xl border border-zinc-800/90 bg-zinc-900/80 p-1 text-[11px] font-semibold ${
-              promptEngConv ? "grid-cols-3" : "grid-cols-2"
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => openConversation(videoConv)}
-              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 transition ${
-                !isAnalyzeTab && !isPromptEngTab
-                  ? "bg-indigo-600 text-white shadow-sm"
-                  : "text-zinc-400 hover:text-white"
-              }`}
-            >
-              <Film className="h-3.5 w-3.5 shrink-0" />
-              <span>Video Studio</span>
-              {videoConv.runState === "RUNNING" && (
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => openConversation(analyzeConv)}
-              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 transition ${
-                isAnalyzeTab
-                  ? "bg-violet-600 text-white shadow-sm"
-                  : "text-zinc-400 hover:text-white"
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              <span>Script &amp; Analyze</span>
-              {analyzeConv.runState === "RUNNING" && (
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-              )}
-            </button>
+            {analyzeConv && (
+              <button
+                type="button"
+                onClick={() => openConversation(analyzeConv)}
+                title="Script & Analyze Chat"
+                className="pointer-events-auto flex flex-col items-center gap-0.5"
+              >
+                <span
+                  className={`relative flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${
+                    isAnalyzeTab
+                      ? "border-violet-400/70 bg-violet-600/90 text-white shadow-violet-950/60"
+                      : "border-zinc-700/80 bg-zinc-900/80 text-zinc-300 hover:bg-zinc-800/90 hover:text-white"
+                  }`}
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {analyzeConv.runState === "RUNNING" && (
+                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-pulse rounded-full border-2 border-zinc-950 bg-emerald-400" />
+                  )}
+                </span>
+                <span className="rounded bg-black/60 px-1 text-[9px] font-semibold text-zinc-200">
+                  Analyze
+                </span>
+              </button>
+            )}
+
             {promptEngConv && (
               <button
                 type="button"
                 onClick={() => openConversation(promptEngConv)}
-                title="Admin-only Senior Prompt Engineer chat (hidden from regular users)"
-                className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 transition ${
-                  isPromptEngTab
-                    ? "bg-amber-600 text-white shadow-sm"
-                    : "text-amber-300/80 hover:text-amber-200"
-                }`}
+                title="Admin Prompt Engineer Chat"
+                className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
-                <Wand2 className="h-3.5 w-3.5 shrink-0" />
-                <span>Prompt Eng</span>
-                {promptEngConv.runState === "RUNNING" && (
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                )}
+                <span
+                  className={`relative flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${
+                    isPromptEngTab
+                      ? "border-amber-400/70 bg-amber-600/90 text-white shadow-amber-950/60"
+                      : "border-zinc-700/80 bg-zinc-900/80 text-amber-300 hover:bg-zinc-800/90"
+                  }`}
+                >
+                  <Wand2 className="h-4 w-4" />
+                  {promptEngConv.runState === "RUNNING" && (
+                    <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-pulse rounded-full border-2 border-zinc-950 bg-emerald-400" />
+                  )}
+                </span>
+                <span className="rounded bg-black/60 px-1 text-[9px] font-semibold text-amber-200">
+                  Prompt
+                </span>
               </button>
+            )}
+
+            {isAdmin && adminUsers.length > 1 && (
+              <div className="pointer-events-auto relative flex flex-col items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setChannelMenuOpen((v) => !v)}
+                  title="Switch user channel (Admin)"
+                  className={`flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition ${
+                    channelMenuOpen
+                      ? "border-sky-400/70 bg-sky-600/90 text-white"
+                      : "border-zinc-700/80 bg-zinc-900/80 text-sky-300 hover:bg-zinc-800/90"
+                  }`}
+                >
+                  <Users className="h-4 w-4" />
+                </button>
+                <span className="max-w-[46px] truncate rounded bg-black/60 px-1 text-[9px] font-semibold text-sky-200">
+                  {adminUsers.find((u) => u.id === (viewingUserId || user?.id))?.username || "User"}
+                </span>
+
+                {channelMenuOpen && (
+                  <div className="absolute right-11 top-0 z-30 w-44 overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-xl">
+                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Switch Channel
+                    </div>
+                    {adminUsers.map((u) => {
+                      const active = u.id === (viewingUserId || user?.id);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => {
+                            setChannelMenuOpen(false);
+                            setViewingUserId(u.id);
+                            loadUserChat("VIDEO", u.id);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11px] transition ${
+                            active
+                              ? "bg-indigo-600 font-semibold text-white"
+                              : "text-zinc-200 hover:bg-zinc-800"
+                          }`}
+                        >
+                          <span className="truncate">
+                            {u.channelName || u.username}
+                          </span>
+                          <span className="shrink-0 text-[10px] opacity-75">
+                            @{u.username}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -1403,8 +1457,8 @@ export function ChatsPanel({
           </div>
         )}
 
-        {/* Independent Scrollable Messages Feed */}
-        <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overflow-x-hidden pb-2 pr-0.5">
+        {/* Independent Scrollable Messages Feed (right padding leaves clean room for Reels vertical rail) */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-2 pr-12">
           {loadingMsgs ? (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 text-center text-xs text-zinc-400">
               Loading synced conversation...
@@ -1674,107 +1728,118 @@ export function ChatsPanel({
           </div>
         )}
 
-        {/* Docked Multi-Line Antigravity Composer (always pinned above bottom tabs) */}
-        <div className="shrink-0 border-t border-zinc-800/80 bg-zinc-950/95 pb-1.5 pt-2 backdrop-blur-xl">
-          {/* Quick-Prompt Chips */}
-          <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {activeQuickPrompts.map((qp) => {
-              const Icon = qp.icon;
-              return (
-                <button
-                  key={qp.label}
-                  type="button"
-                  disabled={!pcOnline || isStreamingHere}
-                  onClick={() => applyQuickPrompt(qp.template)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:bg-indigo-500/10 hover:text-indigo-200 disabled:opacity-40"
-                >
-                  <Icon className="h-3 w-3 text-indigo-400" />
-                  {qp.label}
-                </button>
-              );
-            })}
-          </div>
+        {/* Sleek Single-Row WhatsApp/ChatGPT-Style Composer (maximizes chat viewport to ~80%) */}
+        <div className="shrink-0 bg-zinc-950/95 pb-1 pt-1">
+          {/* Collapsible Quick-Prompt Chips (only shown when toggled via Sparkles icon) */}
+          {showQuickPrompts && (
+            <div className="mb-1.5 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {activeQuickPrompts.map((qp) => {
+                const Icon = qp.icon;
+                return (
+                  <button
+                    key={qp.label}
+                    type="button"
+                    disabled={!pcOnline || isStreamingHere}
+                    onClick={() => {
+                      applyQuickPrompt(qp.template);
+                      setShowQuickPrompts(false);
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[10px] font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:bg-indigo-500/10 hover:text-indigo-200 disabled:opacity-40"
+                  >
+                    <Icon className="h-3 w-3 text-indigo-400" />
+                    {qp.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <form
             onSubmit={handleSend}
-            className="rounded-2xl border border-zinc-800 bg-zinc-900/95 p-2 shadow-inner transition focus-within:border-indigo-500/70 focus-within:ring-2 focus-within:ring-indigo-500/20"
+            className="rounded-2xl border border-zinc-800 bg-zinc-900/95 px-1.5 py-1 shadow-inner transition focus-within:border-indigo-500/70"
           >
             {/* Attached File Preview Chips */}
             {pendingFiles.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-1.5 border-b border-zinc-800/80 pb-2">
+              <div className="mb-1.5 flex flex-wrap gap-1.5 border-b border-zinc-800/80 px-1 pb-1.5">
                 {pendingFiles.map((item) => (
                   <div
                     key={item.id}
-                    className="flex max-w-full items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
+                    className="flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-950 px-2 py-0.5 text-[10px] text-zinc-200"
                   >
                     {item.previewUrl ? (
                       <img
                         src={item.previewUrl}
                         alt={item.file.name}
-                        className="h-7 w-7 shrink-0 rounded-md object-cover"
+                        className="h-5 w-5 shrink-0 rounded object-cover"
                       />
                     ) : (
-                      <FileText className="h-4 w-4 shrink-0 text-indigo-400" />
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
                     )}
-                    <span className="max-w-[140px] truncate font-medium">
+                    <span className="max-w-[120px] truncate font-medium">
                       {item.file.name}
                     </span>
                     <button
                       type="button"
                       onClick={() => removePendingFile(item.id)}
-                      className="rounded-md p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-3 w-3" />
                     </button>
                   </div>
                 ))}
               </div>
             )}
 
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              disabled={!pcOnline || sending || isStreamingHere}
-              value={promptInput}
-              onChange={(e) => setPromptInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                !pcOnline
-                  ? "PC is offline — start studio worker to chat"
-                  : isStreamingHere
-                  ? "Antigravity is working live..."
-                  : isAnalyzeTab
-                  ? "Paste any Instagram Reel / YouTube Short URL or topic to analyze & write a viral script..."
-                  : "Attach a photo/file or paste your script / Reel URL..."
-              }
-              className="max-h-40 min-h-[44px] w-full resize-none bg-transparent px-2 py-1 text-xs leading-relaxed text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
-            />
-            <div className="mt-1 flex items-center justify-between gap-2 border-t border-zinc-800/70 pt-1.5">
-              <div className="flex items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept="image/*,.pdf,.txt,.md,.csv,.json,.doc,.docx"
-                  onChange={handleFilePicked}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={!pcOnline || sending || isStreamingHere}
-                  onClick={() => fileInputRef.current?.click()}
-                  title="Attach photo, PDF, or text file"
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:text-white disabled:opacity-40"
-                >
-                  <Paperclip className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>Add File</span>
-                </button>
-                <span className="hidden text-[10px] text-zinc-500 sm:inline">
-                  {promptInput.length > 0
-                    ? `${promptInput.length} chars`
-                    : "Photo, PDF, Script"}
-                </span>
-              </div>
+            <div className="flex items-end gap-1">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*,.pdf,.txt,.md,.csv,.json,.doc,.docx"
+                onChange={handleFilePicked}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={!pcOnline || sending || isStreamingHere}
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach photo, PDF, or script"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300 disabled:opacity-40"
+              >
+                <Paperclip className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowQuickPrompts((v) => !v)}
+                title="Quick prompts"
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition ${
+                  showQuickPrompts
+                    ? "bg-indigo-500/20 text-indigo-300"
+                    : "text-zinc-400 hover:bg-zinc-800 hover:text-indigo-300"
+                }`}
+              >
+                <Sparkles className="h-4 w-4" />
+              </button>
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                disabled={!pcOnline || sending || isStreamingHere}
+                value={promptInput}
+                onChange={(e) => setPromptInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={
+                  !pcOnline
+                    ? "Studio offline..."
+                    : isStreamingHere
+                    ? "Working live..."
+                    : isAnalyzeTab
+                    ? "Paste Reel/Short URL or topic..."
+                    : isPromptEngTab
+                    ? "Train or test Prompt Engineer..."
+                    : "Message Video Studio..."
+                }
+                className="max-h-28 min-h-[32px] w-full resize-none bg-transparent px-1 py-1.5 text-xs leading-snug text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
+              />
               <button
                 type="submit"
                 disabled={
@@ -1783,23 +1848,13 @@ export function ChatsPanel({
                   isStreamingHere ||
                   (!promptInput.trim() && pendingFiles.length === 0)
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-900/40 transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-40"
+                title="Send"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-40"
               >
-                {sending ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Sending...</span>
-                  </>
-                ) : isStreamingHere ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Live</span>
-                  </>
+                {sending || isStreamingHere ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <>
-                    <span>Send</span>
-                    <Send className="h-3.5 w-3.5" />
-                  </>
+                  <Send className="h-3.5 w-3.5" />
                 )}
               </button>
             </div>

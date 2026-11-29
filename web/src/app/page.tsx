@@ -223,65 +223,65 @@ export default function HomePage() {
         isChatsTab ? "h-dvh overflow-hidden" : "min-h-dvh"
       }`}
     >
-      {/* Single Unified Top Header */}
-      <header className="sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/95 px-4 py-2.5 backdrop-blur">
+      {/* Compact Single Unified Top Header (44px) */}
+      <header className="sticky top-0 z-30 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/95 px-3 backdrop-blur">
         <button
           type="button"
           onClick={() => setProfileOpen(true)}
           title="Open Profile & Account Settings"
-          className="flex min-w-0 items-center gap-2.5 rounded-2xl pr-2 text-left transition hover:bg-zinc-900/80"
+          className="flex min-w-0 items-center gap-2 rounded-xl pr-2 text-left transition hover:bg-zinc-900/80"
         >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-400">
-            <Sparkles className="h-5 w-5" />
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-500/20 text-indigo-400">
+            <Sparkles className="h-4 w-4" />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold leading-tight text-white">
+              <span className="truncate text-xs font-semibold text-white">
                 {user.channelName || user.username}
               </span>
               {isChatsTab && sseConnected && (
                 <span
                   title="Live SSE connected"
-                  className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400"
+                  className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400"
                 />
               )}
             </div>
-            <div className="truncate text-[11px] text-zinc-400">
-              @{user.username} • {user.role}
+            <div className="truncate text-[10px] text-zinc-400">
+              @{user.username}
             </div>
           </div>
         </button>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <span
             title={pcOnline ? "Studio Online" : "Studio Offline"}
-            className={`inline-flex items-center justify-center rounded-xl border p-2 ${
+            className={`inline-flex items-center justify-center rounded-lg border p-1.5 ${
               pcOnline
                 ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
                 : "border-zinc-800 bg-zinc-900 text-amber-400"
             }`}
           >
             {pcOnline ? (
-              <Wifi className="h-4 w-4" />
+              <Wifi className="h-3.5 w-3.5" />
             ) : (
-              <WifiOff className="h-4 w-4" />
+              <WifiOff className="h-3.5 w-3.5" />
             )}
           </span>
           {isChatsTab && (
             <button
               onClick={() => setChatRefresh((n) => n + 1)}
               title="Refresh chat"
-              className="rounded-xl border border-zinc-800 p-2 text-zinc-400 transition hover:bg-zinc-900 hover:text-white"
+              className="rounded-lg border border-zinc-800 p-1.5 text-zinc-400 transition hover:bg-zinc-900 hover:text-white"
             >
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw className="h-3.5 w-3.5" />
             </button>
           )}
           <button
             onClick={handleLogout}
             title="Sign out"
-            className="rounded-xl border border-zinc-800 p-2 text-zinc-400 hover:bg-zinc-900 hover:text-white"
+            className="rounded-lg border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-white"
           >
-            <LogOut className="h-4 w-4" />
+            <LogOut className="h-3.5 w-3.5" />
           </button>
         </div>
       </header>
@@ -290,8 +290,8 @@ export default function HomePage() {
       <main
         className={
           isChatsTab
-            ? "flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-[60px] pt-2"
-            : "flex-1 overflow-x-clip px-4 pb-24 pt-4"
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden px-2.5 pb-[46px] pt-1.5"
+            : "flex-1 overflow-x-clip px-4 pb-20 pt-4"
         }
       >
         {tab === "chats" && (
@@ -344,32 +344,32 @@ export default function HomePage() {
         />
       )}
 
-      {/* Mobile Bottom Tab Bar */}
+      {/* Compact Mobile Bottom Tab Bar (46px) */}
       <nav className="fixed bottom-0 left-0 right-0 z-20 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur">
-        <div className="mx-auto flex max-w-2xl items-center justify-around py-2">
+        <div className="mx-auto flex h-[46px] max-w-2xl items-center justify-around">
           <TabButton
             active={tab === "chats"}
             onClick={() => setTab("chats")}
-            icon={<MessageSquare className="h-5 w-5" />}
+            icon={<MessageSquare className="h-4 w-4" />}
             label="Chats"
           />
           <TabButton
             active={tab === "videos"}
             onClick={() => setTab("videos")}
-            icon={<Film className="h-5 w-5" />}
+            icon={<Film className="h-4 w-4" />}
             label="Videos"
           />
           <TabButton
             active={tab === "social"}
             onClick={() => setTab("social")}
-            icon={<Share2 className="h-5 w-5" />}
+            icon={<Share2 className="h-4 w-4" />}
             label="Social"
           />
           {user.role === "ADMIN" && (
             <TabButton
               active={tab === "team"}
               onClick={() => setTab("team")}
-              icon={<Users className="h-5 w-5" />}
+              icon={<Users className="h-4 w-4" />}
               label="Admin"
             />
           )}
@@ -393,7 +393,7 @@ function TabButton({
   return (
     <button
       onClick={onClick}
-      className={`flex flex-col items-center gap-1 rounded-xl px-4 py-1 text-[11px] font-medium transition ${
+      className={`flex flex-col items-center gap-0.5 rounded-xl px-4 py-1 text-[10px] font-medium transition ${
         active ? "text-indigo-400" : "text-zinc-500 hover:text-zinc-300"
       }`}
     >
