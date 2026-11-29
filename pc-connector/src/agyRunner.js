@@ -425,6 +425,7 @@ export async function runAgyTurn({
   model = null,
   requestId,
   onStatus,
+  onPromptEngineered,
   onChunk,
   onDone,
   onError,
@@ -488,6 +489,7 @@ export async function runAgyTurn({
         env: buildChildEnv(),
         prompt: effectivePrompt,
         onStatus,
+        onEngineered: onPromptEngineered,
       });
     } catch (err) {
       console.warn(`[prompt-eng] Unexpected error, falling back to original prompt: ${err.message}`);

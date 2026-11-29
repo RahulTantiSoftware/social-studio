@@ -278,6 +278,28 @@ function connect() {
               status,
             });
           },
+          onPromptEngineered: ({ engConversationId, targetTab, rawUserText, upgradedPrompt }) => {
+            const ts = new Date().toISOString();
+            sendJson({
+              type: "transcript.delta",
+              conversationId: engConversationId,
+              offset: linkedOffsets.get(engConversationId) || 0,
+              messages: [
+                {
+                  role: "USER",
+                  content: `[Auto-Rewrite for ${targetTab}]\n${rawUserText}`,
+                  sourceTurnId: `pe-in-${requestId}`,
+                  createdAt: ts,
+                },
+                {
+                  role: "ASSISTANT",
+                  content: upgradedPrompt,
+                  sourceTurnId: `pe-out-${requestId}`,
+                  createdAt: ts,
+                },
+              ],
+            });
+          },
           onChunk: (delta) => {
             sendJson({
               type: "chat.chunk",

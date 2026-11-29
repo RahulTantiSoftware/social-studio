@@ -90,6 +90,7 @@ export async function enhancePromptWithEngineer({
   env,
   prompt,
   onStatus,
+  onEngineered,
 }) {
   if (process.env.ENABLE_PROMPT_ENGINEER === "false") {
     return prompt;
@@ -227,6 +228,14 @@ export async function enhancePromptWithEngineer({
         console.log(
           `[prompt-eng] Upgraded ${targetTab} prompt via ${engKey} (${userText.length} -> ${upgraded.length} chars, cli=${discoveredId})`
         );
+        if (typeof onEngineered === "function") {
+          onEngineered({
+            engConversationId: engKey,
+            targetTab,
+            rawUserText: userText,
+            upgradedPrompt: upgraded,
+          });
+        }
         finish(prefix ? `${prefix}${upgraded}` : upgraded);
       } else {
         console.warn(`[prompt-eng] Fallback to original prompt (code=${code}, len=${upgraded.length})`);
