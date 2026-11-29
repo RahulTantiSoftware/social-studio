@@ -392,6 +392,8 @@ export interface ChatAttachmentRef {
 export const conversationsApi = {
   list: () => apiFetch<ConversationDto[]>("/api/conversations"),
   listAllAdmin: () => apiFetch<ConversationDto[]>("/api/admin/conversations"),
+  listForUserAdmin: (userId: string) =>
+    apiFetch<ConversationDto[]>(`/api/admin/conversations/by-user/${userId}`),
   link: (payload: {
     agyConversationId: string;
     title?: string;

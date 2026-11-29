@@ -185,7 +185,25 @@ public class ConversationController {
     @GetMapping("/conversations")
     @Transactional
     public List<ConversationDto> listConversations(@AuthenticationPrincipal User user) {
-        List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId());
+        return getOrProvisionUserConversations(user, user.getRole() == User.Role.ADMIN);
+    }
+
+    @GetMapping("/admin/conversations/by-user/{userId}")
+    @Transactional
+    public List<ConversationDto> listConversationsForUserAdmin(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String userId
+    ) {
+        if (currentUser.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can inspect other users' chats");
+        }
+        User target = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        return getOrProvisionUserConversations(target, true);
+    }
+
+    private List<ConversationDto> getOrProvisionUserConversations(User targetUser, boolean includePromptEngineer) {
+        List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(targetUser.getId());
         UserConversation videoConv = existing.stream()
                 .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()))
                 .findFirst()
@@ -202,7 +220,7 @@ public class ConversationController {
         boolean syncNeeded = false;
         String brand = (videoConv != null && videoConv.getUser().getChannelName() != null && !videoConv.getUser().getChannelName().isBlank())
                 ? videoConv.getUser().getChannelName()
-                : user.getUsername();
+                : targetUser.getUsername();
 
         // Auto-provision paired Script & Analyze chat whenever a user has a linked Video Studio chat
         if (videoConv != null && analyzeConv == null) {
@@ -222,8 +240,8 @@ public class ConversationController {
             }
         }
 
-        // Auto-provision visible Prompt Engineer 3rd chat strictly for ADMIN
-        if (user.getRole() == User.Role.ADMIN && videoConv != null && promptEngConv == null) {
+        // Auto-provision visible Prompt Engineer 3rd chat strictly for ADMIN views
+        if (includePromptEngineer && videoConv != null && promptEngConv == null) {
             String engAgyId = "prompt-eng-" + videoConv.getAgyConversationId();
             if (!conversationRepository.existsByAgyConversationId(engAgyId)) {
                 UserConversation created = new UserConversation();
@@ -247,7 +265,7 @@ public class ConversationController {
         List<UserConversation> result = new ArrayList<>();
         if (videoConv != null) result.add(videoConv);
         if (analyzeConv != null) result.add(analyzeConv);
-        if (user.getRole() == User.Role.ADMIN && promptEngConv != null) result.add(promptEngConv);
+        if (includePromptEngineer && promptEngConv != null) result.add(promptEngConv);
         return result.stream()
                 .map(c -> ConversationDto.from(c, connectorHubService.getLiveTurn(c.getAgyConversationId())))
                 .toList();

@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
+  adminUsersApi,
   authApi,
   ChatAttachmentRef,
   ChatMessageDto,
@@ -729,6 +730,8 @@ export function ChatsPanel({
   const [submittingSub, setSubmittingSub] = useState(false);
   const [checkingSub, setCheckingSub] = useState(false);
   const [subNotice, setSubNotice] = useState<string | null>(null);
+  const [adminUsers, setAdminUsers] = useState<UserDto[]>([]);
+  const [viewingUserId, setViewingUserId] = useState<string>(user?.id || "");
   const [conversations, setConversations] = useState<ConversationDto[]>([]);
   const [selected, setSelected] = useState<ConversationDto | null>(null);
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
@@ -756,10 +759,17 @@ export function ChatsPanel({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  async function loadUserChat(preferType?: "VIDEO" | "ANALYZE") {
+  async function loadUserChat(
+    preferType?: "VIDEO" | "ANALYZE" | "PROMPT_ENGINEER",
+    targetUserId?: string
+  ) {
     setLoading(true);
     try {
-      const list = await conversationsApi.list();
+      const uid = targetUserId ?? viewingUserId;
+      const list =
+        isAdmin && uid && uid !== user?.id
+          ? await conversationsApi.listForUserAdmin(uid)
+          : await conversationsApi.list();
       setConversations(list);
       if (list.length > 0) {
         const target =
@@ -769,6 +779,7 @@ export function ChatsPanel({
         await openConversation(target);
       } else {
         setSelected(null);
+        setMessages([]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load chat");
@@ -776,6 +787,19 @@ export function ChatsPanel({
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (isAdmin) {
+      adminUsersApi
+        .list()
+        .then((u) => {
+          setAdminUsers(u);
+          if (!viewingUserId && user?.id) setViewingUserId(user.id);
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, user?.id]);
 
   async function sendScriptToVideoStudio(scriptContent: string) {
     const videoConv = conversations.find((c) => (c.chatType || "VIDEO") === "VIDEO");
@@ -877,7 +901,11 @@ export function ChatsPanel({
     }
     setRefreshingChat(true);
     try {
-      const list = await conversationsApi.list();
+      const list =
+        isAdmin && viewingUserId && viewingUserId !== user?.id
+          ? await conversationsApi.listForUserAdmin(viewingUserId)
+          : await conversationsApi.list();
+      setConversations(list);
       const fresh = list.find((c) => c.id === selected.id) || list[0];
       if (fresh) {
         await openConversation(fresh);
@@ -1280,6 +1308,31 @@ export function ChatsPanel({
 
     return (
       <div className="flex h-full min-h-0 w-full flex-col gap-2">
+        {/* Admin-only: Open & inspect any user's chats seamlessly */}
+        {isAdmin && adminUsers.length > 1 && (
+          <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-zinc-800/90 bg-zinc-900/70 px-2.5 py-1.5 text-[11px]">
+            <span className="shrink-0 font-medium text-zinc-400">
+              Channel:
+            </span>
+            <select
+              value={viewingUserId || user?.id || ""}
+              onChange={(e) => {
+                const nextUid = e.target.value;
+                setViewingUserId(nextUid);
+                loadUserChat("VIDEO", nextUid);
+              }}
+              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-white focus:border-indigo-500 focus:outline-none"
+            >
+              {adminUsers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.channelName || u.username} (@{u.username})
+                  {u.id === user?.id ? " — You" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {/* Compact Linked Tab Switcher: Video Studio <-> Script & Analyze (+ Prompt Eng for Admin only) */}
         {videoConv && analyzeConv && (
           <div
@@ -1775,7 +1828,29 @@ export function ChatsPanel({
   const available = connectorStatus?.availableConversations || [];
 
   return (
-    <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
+    <div className="space-y-3 overflow-y-auto pb-8">
+      {isAdmin && adminUsers.length > 1 && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/90 bg-zinc-900/70 px-2.5 py-1.5 text-[11px]">
+          <span className="shrink-0 font-medium text-zinc-400">Channel:</span>
+          <select
+            value={viewingUserId || user?.id || ""}
+            onChange={(e) => {
+              const nextUid = e.target.value;
+              setViewingUserId(nextUid);
+              loadUserChat("VIDEO", nextUid);
+            }}
+            className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-white focus:border-indigo-500 focus:outline-none"
+          >
+            {adminUsers.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.channelName || u.username} (@{u.username})
+                {u.id === user?.id ? " — You" : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
       <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
         <Link2 className="h-4 w-4 text-indigo-400" />
         Link Your Admin Antigravity Conversation ID
@@ -1835,5 +1910,6 @@ export function ChatsPanel({
         </button>
       </form>
     </section>
+    </div>
   );
 }
