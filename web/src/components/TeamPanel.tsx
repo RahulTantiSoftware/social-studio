@@ -387,7 +387,10 @@ export function TeamPanel({
               return true;
             })
             .map((u) => {
-            const linked = allConvs.find((c) => c.userId === u.id);
+            const linked =
+              allConvs.find(
+                (c) => c.userId === u.id && (c.chatType || "VIDEO") === "VIDEO"
+              ) || allConvs.find((c) => c.userId === u.id);
             const isEditingConv = assigningUserId === u.id;
             const isSub = u.subscribed !== false;
             const isPendingSub = u.subscriptionStatus === "PENDING";

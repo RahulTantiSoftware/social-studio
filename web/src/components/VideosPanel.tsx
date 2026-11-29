@@ -274,26 +274,35 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     setRefreshing(true);
     setError(null);
     try {
-      const [st, list, accs, jobList] = await Promise.all([
+      const [stRes, listRes, accsRes, jobRes] = await Promise.allSettled([
         mediaApi.storageStatus(),
         mediaApi.list(),
         socialApi.accounts(),
         publishApi.listJobs(),
       ]);
-      setStorage(st);
-      setVideos(list);
-      setAccounts(accs);
-      setJobs(jobList);
+      if (stRes.status === "fulfilled") setStorage(stRes.value);
+      if (listRes.status === "fulfilled") {
+        setVideos(listRes.value);
+      } else {
+        setError(
+          listRes.reason instanceof Error
+            ? listRes.reason.message
+            : "Failed to load videos"
+        );
+      }
+      if (accsRes.status === "fulfilled") setAccounts(accsRes.value);
+      if (jobRes.status === "fulfilled") setJobs(jobRes.value);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load videos");
     } finally {
-      if (!silent) setLoading(false);
+      setLoading(false);
       setRefreshing(false);
     }
   }
 
   useEffect(() => {
-    loadAll(refreshSignal > 0);
+    loadAll(videos.length > 0 && refreshSignal > 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal]);
 
   // Sort strictly by real file generation timestamp (newest first)

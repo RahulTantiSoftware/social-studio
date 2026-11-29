@@ -49,6 +49,7 @@ public class ConversationController {
             String runState,
             String executionMode,
             String model,
+            String chatType,
             long lastSyncedOffset,
             Instant linkedAt,
             String liveStatus,
@@ -66,6 +67,7 @@ public class ConversationController {
                     c.getRunState().name(),
                     c.getExecutionMode(),
                     c.getModel(),
+                    c.getChatType(),
                     c.getLastSyncedOffset(),
                     c.getLinkedAt(),
                     live != null ? live.status() : null,
@@ -181,10 +183,43 @@ public class ConversationController {
     }
 
     @GetMapping("/conversations")
+    @Transactional
     public List<ConversationDto> listConversations(@AuthenticationPrincipal User user) {
-        return conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId())
-                .stream()
-                .limit(1)
+        List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId());
+        UserConversation videoConv = existing.stream()
+                .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()))
+                .findFirst()
+                .orElse(null);
+        UserConversation analyzeConv = existing.stream()
+                .filter(c -> "ANALYZE".equalsIgnoreCase(c.getChatType()))
+                .findFirst()
+                .orElse(null);
+
+        // Auto-provision paired Script & Analyze chat whenever a user has a linked Video Studio chat
+        if (videoConv != null && analyzeConv == null) {
+            String analyzeAgyId = "analyze-" + videoConv.getAgyConversationId();
+            if (!conversationRepository.existsByAgyConversationId(analyzeAgyId)) {
+                UserConversation created = new UserConversation();
+                created.setUser(videoConv.getUser());
+                created.setAgyConversationId(analyzeAgyId);
+                String brand = videoConv.getUser().getChannelName() != null && !videoConv.getUser().getChannelName().isBlank()
+                        ? videoConv.getUser().getChannelName()
+                        : videoConv.getUser().getUsername();
+                created.setTitle(brand + " — Script & Analyze");
+                created.setChatType("ANALYZE");
+                created.setExecutionMode("LOCAL");
+                created.setModel("gemini-4-neon-medium");
+                analyzeConv = conversationRepository.save(created);
+                connectorHubService.sendSyncConfig();
+            } else {
+                analyzeConv = conversationRepository.findByAgyConversationId(analyzeAgyId).orElse(null);
+            }
+        }
+
+        List<UserConversation> result = new ArrayList<>();
+        if (videoConv != null) result.add(videoConv);
+        if (analyzeConv != null) result.add(analyzeConv);
+        return result.stream()
                 .map(c -> ConversationDto.from(c, connectorHubService.getLiveTurn(c.getAgyConversationId())))
                 .toList();
     }
@@ -211,16 +246,19 @@ public class ConversationController {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Target user not found"));
         }
 
-        // Enforce 1 chat per user: unlink any previous chat owned by this user (keep synced videos!)
+        // Enforce 1 VIDEO chat per user: unlink any previous VIDEO chat owned by this user (keep synced videos!)
         List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(owner.getId());
         for (UserConversation old : existing) {
-            detachAndDeleteConversation(old);
+            if ("VIDEO".equalsIgnoreCase(old.getChatType())) {
+                detachAndDeleteConversation(old);
+            }
         }
         conversationRepository.flush();
 
         UserConversation conv = new UserConversation();
         conv.setUser(owner);
         conv.setAgyConversationId(agyId);
+        conv.setChatType("VIDEO");
         conv.setTitle(request.title() != null && !request.title().isBlank()
                 ? request.title().trim()
                 : "Chat " + agyId.substring(0, Math.min(8, agyId.length())));
@@ -368,11 +406,15 @@ public class ConversationController {
         // Execution mode is controlled strictly by Admin in Team settings (never overridable by operators)
         String execMode = conv.getExecutionMode();
 
+        String wrappedPrompt = "ANALYZE".equalsIgnoreCase(conv.getChatType())
+                ? promptSafetyService.wrapForAnalyzerExecution(prompt)
+                : promptSafetyService.wrapForSafeExecution(prompt);
+
         boolean dispatched = connectorHubService.sendToConnector(Map.of(
                 "type", "chat.send",
                 "requestId", requestId,
                 "conversationId", conv.getAgyConversationId(),
-                "prompt", promptSafetyService.wrapForSafeExecution(prompt),
+                "prompt", wrappedPrompt,
                 "attachments", attachmentPayloads,
                 "executionMode", execMode,
                 "model", conv.getModel() != null ? conv.getModel() : ""

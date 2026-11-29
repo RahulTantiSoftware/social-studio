@@ -337,7 +337,7 @@ function spawnAgyProcess({
     }
 
     const combinedErr = (resultError || stderrBuf || "").trim();
-    const isNotFound = /trajectory not found|not_found/i.test(combinedErr);
+    const isNotFound = /trajectory not found|not_found|conversation\s+.*not found/i.test(combinedErr);
 
     // Desktop IDE conversations aren't in the CLI trajectory store — auto-create a
     // persistent CLI session mapped to this linkedConversationId and retry once!
@@ -434,15 +434,20 @@ export async function runAgyTurn({
   }
 
   const isRemote = executionMode === "REMOTE";
+  const isAnalyze = String(conversationId || "").startsWith("analyze-");
+  const baseVideoId = isAnalyze ? String(conversationId).slice("analyze-".length) : null;
   const sessionKey = isRemote ? `${conversationId}:REMOTE` : conversationId;
   const map = loadSessionMap();
   const saved = map[sessionKey];
   const localSaved = map[conversationId];
+  const pairedVideoSaved = baseVideoId ? map[baseVideoId] : null;
   const cwd = (saved?.cwd && fs.existsSync(saved.cwd))
     ? saved.cwd
     : (localSaved?.cwd && fs.existsSync(localSaved.cwd))
     ? localSaved.cwd
-    : inferWorkspaceCwd(brainDir, conversationId);
+    : (pairedVideoSaved?.cwd && fs.existsSync(pairedVideoSaved.cwd))
+    ? pairedVideoSaved.cwd
+    : inferWorkspaceCwd(brainDir, baseVideoId || conversationId);
 
   const cwdError = validateWorkspaceCwd(cwd);
   if (cwdError) {
@@ -451,7 +456,7 @@ export async function runAgyTurn({
     return;
   }
 
-  const targetCliId = saved?.cliConversationId || (isRemote ? null : conversationId);
+  const targetCliId = saved?.cliConversationId || (isRemote || isAnalyze ? null : conversationId);
   const targetModel = (model && String(model).trim()) || saved?.model || localSaved?.model || null;
 
   let effectivePrompt = prompt;

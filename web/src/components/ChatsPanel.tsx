@@ -19,7 +19,6 @@ import {
   Sparkles,
   Copy,
   Check,
-  Radio,
   Film,
   FileText,
   Globe,
@@ -33,6 +32,7 @@ import {
   Image as ImageIcon,
   Crown,
   Lock,
+  ArrowRight,
 } from "lucide-react";
 
 export interface StreamState {
@@ -70,6 +70,29 @@ const QUICK_PROMPTS = [
     label: "Improve Visuals",
     icon: Wand2,
     template: "Regenerate the latest video with sharper Manim visuals, cleaner animations, and tighter audio sync.",
+  },
+];
+
+const ANALYZER_QUICK_PROMPTS = [
+  {
+    label: "Analyze Reel URL",
+    icon: Globe,
+    template: "Analyze this Instagram Reel / YouTube Short URL (hook, pacing, visual beats, retention) and write a 100% original better Hindi/Hinglish script for our channel:\n",
+  },
+  {
+    label: "Write 60s Script",
+    icon: FileText,
+    template: "Write a high-retention 60-second scene-by-scene Hindi/Hinglish script (with visual cues & SFX beats) on the topic: ",
+  },
+  {
+    label: "Upgrade Hook",
+    icon: Sparkles,
+    template: "Give me 5 scroll-stopping 3-second Hindi hooks for this topic/script:\n",
+  },
+  {
+    label: "Competitor Audit",
+    icon: Wand2,
+    template: "Compare this video URL with our channel style and suggest how to make our version 10x more viral:\n",
   },
 ];
 
@@ -690,6 +713,7 @@ export function ChatsPanel({
   lastSseMessage,
   streamState,
   sseConnected = false,
+  refreshSignal = 0,
 }: {
   isAdmin: boolean;
   user?: UserDto | null;
@@ -698,13 +722,16 @@ export function ChatsPanel({
   lastSseMessage: { conversationId: string; message: ChatMessageDto } | null;
   streamState: StreamState | null;
   sseConnected?: boolean;
+  refreshSignal?: number;
 }) {
   const [selectedPlan, setSelectedPlan] = useState<"STARTER" | "PRO" | "STUDIO">("PRO");
   const [subContact, setSubContact] = useState(user?.contactInfo || "");
   const [submittingSub, setSubmittingSub] = useState(false);
   const [checkingSub, setCheckingSub] = useState(false);
   const [subNotice, setSubNotice] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<ConversationDto[]>([]);
   const [selected, setSelected] = useState<ConversationDto | null>(null);
+  const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
@@ -729,12 +756,17 @@ export function ChatsPanel({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  async function loadUserChat() {
+  async function loadUserChat(preferType?: "VIDEO" | "ANALYZE") {
     setLoading(true);
     try {
       const list = await conversationsApi.list();
+      setConversations(list);
       if (list.length > 0) {
-        await openConversation(list[0]);
+        const target =
+          (preferType && list.find((c) => (c.chatType || "VIDEO") === preferType)) ||
+          list.find((c) => (c.chatType || "VIDEO") === "VIDEO") ||
+          list[0];
+        await openConversation(target);
       } else {
         setSelected(null);
       }
@@ -743,6 +775,17 @@ export function ChatsPanel({
     } finally {
       setLoading(false);
     }
+  }
+
+  async function sendScriptToVideoStudio(scriptContent: string) {
+    const videoConv = conversations.find((c) => (c.chatType || "VIDEO") === "VIDEO");
+    if (!videoConv) return;
+    await openConversation(videoConv);
+    const handoffPrompt = `Create a new 9:16 viral Short/Reel using this approved script & analysis from Script & Analyze:\n\n${scriptContent.trim()}`;
+    setPromptInput(handoffPrompt);
+    setHandoffNotice("Script loaded into Video Studio — review or tap Send to start rendering!");
+    setTimeout(() => setHandoffNotice(null), 5000);
+    setTimeout(() => textareaRef.current?.focus(), 80);
   }
 
   useEffect(() => {
@@ -819,6 +862,13 @@ export function ChatsPanel({
   }, [isStreamingHere, waitStartedAt]);
 
   const [refreshingChat, setRefreshingChat] = useState(false);
+
+  useEffect(() => {
+    if (refreshSignal > 0) {
+      refreshActiveConversation();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshSignal]);
 
   async function refreshActiveConversation() {
     if (!selected) {
@@ -1078,7 +1128,7 @@ export function ChatsPanel({
     ];
 
     return (
-      <div className="space-y-4 pb-10">
+      <div className="h-full space-y-4 overflow-y-auto pb-10 pr-0.5">
         <div className="rounded-3xl border border-indigo-500/30 bg-gradient-to-br from-indigo-950/60 via-zinc-900 to-zinc-950 p-5 shadow-xl">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -1219,59 +1269,63 @@ export function ChatsPanel({
     const elapsedFormatted = `${Math.floor(elapsedSec / 60)}:${String(
       elapsedSec % 60
     ).padStart(2, "0")}`;
+    const videoConv = conversations.find((c) => (c.chatType || "VIDEO") === "VIDEO") || null;
+    const analyzeConv = conversations.find((c) => c.chatType === "ANALYZE") || null;
+    const isAnalyzeTab = selected.chatType === "ANALYZE";
+    const activeQuickPrompts = isAnalyzeTab ? ANALYZER_QUICK_PROMPTS : QUICK_PROMPTS;
 
     return (
-      <div className="flex w-full min-w-0 flex-col gap-3 overflow-x-clip pb-48">
-        {/* Sticky Antigravity-Style Chat Header (stays pinned below top navbar while scrolling) */}
-        <div className="sticky top-[57px] z-20 flex items-center justify-between gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 bg-gradient-to-r from-zinc-900/95 via-zinc-900/90 to-indigo-950/60 px-3.5 py-2.5 shadow-md shadow-black/40 backdrop-blur-md">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/25 to-violet-500/20 text-indigo-300 ring-1 ring-indigo-500/30">
-              <Sparkles className="h-4 w-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-sm font-semibold text-white">
-                  {selected.title}
-                </span>
-                <span
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    sseConnected
-                      ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                      : "bg-zinc-800 text-zinc-400"
-                  }`}
-                >
-                  <Radio
-                    className={`h-2.5 w-2.5 ${
-                      sseConnected ? "animate-pulse text-emerald-400" : ""
-                    }`}
-                  />
-                  {sseConnected ? "Live SSE" : "Syncing"}
-                </span>
-              </div>
-              <div className="truncate font-mono text-[10px] text-zinc-500">
-                {selected.agyConversationId}
-              </div>
-            </div>
+      <div className="flex h-full min-h-0 w-full flex-col gap-2">
+        {/* Compact Linked 2-Tab Switcher: Video Studio <-> Script & Analyze */}
+        {videoConv && analyzeConv && (
+          <div className="grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-zinc-800/90 bg-zinc-900/80 p-1 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => openConversation(videoConv)}
+              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 transition ${
+                !isAnalyzeTab
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <Film className="h-3.5 w-3.5 shrink-0" />
+              <span>Video Studio</span>
+              {videoConv.runState === "RUNNING" && (
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => openConversation(analyzeConv)}
+              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 transition ${
+                isAnalyzeTab
+                  ? "bg-violet-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>Script &amp; Analyze</span>
+              {analyzeConv.runState === "RUNNING" && (
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+              )}
+            </button>
           </div>
-          <button
-            onClick={refreshActiveConversation}
-            title="Refresh messages"
-            className="shrink-0 rounded-xl border border-zinc-800 p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${refreshingChat ? "animate-spin" : ""}`}
-            />
-          </button>
-        </div>
+        )}
+
+        {handoffNotice && (
+          <div className="shrink-0 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] text-emerald-300">
+            {handoffNotice}
+          </div>
+        )}
 
         {(error || streamErrorHere) && (
-          <div className="break-words [overflow-wrap:anywhere] rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <div className="shrink-0 break-words [overflow-wrap:anywhere] rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
             {error || streamErrorHere}
           </div>
         )}
 
-        {/* Messages Feed */}
-        <div className="space-y-3.5 overflow-x-hidden">
+        {/* Independent Scrollable Messages Feed */}
+        <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overflow-x-hidden pb-2 pr-0.5">
           {loadingMsgs ? (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 text-center text-xs text-zinc-400">
               Loading synced conversation...
@@ -1350,7 +1404,17 @@ export function ChatsPanel({
                         {formatTime(m.createdAt)}
                       </span>
                       {!isUser && (
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                          {isAnalyzeTab && videoConv && (
+                            <button
+                              type="button"
+                              onClick={() => sendScriptToVideoStudio(m.content)}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-gradient-to-r from-indigo-600 to-violet-600 px-2 py-0.5 font-semibold text-white shadow-sm transition hover:from-indigo-500 hover:to-violet-500"
+                            >
+                              <span>Send to Video Studio</span>
+                              <ArrowRight className="h-3 w-3" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setFullViewMessage(m)}
@@ -1531,11 +1595,11 @@ export function ChatsPanel({
           </div>
         )}
 
-        {/* Premium Multi-Line Antigravity Composer with File Attachments */}
-        <div className="fixed bottom-16 left-0 right-0 z-10 mx-auto max-w-2xl border-t border-zinc-800/80 bg-zinc-950/95 px-3.5 pb-2.5 pt-2 backdrop-blur-xl">
+        {/* Docked Multi-Line Antigravity Composer (always pinned above bottom tabs) */}
+        <div className="shrink-0 border-t border-zinc-800/80 bg-zinc-950/95 pb-1.5 pt-2 backdrop-blur-xl">
           {/* Quick-Prompt Chips */}
           <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {QUICK_PROMPTS.map((qp) => {
+            {activeQuickPrompts.map((qp) => {
               const Icon = qp.icon;
               return (
                 <button
@@ -1597,9 +1661,11 @@ export function ChatsPanel({
               onKeyDown={handleKeyDown}
               placeholder={
                 !pcOnline
-                  ? "PC is offline — start pc-connector on your PC to chat"
+                  ? "PC is offline — start studio worker to chat"
                   : isStreamingHere
                   ? "Antigravity is working live..."
+                  : isAnalyzeTab
+                  ? "Paste any Instagram Reel / YouTube Short URL or topic to analyze & write a viral script..."
                   : "Attach a photo/file or paste your script / Reel URL..."
               }
               className="max-h-40 min-h-[44px] w-full resize-none bg-transparent px-2 py-1 text-xs leading-relaxed text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"

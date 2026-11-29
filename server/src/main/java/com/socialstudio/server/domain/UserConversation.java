@@ -43,6 +43,9 @@ public class UserConversation {
     @Column(length = 80)
     private String model;
 
+    @Column(length = 16)
+    private String chatType = "VIDEO";
+
     @Column(nullable = false)
     private long lastSyncedOffset = 0L;
 
@@ -80,6 +83,13 @@ public class UserConversation {
     public String getModel() { return model; }
     public void setModel(String model) {
         this.model = (model != null && !model.isBlank()) ? model.trim() : null;
+    }
+
+    public String getChatType() {
+        return "ANALYZE".equalsIgnoreCase(chatType) ? "ANALYZE" : "VIDEO";
+    }
+    public void setChatType(String chatType) {
+        this.chatType = "ANALYZE".equalsIgnoreCase(chatType) ? "ANALYZE" : "VIDEO";
     }
 
     public long getLastSyncedOffset() { return lastSyncedOffset; }

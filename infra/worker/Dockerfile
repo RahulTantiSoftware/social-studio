@@ -36,7 +36,8 @@ RUN pip install --no-cache-dir --upgrade pip \
        numpy \
        requests \
        edge-tts \
-       mutagen
+       mutagen \
+       yt-dlp
 
 # Non-root user for strict OS-level sandbox isolation
 RUN useradd -m -s /bin/bash -u 1001 studio \

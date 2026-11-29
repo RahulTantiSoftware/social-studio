@@ -28,6 +28,12 @@ public class AuthController {
             @NotBlank @Size(max = 32) String plan,
             @Size(max = 160) String contactInfo
     ) {}
+    public record UpdateProfileRequest(
+            @Size(min = 2, max = 120) String channelName,
+            @Size(max = 160) String contactInfo,
+            String currentPassword,
+            @Size(min = 6, max = 128) String newPassword
+    ) {}
     public record LoginResponse(String token, UserDto user) {}
 
     private final UserRepository userRepository;
@@ -106,5 +112,32 @@ public class AuthController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
         }
         return UserDto.from(user);
+    }
+
+    @PatchMapping("/me")
+    public UserDto updateProfile(
+            @AuthenticationPrincipal User principal,
+            @Valid @RequestBody UpdateProfileRequest request
+    ) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        User user = userRepository.findById(principal.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+        if (request.channelName() != null && !request.channelName().isBlank()) {
+            user.setChannelName(request.channelName().trim());
+        }
+        if (request.contactInfo() != null) {
+            String trimmed = request.contactInfo().trim();
+            user.setContactInfo(trimmed.isEmpty() ? null : trimmed);
+        }
+        if (request.newPassword() != null && !request.newPassword().isBlank()) {
+            if (request.currentPassword() == null || !passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect");
+            }
+            user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        }
+        return UserDto.from(userRepository.save(user));
     }
 }

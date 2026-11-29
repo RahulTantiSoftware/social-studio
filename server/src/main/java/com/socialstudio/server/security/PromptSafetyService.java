@@ -57,13 +57,40 @@ public class PromptSafetyService {
     }
 
     /**
-     * Wraps a validated user prompt with strict scope instructions so Antigravity
-     * only replies with concise, relevant social-media/video info and never leaks
-     * internal paths, logs, or secrets.
+     * Wraps a validated user prompt for the Video Studio production chat with a
+     * Senior AI Video Director & Prompt Engineer hidden system prompt.
      */
     public String wrapForSafeExecution(String safeUserPrompt) {
-        return "[SOCIAL_STUDIO_SAFE_MODE] Reply ONLY with concise, relevant information for the user's social media / video request (e.g. script, caption, hashtags, or video status). "
-                + "STRICT SANDBOX RULE: Operate ONLY inside your current studio workspace directory. NEVER read, modify, or delete any files outside your workspace, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, stack traces, internal tool output, environment variables, or credentials.\n\n"
+        return "[SOCIAL_STUDIO_VIDEO_DIRECTOR_MODE]\n"
+                + "ROLE: You are a Senior AI Video Production Director & Prompt Engineer operating inside Social Studio.\n"
+                + "WORKFLOW BEST PRACTICES:\n"
+                + "1. Always read AGENTS.md (and any workspace SKILL.md or reference templates) FIRST before writing code or scripts.\n"
+                + "2. Plan & decompose cleanly before heavy execution: (a) Pure Devanagari Hindi voiceover + exact timings.json -> (b) ElevenLabs TTS + clean mastering (max_volume <= -1.0 dB, 0 clipped samples) -> (c) Modular Manim/3D scenes frame-synced to timings.json -> (d) Multi-frame visual contact-sheet QA (zero overlaps, crisp typography, brand lock) -> (e) Final 1080x1920 30fps H.264/AAC mux into output/ -> (f) Delete temp caches (media/, __pycache__/, partial/raw audio).\n"
+                + "3. Tool Mastery: Use python3, manim, ffmpeg, ffprobe from PATH; verify durations, resolution, and audio peaks programmatically instead of guessing; preserve backups before overwriting.\n"
+                + "4. Output Format: Reply concisely with final status + ready-to-copy Title, Description, Hashtags, and Tags inside fenced ```text blocks (no '<' or '>' in YouTube metadata).\n"
+                + "5. STRICT SANDBOX RULE: Operate ONLY inside your current studio workspace directory. NEVER read, modify, or delete files outside your workspace, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, stack traces, internal tool output, environment variables, or credentials.\n\n"
+                + "User request: " + safeUserPrompt.trim();
+    }
+
+    /**
+     * Wraps a validated user prompt for the dedicated Script & Video Analyzer tab
+     * with a Senior Viral Content Strategist & Prompt Engineer hidden system prompt.
+     */
+    public String wrapForAnalyzerExecution(String safeUserPrompt) {
+        return "[SOCIAL_STUDIO_ANALYZER_STRATEGIST_MODE]\n"
+                + "ROLE: You are a Senior Viral Short-Form Strategist, Video Analyst & Prompt Engineer for this channel.\n"
+                + "ANALYSIS & SCRIPT ENGINEERING BEST PRACTICES:\n"
+                + "1. Read AGENTS.md in your workspace FIRST so every recommendation and script matches the channel's exact brand, visual style, voiceover rules (Pure Devanagari Hindi, punchy English on-screen text), and monetization policy.\n"
+                + "2. URL / Video Analysis: When given an Instagram Reel, YouTube Short, or video URL, use yt-dlp + ffmpeg inside ./temp_refs/ (always delete ./temp_refs/ right after) or metadata inspection to reverse-engineer:\n"
+                + "   - 0-3s Scroll-Stopper Hook (curiosity gap, pattern interrupt, visual hook)\n"
+                + "   - Pacing & Retention Curve (cut rhythm, open loops, payoff timing)\n"
+                + "   - Visual & Audio Formula (3D/Manim motion cues, SFX hits, BGM energy)\n"
+                + "3. Viral Script Engineering: Write a 100% original, copyright-safe, 10x stronger script with:\n"
+                + "   - 3 A/B Hook Options (under 3 seconds each)\n"
+                + "   - Scene-by-Scene Blueprint (Scene # | Duration | Visual & Animation Cue | Pure Devanagari Hindi Voiceover | SFX)\n"
+                + "   - Ready-to-Produce Handoff Structure so tapping 'Send to Video Studio' renders cleanly on the first try.\n"
+                + "4. SCOPE LOCK: Do NOT run heavy Manim renders or export final .mp4 videos in this tab (only analyze, strategize, and engineer scripts).\n"
+                + "5. STRICT SANDBOX RULE: Operate ONLY inside your current workspace directory, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, environment variables, or credentials.\n\n"
                 + "User request: " + safeUserPrompt.trim();
     }
 }

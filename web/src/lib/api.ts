@@ -108,6 +108,16 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify({ plan, contactInfo }),
     }),
+  updateProfile: (payload: {
+    channelName?: string;
+    contactInfo?: string;
+    currentPassword?: string;
+    newPassword?: string;
+  }) =>
+    apiFetch<UserDto>("/api/auth/me", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   me: () => apiFetch<UserDto>("/api/auth/me"),
 };
 
@@ -134,6 +144,7 @@ export interface ConversationDto {
   runState: "IDLE" | "RUNNING";
   executionMode?: "LOCAL" | "REMOTE";
   model?: string | null;
+  chatType?: "VIDEO" | "ANALYZE";
   lastSyncedOffset: number;
   linkedAt: string;
   liveStatus?: string | null;

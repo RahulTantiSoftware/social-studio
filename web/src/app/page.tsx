@@ -16,6 +16,7 @@ import { TeamPanel } from "@/components/TeamPanel";
 import { ChatsPanel, StreamState } from "@/components/ChatsPanel";
 import { VideosPanel } from "@/components/VideosPanel";
 import { SocialPanel } from "@/components/SocialPanel";
+import { ProfileModal } from "@/components/ProfileModal";
 import {
   MessageSquare,
   Film,
@@ -25,6 +26,7 @@ import {
   Wifi,
   WifiOff,
   Sparkles,
+  RefreshCw,
 } from "lucide-react";
 
 type Tab = "chats" | "videos" | "social" | "team";
@@ -43,6 +45,8 @@ export default function HomePage() {
   const [streamState, setStreamState] = useState<StreamState | null>(null);
   const [sseConnected, setSseConnected] = useState(false);
   const [mediaRefresh, setMediaRefresh] = useState(0);
+  const [chatRefresh, setChatRefresh] = useState(0);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [oauthNotice, setOauthNotice] = useState<{
     type: "success" | "error";
     text: string;
@@ -211,40 +215,67 @@ export default function HomePage() {
   }
 
   const pcOnline = Boolean(connectorStatus?.online);
+  const isChatsTab = tab === "chats";
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-2xl flex-col bg-zinc-950">
-      {/* Top Header */}
-      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/90 px-4 py-3 backdrop-blur">
-        <div className="flex min-w-0 items-center gap-2.5">
+    <div
+      className={`mx-auto flex max-w-2xl flex-col bg-zinc-950 ${
+        isChatsTab ? "h-dvh overflow-hidden" : "min-h-dvh"
+      }`}
+    >
+      {/* Single Unified Top Header */}
+      <header className="sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/95 px-4 py-2.5 backdrop-blur">
+        <button
+          type="button"
+          onClick={() => setProfileOpen(true)}
+          title="Open Profile & Account Settings"
+          className="flex min-w-0 items-center gap-2.5 rounded-2xl pr-2 text-left transition hover:bg-zinc-900/80"
+        >
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-400">
             <Sparkles className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold leading-tight text-white">
-              {user.channelName || user.username}
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-semibold leading-tight text-white">
+                {user.channelName || user.username}
+              </span>
+              {isChatsTab && sseConnected && (
+                <span
+                  title="Live SSE connected"
+                  className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400"
+                />
+              )}
             </div>
             <div className="truncate text-[11px] text-zinc-400">
               @{user.username} • {user.role}
             </div>
           </div>
-        </div>
+        </button>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] ${
+            title={pcOnline ? "Studio Online" : "Studio Offline"}
+            className={`inline-flex items-center justify-center rounded-xl border p-2 ${
               pcOnline
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                : "border-zinc-800 bg-zinc-900 text-zinc-400"
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                : "border-zinc-800 bg-zinc-900 text-amber-400"
             }`}
           >
             {pcOnline ? (
-              <Wifi className="h-3 w-3 text-emerald-400" />
+              <Wifi className="h-4 w-4" />
             ) : (
-              <WifiOff className="h-3 w-3 text-amber-400" />
+              <WifiOff className="h-4 w-4" />
             )}
-            {pcOnline ? `PC Online` : "PC Offline"}
           </span>
+          {isChatsTab && (
+            <button
+              onClick={() => setChatRefresh((n) => n + 1)}
+              title="Refresh chat"
+              className="rounded-xl border border-zinc-800 p-2 text-zinc-400 transition hover:bg-zinc-900 hover:text-white"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </button>
+          )}
           <button
             onClick={handleLogout}
             title="Sign out"
@@ -256,7 +287,13 @@ export default function HomePage() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-x-clip px-4 pb-24 pt-4">
+      <main
+        className={
+          isChatsTab
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-[60px] pt-2"
+            : "flex-1 overflow-x-clip px-4 pb-24 pt-4"
+        }
+      >
         {tab === "chats" && (
           <ChatsPanel
             isAdmin={user.role === "ADMIN"}
@@ -266,6 +303,7 @@ export default function HomePage() {
             lastSseMessage={lastSseMessage}
             streamState={streamState}
             sseConnected={sseConnected}
+            refreshSignal={chatRefresh}
           />
         )}
 
@@ -295,6 +333,16 @@ export default function HomePage() {
           />
         )}
       </main>
+
+      {/* Profile Management Modal */}
+      {profileOpen && (
+        <ProfileModal
+          user={user}
+          onClose={() => setProfileOpen(false)}
+          onUpdated={(updated) => setUser(updated)}
+          onLogout={handleLogout}
+        />
+      )}
 
       {/* Mobile Bottom Tab Bar */}
       <nav className="fixed bottom-0 left-0 right-0 z-20 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur">
