@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { enhancePromptWithEngineer } from "./promptEngineer.js";
 
 const activeTurns = new Map();
 const pendingQueue = [];
@@ -471,6 +472,19 @@ export async function runAgyTurn({
         `ATTACHED FILE(S) (inspect them using view_file/read_file before answering):\n${list}\n\n` +
         prompt;
     }
+  }
+
+  // Run the per-user hidden Senior Prompt Engineer 3rd chat before dispatching (fail-safe)
+  try {
+    effectivePrompt = await enhancePromptWithEngineer({
+      conversationId,
+      cwd,
+      env: buildChildEnv(),
+      prompt: effectivePrompt,
+      onStatus,
+    });
+  } catch (err) {
+    console.warn(`[prompt-eng] Unexpected error, falling back to original prompt: ${err.message}`);
   }
 
   const startTurn = () =>
