@@ -256,10 +256,12 @@ export default function HomePage() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-x-hidden px-4 pb-24 pt-5">
+      <main className="flex-1 overflow-x-clip px-4 pb-24 pt-4">
         {tab === "chats" && (
           <ChatsPanel
             isAdmin={user.role === "ADMIN"}
+            user={user}
+            onUserUpdated={setUser}
             connectorStatus={connectorStatus}
             lastSseMessage={lastSseMessage}
             streamState={streamState}
@@ -320,7 +322,7 @@ export default function HomePage() {
               active={tab === "team"}
               onClick={() => setTab("team")}
               icon={<Users className="h-5 w-5" />}
-              label="Team"
+              label="Admin"
             />
           )}
         </div>

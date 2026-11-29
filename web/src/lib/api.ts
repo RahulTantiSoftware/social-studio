@@ -13,6 +13,11 @@ export interface UserDto {
   role: "ADMIN" | "OPERATOR";
   channelName: string;
   active: boolean;
+  subscriptionStatus?: "ACTIVE" | "PENDING" | "INACTIVE" | string;
+  subscriptionPlan?: string;
+  subscriptionExpiresAt?: string | null;
+  subscribed?: boolean;
+  contactInfo?: string | null;
   createdAt: string;
 }
 
@@ -88,6 +93,21 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
+  register: (payload: {
+    username: string;
+    password: string;
+    channelName: string;
+    contactInfo?: string;
+  }) =>
+    apiFetch<LoginResponse>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  requestSubscription: (plan: string, contactInfo?: string) =>
+    apiFetch<UserDto>("/api/auth/subscription/request", {
+      method: "POST",
+      body: JSON.stringify({ plan, contactInfo }),
+    }),
   me: () => apiFetch<UserDto>("/api/auth/me"),
 };
 
@@ -143,7 +163,14 @@ export const adminUsersApi = {
     }),
   update: (
     id: string,
-    payload: { channelName?: string; active?: boolean; newPassword?: string }
+    payload: {
+      channelName?: string;
+      active?: boolean;
+      newPassword?: string;
+      subscriptionStatus?: "ACTIVE" | "PENDING" | "INACTIVE";
+      subscriptionPlan?: string;
+      subscriptionDays?: number;
+    }
   ) =>
     apiFetch<UserDto>(`/api/admin/users/${id}`, {
       method: "PATCH",

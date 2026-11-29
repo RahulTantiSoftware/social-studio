@@ -9,6 +9,11 @@ public record UserDto(
         String role,
         String channelName,
         boolean active,
+        String subscriptionStatus,
+        String subscriptionPlan,
+        Instant subscriptionExpiresAt,
+        boolean subscribed,
+        String contactInfo,
         Instant createdAt
 ) {
     public static UserDto from(User u) {
@@ -18,6 +23,11 @@ public record UserDto(
                 u.getRole().name(),
                 u.getChannelName(),
                 u.isActive(),
+                u.getSubscriptionStatus(),
+                u.getSubscriptionPlan(),
+                u.getSubscriptionExpiresAt(),
+                u.isSubscribed(),
+                u.getContactInfo(),
                 u.getCreatedAt()
         );
     }

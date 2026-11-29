@@ -18,6 +18,9 @@ import {
   Link2,
   Laptop,
   Cloud,
+  Crown,
+  Search,
+  Clock,
 } from "lucide-react";
 
 const MODEL_OPTIONS: { value: string; label: string }[] = [
@@ -60,6 +63,38 @@ export function TeamPanel({
   const [assigningUserId, setAssigningUserId] = useState<string | null>(null);
   const [assignConvId, setAssignConvId] = useState("");
   const [savingAssign, setSavingAssign] = useState(false);
+
+  // Admin filters & subscription management
+  const [searchQuery, setSearchQuery] = useState("");
+  const [subFilter, setSubFilter] = useState<"ALL" | "PENDING" | "ACTIVE" | "INACTIVE">("ALL");
+  const [updatingSubId, setUpdatingSubId] = useState<string | null>(null);
+
+  async function updateSubscription(
+    u: UserDto,
+    status: "ACTIVE" | "INACTIVE",
+    days?: number
+  ) {
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminUsersApi.update(u.id, {
+        subscriptionStatus: status,
+        subscriptionPlan: u.subscriptionPlan && u.subscriptionPlan !== "FREE" ? u.subscriptionPlan : "PRO",
+        subscriptionDays: days,
+      });
+      setNotice(
+        status === "ACTIVE"
+          ? `Activated subscription for @${u.username}${days && days > 0 ? ` (${days} days)` : " (unlimited)"}.`
+          : `Paused subscription for @${u.username}.`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update subscription");
+    } finally {
+      setUpdatingSubId(null);
+    }
+  }
 
   async function loadAll() {
     setLoading(true);
@@ -273,18 +308,92 @@ export function TeamPanel({
         </div>
       )}
 
-      <section className="space-y-2.5">
+      <section className="space-y-3">
+        {/* Admin Subscription KPI Summary */}
+        {(() => {
+          const activeCount = users.filter((u) => u.subscribed !== false).length;
+          const pendingCount = users.filter((u) => u.subscriptionStatus === "PENDING").length;
+          const inactiveCount = users.filter((u) => u.subscribed === false && u.subscriptionStatus !== "PENDING").length;
+          return (
+            <div className="grid grid-cols-4 gap-2">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5 text-center">
+                <div className="text-base font-bold text-white">{users.length}</div>
+                <div className="text-[10px] text-zinc-400">Total</div>
+              </div>
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-2.5 text-center">
+                <div className="text-base font-bold text-emerald-300">{activeCount}</div>
+                <div className="text-[10px] text-emerald-200/80">Active</div>
+              </div>
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-2.5 text-center">
+                <div className="text-base font-bold text-amber-300">{pendingCount}</div>
+                <div className="text-[10px] text-amber-200/80">Pending</div>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 text-center">
+                <div className="text-base font-bold text-zinc-300">{inactiveCount}</div>
+                <div className="text-[10px] text-zinc-500">Free</div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Search + Filter Pills */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search username, channel, or WhatsApp..."
+              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2 pl-8 pr-3 text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {(["ALL", "PENDING", "ACTIVE", "INACTIVE"] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setSubFilter(f)}
+                className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[10px] font-semibold transition ${
+                  subFilter === f
+                    ? "bg-indigo-600 text-white"
+                    : "border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white"
+                }`}
+              >
+                {f === "ALL" ? "All" : f === "PENDING" ? "Pending" : f === "ACTIVE" ? "Subscribed" : "Free"}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          Users &amp; Assigned Chats ({users.length})
+          Users, Subscriptions &amp; Assigned Chats ({users.length})
         </h2>
         {loading ? (
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-4 text-xs text-zinc-400">
             Loading accounts...
           </div>
         ) : (
-          users.map((u) => {
+          users
+            .filter((u) => {
+              const q = searchQuery.trim().toLowerCase();
+              if (q) {
+                const hay = `${u.username} ${u.channelName || ""} ${u.contactInfo || ""}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+              }
+              if (subFilter === "PENDING") return u.subscriptionStatus === "PENDING";
+              if (subFilter === "ACTIVE") return u.subscribed !== false;
+              if (subFilter === "INACTIVE") return u.subscribed === false && u.subscriptionStatus !== "PENDING";
+              return true;
+            })
+            .map((u) => {
             const linked = allConvs.find((c) => c.userId === u.id);
             const isEditingConv = assigningUserId === u.id;
+            const isSub = u.subscribed !== false;
+            const isPendingSub = u.subscriptionStatus === "PENDING";
+            const expiryText = u.subscriptionExpiresAt
+              ? new Date(u.subscriptionExpiresAt).toLocaleDateString()
+              : null;
             return (
               <div
                 key={u.id}
@@ -300,12 +409,32 @@ export function TeamPanel({
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate text-sm font-medium text-white">
                           {u.channelName || u.username}
                         </span>
                         <span className="rounded-md bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
                           @{u.username}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            isSub
+                              ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                              : isPendingSub
+                              ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
+                              : "bg-zinc-800 text-zinc-400"
+                          }`}
+                        >
+                          {isSub ? (
+                            <Crown className="h-2.5 w-2.5" />
+                          ) : (
+                            <Clock className="h-2.5 w-2.5" />
+                          )}
+                          {isSub
+                            ? u.subscriptionPlan || "ACTIVE"
+                            : isPendingSub
+                            ? `PENDING (${u.subscriptionPlan || "PRO"})`
+                            : "FREE / LOCKED"}
                         </span>
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
@@ -324,6 +453,22 @@ export function TeamPanel({
                             ? `Chat: ${linked.agyConversationId.slice(0, 8)}...`
                             : "No chat linked"}
                         </span>
+                        {expiryText && (
+                          <>
+                            <span>•</span>
+                            <span className="text-[10px] text-zinc-400">
+                              Exp: {expiryText}
+                            </span>
+                          </>
+                        )}
+                        {u.contactInfo && (
+                          <>
+                            <span>•</span>
+                            <span className="text-[10px] text-sky-300">
+                              {u.contactInfo}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -363,6 +508,46 @@ export function TeamPanel({
                     )}
                   </div>
                 </div>
+
+                {/* Admin Subscription Controls (for non-Admin users) */}
+                {u.role !== "ADMIN" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2 text-[11px]">
+                    <span className="text-zinc-400">
+                      Subscription:{" "}
+                      <strong className={isSub ? "text-emerald-300" : isPendingSub ? "text-amber-300" : "text-zinc-300"}>
+                        {isSub ? `Active (${u.subscriptionPlan || "PRO"})` : isPendingSub ? `Pending (${u.subscriptionPlan || "PRO"})` : "Not Subscribed"}
+                      </strong>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={updatingSubId === u.id}
+                        onClick={() => updateSubscription(u, "ACTIVE", 30)}
+                        className="whitespace-nowrap rounded-lg bg-emerald-600/90 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                      >
+                        {isSub ? "+30d Renew" : "Activate 30d"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updatingSubId === u.id}
+                        onClick={() => updateSubscription(u, "ACTIVE", 0)}
+                        className="whitespace-nowrap rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[10px] font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-50"
+                      >
+                        Unlimited
+                      </button>
+                      {isSub && (
+                        <button
+                          type="button"
+                          disabled={updatingSubId === u.id}
+                          onClick={() => updateSubscription(u, "INACTIVE")}
+                          className="whitespace-nowrap rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[10px] font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-50"
+                        >
+                          Lock Chat
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {linked && (
                   <div className="space-y-2 border-t border-zinc-800/80 pt-2 text-[11px]">

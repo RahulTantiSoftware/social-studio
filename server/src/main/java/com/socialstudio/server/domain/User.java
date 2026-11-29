@@ -32,6 +32,18 @@ public class User {
     @Column(nullable = false)
     private boolean active = true;
 
+    @Column(length = 24)
+    private String subscriptionStatus = "ACTIVE";
+
+    @Column(length = 32)
+    private String subscriptionPlan = "PRO";
+
+    @Column
+    private Instant subscriptionExpiresAt;
+
+    @Column(length = 160)
+    private String contactInfo;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -52,6 +64,29 @@ public class User {
 
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }
+
+    public String getSubscriptionStatus() {
+        return subscriptionStatus != null ? subscriptionStatus : "ACTIVE";
+    }
+    public void setSubscriptionStatus(String subscriptionStatus) { this.subscriptionStatus = subscriptionStatus; }
+
+    public String getSubscriptionPlan() {
+        return subscriptionPlan != null ? subscriptionPlan : "PRO";
+    }
+    public void setSubscriptionPlan(String subscriptionPlan) { this.subscriptionPlan = subscriptionPlan; }
+
+    public Instant getSubscriptionExpiresAt() { return subscriptionExpiresAt; }
+    public void setSubscriptionExpiresAt(Instant subscriptionExpiresAt) { this.subscriptionExpiresAt = subscriptionExpiresAt; }
+
+    public String getContactInfo() { return contactInfo; }
+    public void setContactInfo(String contactInfo) { this.contactInfo = contactInfo; }
+
+    public boolean isSubscribed() {
+        if (this.role == Role.ADMIN) return true;
+        String status = getSubscriptionStatus();
+        if (!"ACTIVE".equalsIgnoreCase(status)) return false;
+        return subscriptionExpiresAt == null || subscriptionExpiresAt.isAfter(Instant.now());
+    }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

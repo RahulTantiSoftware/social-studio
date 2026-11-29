@@ -11,6 +11,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 @RestController
@@ -27,7 +29,10 @@ public class AdminUserController {
     public record UpdateUserRequest(
             String channelName,
             Boolean active,
-            @Size(min = 6, max = 128) String newPassword
+            @Size(min = 6, max = 128) String newPassword,
+            String subscriptionStatus,
+            String subscriptionPlan,
+            Integer subscriptionDays
     ) {}
 
     private final UserRepository userRepository;
@@ -72,6 +77,26 @@ public class AdminUserController {
         }
         if (request.newPassword() != null && !request.newPassword().isBlank()) {
             user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        }
+        if (request.subscriptionStatus() != null && !request.subscriptionStatus().isBlank()) {
+            String st = request.subscriptionStatus().trim().toUpperCase();
+            if (!List.of("ACTIVE", "PENDING", "INACTIVE").contains(st)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid subscriptionStatus");
+            }
+            user.setSubscriptionStatus(st);
+            if (!"ACTIVE".equals(st)) {
+                user.setSubscriptionExpiresAt(null);
+            }
+        }
+        if (request.subscriptionPlan() != null && !request.subscriptionPlan().isBlank()) {
+            user.setSubscriptionPlan(request.subscriptionPlan().trim().toUpperCase());
+        }
+        if (request.subscriptionDays() != null) {
+            if (request.subscriptionDays() > 0) {
+                user.setSubscriptionExpiresAt(Instant.now().plus(request.subscriptionDays(), ChronoUnit.DAYS));
+            } else {
+                user.setSubscriptionExpiresAt(null);
+            }
         }
         return UserDto.from(userRepository.save(user));
     }

@@ -298,6 +298,10 @@ public class ConversationController {
     ) {
         UserConversation conv = requireAccess(currentUser, id);
 
+        if (!currentUser.isSubscribed()) {
+            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED, "Active subscription required to use AI Studio Chat. Please subscribe to start.");
+        }
+
         List<AttachmentRef> attachments = request.attachments() != null ? request.attachments() : List.of();
         String rawPrompt = request.content() != null ? request.content().trim() : "";
         if (rawPrompt.isBlank() && attachments.isEmpty()) {
