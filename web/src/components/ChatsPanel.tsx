@@ -7,7 +7,6 @@ import {
   ConnectorStatusDto,
   ConversationDto,
   conversationsApi,
-  voiceApi,
 } from "@/lib/api";
 import {
   MessageSquare,
@@ -26,8 +25,10 @@ import {
   Paperclip,
   X,
   Maximize2,
-  Mic,
-  Square,
+  Download,
+  Play,
+  ExternalLink,
+  Image as ImageIcon,
 } from "lucide-react";
 
 export interface StreamState {
@@ -400,6 +401,283 @@ function AntigravityMarkdown({ text }: { text: string }) {
   );
 }
 
+interface ExtractedMediaItem {
+  kind: "image" | "video";
+  url: string;
+  previewUrl: string;
+  downloadUrl?: string;
+  fileName: string;
+  isDrive?: boolean;
+}
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|avif)(?:[?#]|$)/i;
+const VIDEO_EXT_RE = /\.(mp4|webm|mov)(?:[?#]|$)/i;
+
+function extractChatMedia(content: string): ExtractedMediaItem[] {
+  if (!content) return [];
+  const items: ExtractedMediaItem[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (item: ExtractedMediaItem) => {
+    const key = `${item.kind}:${item.previewUrl}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push(item);
+  };
+
+  // 1. Markdown images: ![alt](https://...)
+  const mdImgRe = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = mdImgRe.exec(content)) !== null) {
+    const alt = (m[1] || "image.png").trim() || "image.png";
+    const url = m[2].trim();
+    const driveMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+    if (driveMatch) {
+      const id = driveMatch[1];
+      pushUnique({
+        kind: "image",
+        url,
+        previewUrl: `https://drive.google.com/thumbnail?id=${id}&sz=w1200`,
+        downloadUrl: `https://drive.google.com/uc?export=download&id=${id}`,
+        fileName: IMAGE_EXT_RE.test(alt) ? alt : `${alt}.png`,
+        isDrive: true,
+      });
+    } else {
+      pushUnique({
+        kind: "image",
+        url,
+        previewUrl: url,
+        downloadUrl: url,
+        fileName: alt,
+      });
+    }
+  }
+
+  // 2. Direct URLs in text (images, videos, or Google Drive file links)
+  const urlRe = /https?:\/\/[^\s<>()"'\]]+/gi;
+  while ((m = urlRe.exec(content)) !== null) {
+    const rawUrl = m[0].replace(/[.,;!?]+$/, "");
+    const driveMatch = rawUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+    if (driveMatch) {
+      const id = driveMatch[1];
+      // Check if nearby text explicitly mentions an image file for this Drive link
+      const windowStart = Math.max(0, m.index - 120);
+      const nearby = content.slice(windowStart, m.index + rawUrl.length + 40);
+      const isExplicitImage =
+        /\.(png|jpe?g|webp|gif)\b/i.test(nearby) && !/\.mp4\b/i.test(nearby);
+      if (isExplicitImage) {
+        const nameMatch = nearby.match(/([\w.-]+\.(?:png|jpe?g|webp|gif))/i);
+        pushUnique({
+          kind: "image",
+          url: rawUrl,
+          previewUrl: `https://drive.google.com/thumbnail?id=${id}&sz=w1200`,
+          downloadUrl: `https://drive.google.com/uc?export=download&id=${id}`,
+          fileName: nameMatch ? nameMatch[1] : `image_${id.slice(0, 6)}.png`,
+          isDrive: true,
+        });
+      } else {
+        const vidName = nearby.match(/([\w.-]+\.mp4)/i);
+        pushUnique({
+          kind: "video",
+          url: rawUrl,
+          previewUrl: `https://drive.google.com/file/d/${id}/preview`,
+          fileName: vidName ? vidName[1] : "Video Preview",
+          isDrive: true,
+        });
+      }
+      continue;
+    }
+
+    if (IMAGE_EXT_RE.test(rawUrl)) {
+      const cleanName = decodeURIComponent(rawUrl.split("?")[0].split("/").pop() || "image.png");
+      pushUnique({
+        kind: "image",
+        url: rawUrl,
+        previewUrl: rawUrl,
+        downloadUrl: rawUrl,
+        fileName: cleanName,
+      });
+    } else if (VIDEO_EXT_RE.test(rawUrl)) {
+      const cleanName = decodeURIComponent(rawUrl.split("?")[0].split("/").pop() || "video.mp4");
+      pushUnique({
+        kind: "video",
+        url: rawUrl,
+        previewUrl: rawUrl,
+        fileName: cleanName,
+      });
+    }
+  }
+
+  return items;
+}
+
+function stripImageMarkdownLines(content: string): string {
+  return content
+    .replace(/!\[[^\]]*\]\(https?:\/\/[^\s)]+\)\s*/gi, "")
+    .trim();
+}
+
+async function triggerImageDownload(url: string, fileName: string) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("fetch failed");
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = fileName || "image.png";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+  } catch {
+    // Fallback for cross-origin (e.g. Google Drive uc?export=download)
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName || "image.png";
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+}
+
+function ChatMediaPreviews({
+  items,
+  isUser,
+  onOpenImage,
+}: {
+  items: ExtractedMediaItem[];
+  isUser: boolean;
+  onOpenImage: (item: ExtractedMediaItem) => void;
+}) {
+  const [activeVideoKey, setActiveVideoKey] = useState<string | null>(null);
+  if (items.length === 0) return null;
+
+  return (
+    <div className="mt-2 space-y-2">
+      {items.map((item, idx) => {
+        const key = `${item.kind}-${idx}-${item.previewUrl}`;
+        if (item.kind === "image") {
+          return (
+            <div
+              key={key}
+              className={`overflow-hidden rounded-xl border ${
+                isUser
+                  ? "border-white/20 bg-black/25"
+                  : "border-zinc-700/80 bg-zinc-950/90"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => onOpenImage(item)}
+                className="block w-full bg-black/40 text-left"
+                title="Tap to preview full image"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={item.previewUrl}
+                  alt={item.fileName}
+                  loading="lazy"
+                  className="max-h-72 w-full object-contain"
+                />
+              </button>
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]">
+                <span className="flex min-w-0 items-center gap-1.5 truncate text-zinc-200">
+                  <ImageIcon className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                  <span className="truncate">{item.fileName}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerImageDownload(item.downloadUrl || item.url, item.fileName)
+                  }
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600/90 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-emerald-500"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Download</span>
+                </button>
+              </div>
+            </div>
+          );
+        }
+
+        // Video Preview ONLY (no Download button)
+        const isPlaying = activeVideoKey === key;
+        return (
+          <div
+            key={key}
+            className="overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-950/90"
+          >
+            {item.isDrive ? (
+              isPlaying ? (
+                <div className="aspect-[9/16] max-h-96 w-full bg-black">
+                  <iframe
+                    src={item.previewUrl}
+                    title={item.fileName}
+                    allow="autoplay; fullscreen"
+                    className="h-full w-full border-0"
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setActiveVideoKey(key)}
+                  className="flex w-full items-center justify-between gap-3 bg-gradient-to-r from-indigo-950/70 via-zinc-900 to-zinc-950 px-3 py-3 text-left transition hover:from-indigo-900/70"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40">
+                      <Play className="h-4 w-4 fill-indigo-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-white">
+                        {item.fileName}
+                      </div>
+                      <div className="text-[10px] text-zinc-400">
+                        Tap to play inline video preview
+                      </div>
+                    </div>
+                  </div>
+                  <span className="shrink-0 whitespace-nowrap rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-semibold text-white">
+                    Preview
+                  </span>
+                </button>
+              )
+            ) : (
+              <video
+                src={item.previewUrl}
+                controls
+                playsInline
+                preload="metadata"
+                controlsList="nodownload"
+                disablePictureInPicture
+                onContextMenu={(e) => e.preventDefault()}
+                className="max-h-80 w-full bg-black object-contain"
+              />
+            )}
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-800/80 px-2.5 py-1.5 text-[10px] text-zinc-400">
+              <span className="flex min-w-0 items-center gap-1.5 truncate">
+                <Film className="h-3 w-3 shrink-0 text-indigo-400" />
+                <span className="truncate">{item.fileName}</span>
+              </span>
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-medium text-indigo-300 transition hover:border-indigo-500/50 hover:text-indigo-200"
+              >
+                <ExternalLink className="h-2.5 w-2.5" />
+                <span>Open</span>
+              </a>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ChatsPanel({
   isAdmin,
   connectorStatus,
@@ -431,13 +709,7 @@ export function ChatsPanel({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [fullViewMessage, setFullViewMessage] = useState<ChatMessageDto | null>(null);
-  const [recording, setRecording] = useState(false);
-  const [recordSec, setRecordSec] = useState(0);
-  const [transcribing, setTranscribing] = useState(false);
-  const [voiceLang, setVoiceLang] = useState<"auto" | "hi" | "en">("auto");
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<ExtractedMediaItem | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -622,88 +894,6 @@ export function ChatsPanel({
       if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
       return prev.filter((p) => p.id !== id);
     });
-  }
-
-  useEffect(() => {
-    if (!recording) {
-      setRecordSec(0);
-      return;
-    }
-    const timer = setInterval(() => {
-      setRecordSec((s) => s + 1);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [recording]);
-
-  async function toggleVoiceRecording() {
-    if (recording) {
-      try {
-        mediaRecorderRef.current?.stop();
-      } catch {
-        setRecording(false);
-      }
-      return;
-    }
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setError("Microphone recording is not supported in this browser (HTTPS required).");
-      return;
-    }
-    setError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : MediaRecorder.isTypeSupported("audio/mp4")
-        ? "audio/mp4"
-        : "";
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          audioChunksRef.current.push(ev.data);
-        }
-      };
-      recorder.onstop = async () => {
-        setRecording(false);
-        mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
-        mediaStreamRef.current = null;
-        const blob = new Blob(audioChunksRef.current, {
-          type: recorder.mimeType || "audio/webm",
-        });
-        audioChunksRef.current = [];
-        if (blob.size < 400) return;
-        setTranscribing(true);
-        try {
-          const res = await voiceApi.transcribe(blob, voiceLang);
-          if (res.text) {
-            setPromptInput((prev) =>
-              prev.trim() ? `${prev.trim()} ${res.text}` : res.text
-            );
-            setTimeout(() => textareaRef.current?.focus(), 50);
-          } else {
-            setError("No speech detected — please try speaking clearly.");
-          }
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Voice transcription failed");
-        } finally {
-          setTranscribing(false);
-        }
-      };
-      mediaRecorderRef.current = recorder;
-      recorder.start();
-      setRecording(true);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? `Mic permission denied: ${err.message}`
-          : "Could not access microphone"
-      );
-    }
   }
 
   async function handleAdminLink(e: React.FormEvent) {
@@ -919,18 +1109,36 @@ export function ChatsPanel({
                         : "border border-zinc-800/90 bg-zinc-900/90 text-zinc-200"
                     }`}
                   >
-                    {isUser ? (
-                      <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                        {m.content}
-                      </div>
-                    ) : (
-                      <>
-                        <AntigravityMarkdown text={m.content} />
-                        <QuickCopyFieldsBox
-                          sections={extractCopyableFields(m.content)}
-                        />
-                      </>
-                    )}
+                    {(() => {
+                      const mediaItems = extractChatMedia(m.content);
+                      const cleanedText = stripImageMarkdownLines(m.content);
+                      return isUser ? (
+                        <>
+                          {cleanedText && (
+                            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                              {cleanedText}
+                            </div>
+                          )}
+                          <ChatMediaPreviews
+                            items={mediaItems}
+                            isUser={true}
+                            onOpenImage={(img) => setLightboxImage(img)}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          {cleanedText && <AntigravityMarkdown text={cleanedText} />}
+                          <ChatMediaPreviews
+                            items={mediaItems}
+                            isUser={false}
+                            onOpenImage={(img) => setLightboxImage(img)}
+                          />
+                          <QuickCopyFieldsBox
+                            sections={extractCopyableFields(m.content)}
+                          />
+                        </>
+                      );
+                    })()}
                     <div
                       className={`mt-2 flex items-center justify-between gap-2 border-t pt-1.5 text-[10px] ${
                         isUser
@@ -1010,6 +1218,56 @@ export function ChatsPanel({
           )}
           <div ref={bottomRef} />
         </div>
+
+        {/* Full-Screen Image Preview Lightbox (Download ONLY for images) */}
+        {lightboxImage && (
+          <div
+            onClick={() => setLightboxImage(null)}
+            className="fixed inset-0 z-50 flex flex-col bg-black/95 backdrop-blur-md"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950/90 px-4 py-3"
+            >
+              <span className="flex min-w-0 items-center gap-2 truncate text-xs font-semibold text-white">
+                <ImageIcon className="h-4 w-4 shrink-0 text-indigo-400" />
+                <span className="truncate">{lightboxImage.fileName}</span>
+              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerImageDownload(
+                      lightboxImage.downloadUrl || lightboxImage.url,
+                      lightboxImage.fileName
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Download</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxImage(null)}
+                  className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
+                  title="Close"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-1 items-center justify-center overflow-auto p-4">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={lightboxImage.previewUrl}
+                alt={lightboxImage.fileName}
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-full max-w-full rounded-xl object-contain shadow-2xl"
+              />
+            </div>
+          </div>
+        )}
 
         {/* Full-Screen Response Reader Modal */}
         {fullViewMessage && (
@@ -1166,60 +1424,10 @@ export function ChatsPanel({
                   <Paperclip className="h-3.5 w-3.5 text-indigo-400" />
                   <span>Add File</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={!pcOnline || sending || isStreamingHere || transcribing}
-                  onClick={toggleVoiceRecording}
-                  title={
-                    recording
-                      ? "Stop recording & transcribe with Whisper"
-                      : "Speak your prompt (Whisper Voice-to-Text)"
-                  }
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition disabled:opacity-40 ${
-                    recording
-                      ? "animate-pulse border-red-500/60 bg-red-500/20 text-red-200"
-                      : transcribing
-                      ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-200"
-                      : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-indigo-500/50 hover:text-white"
-                  }`}
-                >
-                  {recording ? (
-                    <>
-                      <Square className="h-3 w-3 fill-red-400 text-red-400" />
-                      <span>
-                        Stop {Math.floor(recordSec / 60)}:
-                        {String(recordSec % 60).padStart(2, "0")}
-                      </span>
-                    </>
-                  ) : transcribing ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-300" />
-                      <span>Whisper...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>Voice</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  disabled={recording || transcribing}
-                  onClick={() =>
-                    setVoiceLang((l) =>
-                      l === "auto" ? "hi" : l === "hi" ? "en" : "auto"
-                    )
-                  }
-                  title="Whisper voice language (Auto / Hindi / English)"
-                  className="whitespace-nowrap rounded-lg border border-zinc-800/80 bg-zinc-950 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 disabled:opacity-40"
-                >
-                  {voiceLang === "auto" ? "AUTO" : voiceLang.toUpperCase()}
-                </button>
                 <span className="hidden text-[10px] text-zinc-500 sm:inline">
                   {promptInput.length > 0
                     ? `${promptInput.length} chars`
-                    : "Voice, Photo, Script"}
+                    : "Photo, PDF, Script"}
                 </span>
               </div>
               <button

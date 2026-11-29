@@ -21,7 +21,6 @@ import {
   uploadMediaToR2,
 } from "./mediaWatcher.js";
 import { startTtsProxy } from "./ttsProxy.js";
-import { transcribeAudio } from "./whisperRunner.js";
 
 const SERVER_WS_URL =
   process.env.SERVER_WS_URL || "ws://localhost:8080/ws/connector";
@@ -220,30 +219,6 @@ function connect() {
 
     if (msg.type === "media.upload_url") {
       uploadMediaToR2(msg, sendJson);
-    }
-
-    if (msg.type === "audio.transcribe" && msg.requestId && msg.audioBase64) {
-      const { requestId, audioBase64, mimeType, language = "auto" } = msg;
-      console.log(`[whisper] Transcribing voice note ${requestId} (lang=${language}, mime=${mimeType || "audio/webm"})...`);
-      transcribeAudio({ requestId, audioBase64, mimeType, language })
-        .then(({ text, language: detectedLang }) => {
-          console.log(`[whisper] Done ${requestId} (${text.length} chars, lang=${detectedLang || language})`);
-          sendJson({
-            type: "audio.transcribed",
-            requestId,
-            text,
-            language: detectedLang || language,
-          });
-        })
-        .catch((err) => {
-          console.warn(`[whisper] Failed ${requestId}: ${err.message}`);
-          sendJson({
-            type: "audio.transcribed",
-            requestId,
-            text: "",
-            error: err.message,
-          });
-        });
     }
 
     if (msg.type === "chat.send" && msg.conversationId && msg.prompt) {

@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
-# Python virtual environment with Manim, faster-whisper, and common video/audio libraries
+# Python virtual environment with Manim and common video/audio libraries
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 RUN pip install --no-cache-dir --upgrade pip \
@@ -36,12 +36,11 @@ RUN pip install --no-cache-dir --upgrade pip \
        numpy \
        requests \
        edge-tts \
-       mutagen \
-       faster-whisper
+       mutagen
 
 # Non-root user for strict OS-level sandbox isolation
 RUN useradd -m -s /bin/bash -u 1001 studio \
-    && mkdir -p /app/pc-connector /workspace /home/studio/.gemini/antigravity-cli /home/studio/.gemini/whisper-cache \
+    && mkdir -p /app/pc-connector /workspace /home/studio/.gemini/antigravity-cli \
     && chown -R studio:studio /app /workspace /home/studio
 
 WORKDIR /app/pc-connector
@@ -53,9 +52,7 @@ ENV PATH="/home/studio/.local/bin:/opt/venv/bin:$PATH" \
     ALLOWED_WORKSPACE_ROOT=/workspace \
     MAX_CONCURRENT_TURNS=2 \
     ENABLE_TTS_PROXY=true \
-    TTS_PROXY_PORT=4545 \
-    WHISPER_MODEL=small \
-    WHISPER_CACHE_DIR=/home/studio/.gemini/whisper-cache
+    TTS_PROXY_PORT=4545
 
 # Install official Linux Antigravity CLI (`agy`) BEFORE copying src so code edits rebuild in <1s
 RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \

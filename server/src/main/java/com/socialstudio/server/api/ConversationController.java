@@ -322,20 +322,30 @@ public class ConversationController {
         List<Map<String, String>> attachmentPayloads = new ArrayList<>();
         if (!attachments.isEmpty()) {
             List<String> names = new ArrayList<>();
+            List<String> imageMarkdowns = new ArrayList<>();
             for (AttachmentRef att : attachments) {
                 if (att == null || att.r2Key() == null || att.r2Key().isBlank()) continue;
                 String fileName = att.fileName() != null && !att.fileName().isBlank() ? att.fileName() : "file";
+                String ct = att.contentType() != null ? att.contentType() : "application/octet-stream";
                 names.add(fileName);
                 String downloadUrl = r2StorageService.presignGetUrl(att.r2Key(), Duration.ofHours(1));
                 if (downloadUrl != null) {
                     attachmentPayloads.add(Map.of(
                             "fileName", fileName,
-                            "contentType", att.contentType() != null ? att.contentType() : "application/octet-stream",
+                            "contentType", ct,
                             "downloadUrl", downloadUrl
                     ));
                 }
+                if (ct.toLowerCase().startsWith("image/") || fileName.toLowerCase().matches(".*\\.(png|jpe?g|webp|gif)$")) {
+                    String previewUrl = r2StorageService.presignGetUrl(att.r2Key(), Duration.ofDays(7));
+                    if (previewUrl != null) {
+                        imageMarkdowns.add("![" + fileName + "](" + previewUrl + ")");
+                    }
+                }
             }
-            if (!names.isEmpty()) {
+            if (!imageMarkdowns.isEmpty()) {
+                visibleContent = String.join("\n", imageMarkdowns) + "\n" + prompt;
+            } else if (!names.isEmpty()) {
                 visibleContent = "📎 " + String.join(", ", names) + "\n" + prompt;
             }
         }
