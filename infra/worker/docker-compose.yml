@@ -1,12 +1,14 @@
 services:
   studio-worker:
+    image: social-studio-worker:latest
     build:
       context: ../..
       dockerfile: infra/worker/Dockerfile
     container_name: social-studio-worker
     restart: unless-stopped
     env_file:
-      - .env
+      - path: ${WORKER_ENV_FILE:-.env}
+        required: false
     environment:
       - ALLOWED_WORKSPACE_ROOT=/workspace
       - AGY_CLI_BRAIN_DIR=/home/studio/.gemini/antigravity-cli/brain
@@ -15,7 +17,7 @@ services:
       # ONLY mount the isolated studio workspaces folder — never host C:\ or /etc
       - ${HOST_WORKSPACES_DIR:-./workspaces}:/workspace
       # Persistent CLI sessions & Antigravity CLI auth/brain state
-      - ${HOST_AGY_CONFIG_DIR:-./agy-state}:/home/studio/.gemini/antigravity-cli
+      - ${HOST_AGY_CONFIG_DIR:-./gemini-state}:/home/studio/.gemini
       - ${HOST_SESSIONS_FILE:-./.cli-sessions.json}:/app/pc-connector/.cli-sessions.json
     security_opt:
       - no-new-privileges:true
