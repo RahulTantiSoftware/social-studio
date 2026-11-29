@@ -28,7 +28,10 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Service
@@ -56,12 +59,14 @@ public class ConnectorHubService {
     private final String expectedToken;
 
     public record LiveTurnState(String status, String text, long startedAt) {}
+    public record TranscriptionResult(String text, String language, String error) {}
 
     private final AtomicReference<WebSocketSession> activeSession = new AtomicReference<>();
     private final AtomicReference<String> activePcName = new AtomicReference<>("Main-PC");
     private final AtomicReference<Instant> lastSeenAt = new AtomicReference<>();
     private final List<DiscoveredConversation> discoveredConversations = new CopyOnWriteArrayList<>();
-    private final Map<String, LiveTurnState> liveTurns = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, LiveTurnState> liveTurns = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<TranscriptionResult>> pendingTranscriptions = new ConcurrentHashMap<>();
 
     public ConnectorHubService(
             ObjectMapper objectMapper,
@@ -111,6 +116,9 @@ public class ConnectorHubService {
             });
             sseHubService.broadcastAll("pc.status", Map.of("online", false, "pcName", pcName));
             liveTurns.clear();
+            pendingTranscriptions.forEach((id, fut) ->
+                    fut.complete(new TranscriptionResult("", "", "Studio worker disconnected during transcription")));
+            pendingTranscriptions.clear();
             conversationRepository.findAll().stream()
                     .filter(c -> c.getRunState() == UserConversation.RunState.RUNNING)
                     .forEach(c -> {
@@ -136,6 +144,7 @@ public class ConnectorHubService {
                 case "chat.error" -> handleChatError(root);
                 case "media.detected" -> handleMediaDetected(session, root);
                 case "media.uploaded" -> handleMediaUploaded(root);
+                case "audio.transcribed" -> handleAudioTranscribed(root);
                 default -> log.debug("Unhandled connector event type: {}", type);
             }
         } catch (Exception e) {
@@ -695,6 +704,49 @@ public class ConnectorHubService {
                 "",
                 System.currentTimeMillis()
         ));
+    }
+
+    private void handleAudioTranscribed(JsonNode root) {
+        String requestId = root.path("requestId").asString("");
+        if (requestId.isBlank()) return;
+        CompletableFuture<TranscriptionResult> fut = pendingTranscriptions.remove(requestId);
+        if (fut != null) {
+            fut.complete(new TranscriptionResult(
+                    root.path("text").asString(""),
+                    root.path("language").asString(""),
+                    root.path("error").asString("")
+            ));
+        }
+    }
+
+    public TranscriptionResult requestTranscription(byte[] audioBytes, String mimeType, String language) {
+        WebSocketSession session = activeSession.get();
+        if (session == null || !session.isOpen()) {
+            return new TranscriptionResult("", "", "Studio worker is offline");
+        }
+        String requestId = UUID.randomUUID().toString();
+        CompletableFuture<TranscriptionResult> fut = new CompletableFuture<>();
+        pendingTranscriptions.put(requestId, fut);
+
+        String audioBase64 = Base64.getEncoder().encodeToString(audioBytes);
+        boolean sent = sendRaw(session, Map.of(
+                "type", "audio.transcribe",
+                "requestId", requestId,
+                "audioBase64", audioBase64,
+                "mimeType", mimeType != null ? mimeType : "audio/webm",
+                "language", (language != null && !language.isBlank()) ? language : "auto"
+        ));
+        if (!sent) {
+            pendingTranscriptions.remove(requestId);
+            return new TranscriptionResult("", "", "Failed to send audio to studio worker");
+        }
+
+        try {
+            return fut.get(120, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            pendingTranscriptions.remove(requestId);
+            return new TranscriptionResult("", "", "Whisper transcription timed out");
+        }
     }
 
     public ConnectorStatusDto getStatus() {

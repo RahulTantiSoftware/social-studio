@@ -7,6 +7,7 @@ import {
   ConnectorStatusDto,
   ConversationDto,
   conversationsApi,
+  voiceApi,
 } from "@/lib/api";
 import {
   MessageSquare,
@@ -25,6 +26,8 @@ import {
   Paperclip,
   X,
   Maximize2,
+  Mic,
+  Square,
 } from "lucide-react";
 
 export interface StreamState {
@@ -428,6 +431,13 @@ export function ChatsPanel({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [fullViewMessage, setFullViewMessage] = useState<ChatMessageDto | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [recordSec, setRecordSec] = useState(0);
+  const [transcribing, setTranscribing] = useState(false);
+  const [voiceLang, setVoiceLang] = useState<"auto" | "hi" | "en">("auto");
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -612,6 +622,88 @@ export function ChatsPanel({
       if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
       return prev.filter((p) => p.id !== id);
     });
+  }
+
+  useEffect(() => {
+    if (!recording) {
+      setRecordSec(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setRecordSec((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [recording]);
+
+  async function toggleVoiceRecording() {
+    if (recording) {
+      try {
+        mediaRecorderRef.current?.stop();
+      } catch {
+        setRecording(false);
+      }
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setError("Microphone recording is not supported in this browser (HTTPS required).");
+      return;
+    }
+    setError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+        ? "audio/mp4"
+        : "";
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+      recorder.onstop = async () => {
+        setRecording(false);
+        mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        const blob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || "audio/webm",
+        });
+        audioChunksRef.current = [];
+        if (blob.size < 400) return;
+        setTranscribing(true);
+        try {
+          const res = await voiceApi.transcribe(blob, voiceLang);
+          if (res.text) {
+            setPromptInput((prev) =>
+              prev.trim() ? `${prev.trim()} ${res.text}` : res.text
+            );
+            setTimeout(() => textareaRef.current?.focus(), 50);
+          } else {
+            setError("No speech detected — please try speaking clearly.");
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Voice transcription failed");
+        } finally {
+          setTranscribing(false);
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `Mic permission denied: ${err.message}`
+          : "Could not access microphone"
+      );
+    }
   }
 
   async function handleAdminLink(e: React.FormEvent) {
@@ -1069,15 +1161,65 @@ export function ChatsPanel({
                   disabled={!pcOnline || sending || isStreamingHere}
                   onClick={() => fileInputRef.current?.click()}
                   title="Attach photo, PDF, or text file"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:text-white disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:text-white disabled:opacity-40"
                 >
                   <Paperclip className="h-3.5 w-3.5 text-indigo-400" />
                   <span>Add File</span>
                 </button>
+                <button
+                  type="button"
+                  disabled={!pcOnline || sending || isStreamingHere || transcribing}
+                  onClick={toggleVoiceRecording}
+                  title={
+                    recording
+                      ? "Stop recording & transcribe with Whisper"
+                      : "Speak your prompt (Whisper Voice-to-Text)"
+                  }
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition disabled:opacity-40 ${
+                    recording
+                      ? "animate-pulse border-red-500/60 bg-red-500/20 text-red-200"
+                      : transcribing
+                      ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-200"
+                      : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-indigo-500/50 hover:text-white"
+                  }`}
+                >
+                  {recording ? (
+                    <>
+                      <Square className="h-3 w-3 fill-red-400 text-red-400" />
+                      <span>
+                        Stop {Math.floor(recordSec / 60)}:
+                        {String(recordSec % 60).padStart(2, "0")}
+                      </span>
+                    </>
+                  ) : transcribing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-300" />
+                      <span>Whisper...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Voice</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={recording || transcribing}
+                  onClick={() =>
+                    setVoiceLang((l) =>
+                      l === "auto" ? "hi" : l === "hi" ? "en" : "auto"
+                    )
+                  }
+                  title="Whisper voice language (Auto / Hindi / English)"
+                  className="whitespace-nowrap rounded-lg border border-zinc-800/80 bg-zinc-950 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 disabled:opacity-40"
+                >
+                  {voiceLang === "auto" ? "AUTO" : voiceLang.toUpperCase()}
+                </button>
                 <span className="hidden text-[10px] text-zinc-500 sm:inline">
                   {promptInput.length > 0
                     ? `${promptInput.length} chars`
-                    : "Photo, PDF, Script"}
+                    : "Voice, Photo, Script"}
                 </span>
               </div>
               <button

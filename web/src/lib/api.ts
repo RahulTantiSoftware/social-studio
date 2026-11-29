@@ -409,3 +409,26 @@ export const conversationsApi = {
       }
     ),
 };
+
+export const voiceApi = {
+  transcribe: async (
+    audioBlob: Blob,
+    language: "auto" | "hi" | "en" = "auto"
+  ): Promise<{ text: string; language: string }> => {
+    const token = getToken();
+    const ext = audioBlob.type.includes("mp4") ? "m4a" : "webm";
+    const form = new FormData();
+    form.append("audio", audioBlob, `voice.${ext}`);
+    form.append("language", language);
+    const res = await fetch(`${API_BASE}/api/chat/transcribe`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: form,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Transcription failed (${res.status})`);
+    }
+    return data as { text: string; language: string };
+  },
+};
