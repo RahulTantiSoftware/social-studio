@@ -1480,20 +1480,15 @@ export function ChatsPanel({
               return (
                 <div
                   key={m.id}
-                  className={`flex min-w-0 gap-2 ${
+                  className={`flex min-w-0 ${
                     isUser ? "justify-end" : "justify-start"
                   }`}
                 >
-                  {!isUser && (
-                    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/25">
-                      <Sparkles className="h-3.5 w-3.5" />
-                    </div>
-                  )}
                   <div
-                    className={`group relative min-w-0 overflow-hidden rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-sm ${
+                    className={`group relative min-w-0 overflow-hidden rounded-2xl px-3 py-2 text-xs leading-relaxed shadow-sm ${
                       isUser
                         ? "max-w-[90%] bg-gradient-to-br from-indigo-600 to-violet-600 text-white"
-                        : "max-w-[96%] flex-1 border border-zinc-800/90 bg-zinc-900/90 text-zinc-200"
+                        : "w-full border border-zinc-800/90 bg-zinc-900/90 text-zinc-200"
                     }`}
                   >
                     {(() => {
@@ -1584,11 +1579,8 @@ export function ChatsPanel({
 
           {/* Antigravity-Style Live SSE Streaming Card */}
           {isStreamingHere && (
-            <div className="flex min-w-0 justify-start gap-2">
-              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/40">
-                <Sparkles className="h-3.5 w-3.5 animate-pulse" />
-              </div>
-              <div className="max-w-[88%] min-w-0 flex-1 overflow-hidden rounded-2xl border border-indigo-500/40 bg-gradient-to-b from-indigo-950/35 to-zinc-900/95 px-3.5 py-3 text-xs leading-relaxed text-zinc-200 shadow-lg shadow-indigo-950/30">
+            <div className="flex min-w-0 justify-start">
+              <div className="w-full min-w-0 overflow-hidden rounded-2xl border border-indigo-500/40 bg-gradient-to-b from-indigo-950/35 to-zinc-900/95 px-3 py-2.5 text-xs leading-relaxed text-zinc-200 shadow-lg shadow-indigo-950/30">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300">
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />

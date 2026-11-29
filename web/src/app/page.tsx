@@ -290,7 +290,7 @@ export default function HomePage() {
       <main
         className={
           isChatsTab
-            ? "flex min-h-0 flex-1 flex-col overflow-hidden px-2.5 pb-[46px] pt-1.5"
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden px-1.5 pb-[46px] pt-1.5"
             : "flex-1 overflow-x-clip px-4 pb-20 pt-4"
         }
       >
