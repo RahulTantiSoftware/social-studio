@@ -194,6 +194,15 @@ public class ConversationController {
                 .filter(c -> "ANALYZE".equalsIgnoreCase(c.getChatType()))
                 .findFirst()
                 .orElse(null);
+        UserConversation promptEngConv = existing.stream()
+                .filter(c -> "PROMPT_ENGINEER".equalsIgnoreCase(c.getChatType()))
+                .findFirst()
+                .orElse(null);
+
+        boolean syncNeeded = false;
+        String brand = (videoConv != null && videoConv.getUser().getChannelName() != null && !videoConv.getUser().getChannelName().isBlank())
+                ? videoConv.getUser().getChannelName()
+                : user.getUsername();
 
         // Auto-provision paired Script & Analyze chat whenever a user has a linked Video Studio chat
         if (videoConv != null && analyzeConv == null) {
@@ -202,23 +211,43 @@ public class ConversationController {
                 UserConversation created = new UserConversation();
                 created.setUser(videoConv.getUser());
                 created.setAgyConversationId(analyzeAgyId);
-                String brand = videoConv.getUser().getChannelName() != null && !videoConv.getUser().getChannelName().isBlank()
-                        ? videoConv.getUser().getChannelName()
-                        : videoConv.getUser().getUsername();
                 created.setTitle(brand + " — Script & Analyze");
                 created.setChatType("ANALYZE");
                 created.setExecutionMode("LOCAL");
                 created.setModel("gemini-4-neon-medium");
                 analyzeConv = conversationRepository.save(created);
-                connectorHubService.sendSyncConfig();
+                syncNeeded = true;
             } else {
                 analyzeConv = conversationRepository.findByAgyConversationId(analyzeAgyId).orElse(null);
             }
         }
 
+        // Auto-provision visible Prompt Engineer 3rd chat strictly for ADMIN
+        if (user.getRole() == User.Role.ADMIN && videoConv != null && promptEngConv == null) {
+            String engAgyId = "prompt-eng-" + videoConv.getAgyConversationId();
+            if (!conversationRepository.existsByAgyConversationId(engAgyId)) {
+                UserConversation created = new UserConversation();
+                created.setUser(videoConv.getUser());
+                created.setAgyConversationId(engAgyId);
+                created.setTitle(brand + " — Prompt Engineer");
+                created.setChatType("PROMPT_ENGINEER");
+                created.setExecutionMode("LOCAL");
+                created.setModel("gemini-3.8-flash-low");
+                promptEngConv = conversationRepository.save(created);
+                syncNeeded = true;
+            } else {
+                promptEngConv = conversationRepository.findByAgyConversationId(engAgyId).orElse(null);
+            }
+        }
+
+        if (syncNeeded) {
+            connectorHubService.sendSyncConfig();
+        }
+
         List<UserConversation> result = new ArrayList<>();
         if (videoConv != null) result.add(videoConv);
         if (analyzeConv != null) result.add(analyzeConv);
+        if (user.getRole() == User.Role.ADMIN && promptEngConv != null) result.add(promptEngConv);
         return result.stream()
                 .map(c -> ConversationDto.from(c, connectorHubService.getLiveTurn(c.getAgyConversationId())))
                 .toList();

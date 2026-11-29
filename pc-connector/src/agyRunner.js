@@ -436,7 +436,12 @@ export async function runAgyTurn({
 
   const isRemote = executionMode === "REMOTE";
   const isAnalyze = String(conversationId || "").startsWith("analyze-");
-  const baseVideoId = isAnalyze ? String(conversationId).slice("analyze-".length) : null;
+  const isPromptEng = String(conversationId || "").startsWith("prompt-eng-");
+  const baseVideoId = isAnalyze
+    ? String(conversationId).slice("analyze-".length)
+    : isPromptEng
+    ? String(conversationId).slice("prompt-eng-".length)
+    : null;
   const sessionKey = isRemote ? `${conversationId}:REMOTE` : conversationId;
   const map = loadSessionMap();
   const saved = map[sessionKey];
@@ -457,7 +462,7 @@ export async function runAgyTurn({
     return;
   }
 
-  const targetCliId = saved?.cliConversationId || (isRemote || isAnalyze ? null : conversationId);
+  const targetCliId = saved?.cliConversationId || (isRemote || isAnalyze || isPromptEng ? null : conversationId);
   const targetModel = (model && String(model).trim()) || saved?.model || localSaved?.model || null;
 
   let effectivePrompt = prompt;
@@ -474,17 +479,19 @@ export async function runAgyTurn({
     }
   }
 
-  // Run the per-user hidden Senior Prompt Engineer 3rd chat before dispatching (fail-safe)
-  try {
-    effectivePrompt = await enhancePromptWithEngineer({
-      conversationId,
-      cwd,
-      env: buildChildEnv(),
-      prompt: effectivePrompt,
-      onStatus,
-    });
-  } catch (err) {
-    console.warn(`[prompt-eng] Unexpected error, falling back to original prompt: ${err.message}`);
+  // Run the per-user hidden Senior Prompt Engineer 3rd chat before dispatching (skip if chatting directly with Prompt Engineer)
+  if (!isPromptEng) {
+    try {
+      effectivePrompt = await enhancePromptWithEngineer({
+        conversationId,
+        cwd,
+        env: buildChildEnv(),
+        prompt: effectivePrompt,
+        onStatus,
+      });
+    } catch (err) {
+      console.warn(`[prompt-eng] Unexpected error, falling back to original prompt: ${err.message}`);
+    }
   }
 
   const startTurn = () =>

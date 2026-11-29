@@ -1271,19 +1271,27 @@ export function ChatsPanel({
     ).padStart(2, "0")}`;
     const videoConv = conversations.find((c) => (c.chatType || "VIDEO") === "VIDEO") || null;
     const analyzeConv = conversations.find((c) => c.chatType === "ANALYZE") || null;
+    const promptEngConv = isAdmin
+      ? conversations.find((c) => c.chatType === "PROMPT_ENGINEER") || null
+      : null;
     const isAnalyzeTab = selected.chatType === "ANALYZE";
+    const isPromptEngTab = selected.chatType === "PROMPT_ENGINEER";
     const activeQuickPrompts = isAnalyzeTab ? ANALYZER_QUICK_PROMPTS : QUICK_PROMPTS;
 
     return (
       <div className="flex h-full min-h-0 w-full flex-col gap-2">
-        {/* Compact Linked 2-Tab Switcher: Video Studio <-> Script & Analyze */}
+        {/* Compact Linked Tab Switcher: Video Studio <-> Script & Analyze (+ Prompt Eng for Admin only) */}
         {videoConv && analyzeConv && (
-          <div className="grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-zinc-800/90 bg-zinc-900/80 p-1 text-[11px] font-semibold">
+          <div
+            className={`grid shrink-0 gap-1 rounded-xl border border-zinc-800/90 bg-zinc-900/80 p-1 text-[11px] font-semibold ${
+              promptEngConv ? "grid-cols-3" : "grid-cols-2"
+            }`}
+          >
             <button
               type="button"
               onClick={() => openConversation(videoConv)}
-              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 transition ${
-                !isAnalyzeTab
+              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 transition ${
+                !isAnalyzeTab && !isPromptEngTab
                   ? "bg-indigo-600 text-white shadow-sm"
                   : "text-zinc-400 hover:text-white"
               }`}
@@ -1297,7 +1305,7 @@ export function ChatsPanel({
             <button
               type="button"
               onClick={() => openConversation(analyzeConv)}
-              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 transition ${
+              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 transition ${
                 isAnalyzeTab
                   ? "bg-violet-600 text-white shadow-sm"
                   : "text-zinc-400 hover:text-white"
@@ -1309,6 +1317,24 @@ export function ChatsPanel({
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
               )}
             </button>
+            {promptEngConv && (
+              <button
+                type="button"
+                onClick={() => openConversation(promptEngConv)}
+                title="Admin-only Senior Prompt Engineer chat (hidden from regular users)"
+                className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 transition ${
+                  isPromptEngTab
+                    ? "bg-amber-600 text-white shadow-sm"
+                    : "text-amber-300/80 hover:text-amber-200"
+                }`}
+              >
+                <Wand2 className="h-3.5 w-3.5 shrink-0" />
+                <span>Prompt Eng</span>
+                {promptEngConv.runState === "RUNNING" && (
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                )}
+              </button>
+            )}
           </div>
         )}
 

@@ -86,10 +86,18 @@ public class UserConversation {
     }
 
     public String getChatType() {
-        return "ANALYZE".equalsIgnoreCase(chatType) ? "ANALYZE" : "VIDEO";
+        if ("ANALYZE".equalsIgnoreCase(chatType)) return "ANALYZE";
+        if ("PROMPT_ENGINEER".equalsIgnoreCase(chatType)) return "PROMPT_ENGINEER";
+        return "VIDEO";
     }
     public void setChatType(String chatType) {
-        this.chatType = "ANALYZE".equalsIgnoreCase(chatType) ? "ANALYZE" : "VIDEO";
+        if ("ANALYZE".equalsIgnoreCase(chatType)) {
+            this.chatType = "ANALYZE";
+        } else if ("PROMPT_ENGINEER".equalsIgnoreCase(chatType)) {
+            this.chatType = "PROMPT_ENGINEER";
+        } else {
+            this.chatType = "VIDEO";
+        }
     }
 
     public long getLastSyncedOffset() { return lastSyncedOffset; }

@@ -144,7 +144,7 @@ export interface ConversationDto {
   runState: "IDLE" | "RUNNING";
   executionMode?: "LOCAL" | "REMOTE";
   model?: string | null;
-  chatType?: "VIDEO" | "ANALYZE";
+  chatType?: "VIDEO" | "ANALYZE" | "PROMPT_ENGINEER";
   lastSyncedOffset: number;
   linkedAt: string;
   liveStatus?: string | null;
