@@ -1,0 +1,11 @@
+.git
+server
+web
+dist
+release
+**/node_modules
+pc-connector/.env
+pc-connector/.cli-sessions.json
+infra/worker/.env
+infra/worker/workspaces
+infra/worker/agy-state

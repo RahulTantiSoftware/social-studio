@@ -6,11 +6,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # System dependencies for Manim, FFmpeg, Pillow, Hindi Devanagari rendering, and Node.js 22
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
     ca-certificates \
     curl \
     git \
     ffmpeg \
     python3 \
+    python3-dev \
     python3-pip \
     python3-venv \
     libcairo2-dev \
@@ -47,9 +49,14 @@ RUN npm ci --omit=dev
 COPY --chown=studio:studio pc-connector/src ./src
 
 USER studio
-ENV ALLOWED_WORKSPACE_ROOT=/workspace \
+ENV PATH="/home/studio/.local/bin:/opt/venv/bin:$PATH" \
+    ALLOWED_WORKSPACE_ROOT=/workspace \
     MAX_CONCURRENT_TURNS=2 \
     ENABLE_TTS_PROXY=true \
     TTS_PROXY_PORT=4545
+
+# Install official Linux Antigravity CLI (`agy`) for the non-root studio user
+RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
+    && agy --version
 
 CMD ["node", "src/index.js"]
