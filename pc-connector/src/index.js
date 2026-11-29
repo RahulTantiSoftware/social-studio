@@ -20,6 +20,7 @@ import {
   scanLinkedMedia,
   uploadMediaToR2,
 } from "./mediaWatcher.js";
+import { startTtsProxy } from "./ttsProxy.js";
 
 const SERVER_WS_URL =
   process.env.SERVER_WS_URL || "ws://localhost:8080/ws/connector";
@@ -353,6 +354,12 @@ function cleanupTimers() {
 
 if (!fs.existsSync(BRAIN_DIR)) {
   console.warn(`[connector] Warning: Brain directory not found yet: ${BRAIN_DIR}`);
+}
+
+if (process.env.ENABLE_TTS_PROXY !== "false") {
+  startTtsProxy({
+    port: Number.parseInt(process.env.TTS_PROXY_PORT || "4545", 10) || 4545,
+  });
 }
 
 connect();

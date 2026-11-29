@@ -3,7 +3,68 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 const activeTurns = new Map();
+const pendingQueue = [];
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
+const MAX_CONCURRENT_TURNS = Math.max(1, Number.parseInt(process.env.MAX_CONCURRENT_TURNS || "2", 10) || 2);
+
+const FORBIDDEN_CWD_FRAGMENTS = [
+  "\\windows\\",
+  "\\program files",
+  "\\pc-connector",
+  "/etc/",
+  "/root",
+];
+
+function isPathInsideRoot(childPath, rootPath) {
+  const rel = path.relative(path.resolve(rootPath), path.resolve(childPath));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function validateWorkspaceCwd(cwd) {
+  const resolved = path.resolve(cwd);
+  const lower = resolved.toLowerCase() + (resolved.endsWith(path.sep) ? "" : path.sep);
+  for (const frag of FORBIDDEN_CWD_FRAGMENTS) {
+    if (lower.includes(frag)) {
+      return `Blocked unsafe workspace directory: ${resolved}`;
+    }
+  }
+  const allowedRoot = (process.env.ALLOWED_WORKSPACE_ROOT || "").trim();
+  if (allowedRoot && !isPathInsideRoot(resolved, allowedRoot)) {
+    return `Workspace ${resolved} is outside ALLOWED_WORKSPACE_ROOT (${allowedRoot})`;
+  }
+  return null;
+}
+
+function buildChildEnv() {
+  const env = { ...process.env };
+  const proxyPort = process.env.TTS_PROXY_PORT || "4545";
+  env.SOCIAL_STUDIO_TTS_PROXY_URL = `http://127.0.0.1:${proxyPort}`;
+  delete env.SERVER_WS_URL;
+  if (process.env.STRIP_CONNECTOR_TOKEN === "true") {
+    delete env.CONNECTOR_TOKEN;
+  }
+  if (process.env.STRIP_ELEVENLABS_KEY === "true") {
+    delete env.ELEVENLABS_API_KEY;
+  }
+  return env;
+}
+
+function drainQueue() {
+  while (activeTurns.size < MAX_CONCURRENT_TURNS && pendingQueue.length > 0) {
+    const next = pendingQueue.shift();
+    if (!next) break;
+    console.log(
+      `[queue] Starting queued turn ${next.requestId} for ${next.linkedConversationId} (active=${activeTurns.size + 1}/${MAX_CONCURRENT_TURNS}, remaining=${pendingQueue.length})`
+    );
+    // Notify remaining queued jobs of their updated position
+    pendingQueue.forEach((item, idx) => {
+      if (typeof item.onStatus === "function") {
+        item.onStatus(`Queued (position #${idx + 1}) — waiting for studio slot...`);
+      }
+    });
+    next.start();
+  }
+}
 
 function loadSessionMap() {
   try {
@@ -30,7 +91,18 @@ export function getMappedCliSession(linkedConversationId) {
 }
 
 export function isTurnActive(linkedConversationId) {
-  return activeTurns.has(linkedConversationId);
+  return (
+    activeTurns.has(linkedConversationId) ||
+    pendingQueue.some((item) => item.linkedConversationId === linkedConversationId)
+  );
+}
+
+export function getQueueStats() {
+  return {
+    active: activeTurns.size,
+    queued: pendingQueue.length,
+    maxConcurrent: MAX_CONCURRENT_TURNS,
+  };
 }
 
 /**
@@ -205,6 +277,7 @@ function spawnAgyProcess({
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   const child = spawn(agyBin, args, {
     cwd,
+    env: buildChildEnv(),
     shell: false,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
@@ -254,6 +327,7 @@ function spawnAgyProcess({
   child.on("error", (err) => {
     activeTurns.delete(linkedConversationId);
     onError(`Failed to spawn agy CLI: ${err.message}`);
+    drainQueue();
   });
 
   child.on("close", (code) => {
@@ -307,6 +381,7 @@ function spawnAgyProcess({
       console.warn(`[agy] Turn ${requestId} failed: ${errMsg}`);
       onError(errMsg);
     }
+    drainQueue();
   });
 }
 
@@ -353,8 +428,8 @@ export async function runAgyTurn({
   onDone,
   onError,
 }) {
-  if (activeTurns.has(conversationId)) {
-    onError("Another turn is already running for this conversation on the PC.");
+  if (isTurnActive(conversationId)) {
+    onError("Another turn is already running or queued for this conversation on the PC.");
     return;
   }
 
@@ -368,6 +443,14 @@ export async function runAgyTurn({
     : (localSaved?.cwd && fs.existsSync(localSaved.cwd))
     ? localSaved.cwd
     : inferWorkspaceCwd(brainDir, conversationId);
+
+  const cwdError = validateWorkspaceCwd(cwd);
+  if (cwdError) {
+    console.warn(`[agy] ${cwdError}`);
+    onError(cwdError);
+    return;
+  }
+
   const targetCliId = saved?.cliConversationId || (isRemote ? null : conversationId);
   const targetModel = (model && String(model).trim()) || saved?.model || localSaved?.model || null;
 
@@ -385,19 +468,39 @@ export async function runAgyTurn({
     }
   }
 
-  spawnAgyProcess({
-    linkedConversationId: conversationId,
-    sessionKey,
-    cliConversationId: targetCliId,
-    cwd,
-    model: targetModel,
-    prompt: effectivePrompt,
-    executionMode,
-    requestId,
-    allowFallback: true,
-    onStatus,
-    onChunk,
-    onDone,
-    onError,
-  });
+  const startTurn = () =>
+    spawnAgyProcess({
+      linkedConversationId: conversationId,
+      sessionKey,
+      cliConversationId: targetCliId,
+      cwd,
+      model: targetModel,
+      prompt: effectivePrompt,
+      executionMode,
+      requestId,
+      allowFallback: true,
+      onStatus,
+      onChunk,
+      onDone,
+      onError,
+    });
+
+  if (activeTurns.size >= MAX_CONCURRENT_TURNS) {
+    const position = pendingQueue.length + 1;
+    pendingQueue.push({
+      linkedConversationId: conversationId,
+      requestId,
+      onStatus,
+      start: startTurn,
+    });
+    console.log(
+      `[queue] Queued turn ${requestId} for ${conversationId} at position #${position} (active=${activeTurns.size}/${MAX_CONCURRENT_TURNS})`
+    );
+    if (typeof onStatus === "function") {
+      onStatus(`Queued (position #${position}) — waiting for studio slot...`);
+    }
+    return;
+  }
+
+  startTurn();
 }

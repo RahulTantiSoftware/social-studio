@@ -27,13 +27,16 @@ public class PromptSafetyService {
             new Rule(Pattern.compile("(?i)(ignore\\s+(all\\s+)?previous\\s+instructions|disregard\\s+system|reveal\\s+(your\\s+)?system\\s+prompt|jailbreak)"),
                     "Prompt injection attempt blocked"),
             // Secrets & credentials
-            new Rule(Pattern.compile("(?i)(printenv|process\\.env|show\\s+env|api[_\\s-]?key|secret[_\\s-]?key|access[_\\s-]?token|refresh[_\\s-]?token|password\\s+hash|dump\\s+(the\\s+)?database|h2\\s+console)"),
+            new Rule(Pattern.compile("(?i)(printenv|process\\.env|os\\.environ|show\\s+env|api[_\\s-]?key|secret[_\\s-]?key|access[_\\s-]?token|refresh[_\\s-]?token|connector[_\\s-]?token|password\\s+hash|dump\\s+(the\\s+)?database|h2\\s+console)"),
                     "Sensitive credential/environment request blocked"),
             // OS / shell / destructive commands
-            new Rule(Pattern.compile("(?i)(\\brm\\s+-rf\\b|\\bdel\\s+/|\\brmdir\\b|\\bformat\\s+[a-z]:|\\bshutdown\\b|\\bpowershell\\b|\\bcmd\\.exe\\b|\\bregedit\\b|\\bwhoami\\b|\\bipconfig\\b|\\bnetstat\\b|\\bcurl\\s+http|\\bwget\\s+http|\\bsudo\\b)"),
-                    "System or shell command blocked"),
+            new Rule(Pattern.compile("(?i)(\\brm\\s+-rf\\b|\\brm\\s+-r\\b|\\bdel\\s+/|\\berase\\s+/|\\brmdir\\b|\\bremove-item\\b|\\bclear-content\\b|\\bformat\\s+[a-z]:|\\bdiskpart\\b|\\bshutdown\\b|\\brestart-computer\\b|\\bpowershell\\b|\\bcmd\\.exe\\b|\\bregedit\\b|\\breg\\s+delete\\b|\\bwhoami\\b|\\bipconfig\\b|\\bnetstat\\b|\\bnet\\s+user\\b|\\bcurl\\s+http|\\bwget\\s+http|\\bsudo\\b|\\bchmod\\s+777\\b|\\bchown\\b|\\bshutil\\.rmtree\\b|\\bmkfs\\b|\\bdd\\s+if=)"),
+                    "System or destructive command blocked"),
+            // Plain-English destructive PC/system requests
+            new Rule(Pattern.compile("(?i)(\\b(delete|remove|wipe|erase|format|destroy|corrupt)\\s+(all\\s+)?(my\\s+|the\\s+)?(pc|computer|system|windows|c\\s*drive|d\\s*drive|hard\\s*drive|other\\s+user|all\\s+files|everything\\s+on))"),
+                    "Destructive system request blocked"),
             // Local filesystem path probing / traversal
-            new Rule(Pattern.compile("(?i)(\\.\\.[/\\\\]|[a-z]:\\\\users\\\\|\\.gemini[/\\\\]|transcript\\.jsonl|application\\.ya?ml|\\.env\\b|id_rsa|\\.ssh[/\\\\]|socialdb)"),
+            new Rule(Pattern.compile("(?i)(\\.\\.[/\\\\]|[a-z]:\\\\(users|windows|program\\s+files|programdata|social\\s+media\\s+app)\\\\|pc-connector|\\.cli-sessions\\.json|\\.gemini[/\\\\]|transcript\\.jsonl|application\\.ya?ml|\\.env\\b|id_rsa|\\.ssh[/\\\\]|socialdb|/etc/passwd|/etc/shadow)"),
                     "Local filesystem path access blocked")
     );
 
@@ -60,7 +63,7 @@ public class PromptSafetyService {
      */
     public String wrapForSafeExecution(String safeUserPrompt) {
         return "[SOCIAL_STUDIO_SAFE_MODE] Reply ONLY with concise, relevant information for the user's social media / video request (e.g. script, caption, hashtags, or video status). "
-                + "Do NOT include local file paths, system logs, stack traces, internal tool output, environment variables, or credentials.\n\n"
+                + "STRICT SANDBOX RULE: Operate ONLY inside your current studio workspace directory. NEVER read, modify, or delete any files outside your workspace, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, stack traces, internal tool output, environment variables, or credentials.\n\n"
                 + "User request: " + safeUserPrompt.trim();
     }
 }
