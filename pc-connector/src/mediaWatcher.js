@@ -16,8 +16,8 @@ export function resetReportedMedia() {
   reportedFiles.clear();
 }
 
-// Matches Windows absolute paths (escaped or unescaped) and file:/// URIs ending in .mp4/.mov/.webm
-const WIN_VIDEO_REGEX = /[A-Za-z]:(?:\\\\|\\|\/)[^"'\r\n<>|*?\]]+\.(?:mp4|mov|webm)/gi;
+// Matches Windows absolute paths (C:\...mp4) and Linux absolute paths (/workspace/...mp4)
+const WIN_VIDEO_REGEX = /(?:[A-Za-z]:(?:\\\\|\\|\/)|\/workspace\/)[^"'\r\n<>|*?\]]+\.(?:mp4|mov|webm)/gi;
 
 function isCandidateVideo(filePath) {
   if (!VIDEO_EXTS.has(path.extname(filePath).toLowerCase())) return false;
@@ -40,7 +40,7 @@ function pickLatestVideoPerFolder(videoPaths, extraRootDirs = []) {
   for (const vp of videoPaths) {
     const dir = path.dirname(path.normalize(vp));
     const base = path.basename(dir);
-    if (!IGNORED_DIR_REGEX.test(base) && !/\\(?:media|partial_movie_files|_ref|_attachments)\\/i.test(dir + "\\")) {
+    if (!IGNORED_DIR_REGEX.test(base) && !/[/\\](?:media|partial_movie_files|_ref|_attachments)[/\\]/i.test(dir + path.sep)) {
       dirsToCheck.add(dir);
     }
     const parent = path.dirname(dir);
