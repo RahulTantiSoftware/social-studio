@@ -191,14 +191,14 @@ public class SocialOAuthService {
                         + "&redirect_uri=" + redirect
                         + "&response_type=code"
                         + "&auth_type=rerequest"
-                        + "&scope=" + enc("instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,business_management")
+                        + "&scope=" + enc("instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement")
                         + "&state=" + enc(state);
             case FACEBOOK -> "https://www.facebook.com/v21.0/dialog/oauth"
                     + "?client_id=" + enc(metaAppId)
                     + "&redirect_uri=" + redirect
                     + "&response_type=code"
                     + "&auth_type=rerequest"
-                    + "&scope=" + enc("pages_show_list,pages_read_engagement,pages_manage_posts,business_management")
+                    + "&scope=" + enc("pages_show_list,pages_read_engagement,pages_manage_posts")
                     + "&state=" + enc(state);
         };
     }
