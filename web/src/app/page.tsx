@@ -307,7 +307,12 @@ export default function HomePage() {
           />
         )}
 
-        {tab === "videos" && <VideosPanel refreshSignal={mediaRefresh} />}
+        {tab === "videos" && (
+          <VideosPanel
+            refreshSignal={mediaRefresh}
+            isAdmin={user.role === "ADMIN"}
+          />
+        )}
 
         {tab === "social" && (
           <SocialPanel

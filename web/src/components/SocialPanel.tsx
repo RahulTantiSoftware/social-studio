@@ -193,14 +193,23 @@ export function SocialPanel({
               (a) => a.platform === p.platform && a.status === "CONNECTED"
             );
             const isConnected = connectedForPlatform.length > 0;
+            const isComingSoon =
+              !isAdmin &&
+              (p.platform === "FACEBOOK" || p.platform === "INSTAGRAM");
             return (
               <div
                 key={p.platform}
-                className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                className={`flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:items-center sm:justify-between ${
+                  isComingSoon
+                    ? "border-zinc-800/80 bg-zinc-900/40"
+                    : "border-zinc-800 bg-zinc-900/70"
+                }`}
               >
                 <div className="flex min-w-0 items-start gap-3 sm:items-center">
                   <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${meta.color}`}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${meta.color} ${
+                      isComingSoon ? "opacity-75" : ""
+                    }`}
                   >
                     <PlatformIcon platform={p.platform} />
                   </div>
@@ -209,38 +218,56 @@ export function SocialPanel({
                       <span className="text-sm font-medium text-white">
                         {meta.label}
                       </span>
-                      {isConnected && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                          <CheckCircle2 className="h-3 w-3" />
-                          Connected
+                      {isComingSoon ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                          Coming Soon
                         </span>
+                      ) : (
+                        isConnected && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Connected
+                          </span>
+                        )
                       )}
                     </div>
                     <div className="mt-0.5 break-words [overflow-wrap:anywhere] text-[11px] leading-snug text-zinc-400">
-                      {isConnected
+                      {isComingSoon
+                        ? "Direct auto-upload is coming soon! Ask AI in Chat for viral Title/Caption/Hashtags, download your video from the Videos tab, and post it directly."
+                        : isConnected
                         ? connectedForPlatform.map((a) => a.accountName).join(", ")
                         : meta.hint}
                     </div>
                   </div>
                 </div>
-                <button
-                  onClick={() => handleOAuthConnect(p.platform)}
-                  disabled={connecting === p.platform}
-                  className={`inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:opacity-50 sm:w-auto ${
-                    isConnected
-                      ? "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
-                      : "bg-indigo-600 text-white hover:bg-indigo-500"
-                  }`}
-                >
-                  <LogIn className="h-3.5 w-3.5 shrink-0" />
-                  <span>
-                    {connecting === p.platform
-                      ? "Opening..."
-                      : isConnected
-                      ? "Add / Reconnect"
-                      : meta.buttonLabel}
-                  </span>
-                </button>
+                {isComingSoon ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex w-full shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300/90 sm:w-auto"
+                  >
+                    Coming Soon
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => handleOAuthConnect(p.platform)}
+                    disabled={connecting === p.platform}
+                    className={`inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:opacity-50 sm:w-auto ${
+                      isConnected
+                        ? "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                        : "bg-indigo-600 text-white hover:bg-indigo-500"
+                    }`}
+                  >
+                    <LogIn className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {connecting === p.platform
+                        ? "Opening..."
+                        : isConnected
+                        ? "Add / Reconnect"
+                        : meta.buttonLabel}
+                    </span>
+                  </button>
+                )}
               </div>
             );
           })}

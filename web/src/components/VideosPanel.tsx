@@ -36,6 +36,7 @@ import {
   Gauge,
   Cloud,
   Eraser,
+  Download,
 } from "lucide-react";
 
 const PLATFORM_OPTIONS: {
@@ -237,7 +238,13 @@ function formatStorageLabel(provider?: string | null): string {
   return provider.replace(/_/g, " ");
 }
 
-export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
+export function VideosPanel({
+  refreshSignal,
+  isAdmin = false,
+}: {
+  refreshSignal: number;
+  isAdmin?: boolean;
+}) {
   const [videos, setVideos] = useState<MediaAssetDto[]>([]);
   const [accounts, setAccounts] = useState<SocialAccountDto[]>([]);
   const [jobs, setJobs] = useState<PublishJobDto[]>([]);
@@ -343,8 +350,11 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
           .map((a) => a.platform)
       )
     );
-    const initialPlatforms: SocialPlatform[] =
-      connectedPlatforms.length > 0 ? connectedPlatforms : ["YOUTUBE"];
+    const initialPlatforms: SocialPlatform[] = isAdmin
+      ? connectedPlatforms.length > 0
+        ? connectedPlatforms
+        : ["YOUTUBE"]
+      : ["YOUTUBE"];
     setSelectedPlatforms(initialPlatforms);
     setExtraUploadNote("");
     setError(null);
@@ -1009,6 +1019,18 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                         <UploadCloud className="h-3.5 w-3.5 shrink-0" />
                         Upload Now
                       </button>
+                      {v.videoUrl && (
+                        <a
+                          href={resolveMediaUrl(v.videoUrl)}
+                          download={v.fileName}
+                          onClick={(e) => e.stopPropagation()}
+                          title="Download video to upload on Facebook / Instagram"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20"
+                        >
+                          <Download className="h-3.5 w-3.5 shrink-0" />
+                          Download
+                        </a>
+                      )}
                       {v.driveUrl && (
                         <a
                           href={v.driveUrl}
@@ -1263,7 +1285,10 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   {PLATFORM_OPTIONS.map((opt) => {
-                    const active = selectedPlatforms.includes(opt.key);
+                    const isComingSoon =
+                      !isAdmin &&
+                      (opt.key === "FACEBOOK" || opt.key === "INSTAGRAM");
+                    const active = !isComingSoon && selectedPlatforms.includes(opt.key);
                     const connected = accounts.find(
                       (a) => a.platform === opt.key && a.status === "CONNECTED"
                     );
@@ -1271,9 +1296,14 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                       <button
                         type="button"
                         key={opt.key}
-                        onClick={() => togglePlatform(opt.key)}
+                        disabled={isComingSoon}
+                        onClick={() => {
+                          if (!isComingSoon) togglePlatform(opt.key);
+                        }}
                         className={`flex flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2.5 text-center transition ${
-                          active
+                          isComingSoon
+                            ? "cursor-not-allowed border-zinc-800/70 bg-zinc-950/60 text-zinc-500 opacity-75"
+                            : active
                             ? opt.accent
                             : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
                         }`}
@@ -1290,13 +1320,31 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
                         <span className="whitespace-nowrap text-xs font-semibold">
                           {opt.label}
                         </span>
-                        <span className="max-w-full truncate text-[9px] opacity-80">
-                          {connected ? connected.accountName : "Via Chat"}
+                        <span
+                          className={`max-w-full truncate text-[9px] ${
+                            isComingSoon
+                              ? "font-semibold text-amber-300"
+                              : "opacity-80"
+                          }`}
+                        >
+                          {isComingSoon
+                            ? "Coming Soon"
+                            : connected
+                            ? connected.accountName
+                            : "Via Chat"}
                         </span>
                       </button>
                     );
                   })}
                 </div>
+                {!isAdmin && (
+                  <p className="rounded-xl border border-amber-500/20 bg-amber-500/5 px-2.5 py-1.5 text-[10px] leading-relaxed text-amber-200/90">
+                    Direct Facebook &amp; Instagram auto-upload is coming soon!
+                    For now, ask AI in Chat for viral Title/Caption/Hashtags,
+                    tap <strong>Download</strong> on your video, and post
+                    directly to FB &amp; IG.
+                  </p>
+                )}
               </div>
 
               <div>
