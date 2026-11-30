@@ -31,5 +31,15 @@ public class H2EnumConstraintMigration implements ApplicationRunner {
         } catch (Exception e) {
             log.debug("Skipping SOCIAL_ACCOUNTS.PLATFORM migration: {}", e.getMessage());
         }
+        try {
+            int repaired = jdbcTemplate.update(
+                    "UPDATE MEDIA_ASSETS SET SYNC_STATUS = 'READY' WHERE SYNC_STATUS <> 'READY' AND DRIVE_FILE_ID IS NOT NULL AND DRIVE_FILE_ID <> ''"
+            );
+            if (repaired > 0) {
+                log.info("Auto-repaired {} Google Drive video(s) from FAILED/PENDING back to READY", repaired);
+            }
+        } catch (Exception e) {
+            log.debug("Skipping MEDIA_ASSETS status repair: {}", e.getMessage());
+        }
     }
 }

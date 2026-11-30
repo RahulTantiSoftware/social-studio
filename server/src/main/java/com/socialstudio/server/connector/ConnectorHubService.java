@@ -555,6 +555,12 @@ public class ConnectorHubService {
             } else if (asset.getUpdatedAt() == null) {
                 asset.setUpdatedAt(asset.getCreatedAt());
             }
+            // Never let a stale/duplicate failed upload overwrite an already-READY video!
+            if (!success && (asset.getSyncStatus() == MediaAsset.SyncStatus.READY
+                    || (asset.getDriveFileId() != null && !asset.getDriveFileId().isBlank()))) {
+                log.info("Ignoring stale upload failure for already-READY media {}", mediaId);
+                return;
+            }
             asset.setSyncStatus(success ? MediaAsset.SyncStatus.READY : MediaAsset.SyncStatus.FAILED);
             MediaAsset saved = mediaAssetRepository.save(asset);
 

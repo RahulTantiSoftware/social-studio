@@ -11,6 +11,7 @@ const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|media|partial_movie_files|__py
 const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
 const MAX_VIDEOS_PER_CONV = 10;
 const reportedFiles = new Map();
+const inFlightUploads = new Set();
 
 export function resetReportedMedia() {
   reportedFiles.clear();
@@ -244,6 +245,10 @@ export async function scanLinkedMedia(
   getCliSession = null
 ) {
   for (const convId of linkedConvIds) {
+    // Only scan primary VIDEO chats — never scan analyze-* or prompt-eng-* aliases
+    if (String(convId).startsWith("analyze-") || String(convId).startsWith("prompt-eng-")) {
+      continue;
+    }
     const convDir = path.join(brainDir, convId);
     const candidates = [
       ...findVideoFilesInDir(convDir),
@@ -307,10 +312,19 @@ export async function scanLinkedMedia(
 export async function uploadMediaToR2(msg, sendJson) {
   const { mediaId, localFilePath, videoPutUrl, thumbPutUrl, storage } = msg;
   if (!mediaId || !localFilePath || !videoPutUrl) return;
+  if (inFlightUploads.has(mediaId)) {
+    console.log(`[media] Skipping duplicate in-flight upload for ${mediaId}`);
+    return;
+  }
+  if (!fs.existsSync(localFilePath)) {
+    console.warn(`[media] Skipping upload for ${mediaId} — local file already cleaned up: ${localFilePath}`);
+    return;
+  }
   if (videoPutUrl.includes("r2-not-configured.local")) {
     console.warn(`[media] Storage not configured on server; skipping upload for ${mediaId}`);
     return;
   }
+  inFlightUploads.add(mediaId);
 
   const label = storage === "GOOGLE_DRIVE" ? "Google Drive" : "Cloud Storage";
   let thumbPath = null;
@@ -384,6 +398,7 @@ export async function uploadMediaToR2(msg, sendJson) {
     console.warn(`[media] Upload failed for ${mediaId}:`, err.message);
     sendJson({ type: "media.uploaded", mediaId, success: false, error: err.message });
   } finally {
+    inFlightUploads.delete(mediaId);
     if (thumbPath && fs.existsSync(thumbPath)) {
       fs.unlinkSync(thumbPath);
     }
