@@ -1,0 +1,346 @@
+package com.socialstudio.server.api;
+
+import com.socialstudio.server.api.dto.UserDto;
+import com.socialstudio.server.domain.User;
+import com.socialstudio.server.repository.UserRepository;
+import com.socialstudio.server.security.JwtService;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Production Google Sign-In & Sign-Up OAuth 2.0 flow + post-auth Onboarding
+ * (captures Channel/Brand Name, Mobile Number, Username, Niche, Google email/name/avatar).
+ */
+@RestController
+@RequestMapping("/api/auth")
+public class GoogleAuthController {
+
+    private static final Logger log = LoggerFactory.getLogger(GoogleAuthController.class);
+
+    public record OnboardingRequest(
+            @NotBlank @Size(min = 2, max = 120) String channelName,
+            @NotBlank @Size(min = 7, max = 32) String mobileNumber,
+            @Size(min = 3, max = 64) String username,
+            @Size(max = 80) String contentNiche
+    ) {}
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
+
+    private final String publicBaseUrl;
+    private final String frontendUrl;
+    private final String googleClientId;
+    private final String googleClientSecret;
+    private final byte[] stateKeyBytes;
+    private final int maxUsers;
+    private final int defaultDailyVideos;
+    private final int monthlyPriceInr;
+
+    public GoogleAuthController(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            ObjectMapper objectMapper,
+            @Value("${app.oauth.public-base-url:http://localhost:8080}") String publicBaseUrl,
+            @Value("${app.oauth.frontend-url:http://localhost:3000}") String frontendUrl,
+            @Value("${app.oauth.google.client-id:}") String googleClientId,
+            @Value("${app.oauth.google.client-secret:}") String googleClientSecret,
+            @Value("${app.jwt.secret}") String jwtSecret,
+            @Value("${app.studio.max-users:50}") int maxUsers,
+            @Value("${app.studio.default-daily-videos:4}") int defaultDailyVideos,
+            @Value("${app.studio.monthly-price-inr:2999}") int monthlyPriceInr
+    ) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.objectMapper = objectMapper;
+        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+        this.publicBaseUrl = publicBaseUrl.replaceAll("/+$", "");
+        this.frontendUrl = frontendUrl.replaceAll("/+$", "");
+        this.googleClientId = googleClientId == null ? "" : googleClientId.trim();
+        this.googleClientSecret = googleClientSecret == null ? "" : googleClientSecret.trim();
+        this.stateKeyBytes = ("google-auth:" + jwtSecret).getBytes(StandardCharsets.UTF_8);
+        this.maxUsers = Math.max(1, maxUsers);
+        this.defaultDailyVideos = Math.max(1, defaultDailyVideos);
+        this.monthlyPriceInr = Math.max(0, monthlyPriceInr);
+    }
+
+    private String callbackUri() {
+        return publicBaseUrl + "/api/auth/google/callback";
+    }
+
+    @GetMapping("/google/start")
+    public Map<String, Object> startGoogleAuth(
+            @RequestParam(required = false) String channelName
+    ) {
+        if (googleClientId.isEmpty() || googleClientSecret.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Google Sign-In is not configured on the server");
+        }
+        String cleanBrand = channelName != null ? channelName.trim() : "";
+        if (cleanBrand.length() > 120) cleanBrand = cleanBrand.substring(0, 120);
+
+        long exp = Instant.now().getEpochSecond() + 600;
+        String rawPayload = exp + "|" + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(cleanBrand.getBytes(StandardCharsets.UTF_8))
+                + "|" + UUID.randomUUID();
+        String b64 = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(rawPayload.getBytes(StandardCharsets.UTF_8));
+        String state = b64 + "." + sign(b64);
+
+        String authUrl = "https://accounts.google.com/o/oauth2/v2/auth"
+                + "?client_id=" + enc(googleClientId)
+                + "&redirect_uri=" + enc(callbackUri())
+                + "&response_type=code"
+                + "&scope=" + enc("openid email profile")
+                + "&prompt=select_account"
+                + "&state=" + enc(state);
+
+        return Map.of("authUrl", authUrl);
+    }
+
+    @GetMapping("/google/callback")
+    public void handleGoogleCallback(
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) String state,
+            @RequestParam(required = false) String error,
+            HttpServletResponse response
+    ) throws IOException {
+        if (error != null && !error.isBlank()) {
+            response.sendRedirect(frontendUrl + "/login?google_error=" + enc(error));
+            return;
+        }
+        if (code == null || code.isBlank() || state == null || state.isBlank()) {
+            response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Missing Google sign-in code"));
+            return;
+        }
+
+        String prefilledBrand;
+        try {
+            prefilledBrand = verifyStateAndExtractBrand(state);
+        } catch (Exception e) {
+            response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Sign-in session expired. Please try again."));
+            return;
+        }
+
+        try {
+            // 1. Exchange code for Google access token
+            String tokenBody = "code=" + enc(code)
+                    + "&client_id=" + enc(googleClientId)
+                    + "&client_secret=" + enc(googleClientSecret)
+                    + "&redirect_uri=" + enc(callbackUri())
+                    + "&grant_type=authorization_code";
+
+            HttpRequest tokenReq = HttpRequest.newBuilder()
+                    .uri(URI.create("https://oauth2.googleapis.com/token"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(tokenBody))
+                    .build();
+            HttpResponse<String> tokenResp = httpClient.send(tokenReq, HttpResponse.BodyHandlers.ofString());
+            if (tokenResp.statusCode() < 200 || tokenResp.statusCode() >= 300) {
+                log.warn("Google auth token exchange failed ({}): {}", tokenResp.statusCode(), tokenResp.body());
+                response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Google sign-in failed. Please try again."));
+                return;
+            }
+            JsonNode tokenJson = objectMapper.readTree(tokenResp.body());
+            String accessToken = tokenJson.path("access_token").asString("");
+            if (accessToken.isBlank()) {
+                response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Google did not return an access token."));
+                return;
+            }
+
+            // 2. Fetch Google user profile (sub, email, name, picture)
+            HttpRequest infoReq = HttpRequest.newBuilder()
+                    .uri(URI.create("https://www.googleapis.com/oauth2/v3/userinfo"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            HttpResponse<String> infoResp = httpClient.send(infoReq, HttpResponse.BodyHandlers.ofString());
+            if (infoResp.statusCode() < 200 || infoResp.statusCode() >= 300) {
+                response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Could not fetch Google profile."));
+                return;
+            }
+            JsonNode info = objectMapper.readTree(infoResp.body());
+            String sub = info.path("sub").asString("").trim();
+            String email = info.path("email").asString("").trim().toLowerCase();
+            String fullName = info.path("name").asString("").trim();
+            String picture = info.path("picture").asString("").trim();
+
+            if (sub.isBlank() || email.isBlank()) {
+                response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Google account email is required."));
+                return;
+            }
+
+            // 3. Find existing user by googleSub or email, or create a brand-new creator account
+            User user = userRepository.findByGoogleSub(sub)
+                    .or(() -> userRepository.findByEmailIgnoreCase(email))
+                    .orElse(null);
+
+            if (user != null) {
+                if (!user.isActive()) {
+                    response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Your account has been disabled by Admin."));
+                    return;
+                }
+                if (user.getGoogleSub() == null || user.getGoogleSub().isBlank()) user.setGoogleSub(sub);
+                if (user.getEmail() == null || user.getEmail().isBlank()) user.setEmail(email);
+                if (!fullName.isBlank()) user.setFullName(fullName);
+                if (!picture.isBlank()) user.setAvatarUrl(picture);
+                if (!prefilledBrand.isBlank() && (user.getChannelName() == null || user.getChannelName().isBlank())) {
+                    user.setChannelName(prefilledBrand);
+                }
+                user = userRepository.save(user);
+            } else {
+                long usedSlots = userRepository.countByRoleAndSubscriptionStatusNot(User.Role.OPERATOR, "WAITLIST");
+                boolean isWaitlist = usedSlots >= maxUsers;
+
+                User created = new User();
+                created.setUsername(generateUniqueUsername(email));
+                created.setPasswordHash(passwordEncoder.encode("G-" + UUID.randomUUID() + UUID.randomUUID()));
+                created.setRole(User.Role.OPERATOR);
+                created.setActive(true);
+                created.setGoogleSub(sub);
+                created.setEmail(email);
+                created.setFullName(fullName.isBlank() ? null : fullName);
+                created.setAvatarUrl(picture.isBlank() ? null : picture);
+                created.setContactInfo(email);
+                created.setChannelName(!prefilledBrand.isBlank() ? prefilledBrand : (!fullName.isBlank() ? fullName : created.getUsername()));
+                created.setDailyVideoLimit(defaultDailyVideos);
+                created.setSubscriptionStatus(isWaitlist ? "WAITLIST" : "INACTIVE");
+                created.setSubscriptionPlan("PRO_" + monthlyPriceInr);
+                created.setOnboardingCompleted(false);
+                user = userRepository.save(created);
+                log.info("New Google creator registered: username={} email={} waitlist={}", user.getUsername(), email, isWaitlist);
+            }
+
+            String jwt = jwtService.generateToken(user);
+            response.sendRedirect(frontendUrl + "/login?google_token=" + enc(jwt));
+        } catch (Exception e) {
+            log.error("Google OAuth callback error: {}", e.getMessage());
+            response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Google sign-in failed. Please try again."));
+        }
+    }
+
+    @PostMapping("/onboarding")
+    public Map<String, Object> completeOnboarding(
+            @AuthenticationPrincipal User principal,
+            @Valid @RequestBody OnboardingRequest req
+    ) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        User user = userRepository.findById(principal.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+        user.setChannelName(req.channelName().trim());
+
+        String cleanPhone = req.mobileNumber().trim();
+        if (cleanPhone.replaceAll("[^0-9]", "").length() < 7) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter a valid mobile / WhatsApp number");
+        }
+        user.setMobileNumber(cleanPhone);
+
+        if (req.username() != null && !req.username().isBlank()) {
+            String desired = req.username().trim().toLowerCase();
+            if (!desired.matches("^[a-z0-9._-]{3,64}$")) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username must be 3-64 letters, numbers, dots, underscores, or hyphens");
+            }
+            if (!desired.equalsIgnoreCase(user.getUsername())) {
+                if (userRepository.existsByUsername(desired)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Username @" + desired + " is already taken");
+                }
+                user.setUsername(desired);
+            }
+        }
+
+        if (req.contentNiche() != null && !req.contentNiche().isBlank()) {
+            user.setContentNiche(req.contentNiche().trim());
+        }
+
+        // Keep contactInfo rich for Admin & Razorpay prefill
+        String email = user.getEmail() != null ? user.getEmail().trim() : "";
+        user.setContactInfo(!email.isEmpty() ? cleanPhone + " • " + email : cleanPhone);
+        user.setOnboardingCompleted(true);
+
+        User saved = userRepository.save(user);
+        String freshToken = jwtService.generateToken(saved);
+        return Map.of(
+                "token", freshToken,
+                "user", UserDto.from(saved)
+        );
+    }
+
+    private String generateUniqueUsername(String email) {
+        String localPart = email.contains("@") ? email.substring(0, email.indexOf('@')) : email;
+        String base = localPart.toLowerCase().replaceAll("[^a-z0-9._-]", "");
+        if (base.length() < 3) base = "creator_" + base;
+        if (base.length() > 48) base = base.substring(0, 48);
+        String candidate = base;
+        int suffix = 2;
+        while (userRepository.existsByUsername(candidate)) {
+            candidate = base + suffix++;
+        }
+        return candidate;
+    }
+
+    private String verifyStateAndExtractBrand(String state) {
+        String[] parts = state.split("\\.", 2);
+        if (parts.length != 2) throw new IllegalArgumentException("Malformed state");
+        String expected = sign(parts[0]);
+        if (!MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), parts[1].getBytes(StandardCharsets.UTF_8))) {
+            throw new IllegalArgumentException("Invalid signature");
+        }
+        String decoded = new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8);
+        String[] fields = decoded.split("\\|", 3);
+        if (fields.length < 2) throw new IllegalArgumentException("Missing fields");
+        long exp = Long.parseLong(fields[0]);
+        if (Instant.now().getEpochSecond() > exp) throw new IllegalArgumentException("Expired");
+        return new String(Base64.getUrlDecoder().decode(fields[1]), StandardCharsets.UTF_8);
+    }
+
+    private String sign(String data) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(stateKeyBytes, "HmacSHA256"));
+            return Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to sign state", e);
+        }
+    }
+
+    private String enc(String s) {
+        return URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8);
+    }
+}

@@ -17,6 +17,7 @@ import { ChatsPanel, StreamState } from "@/components/ChatsPanel";
 import { VideosPanel } from "@/components/VideosPanel";
 import { SocialPanel } from "@/components/SocialPanel";
 import { ProfileModal } from "@/components/ProfileModal";
+import { OnboardingModal } from "@/components/OnboardingModal";
 import {
   MessageSquare,
   Film,
@@ -338,6 +339,14 @@ export default function HomePage() {
           />
         )}
       </main>
+
+      {/* 1-Time Post-Google-Auth Onboarding (Channel Name, Mobile, Username, Niche) */}
+      {user.onboardingCompleted === false && (
+        <OnboardingModal
+          user={user}
+          onCompleted={(updated) => setUser(updated)}
+        />
+      )}
 
       {/* Profile Management Modal */}
       {profileOpen && (

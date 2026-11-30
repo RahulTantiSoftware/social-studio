@@ -44,6 +44,27 @@ public class User {
     @Column(length = 160)
     private String contactInfo;
 
+    @Column(length = 160)
+    private String email;
+
+    @Column(length = 128)
+    private String googleSub;
+
+    @Column(length = 160)
+    private String fullName;
+
+    @Column(length = 512)
+    private String avatarUrl;
+
+    @Column(length = 32)
+    private String mobileNumber;
+
+    @Column(length = 80)
+    private String contentNiche;
+
+    @Column
+    private Boolean onboardingCompleted = true;
+
     @Column
     private Integer dailyVideoLimit = 4;
 
@@ -86,6 +107,31 @@ public class User {
 
     public String getContactInfo() { return contactInfo; }
     public void setContactInfo(String contactInfo) { this.contactInfo = contactInfo; }
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+
+    public String getGoogleSub() { return googleSub; }
+    public void setGoogleSub(String googleSub) { this.googleSub = googleSub; }
+
+    public String getFullName() { return fullName; }
+    public void setFullName(String fullName) { this.fullName = fullName; }
+
+    public String getAvatarUrl() { return avatarUrl; }
+    public void setAvatarUrl(String avatarUrl) { this.avatarUrl = avatarUrl; }
+
+    public String getMobileNumber() { return mobileNumber; }
+    public void setMobileNumber(String mobileNumber) { this.mobileNumber = mobileNumber; }
+
+    public String getContentNiche() { return contentNiche; }
+    public void setContentNiche(String contentNiche) { this.contentNiche = contentNiche; }
+
+    public boolean isOnboardingCompleted() {
+        return onboardingCompleted == null || onboardingCompleted;
+    }
+    public void setOnboardingCompleted(Boolean onboardingCompleted) {
+        this.onboardingCompleted = onboardingCompleted;
+    }
 
     public int getDailyVideoLimit() {
         return dailyVideoLimit != null && dailyVideoLimit > 0 ? dailyVideoLimit : 4;

@@ -18,6 +18,12 @@ export interface UserDto {
   subscriptionExpiresAt?: string | null;
   subscribed?: boolean;
   contactInfo?: string | null;
+  email?: string | null;
+  fullName?: string | null;
+  avatarUrl?: string | null;
+  mobileNumber?: string | null;
+  contentNiche?: string | null;
+  onboardingCompleted?: boolean;
   dailyVideoLimit?: number;
   createdAt: string;
 }
@@ -130,6 +136,22 @@ export const authApi = {
     }),
   me: () => apiFetch<UserDto>("/api/auth/me"),
   capacity: () => apiFetch<StudioCapacityDto>("/api/auth/capacity"),
+  googleStart: (channelName?: string) => {
+    const qs = channelName?.trim()
+      ? `?channelName=${encodeURIComponent(channelName.trim())}`
+      : "";
+    return apiFetch<{ authUrl: string }>(`/api/auth/google/start${qs}`);
+  },
+  completeOnboarding: (payload: {
+    channelName: string;
+    mobileNumber: string;
+    username?: string;
+    contentNiche?: string;
+  }) =>
+    apiFetch<LoginResponse>("/api/auth/onboarding", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export interface PaymentConfigDto {

@@ -14,6 +14,12 @@ public record UserDto(
         Instant subscriptionExpiresAt,
         boolean subscribed,
         String contactInfo,
+        String email,
+        String fullName,
+        String avatarUrl,
+        String mobileNumber,
+        String contentNiche,
+        boolean onboardingCompleted,
         int dailyVideoLimit,
         Instant createdAt
 ) {
@@ -29,6 +35,12 @@ public record UserDto(
                 u.getSubscriptionExpiresAt(),
                 u.isSubscribed(),
                 u.getContactInfo(),
+                u.getEmail(),
+                u.getFullName(),
+                u.getAvatarUrl(),
+                u.getMobileNumber(),
+                u.getContentNiche(),
+                u.isOnboardingCompleted(),
                 u.getDailyVideoLimit(),
                 u.getCreatedAt()
         );
