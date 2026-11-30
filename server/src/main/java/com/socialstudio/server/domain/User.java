@@ -44,6 +44,12 @@ public class User {
     @Column(length = 160)
     private String contactInfo;
 
+    @Column
+    private Integer dailyVideoLimit = 4;
+
+    @Column
+    private Integer tokenVersion = 1;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -80,6 +86,20 @@ public class User {
 
     public String getContactInfo() { return contactInfo; }
     public void setContactInfo(String contactInfo) { this.contactInfo = contactInfo; }
+
+    public int getDailyVideoLimit() {
+        return dailyVideoLimit != null && dailyVideoLimit > 0 ? dailyVideoLimit : 4;
+    }
+    public void setDailyVideoLimit(Integer dailyVideoLimit) {
+        this.dailyVideoLimit = (dailyVideoLimit != null && dailyVideoLimit > 0) ? dailyVideoLimit : 4;
+    }
+
+    public int getTokenVersion() {
+        return tokenVersion != null && tokenVersion > 0 ? tokenVersion : 1;
+    }
+    public void bumpTokenVersion() {
+        this.tokenVersion = getTokenVersion() + 1;
+    }
 
     public boolean isSubscribed() {
         if (this.role == Role.ADMIN) return true;

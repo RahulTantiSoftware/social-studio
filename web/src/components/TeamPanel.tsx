@@ -96,6 +96,22 @@ export function TeamPanel({
     }
   }
 
+  async function updateDailyLimit(u: UserDto, nextLimit: number) {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(nextLimit)));
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminUsersApi.update(u.id, { dailyVideoLimit: safeLimit });
+      setNotice(`Updated @${u.username} daily priority video limit to ${safeLimit}/day.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update daily limit");
+    } finally {
+      setUpdatingSubId(null);
+    }
+  }
+
   async function loadAll() {
     setLoading(true);
     setError(null);
@@ -423,6 +439,8 @@ export function TeamPanel({
                           className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                             isSub
                               ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                              : u.subscriptionStatus === "WAITLIST"
+                              ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30"
                               : isPendingSub
                               ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
                               : "bg-zinc-800 text-zinc-400"
@@ -435,8 +453,10 @@ export function TeamPanel({
                           )}
                           {isSub
                             ? u.subscriptionPlan || "ACTIVE"
+                            : u.subscriptionStatus === "WAITLIST"
+                            ? "WAITLIST"
                             : isPendingSub
-                            ? `PENDING (${u.subscriptionPlan || "PRO"})`
+                            ? `PENDING (${u.subscriptionPlan || "PRO_2999"})`
                             : "FREE / LOCKED"}
                         </span>
                       </div>
@@ -548,6 +568,38 @@ export function TeamPanel({
                           Lock Chat
                         </button>
                       )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Admin Daily Priority Video Limit (soft fair-use quota, default 4/day) */}
+                {u.role !== "ADMIN" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-2 text-[11px]">
+                    <span className="text-zinc-400">
+                      Priority Videos / Day:{" "}
+                      <strong className="text-indigo-300">
+                        {u.dailyVideoLimit ?? 4}/day
+                      </strong>
+                      <span className="ml-1 text-[10px] text-zinc-500">
+                        (beyond limit → standard queue)
+                      </span>
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {[2, 4, 6, 10].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          disabled={updatingSubId === u.id}
+                          onClick={() => updateDailyLimit(u, preset)}
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                            (u.dailyVideoLimit ?? 4) === preset
+                              ? "bg-indigo-600 text-white"
+                              : "border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}

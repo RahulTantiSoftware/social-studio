@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { authApi, saveAuth } from "@/lib/api";
+import { authApi, saveAuth, StudioCapacityDto } from "@/lib/api";
 import { Sparkles, Lock, User as UserIcon, Tv, Phone } from "lucide-react";
 
 export default function LoginPage() {
@@ -12,8 +12,16 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [channelName, setChannelName] = useState("");
   const [contactInfo, setContactInfo] = useState("");
+  const [capacity, setCapacity] = useState<StudioCapacityDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    authApi
+      .capacity()
+      .then((c) => setCapacity(c))
+      .catch(() => {});
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -57,8 +65,23 @@ export default function LoginPage() {
           <p className="mt-1 text-xs text-zinc-400">
             {mode === "login"
               ? "Sign in with your channel username & password"
-              : "Create your studio account — explore free, subscribe anytime"}
+              : capacity?.waitlistOpen
+              ? "All 50 Founding Creator spots are full — join the Priority Waiting List"
+              : "₹2,999/month • 4 Priority AI Videos/day • Limited to 50 Creators"}
           </p>
+          {mode === "register" && capacity && (
+            <div
+              className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium ${
+                capacity.waitlistOpen
+                  ? "border border-amber-500/30 bg-amber-500/10 text-amber-300"
+                  : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+              }`}
+            >
+              {capacity.waitlistOpen
+                ? `Waitlist Open (${capacity.maxUsers}/${capacity.maxUsers} spots filled)`
+                : `${capacity.spotsRemaining} of ${capacity.maxUsers} Founding Spots Left • ₹${capacity.monthlyPriceInr.toLocaleString("en-IN")}/mo`}
+            </div>
+          )}
         </div>
 
         {/* Sign In / Register Mode Switch */}
@@ -165,10 +188,14 @@ export default function LoginPage() {
                   mode === "login" ? "current-password" : "new-password"
                 }
                 required
-                minLength={6}
+                minLength={mode === "register" ? 8 : 6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Min 6 characters"
+                placeholder={
+                  mode === "register"
+                    ? "Min 8 chars (letters + numbers)"
+                    : "Enter your password"
+                }
                 className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-10 pr-3 text-sm text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
               />
             </div>
@@ -188,10 +215,14 @@ export default function LoginPage() {
             {loading
               ? mode === "login"
                 ? "Signing in..."
+                : capacity?.waitlistOpen
+                ? "Joining waitlist..."
                 : "Creating account..."
               : mode === "login"
               ? "Sign In"
-              : "Create Account"}
+              : capacity?.waitlistOpen
+              ? "Join Waiting List"
+              : "Create Account (₹2,999/mo)"}
           </button>
         </form>
       </div>

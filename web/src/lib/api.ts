@@ -13,12 +13,22 @@ export interface UserDto {
   role: "ADMIN" | "OPERATOR";
   channelName: string;
   active: boolean;
-  subscriptionStatus?: "ACTIVE" | "PENDING" | "INACTIVE" | string;
+  subscriptionStatus?: "ACTIVE" | "PENDING" | "INACTIVE" | "WAITLIST" | string;
   subscriptionPlan?: string;
   subscriptionExpiresAt?: string | null;
   subscribed?: boolean;
   contactInfo?: string | null;
+  dailyVideoLimit?: number;
   createdAt: string;
+}
+
+export interface StudioCapacityDto {
+  maxUsers: number;
+  usedSlots: number;
+  spotsRemaining: number;
+  waitlistOpen: boolean;
+  monthlyPriceInr: number;
+  defaultDailyVideos: number;
 }
 
 export interface LoginResponse {
@@ -119,6 +129,7 @@ export const authApi = {
       body: JSON.stringify(payload),
     }),
   me: () => apiFetch<UserDto>("/api/auth/me"),
+  capacity: () => apiFetch<StudioCapacityDto>("/api/auth/capacity"),
 };
 
 export interface DiscoveredConversation {
@@ -178,9 +189,10 @@ export const adminUsersApi = {
       channelName?: string;
       active?: boolean;
       newPassword?: string;
-      subscriptionStatus?: "ACTIVE" | "PENDING" | "INACTIVE";
+      subscriptionStatus?: "ACTIVE" | "PENDING" | "INACTIVE" | "WAITLIST";
       subscriptionPlan?: string;
       subscriptionDays?: number;
+      dailyVideoLimit?: number;
     }
   ) =>
     apiFetch<UserDto>(`/api/admin/users/${id}`, {

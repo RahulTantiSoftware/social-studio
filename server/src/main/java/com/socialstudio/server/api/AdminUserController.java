@@ -32,7 +32,8 @@ public class AdminUserController {
             @Size(min = 6, max = 128) String newPassword,
             String subscriptionStatus,
             String subscriptionPlan,
-            Integer subscriptionDays
+            Integer subscriptionDays,
+            Integer dailyVideoLimit
     ) {}
 
     private final UserRepository userRepository;
@@ -74,13 +75,17 @@ public class AdminUserController {
         }
         if (request.active() != null) {
             user.setActive(request.active());
+            if (!request.active()) {
+                user.bumpTokenVersion();
+            }
         }
         if (request.newPassword() != null && !request.newPassword().isBlank()) {
             user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+            user.bumpTokenVersion();
         }
         if (request.subscriptionStatus() != null && !request.subscriptionStatus().isBlank()) {
             String st = request.subscriptionStatus().trim().toUpperCase();
-            if (!List.of("ACTIVE", "PENDING", "INACTIVE").contains(st)) {
+            if (!List.of("ACTIVE", "PENDING", "INACTIVE", "WAITLIST").contains(st)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid subscriptionStatus");
             }
             user.setSubscriptionStatus(st);
@@ -97,6 +102,12 @@ public class AdminUserController {
             } else {
                 user.setSubscriptionExpiresAt(null);
             }
+        }
+        if (request.dailyVideoLimit() != null) {
+            if (request.dailyVideoLimit() < 1 || request.dailyVideoLimit() > 100) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "dailyVideoLimit must be between 1 and 100");
+            }
+            user.setDailyVideoLimit(request.dailyVideoLimit());
         }
         return UserDto.from(userRepository.save(user));
     }

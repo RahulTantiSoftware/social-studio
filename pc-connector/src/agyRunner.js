@@ -7,6 +7,7 @@ const activeTurns = new Map();
 const pendingQueue = [];
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
 const MAX_CONCURRENT_TURNS = Math.max(1, Number.parseInt(process.env.MAX_CONCURRENT_TURNS || "2", 10) || 2);
+const LOW_PRIORITY_BUSY_DELAY_MS = Math.max(0, Number.parseInt(process.env.LOW_PRIORITY_BUSY_DELAY_MS || "25000", 10) || 25000);
 
 const FORBIDDEN_CWD_FRAGMENTS = [
   "\\windows\\",
@@ -423,6 +424,7 @@ export async function runAgyTurn({
   attachments = [],
   executionMode = "LOCAL",
   model = null,
+  priority = "NORMAL",
   requestId,
   onStatus,
   onPromptEngineered,
@@ -513,21 +515,61 @@ export async function runAgyTurn({
       onError,
     });
 
+  const isLowPriority = String(priority || "NORMAL").toUpperCase() === "LOW";
+
   if (activeTurns.size >= MAX_CONCURRENT_TURNS) {
-    const position = pendingQueue.length + 1;
-    pendingQueue.push({
+    const queueItem = {
       linkedConversationId: conversationId,
       requestId,
+      priority: isLowPriority ? "LOW" : "NORMAL",
       onStatus,
       start: startTurn,
-    });
+    };
+    // Priority-fair insert: NORMAL turns jump ahead of LOW (fair-use) turns; FIFO within same priority
+    if (!isLowPriority) {
+      const firstLowIdx = pendingQueue.findIndex((item) => item.priority === "LOW");
+      if (firstLowIdx !== -1) {
+        pendingQueue.splice(firstLowIdx, 0, queueItem);
+      } else {
+        pendingQueue.push(queueItem);
+      }
+    } else {
+      pendingQueue.push(queueItem);
+    }
+    const position = pendingQueue.indexOf(queueItem) + 1;
     console.log(
-      `[queue] Queued turn ${requestId} for ${conversationId} at position #${position} (active=${activeTurns.size}/${MAX_CONCURRENT_TURNS})`
+      `[queue] Queued ${queueItem.priority} turn ${requestId} for ${conversationId} at position #${position} (active=${activeTurns.size}/${MAX_CONCURRENT_TURNS})`
     );
     if (typeof onStatus === "function") {
-      onStatus(`Queued (position #${position}) — waiting for studio slot...`);
+      onStatus(
+        isLowPriority
+          ? `Standard queue (position #${position}) — processing as soon as studio is free...`
+          : `Queued (position #${position}) — waiting for studio slot...`
+      );
     }
     return;
+  }
+
+  // Fair-use soft pacing: if user is beyond daily priority videos AND another user is active,
+  // yield briefly so priority turns stay fast; if system is completely free, start immediately!
+  if (isLowPriority && activeTurns.size > 0 && LOW_PRIORITY_BUSY_DELAY_MS > 0) {
+    console.log(
+      `[queue] Soft fair-use pacing (${LOW_PRIORITY_BUSY_DELAY_MS}ms) for LOW turn ${requestId} (${conversationId}, active=${activeTurns.size})`
+    );
+    if (typeof onStatus === "function") {
+      onStatus("Standard queue — processing as soon as studio is free...");
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOW_PRIORITY_BUSY_DELAY_MS));
+    if (activeTurns.size >= MAX_CONCURRENT_TURNS) {
+      pendingQueue.push({
+        linkedConversationId: conversationId,
+        requestId,
+        priority: "LOW",
+        onStatus,
+        start: startTurn,
+      });
+      return;
+    }
   }
 
   startTurn();

@@ -4,14 +4,19 @@ import com.socialstudio.server.api.dto.UserDto;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.UserRepository;
 import com.socialstudio.server.security.JwtService;
+import com.socialstudio.server.security.LoginRateLimiterService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -20,7 +25,7 @@ public class AuthController {
     public record LoginRequest(@NotBlank String username, @NotBlank String password) {}
     public record RegisterRequest(
             @NotBlank @Size(min = 3, max = 64) String username,
-            @NotBlank @Size(min = 6, max = 128) String password,
+            @NotBlank @Size(min = 8, max = 128) String password,
             @NotBlank @Size(min = 2, max = 120) String channelName,
             @Size(max = 160) String contactInfo
     ) {}
@@ -32,52 +37,108 @@ public class AuthController {
             @Size(min = 2, max = 120) String channelName,
             @Size(max = 160) String contactInfo,
             String currentPassword,
-            @Size(min = 6, max = 128) String newPassword
+            @Size(min = 8, max = 128) String newPassword
     ) {}
     public record LoginResponse(String token, UserDto user) {}
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final LoginRateLimiterService rateLimiter;
+    private final int maxUsers;
+    private final int defaultDailyVideos;
+    private final int monthlyPriceInr;
 
-    public AuthController(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService) {
+    public AuthController(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            LoginRateLimiterService rateLimiter,
+            @Value("${app.studio.max-users:50}") int maxUsers,
+            @Value("${app.studio.default-daily-videos:4}") int defaultDailyVideos,
+            @Value("${app.studio.monthly-price-inr:2999}") int monthlyPriceInr
+    ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.rateLimiter = rateLimiter;
+        this.maxUsers = Math.max(1, maxUsers);
+        this.defaultDailyVideos = Math.max(1, defaultDailyVideos);
+        this.monthlyPriceInr = Math.max(0, monthlyPriceInr);
+    }
+
+    @GetMapping("/capacity")
+    public Map<String, Object> capacity() {
+        long usedSlots = userRepository.countByRoleAndSubscriptionStatusNot(User.Role.OPERATOR, "WAITLIST");
+        long remaining = Math.max(0, maxUsers - usedSlots);
+        return Map.of(
+                "maxUsers", maxUsers,
+                "usedSlots", usedSlots,
+                "spotsRemaining", remaining,
+                "waitlistOpen", remaining == 0,
+                "monthlyPriceInr", monthlyPriceInr,
+                "defaultDailyVideos", defaultDailyVideos
+        );
     }
 
     @PostMapping("/login")
-    public LoginResponse login(@Valid @RequestBody LoginRequest request) {
-        User user = userRepository.findByUsername(request.username().trim())
-                .filter(User::isActive)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid username or password"));
+    public LoginResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
+        String ip = extractClientIp(httpRequest);
+        String username = request.username().trim();
 
-        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+        if (rateLimiter.isLoginBlocked(ip, username)) {
+            throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Too many failed login attempts. Please wait 15 minutes before trying again."
+            );
+        }
+
+        User user = userRepository.findByUsername(username)
+                .filter(User::isActive)
+                .orElse(null);
+
+        if (user == null || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            rateLimiter.recordLoginFailure(ip, username);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid username or password");
         }
 
+        rateLimiter.clearLoginFailures(ip, username);
         String token = jwtService.generateToken(user);
         return new LoginResponse(token, UserDto.from(user));
     }
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
-    public LoginResponse register(@Valid @RequestBody RegisterRequest request) {
+    public LoginResponse register(@Valid @RequestBody RegisterRequest request, HttpServletRequest httpRequest) {
+        String ip = extractClientIp(httpRequest);
+        if (!rateLimiter.allowRegistration(ip)) {
+            throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Too many registration attempts from this device. Please try again later."
+            );
+        }
+
         String normalized = request.username().trim().toLowerCase();
         if (!normalized.matches("^[a-z0-9._-]{3,64}$")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username must be 3-64 letters, numbers, dots, underscores, or hyphens");
         }
+        validateStrongPassword(request.password());
         if (userRepository.existsByUsername(normalized)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Username is already taken");
         }
+
+        long usedSlots = userRepository.countByRoleAndSubscriptionStatusNot(User.Role.OPERATOR, "WAITLIST");
+        boolean isWaitlist = usedSlots >= maxUsers;
+
         User user = new User();
         user.setUsername(normalized);
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setChannelName(request.channelName().trim());
         user.setRole(User.Role.OPERATOR);
         user.setActive(true);
-        user.setSubscriptionStatus("INACTIVE");
-        user.setSubscriptionPlan("FREE");
+        user.setDailyVideoLimit(defaultDailyVideos);
+        user.setSubscriptionStatus(isWaitlist ? "WAITLIST" : "INACTIVE");
+        user.setSubscriptionPlan("PRO_" + monthlyPriceInr);
         if (request.contactInfo() != null && !request.contactInfo().isBlank()) {
             user.setContactInfo(request.contactInfo().trim());
         }
@@ -97,7 +158,13 @@ public class AuthController {
         User user = userRepository.findById(principal.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         if (!user.isSubscribed()) {
-            user.setSubscriptionStatus("PENDING");
+            long usedSlots = userRepository.countByRoleAndSubscriptionStatusNot(User.Role.OPERATOR, "WAITLIST");
+            boolean alreadyWaitlist = "WAITLIST".equalsIgnoreCase(user.getSubscriptionStatus());
+            if (alreadyWaitlist && usedSlots >= maxUsers) {
+                user.setSubscriptionStatus("WAITLIST");
+            } else {
+                user.setSubscriptionStatus("PENDING");
+            }
         }
         user.setSubscriptionPlan(request.plan().trim().toUpperCase());
         if (request.contactInfo() != null && !request.contactInfo().isBlank()) {
@@ -136,8 +203,34 @@ public class AuthController {
             if (request.currentPassword() == null || !passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect");
             }
+            validateStrongPassword(request.newPassword());
             user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+            user.bumpTokenVersion(); // Revoke all previously issued tokens on password change
         }
         return UserDto.from(userRepository.save(user));
+    }
+
+    private void validateStrongPassword(String password) {
+        if (password == null || password.length() < 8) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at least 8 characters long");
+        }
+        boolean hasLetter = password.chars().anyMatch(Character::isLetter);
+        boolean hasDigit = password.chars().anyMatch(Character::isDigit);
+        if (!hasLetter || !hasDigit) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must include at least one letter and one number");
+        }
+    }
+
+    private String extractClientIp(HttpServletRequest request) {
+        if (request == null) return "unknown";
+        String xff = request.getHeader("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            return xff.split(",")[0].trim();
+        }
+        String realIp = request.getHeader("X-Real-IP");
+        if (realIp != null && !realIp.isBlank()) {
+            return realIp.trim();
+        }
+        return request.getRemoteAddr() != null ? request.getRemoteAddr() : "unknown";
     }
 }

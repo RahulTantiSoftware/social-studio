@@ -46,7 +46,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             boolean authenticated = false;
             var claimsOpt = jwtService.verify(token);
             if (claimsOpt.isPresent()) {
-                var userOpt = userRepository.findById(claimsOpt.get().userId()).filter(User::isActive);
+                var claims = claimsOpt.get();
+                var userOpt = userRepository.findById(claims.userId())
+                        .filter(User::isActive)
+                        .filter(u -> u.getTokenVersion() == claims.tokenVersion());
                 if (userOpt.isPresent()) {
                     setAuth(userOpt.get());
                     authenticated = true;

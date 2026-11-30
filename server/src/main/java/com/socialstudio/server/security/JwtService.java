@@ -17,13 +17,14 @@ import java.util.regex.Pattern;
 @Service
 public class JwtService {
 
-    public record JwtClaims(String userId, String username, String role, long exp) {}
+    public record JwtClaims(String userId, String username, String role, long exp, int tokenVersion) {}
 
     private static final String HEADER_B64 = Base64.getUrlEncoder().withoutPadding()
             .encodeToString("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
 
     private static final Pattern STRING_CLAIM = Pattern.compile("\"([a-zA-Z]+)\":\"([^\"]*)\"");
     private static final Pattern EXP_CLAIM = Pattern.compile("\"exp\":(\\d+)");
+    private static final Pattern TV_CLAIM = Pattern.compile("\"tv\":(\\d+)");
 
     private final byte[] secretBytes;
     private final long expirationSeconds;
@@ -39,10 +40,11 @@ public class JwtService {
     public String generateToken(User user) {
         long exp = Instant.now().getEpochSecond() + expirationSeconds;
         String payloadJson = String.format(
-                "{\"uid\":\"%s\",\"sub\":\"%s\",\"role\":\"%s\",\"exp\":%d}",
+                "{\"uid\":\"%s\",\"sub\":\"%s\",\"role\":\"%s\",\"tv\":%d,\"exp\":%d}",
                 escape(user.getId()),
                 escape(user.getUsername()),
                 escape(user.getRole().name()),
+                user.getTokenVersion(),
                 exp
         );
         String payloadB64 = Base64.getUrlEncoder().withoutPadding()
@@ -58,6 +60,10 @@ public class JwtService {
         }
         String[] parts = token.split("\\.");
         if (parts.length != 3) {
+            return Optional.empty();
+        }
+        // Reject tampered headers (e.g. alg:none downgrade attempts)
+        if (!HEADER_B64.equals(parts[0])) {
             return Optional.empty();
         }
         String signingInput = parts[0] + "." + parts[1];
@@ -86,7 +92,12 @@ public class JwtService {
             if (Instant.now().getEpochSecond() > exp) {
                 return Optional.empty();
             }
-            return Optional.of(new JwtClaims(uid, sub, role, exp));
+            int tv = 1;
+            Matcher tvMatcher = TV_CLAIM.matcher(payload);
+            if (tvMatcher.find()) {
+                tv = Integer.parseInt(tvMatcher.group(1));
+            }
+            return Optional.of(new JwtClaims(uid, sub, role, exp, tv));
         } catch (Exception e) {
             return Optional.empty();
         }

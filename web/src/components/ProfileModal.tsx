@@ -23,41 +23,22 @@ import {
 type ProfileTab = "profile" | "plan" | "security";
 
 const PLANS: {
-  id: "STARTER" | "PRO" | "STUDIO";
+  id: "PRO_2999";
   name: string;
   price: string;
   badge?: string;
   features: string[];
 }[] = [
   {
-    id: "STARTER",
-    name: "Starter",
-    price: "₹499/mo",
+    id: "PRO_2999",
+    name: "Founding Creator Pro",
+    price: "₹2,999/mo",
+    badge: "Limited 50 Creators",
     features: [
-      "AI Video Script & Reels Chat",
-      "Google Drive Auto-Sync",
-      "YouTube / FB / IG Publishing",
-    ],
-  },
-  {
-    id: "PRO",
-    name: "Pro Creator",
-    price: "₹999/mo",
-    badge: "Popular",
-    features: [
-      "Everything in Starter",
-      "Priority 3D / Manim Reels + Hindi Voiceover",
-      "Viral SEO Tags & Scheduled Uploads",
-    ],
-  },
-  {
-    id: "STUDIO",
-    name: "Studio Max",
-    price: "₹1,999/mo",
-    features: [
-      "Everything in Pro Creator",
-      "Dedicated Studio Workspace & Custom Templates",
-      "Fastest Render Queue Priority",
+      "Up to 4 Priority AI Videos/day (fair-use queue beyond 4 when studio is busy)",
+      "Dual AI Studio: Video Director + Script & Viral Analyzer",
+      "3D / Manim Reels + Pure Hindi Voiceover + Google Drive Sync",
+      "1-Click & Scheduled YouTube, Facebook & Instagram Publishing",
     ],
   },
 ];
@@ -78,15 +59,7 @@ export function ProfileModal({
   const [contactInfo, setContactInfo] = useState(user.contactInfo || "");
 
   // Plan & Upgrade
-  const initialPlan =
-    user.subscriptionPlan === "STARTER" ||
-    user.subscriptionPlan === "PRO" ||
-    user.subscriptionPlan === "STUDIO"
-      ? user.subscriptionPlan
-      : "PRO";
-  const [selectedPlan, setSelectedPlan] = useState<"STARTER" | "PRO" | "STUDIO">(
-    initialPlan
-  );
+  const [selectedPlan, setSelectedPlan] = useState<"PRO_2999">("PRO_2999");
   const [requestingPlan, setRequestingPlan] = useState(false);
   const [refreshingPlan, setRefreshingPlan] = useState(false);
 
@@ -154,8 +127,8 @@ export function ProfileModal({
       setError("Please enter your current password.");
       return;
     }
-    if (newPassword.length < 6) {
-      setError("New password must be at least 6 characters.");
+    if (newPassword.length < 8) {
+      setError("New password must be at least 8 characters (letters + numbers).");
       return;
     }
     if (newPassword !== confirmPassword) {

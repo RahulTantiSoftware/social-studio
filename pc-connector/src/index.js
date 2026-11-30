@@ -229,6 +229,7 @@ function connect() {
         attachments = [],
         executionMode = "LOCAL",
         model = "",
+        priority = "NORMAL",
       } = msg;
       // Default: always reuse the single persistent CLI conversation (never creates a new chat per prompt).
       // Set USE_DESKTOP_NEW_CHAT=true in .env only if you want a new Desktop App chat per prompt.
@@ -269,6 +270,7 @@ function connect() {
           attachments,
           executionMode,
           model: model || null,
+          priority,
           requestId,
           onStatus: (status) => {
             sendJson({

@@ -462,6 +462,18 @@ public class ConversationController {
             wrappedPrompt = promptSafetyService.wrapForSafeExecution(prompt);
         }
 
+        // Soft fair-use priority: first N videos/day (default 4, admin-configurable) run at NORMAL priority;
+        // beyond N videos/day NEVER blocks or shows "limit exceeded" — runs immediately if worker is free,
+        // or queues behind normal-priority users with gentle pacing when the studio is busy.
+        Instant startOfTodayIst = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
+                .atStartOfDay(java.time.ZoneId.of("Asia/Kolkata"))
+                .toInstant();
+        long videosToday = mediaAssetRepository.countByUserIdAndCreatedAtAfter(conv.getUser().getId(), startOfTodayIst);
+        String priority = (currentUser.getRole() != User.Role.ADMIN
+                && videosToday >= conv.getUser().getDailyVideoLimit())
+                ? "LOW"
+                : "NORMAL";
+
         boolean dispatched = connectorHubService.sendToConnector(Map.of(
                 "type", "chat.send",
                 "requestId", requestId,
@@ -469,7 +481,8 @@ public class ConversationController {
                 "prompt", wrappedPrompt,
                 "attachments", attachmentPayloads,
                 "executionMode", execMode,
-                "model", conv.getModel() != null ? conv.getModel() : ""
+                "model", conv.getModel() != null ? conv.getModel() : "",
+                "priority", priority
         ));
 
         if (!dispatched) {

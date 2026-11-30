@@ -14,6 +14,7 @@ public record UserDto(
         Instant subscriptionExpiresAt,
         boolean subscribed,
         String contactInfo,
+        int dailyVideoLimit,
         Instant createdAt
 ) {
     public static UserDto from(User u) {
@@ -28,6 +29,7 @@ public record UserDto(
                 u.getSubscriptionExpiresAt(),
                 u.isSubscribed(),
                 u.getContactInfo(),
+                u.getDailyVideoLimit(),
                 u.getCreatedAt()
         );
     }
