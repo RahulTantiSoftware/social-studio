@@ -21,6 +21,8 @@ public record UserDto(
         String contentNiche,
         boolean onboardingCompleted,
         int dailyVideoLimit,
+        Instant deletedAt,
+        Instant purgeAt,
         Instant createdAt
 ) {
     public static UserDto from(User u) {
@@ -42,6 +44,8 @@ public record UserDto(
                 u.getContentNiche(),
                 u.isOnboardingCompleted(),
                 u.getDailyVideoLimit(),
+                u.getDeletedAt(),
+                u.getPurgeAt(),
                 u.getCreatedAt()
         );
     }

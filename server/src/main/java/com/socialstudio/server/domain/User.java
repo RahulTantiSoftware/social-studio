@@ -71,6 +71,12 @@ public class User {
     @Column
     private Integer tokenVersion = 1;
 
+    @Column
+    private Instant deletedAt;
+
+    @Column
+    private Instant purgeAt;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -145,6 +151,16 @@ public class User {
     }
     public void bumpTokenVersion() {
         this.tokenVersion = getTokenVersion() + 1;
+    }
+
+    public Instant getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(Instant deletedAt) { this.deletedAt = deletedAt; }
+
+    public Instant getPurgeAt() { return purgeAt; }
+    public void setPurgeAt(Instant purgeAt) { this.purgeAt = purgeAt; }
+
+    public boolean isPendingDeletion() {
+        return deletedAt != null;
     }
 
     public boolean isSubscribed() {

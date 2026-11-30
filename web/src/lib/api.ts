@@ -25,6 +25,8 @@ export interface UserDto {
   contentNiche?: string | null;
   onboardingCompleted?: boolean;
   dailyVideoLimit?: number;
+  deletedAt?: string | null;
+  purgeAt?: string | null;
   createdAt: string;
 }
 
@@ -269,8 +271,14 @@ export const adminUsersApi = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
-  remove: (id: string) =>
-    apiFetch<void>(`/api/admin/users/${id}`, { method: "DELETE" }),
+  remove: (id: string, permanent = false) =>
+    apiFetch<void>(`/api/admin/users/${id}${permanent ? "?permanent=true" : ""}`, {
+      method: "DELETE",
+    }),
+  restore: (id: string) =>
+    apiFetch<UserDto>(`/api/admin/users/${id}/restore`, {
+      method: "POST",
+    }),
 };
 
 export const connectorApi = {

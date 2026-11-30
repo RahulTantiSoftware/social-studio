@@ -19,6 +19,7 @@ import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
@@ -157,16 +158,17 @@ public class AdminUserController {
     }
 
     /**
-     * Permanently deletes a user AND cascades cleanly through all dependent tables
-     * (publish jobs, chat messages, media assets, conversations, and social accounts)
-     * so there are never foreign-key errors or orphaned data.
+     * Soft-deletes a user for 4 hours by default (keeps all chats, videos, and social tokens intact
+     * for instant restore, while locking login immediately). After 4 hours, the scheduled job
+     * permanently cascade-deletes everything. Pass ?permanent=true to purge immediately.
      */
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     public void deleteUser(
             @AuthenticationPrincipal User currentUser,
-            @PathVariable String id
+            @PathVariable String id,
+            @RequestParam(defaultValue = "false") boolean permanent
     ) {
         if (currentUser != null && currentUser.getId().equals(id)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You cannot delete your own Admin account");
@@ -174,6 +176,56 @@ public class AdminUserController {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
+        if (!permanent) {
+            Instant now = Instant.now();
+            user.setActive(false);
+            user.setDeletedAt(now);
+            user.setPurgeAt(now.plus(4, ChronoUnit.HOURS));
+            user.bumpTokenVersion();
+            userRepository.save(user);
+            log.info("Soft-deleted user '{}' (id={}); recoverable until {}", user.getUsername(), id, user.getPurgeAt());
+            return;
+        }
+
+        permanentlyDeleteUserCascade(user);
+    }
+
+    /**
+     * Restores a soft-deleted user within the 4-hour recovery window with 100% of their chats,
+     * videos, and social tokens intact.
+     */
+    @PostMapping("/{id}/restore")
+    @Transactional
+    public UserDto restoreUser(@PathVariable String id) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        user.setDeletedAt(null);
+        user.setPurgeAt(null);
+        user.setActive(true);
+        User saved = userRepository.save(user);
+        log.info("Restored soft-deleted user '{}' (id={})", saved.getUsername(), id);
+        return UserDto.from(saved);
+    }
+
+    /**
+     * Runs every 5 minutes to permanently cascade-delete any soft-deleted user whose
+     * 4-hour recovery window has expired.
+     */
+    @Scheduled(fixedDelay = 300_000)
+    @Transactional
+    public void purgeExpiredSoftDeletedUsers() {
+        List<User> expired = userRepository.findByPurgeAtBefore(Instant.now());
+        for (User user : expired) {
+            try {
+                permanentlyDeleteUserCascade(user);
+            } catch (Exception e) {
+                log.error("Failed scheduled permanent purge for user {} (id={}): {}", user.getUsername(), user.getId(), e.getMessage());
+            }
+        }
+    }
+
+    private void permanentlyDeleteUserCascade(User user) {
+        String id = user.getId();
         List<UserConversation> convs = conversationRepository.findByUserIdOrderByLinkedAtDesc(id);
         List<MediaAsset> assets = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(id);
         List<SocialAccount> accounts = socialAccountRepository.findByUserId(id);
@@ -231,7 +283,7 @@ public class AdminUserController {
         userRepository.delete(user);
         userRepository.flush();
 
-        log.info("Admin deleted user '{}' (id={}) along with {} chats, {} videos, {} social accounts, {} jobs",
+        log.info("Permanently purged user '{}' (id={}) along with {} chats, {} videos, {} social accounts, {} jobs",
                 user.getUsername(), id, convs.size(), assets.size(), accounts.size(), jobsToDelete.size());
 
         // Notify PC/Docker worker immediately so it stops watching removed chats

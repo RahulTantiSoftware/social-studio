@@ -24,6 +24,7 @@ import {
   AlertTriangle,
   Loader2,
   X,
+  RotateCcw,
 } from "lucide-react";
 
 const MODEL_OPTIONS: { value: string; label: string }[] = [
@@ -71,8 +72,9 @@ export function TeamPanel({
   const [editingEmailUserId, setEditingEmailUserId] = useState<string | null>(null);
   const [emailInput, setEmailInput] = useState("");
 
-  // Nice Delete User confirmation modal state
+  // Nice Delete User confirmation modal state (supports 4h soft-delete & immediate permanent purge)
   const [deletingUser, setDeletingUser] = useState<UserDto | null>(null);
+  const [deletingPermanent, setDeletingPermanent] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   // Admin filters & subscription management
@@ -261,9 +263,25 @@ export function TeamPanel({
     }
   }
 
-  function handleDelete(u: UserDto) {
+  function handleDelete(u: UserDto, permanent = false) {
     setError(null);
+    setDeletingPermanent(permanent);
     setDeletingUser(u);
+  }
+
+  async function handleRestore(u: UserDto) {
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminUsersApi.restore(u.id);
+      setNotice(`Restored @${u.username} — all chats, videos & social accounts are active again!`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Restore failed");
+    } finally {
+      setUpdatingSubId(null);
+    }
   }
 
   async function confirmDeleteUser() {
@@ -273,10 +291,14 @@ export function TeamPanel({
     setNotice(null);
     try {
       const target = deletingUser;
-      await adminUsersApi.remove(target.id);
+      const isPerm = deletingPermanent;
+      await adminUsersApi.remove(target.id, isPerm);
       setDeletingUser(null);
+      setDeletingPermanent(false);
       setNotice(
-        `Deleted @${target.username} and permanently removed all their chats, videos, social tokens, and publish jobs.`
+        isPerm
+          ? `Permanently purged @${target.username} and all their chats, videos, social tokens, and publish jobs.`
+          : `Moved @${target.username} to 4-hour recovery trash. You can Restore anytime within 4 hours before permanent deletion.`
       );
       await loadAll();
     } catch (err) {
@@ -285,6 +307,16 @@ export function TeamPanel({
     } finally {
       setConfirmingDelete(false);
     }
+  }
+
+  function formatPurgeCountdown(purgeAt?: string | null): string {
+    if (!purgeAt) return "within 4 hours";
+    const ms = new Date(purgeAt).getTime() - Date.now();
+    if (Number.isNaN(ms) || ms <= 0) return "shortly";
+    const totalMins = Math.ceil(ms / 60000);
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    return hrs > 0 ? `in ${hrs}h ${mins}m` : `in ${mins}m`;
   }
 
   const available = connectorStatus?.availableConversations || [];
@@ -580,6 +612,38 @@ export function TeamPanel({
                   </div>
                 </div>
 
+                {/* 4-Hour Soft-Delete Recovery Banner */}
+                {u.deletedAt && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px]">
+                    <div className="flex items-center gap-2 text-red-200">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                      <span>
+                        Pending permanent delete{" "}
+                        <strong>{formatPurgeCountdown(u.purgeAt)}</strong>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={updatingSubId === u.id}
+                        onClick={() => handleRestore(u)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Restore User</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updatingSubId === u.id}
+                        onClick={() => handleDelete(u, true)}
+                        className="rounded-lg border border-red-500/40 bg-red-500/15 px-2 py-1 text-[10px] font-semibold text-red-300 transition hover:bg-red-500/25 disabled:opacity-50"
+                      >
+                        Purge Now
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Google Sign-In Email Link (links existing account + chats to Continue with Google) */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2 text-[11px]">
                   <span className="truncate text-zinc-400">
@@ -809,7 +873,9 @@ export function TeamPanel({
                 </div>
                 <div className="min-w-0">
                   <h3 className="truncate text-sm font-bold text-white">
-                    Delete @{deletingUser.username}?
+                    {deletingPermanent
+                      ? `Permanently Purge @${deletingUser.username}?`
+                      : `Delete @${deletingUser.username}?`}
                   </h3>
                   <p className="truncate text-[11px] text-zinc-400">
                     {deletingUser.channelName || deletingUser.username}
@@ -828,11 +894,19 @@ export function TeamPanel({
             </div>
 
             <div className="space-y-3.5 p-5">
-              <p className="text-xs leading-relaxed text-zinc-300">
-                This action is <strong className="text-red-300">permanent</strong>{" "}
-                and cannot be undone. Everything belonging to this user will be
-                completely removed:
-              </p>
+              {deletingPermanent ? (
+                <p className="text-xs leading-relaxed text-zinc-300">
+                  This will <strong className="text-red-300">permanently purge</strong>{" "}
+                  everything immediately (cannot be undone):
+                </p>
+              ) : (
+                <p className="text-xs leading-relaxed text-zinc-300">
+                  Login will be disabled immediately, and all data will be kept
+                  safely for <strong className="text-amber-300">4 hours</strong>{" "}
+                  so you can click <strong>Restore</strong> if deleted by mistake.
+                  After 4 hours, everything is permanently deleted automatically:
+                </p>
+              )}
               <ul className="space-y-1.5 rounded-2xl border border-zinc-800/80 bg-zinc-900/60 p-3 text-[11px] text-zinc-300">
                 <li>• User account, login &amp; subscription record</li>
                 <li>• All linked chats (Video, Analyze, Prompt) &amp; message history</li>
@@ -858,12 +932,14 @@ export function TeamPanel({
                   {confirmingDelete ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Deleting...</span>
+                      <span>{deletingPermanent ? "Purging..." : "Moving..."}</span>
                     </>
                   ) : (
                     <>
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>Delete All Data</span>
+                      <span>
+                        {deletingPermanent ? "Purge Forever" : "Delete (4h Undo)"}
+                      </span>
                     </>
                   )}
                 </button>
