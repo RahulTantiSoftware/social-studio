@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { authApi, UserDto } from "@/lib/api";
+import { RazorpayPayButton } from "./RazorpayPayButton";
 import {
   X,
   User as UserIcon,
@@ -465,23 +466,14 @@ export function ProfileModal({
               </div>
 
               {!isAdmin && (
-                <button
-                  type="button"
-                  disabled={requestingPlan}
-                  onClick={handleUpgradeRequest}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-950/40 transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
-                >
-                  {requestingPlan ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Crown className="h-4 w-4" />
-                  )}
-                  <span>
-                    {isSub
-                      ? `Request Upgrade / Switch to ${selectedPlan}`
-                      : `Subscribe & Start (${selectedPlan})`}
-                  </span>
-                </button>
+                <RazorpayPayButton
+                  user={user}
+                  compact
+                  onActivated={(updated) => {
+                    onUpdated(updated);
+                    setSavedMsg("Payment verified! Your Founding Creator Pro plan is now active.");
+                  }}
+                />
               )}
             </div>
           )}

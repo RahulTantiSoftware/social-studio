@@ -11,6 +11,7 @@ import {
   conversationsApi,
   UserDto,
 } from "@/lib/api";
+import { RazorpayPayButton } from "./RazorpayPayButton";
 import {
   MessageSquare,
   RefreshCw,
@@ -1130,61 +1131,40 @@ export function ChatsPanel({
 
   if (!isSubscribed) {
     const isPending = user?.subscriptionStatus === "PENDING";
-    const plans: {
-      id: "STARTER" | "PRO" | "STUDIO";
-      name: string;
-      price: string;
-      desc: string;
-      badge?: string;
-    }[] = [
-      {
-        id: "STARTER",
-        name: "Starter",
-        price: "₹499/mo",
-        desc: "AI Video Script + Reels Chat + Drive Auto-Sync",
-      },
-      {
-        id: "PRO",
-        name: "Pro Creator",
-        price: "₹999/mo",
-        desc: "Priority 3D/Manim Reels + Hindi Voiceover + YT/FB/IG Auto-Publish",
-        badge: "Popular",
-      },
-      {
-        id: "STUDIO",
-        name: "Studio Max",
-        price: "₹1,999/mo",
-        desc: "Dedicated Studio Workspace + Custom Templates + Fast Queue",
-      },
-    ];
-
     return (
-      <div className="h-full space-y-4 overflow-y-auto pb-10 pr-0.5">
-        <div className="rounded-3xl border border-indigo-500/30 bg-gradient-to-br from-indigo-950/60 via-zinc-900 to-zinc-950 p-5 shadow-xl">
-          <div className="flex items-start justify-between gap-3">
+      <div className="h-full overflow-y-auto px-3 py-4 pb-10">
+        <div className="mx-auto max-w-md rounded-3xl border border-indigo-500/25 bg-gradient-to-b from-zinc-900/95 via-zinc-950 to-zinc-950 p-5 shadow-2xl">
+          <div className="mb-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/40">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/40">
                 <Crown className="h-5 w-5" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-white">
-                  Subscribe &amp; Start AI Chat
+                <h2 className="text-sm font-bold text-white">
+                  Unlock AI Video Studio
                 </h2>
-                <p className="mt-0.5 text-xs text-zinc-400">
-                  You can explore Videos &amp; Social Accounts freely. Activate a
-                  plan to unlock AI Video Studio Chat.
+                <p className="text-[11px] text-zinc-400">
+                  Instant 1-tap activation • Zero waiting
                 </p>
               </div>
             </div>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/30">
-              <Lock className="h-3 w-3" />
-              {isPending ? "Pending" : "Locked"}
-            </span>
+            <button
+              type="button"
+              disabled={checkingSub}
+              onClick={handleRefreshSubStatus}
+              title="Refresh subscription status"
+              className="inline-flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${checkingSub ? "animate-spin" : ""}`}
+              />
+              <span>Refresh</span>
+            </button>
           </div>
 
           {(error || subNotice) && (
             <div
-              className={`mt-3 rounded-xl border px-3 py-2 text-xs ${
+              className={`mb-3 rounded-xl border px-3 py-2 text-xs ${
                 error
                   ? "border-red-500/30 bg-red-500/10 text-red-300"
                   : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
@@ -1194,85 +1174,13 @@ export function ChatsPanel({
             </div>
           )}
 
-          <div className="mt-4 grid gap-2.5">
-            {plans.map((p) => {
-              const active = selectedPlan === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setSelectedPlan(p.id)}
-                  className={`flex items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition ${
-                    active
-                      ? "border-indigo-400 bg-indigo-500/15 ring-1 ring-indigo-400/40"
-                      : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-700"
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-white">
-                        {p.name}
-                      </span>
-                      {p.badge && (
-                        <span className="rounded-full bg-indigo-500/25 px-2 py-0.5 text-[10px] font-semibold text-indigo-200">
-                          {p.badge}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-zinc-400">{p.desc}</p>
-                  </div>
-                  <span className="shrink-0 whitespace-nowrap text-sm font-bold text-indigo-300">
-                    {p.price}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-4">
-            <label className="mb-1 block text-[11px] font-medium text-zinc-300">
-              WhatsApp Number or Email (for fast activation)
-            </label>
-            <input
-              type="text"
-              value={subContact}
-              onChange={(e) => setSubContact(e.target.value)}
-              placeholder="e.g. +91 9876543210 or you@gmail.com"
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="mt-4 flex items-center gap-2">
-            <button
-              type="button"
-              disabled={submittingSub}
-              onClick={handleSubscribeRequest}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-950/40 transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
-            >
-              {submittingSub ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Crown className="h-4 w-4" />
-              )}
-              <span>
-                {isPending
-                  ? `Update Request (${selectedPlan})`
-                  : `Subscribe & Start (${selectedPlan})`}
-              </span>
-            </button>
-            <button
-              type="button"
-              disabled={checkingSub}
-              onClick={handleRefreshSubStatus}
-              title="Check if Admin activated your plan"
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${checkingSub ? "animate-spin" : ""}`}
-              />
-              <span>Refresh</span>
-            </button>
-          </div>
+          <RazorpayPayButton
+            user={user}
+            onActivated={(updated) => {
+              onUserUpdated?.(updated);
+              setSubNotice("Payment verified! AI Video Studio is now unlocked.");
+            }}
+          />
         </div>
       </div>
     );

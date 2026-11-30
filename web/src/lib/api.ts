@@ -132,6 +132,53 @@ export const authApi = {
   capacity: () => apiFetch<StudioCapacityDto>("/api/auth/capacity"),
 };
 
+export interface PaymentConfigDto {
+  enabled: boolean;
+  testMode: boolean;
+  keyId: string;
+  amountInr: number;
+  amountPaise: number;
+  currency: string;
+  planId: string;
+  planName: string;
+  spotsRemaining: number;
+  waitlistOpen: boolean;
+}
+
+export interface RazorpayOrderDto {
+  orderId: string;
+  keyId: string;
+  testMode: boolean;
+  amountPaise: number;
+  amountInr: number;
+  currency: string;
+  name: string;
+  description: string;
+  prefillName: string;
+  prefillEmail: string;
+  prefillContact: string;
+}
+
+export const paymentsApi = {
+  config: () => apiFetch<PaymentConfigDto>("/api/payments/config"),
+  createOrder: () =>
+    apiFetch<RazorpayOrderDto>("/api/payments/razorpay/order", {
+      method: "POST",
+    }),
+  verifyPayment: (payload: {
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+  }) =>
+    apiFetch<{ verified: boolean; paymentId: string; testMode: boolean; user: UserDto }>(
+      "/api/payments/razorpay/verify",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+};
+
 export interface DiscoveredConversation {
   id: string;
   title: string;
