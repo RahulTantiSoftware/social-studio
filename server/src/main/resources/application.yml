@@ -32,6 +32,7 @@ app:
   razorpay:
     key-id: ${RAZORPAY_KEY_ID:}
     key-secret: ${RAZORPAY_KEY_SECRET:}
+    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
   jwt:
     secret: ${JWT_SECRET:dev-only-super-secret-change-in-production-min-32-chars-2026}
     expiration-seconds: ${JWT_EXPIRATION_SECONDS:604800}

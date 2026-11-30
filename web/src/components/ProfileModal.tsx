@@ -36,10 +36,10 @@ const PLANS: {
     price: "₹2,999/mo",
     badge: "Limited 50 Creators",
     features: [
-      "Up to 4 Priority AI Videos/day (fair-use queue beyond 4 when studio is busy)",
-      "Dual AI Studio: Video Director + Script & Viral Analyzer",
-      "3D / Manim Reels + Pure Hindi Voiceover + Google Drive Sync",
-      "1-Click & Scheduled YouTube, Facebook & Instagram Publishing",
+      "AI 3D / Manim Reels + Studio-Quality Hindi Voiceover",
+      "Viral Script & Reel Analyzer AI to boost views",
+      "1-Click & Scheduled Publish to YouTube, FB & Instagram",
+      "Auto Google Drive Sync • Zero Video Editing Needed",
     ],
   },
 ];

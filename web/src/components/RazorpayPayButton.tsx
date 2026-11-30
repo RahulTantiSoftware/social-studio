@@ -201,15 +201,19 @@ export function RazorpayPayButton({
           <ul className="mt-3 space-y-1.5 text-[11px] text-zinc-300">
             <li className="flex items-center gap-2">
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <span>4 Priority AI Videos/day + unlimited fair-use queue</span>
+              <span>AI 3D / Manim Reels + Studio-Quality Hindi Voiceover</span>
             </li>
             <li className="flex items-center gap-2">
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <span>Video Studio + Script &amp; Viral Analyzer AI</span>
+              <span>Viral Script &amp; Reel Analyzer AI to boost views</span>
             </li>
             <li className="flex items-center gap-2">
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <span>Auto-Publish to YouTube, Facebook &amp; Instagram</span>
+              <span>1-Click &amp; Scheduled Publish to YouTube, FB &amp; Instagram</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <span>Auto Google Drive Sync • Zero Video Editing Needed</span>
             </li>
           </ul>
         </div>

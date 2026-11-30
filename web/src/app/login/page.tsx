@@ -67,7 +67,7 @@ export default function LoginPage() {
               ? "Sign in with your channel username & password"
               : capacity?.waitlistOpen
               ? "All 50 Founding Creator spots are full — join the Priority Waiting List"
-              : "₹2,999/month • 4 Priority AI Videos/day • Limited to 50 Creators"}
+              : "Create Viral AI Reels & Auto-Publish to YouTube, FB & Instagram"}
           </p>
           {mode === "register" && capacity && (
             <div

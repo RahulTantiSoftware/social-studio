@@ -9,6 +9,7 @@ import {
 import {
   getMappedCliSession,
   isTurnActive,
+  provisionWorkspaceForUser,
   runAgyTurn,
 } from "./agyRunner.js";
 import {
@@ -219,6 +220,15 @@ function connect() {
 
     if (msg.type === "media.upload_url") {
       uploadMediaToR2(msg, sendJson);
+    }
+
+    if (msg.type === "workspace.provision") {
+      provisionWorkspaceForUser({
+        conversationId: msg.conversationId,
+        folderName: msg.folderName,
+        channelName: msg.channelName,
+        username: msg.username,
+      });
     }
 
     if (msg.type === "chat.send" && msg.conversationId && msg.prompt) {

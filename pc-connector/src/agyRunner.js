@@ -92,6 +92,70 @@ export function getMappedCliSession(linkedConversationId) {
   return map[linkedConversationId] || null;
 }
 
+/**
+ * Safely creates an isolated studio workspace directory + output/ folder + trained AGENTS.md
+ * for a newly subscribed creator, and maps their base VIDEO conversationId in .cli-sessions.json.
+ */
+export function provisionWorkspaceForUser({ conversationId, folderName, channelName, username }) {
+  if (!conversationId || !folderName) return null;
+  const safeFolder = String(folderName).replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!safeFolder) return null;
+
+  const root = (process.env.ALLOWED_WORKSPACE_ROOT || "/workspace").trim();
+  const targetDir = path.resolve(root, safeFolder);
+  const cwdError = validateWorkspaceCwd(targetDir);
+  if (cwdError) {
+    console.warn(`[workspace] Refused unsafe provision path: ${cwdError}`);
+    return null;
+  }
+
+  try {
+    fs.mkdirSync(path.join(targetDir, "output"), { recursive: true });
+    const agentsPath = path.join(targetDir, "AGENTS.md");
+    if (!fs.existsSync(agentsPath)) {
+      const brand = (channelName || safeFolder).trim();
+      const trainedAgentsMd = [
+        `# ${brand} — Social Studio AI Video Production Rules`,
+        "",
+        "## 1. Channel Brand Lock",
+        `- **Channel**: ${brand} (@${username || safeFolder})`,
+        "- Always keep visuals, typography, pacing, and brand identity crisp, clean, and 100% original (copyright-safe).",
+        "- Operate **strictly** inside this workspace directory (`./`). Never read, modify, or delete files outside this folder.",
+        "",
+        "## 2. Video Production Pipeline (Video Studio Tab)",
+        "1. **Script & Timings**: Write punchy, high-retention hooks (0–3s scroll-stopper). For Hindi/Hinglish voiceovers, write **Pure Devanagari Hindi** scripts and generate `timings.json` for frame-accurate sync.",
+        "2. **Voiceover & Audio Mastering**: Use the local TTS proxy (`SOCIAL_STUDIO_TTS_PROXY_URL`) or configured TTS, master audio cleanly (`max_volume <= -1.0 dB`, `0` clipped samples), and verify durations programmatically with `ffprobe`.",
+        "3. **Visuals & Animation**: Render modular 9:16 vertical scenes (`1080x1920`, `30fps`) with `manim` / `python3` / `ffmpeg` from `PATH`. Verify a multi-frame visual contact sheet before final export (zero overlapping text, clean safe margins).",
+        "4. **Final Export & Cleanup**: Mux final `1080x1920` 30fps H.264/AAC `.mp4` into `./output/` with a descriptive filename. Delete temporary caches (`media/`, `__pycache__/`, partial audio) after verifying the final video.",
+        "5. **SEO Metadata Output**: Always reply with ready-to-copy **Title**, **Description**, **Hashtags**, and **Tags** inside fenced ```text blocks (never use `<` or `>` in YouTube metadata).",
+        "",
+        "## 3. Script & Viral Analyzer Tab Rules",
+        "- Analyze pasted Instagram/YouTube URLs via `yt-dlp` / `ffmpeg` inside `./temp_refs/` (delete `./temp_refs/` right after).",
+        "- Deliver 3 A/B Hook options + scene-by-scene blueprint ready for **Send to Video Studio**. Do NOT render final `.mp4` files in the Analyze tab.",
+        "",
+        "## 4. Prompt Engineer Tab Rules (Strict Prompt-Only)",
+        "- Output **ONLY** the upgraded prompt text — never execute commands, never edit files, never upload videos, and never ask follow-up questions.",
+        "",
+      ].join("\n");
+      fs.writeFileSync(agentsPath, trainedAgentsMd, "utf8");
+      console.log(`[workspace] Created trained AGENTS.md for ${brand} at ${agentsPath}`);
+    }
+
+    const map = loadSessionMap();
+    const existing = map[conversationId] || {};
+    map[conversationId] = {
+      ...existing,
+      cwd: targetDir,
+    };
+    saveSessionMap(map);
+    console.log(`[workspace] Provisioned ${targetDir} for conversation ${conversationId}`);
+    return targetDir;
+  } catch (err) {
+    console.warn(`[workspace] Provisioning failed for ${conversationId}: ${err.message}`);
+    return null;
+  }
+}
+
 export function isTurnActive(linkedConversationId) {
   return (
     activeTurns.has(linkedConversationId) ||

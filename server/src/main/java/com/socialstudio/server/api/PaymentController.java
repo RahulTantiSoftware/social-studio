@@ -1,7 +1,10 @@
 package com.socialstudio.server.api;
 
 import com.socialstudio.server.api.dto.UserDto;
+import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.User;
+import com.socialstudio.server.domain.UserConversation;
+import com.socialstudio.server.repository.UserConversationRepository;
 import com.socialstudio.server.repository.UserRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -26,14 +29,14 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Base64;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Direct 1-tap Razorpay Checkout integration (works identically in Test Mode `rzp_test_*`
- * and Live Mode `rzp_live_*`) with HMAC-SHA256 signature verification and instant 30-day activation.
+ * Direct 1-tap Razorpay Checkout + Server-to-Server Webhook integration
+ * (works identically in Test Mode `rzp_test_*` and Live Mode `rzp_live_*`).
+ * On payment success, activates 30 days, auto-provisions all 3 chats
+ * (VIDEO, ANALYZE, PROMPT_ENGINEER), and triggers workspace AGENTS.md training on the worker.
  */
 @RestController
 @RequestMapping("/api/payments")
@@ -50,28 +53,38 @@ public class PaymentController {
     private record PendingOrder(String userId, int amountPaise, Instant createdAt) {}
 
     private final UserRepository userRepository;
+    private final UserConversationRepository conversationRepository;
+    private final ConnectorHubService connectorHubService;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final String keyId;
     private final String keySecret;
+    private final String webhookSecret;
     private final int monthlyPriceInr;
     private final int maxUsers;
 
     private final Map<String, PendingOrder> pendingOrders = new ConcurrentHashMap<>();
+    private final Set<String> processedPaymentIds = ConcurrentHashMap.newKeySet();
 
     public PaymentController(
             UserRepository userRepository,
+            UserConversationRepository conversationRepository,
+            ConnectorHubService connectorHubService,
             ObjectMapper objectMapper,
             @Value("${app.razorpay.key-id:}") String keyId,
             @Value("${app.razorpay.key-secret:}") String keySecret,
+            @Value("${app.razorpay.webhook-secret:}") String webhookSecret,
             @Value("${app.studio.monthly-price-inr:2999}") int monthlyPriceInr,
             @Value("${app.studio.max-users:50}") int maxUsers
     ) {
         this.userRepository = userRepository;
+        this.conversationRepository = conversationRepository;
+        this.connectorHubService = connectorHubService;
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
         this.keyId = keyId == null ? "" : keyId.trim();
         this.keySecret = keySecret == null ? "" : keySecret.trim();
+        this.webhookSecret = webhookSecret == null ? "" : webhookSecret.trim();
         this.monthlyPriceInr = Math.max(1, monthlyPriceInr);
         this.maxUsers = Math.max(1, maxUsers);
     }
@@ -227,23 +240,12 @@ public class PaymentController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Payment signature verification failed");
         }
 
-        // Consume pending order so it cannot be replayed
         pendingOrders.remove(orderId);
 
         User user = userRepository.findById(principal.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
-        Instant base = (user.getSubscriptionExpiresAt() != null && user.getSubscriptionExpiresAt().isAfter(Instant.now()))
-                ? user.getSubscriptionExpiresAt()
-                : Instant.now();
-
-        user.setSubscriptionStatus("ACTIVE");
-        user.setSubscriptionPlan("PRO_" + monthlyPriceInr);
-        user.setSubscriptionExpiresAt(base.plus(30, ChronoUnit.DAYS));
-        User saved = userRepository.save(user);
-
-        log.info("Razorpay payment verified! user={} paymentId={} orderId={} testMode={}",
-                saved.getUsername(), paymentId, orderId, isTestMode());
+        User saved = activateAndProvisionStudio(user, paymentId);
 
         return Map.of(
                 "verified", true,
@@ -251,6 +253,196 @@ public class PaymentController {
                 "testMode", isTestMode(),
                 "user", UserDto.from(saved)
         );
+    }
+
+    /**
+     * Server-to-server Razorpay Webhook endpoint (`payment.captured` / `order.paid`).
+     * Guarantees activation + 3-chat provisioning even if the user's phone drops internet
+     * right after UPI/Card payment succeeds.
+     */
+    @PostMapping("/razorpay/webhook")
+    public Map<String, Object> handleWebhook(
+            @RequestBody String rawBody,
+            @RequestHeader(value = "X-Razorpay-Signature", required = false) String signature
+    ) {
+        String secretToUse = !webhookSecret.isEmpty() ? webhookSecret : keySecret;
+        if (secretToUse.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Razorpay webhook secret not configured");
+        }
+        if (signature == null || signature.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing X-Razorpay-Signature header");
+        }
+        String expected = hmacSha256Hex(rawBody, secretToUse);
+        if (!MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                signature.trim().toLowerCase().getBytes(StandardCharsets.UTF_8))) {
+            log.warn("Rejected Razorpay webhook with invalid signature");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid webhook signature");
+        }
+
+        try {
+            JsonNode root = objectMapper.readTree(rawBody);
+            String event = root.path("event").asString("");
+            if (!"payment.captured".equals(event) && !"order.paid".equals(event)) {
+                return Map.of("ok", true, "ignored", event);
+            }
+
+            JsonNode paymentEntity = root.path("payload").path("payment").path("entity");
+            JsonNode orderEntity = root.path("payload").path("order").path("entity");
+            String paymentId = paymentEntity.path("id").asString("");
+            String orderId = !paymentEntity.path("order_id").asString("").isBlank()
+                    ? paymentEntity.path("order_id").asString("")
+                    : orderEntity.path("id").asString("");
+
+            String userId = paymentEntity.path("notes").path("userId").asString("");
+            if (userId.isBlank()) {
+                userId = orderEntity.path("notes").path("userId").asString("");
+            }
+            if (userId.isBlank() && !orderId.isBlank()) {
+                PendingOrder po = pendingOrders.get(orderId);
+                if (po != null) userId = po.userId();
+            }
+
+            if (userId.isBlank()) {
+                log.warn("Razorpay webhook {} missing userId in notes (orderId={}, paymentId={})", event, orderId, paymentId);
+                return Map.of("ok", true, "skipped", "missing_user_id");
+            }
+
+            User user = userRepository.findById(userId).orElse(null);
+            if (user == null) {
+                return Map.of("ok", true, "skipped", "user_not_found");
+            }
+
+            if (!orderId.isBlank()) {
+                pendingOrders.remove(orderId);
+            }
+
+            String dedupKey = !paymentId.isBlank() ? paymentId : ("order:" + orderId);
+            activateAndProvisionStudio(user, dedupKey);
+            log.info("Razorpay webhook {} activated & provisioned studio for user={} ({})", event, user.getUsername(), dedupKey);
+            return Map.of("ok", true, "event", event, "userId", user.getId());
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("Failed to process Razorpay webhook: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid webhook payload");
+        }
+    }
+
+    /**
+     * Idempotently activates 30-day subscription, creates all 3 linked chats
+     * (VIDEO, ANALYZE, PROMPT_ENGINEER) if not yet provisioned, and instructs
+     * the Docker worker to create & train the user's isolated workspace AGENTS.md.
+     */
+    private User activateAndProvisionStudio(User user, String paymentId) {
+        User saved = user;
+        if (paymentId == null || paymentId.isBlank() || processedPaymentIds.add(paymentId)) {
+            Instant base = (user.getSubscriptionExpiresAt() != null && user.getSubscriptionExpiresAt().isAfter(Instant.now()))
+                    ? user.getSubscriptionExpiresAt()
+                    : Instant.now();
+            user.setSubscriptionStatus("ACTIVE");
+            user.setSubscriptionPlan("PRO_" + monthlyPriceInr);
+            user.setSubscriptionExpiresAt(base.plus(30, ChronoUnit.DAYS));
+            saved = userRepository.save(user);
+        }
+
+        provisionAllThreeChatsAndWorkspace(saved);
+        return saved;
+    }
+
+    private void provisionAllThreeChatsAndWorkspace(User user) {
+        List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId());
+
+        UserConversation videoConv = existing.stream()
+                .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()) || c.getChatType() == null || c.getChatType().isBlank())
+                .findFirst()
+                .orElse(null);
+        UserConversation analyzeConv = existing.stream()
+                .filter(c -> "ANALYZE".equalsIgnoreCase(c.getChatType()))
+                .findFirst()
+                .orElse(null);
+        UserConversation promptEngConv = existing.stream()
+                .filter(c -> "PROMPT_ENGINEER".equalsIgnoreCase(c.getChatType()))
+                .findFirst()
+                .orElse(null);
+
+        String brand = (user.getChannelName() != null && !user.getChannelName().isBlank())
+                ? user.getChannelName().trim()
+                : user.getUsername();
+        String safeFolder = sanitizeWorkspaceFolder(brand, user.getUsername());
+        String watchedOutputDir = "/workspace/" + safeFolder + "/output";
+
+        boolean syncNeeded = false;
+
+        if (videoConv == null) {
+            String baseId = "studio-" + user.getId();
+            UserConversation created = new UserConversation();
+            created.setUser(user);
+            created.setAgyConversationId(baseId);
+            created.setTitle(brand + " — Video Studio");
+            created.setChatType("VIDEO");
+            created.setExecutionMode("LOCAL");
+            created.setModel("gemini-4-neon-xhigh");
+            created.setWatchedVideoDir(watchedOutputDir);
+            videoConv = conversationRepository.save(created);
+            syncNeeded = true;
+        }
+
+        String baseAgyId = videoConv.getAgyConversationId();
+
+        if (analyzeConv == null) {
+            String analyzeId = "analyze-" + baseAgyId;
+            if (!conversationRepository.existsByAgyConversationId(analyzeId)) {
+                UserConversation created = new UserConversation();
+                created.setUser(user);
+                created.setAgyConversationId(analyzeId);
+                created.setTitle(brand + " — Script & Analyze");
+                created.setChatType("ANALYZE");
+                created.setExecutionMode("LOCAL");
+                created.setModel("gemini-4-neon-medium");
+                created.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
+                conversationRepository.save(created);
+                syncNeeded = true;
+            }
+        }
+
+        if (promptEngConv == null) {
+            String engId = "prompt-eng-" + baseAgyId;
+            if (!conversationRepository.existsByAgyConversationId(engId)) {
+                UserConversation created = new UserConversation();
+                created.setUser(user);
+                created.setAgyConversationId(engId);
+                created.setTitle(brand + " — Prompt Engineer");
+                created.setChatType("PROMPT_ENGINEER");
+                created.setExecutionMode("LOCAL");
+                created.setModel("gemini-3.8-flash-low");
+                created.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
+                conversationRepository.save(created);
+                syncNeeded = true;
+            }
+        }
+
+        if (syncNeeded) {
+            connectorHubService.sendSyncConfig();
+        }
+
+        // Ask worker to ensure isolated workspace folder + trained AGENTS.md rules exist
+        connectorHubService.sendToConnector(Map.of(
+                "type", "workspace.provision",
+                "conversationId", baseAgyId,
+                "folderName", safeFolder,
+                "channelName", brand,
+                "username", user.getUsername()
+        ));
+    }
+
+    private String sanitizeWorkspaceFolder(String channelName, String username) {
+        String raw = (channelName != null && !channelName.isBlank()) ? channelName : username;
+        String clean = raw.replaceAll("[^a-zA-Z0-9_-]+", "_").replaceAll("^_+|_+$", "");
+        if (clean.isBlank()) {
+            clean = "Channel_" + username.replaceAll("[^a-zA-Z0-9]", "");
+        }
+        return clean.length() > 40 ? clean.substring(0, 40) : clean;
     }
 
     private void purgeOldPendingOrders() {
