@@ -1,7 +1,9 @@
 package com.socialstudio.server.api;
 
 import com.socialstudio.server.api.dto.UserDto;
+import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
+import com.socialstudio.server.repository.SocialAccountRepository;
 import com.socialstudio.server.repository.UserRepository;
 import com.socialstudio.server.security.JwtService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -53,6 +55,7 @@ public class GoogleAuthController {
     ) {}
 
     private final UserRepository userRepository;
+    private final SocialAccountRepository socialAccountRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final ObjectMapper objectMapper;
@@ -69,6 +72,7 @@ public class GoogleAuthController {
 
     public GoogleAuthController(
             UserRepository userRepository,
+            SocialAccountRepository socialAccountRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             ObjectMapper objectMapper,
@@ -82,6 +86,7 @@ public class GoogleAuthController {
             @Value("${app.studio.monthly-price-inr:2999}") int monthlyPriceInr
     ) {
         this.userRepository = userRepository;
+        this.socialAccountRepository = socialAccountRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.objectMapper = objectMapper;
@@ -203,9 +208,15 @@ public class GoogleAuthController {
                 return;
             }
 
-            // 3. Find existing user by googleSub or email, or create a brand-new creator account
+            // 3. Find existing user by googleSub, email, or already-connected Google Drive account (auto-links admin/rajeev/sandeep!)
             User user = userRepository.findByGoogleSub(sub)
                     .or(() -> userRepository.findByEmailIgnoreCase(email))
+                    .or(() -> socialAccountRepository
+                            .findFirstByPlatformAndAccountNameIgnoreCase(SocialAccount.Platform.GOOGLE_DRIVE, email)
+                            .map(SocialAccount::getUser))
+                    .or(() -> userRepository.findAll().stream()
+                            .filter(u -> u.getContactInfo() != null && u.getContactInfo().toLowerCase().contains(email))
+                            .findFirst())
                     .orElse(null);
 
             if (user != null) {

@@ -28,6 +28,7 @@ public class AdminUserController {
 
     public record UpdateUserRequest(
             String channelName,
+            String email,
             Boolean active,
             @Size(min = 6, max = 128) String newPassword,
             String subscriptionStatus,
@@ -72,6 +73,10 @@ public class AdminUserController {
 
         if (request.channelName() != null) {
             user.setChannelName(request.channelName().trim());
+        }
+        if (request.email() != null) {
+            String trimmedEmail = request.email().trim().toLowerCase();
+            user.setEmail(trimmedEmail.isEmpty() ? null : trimmedEmail);
         }
         if (request.active() != null) {
             user.setActive(request.active());

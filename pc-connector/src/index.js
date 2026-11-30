@@ -44,6 +44,9 @@ let ws = null;
 let heartbeatTimer = null;
 let syncTimer = null;
 let reconnectDelayMs = 2000;
+/** Outbound delivery buffer for critical events (chat.done, chat.error, media.uploaded, transcript.delta) while reconnecting */
+const pendingOutbound = [];
+const MAX_PENDING_OUTBOUND = 200;
 
 function sendJson(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) {
@@ -51,6 +54,25 @@ function sendJson(obj) {
     return true;
   }
   return false;
+}
+
+function sendReliable(obj) {
+  if (sendJson(obj)) return true;
+  if (pendingOutbound.length >= MAX_PENDING_OUTBOUND) {
+    pendingOutbound.shift();
+  }
+  pendingOutbound.push(obj);
+  console.log(`[connector] Buffered ${obj.type} while reconnecting (queue=${pendingOutbound.length})`);
+  return false;
+}
+
+function flushPendingOutbound() {
+  if (pendingOutbound.length === 0) return;
+  console.log(`[connector] Flushing ${pendingOutbound.length} buffered outbound event(s)...`);
+  while (pendingOutbound.length > 0 && ws && ws.readyState === WebSocket.OPEN) {
+    const next = pendingOutbound.shift();
+    if (next) sendJson(next);
+  }
 }
 
 function syncAllLinkedTranscripts() {
@@ -159,6 +181,8 @@ function connect() {
       conversations: recentConversations,
     });
 
+    flushPendingOutbound();
+
     heartbeatTimer = setInterval(() => {
       sendJson({ type: "heartbeat" });
     }, 15000);
@@ -199,14 +223,23 @@ function connect() {
       console.log(
         `[connector] Watching ${linkedOffsets.size} linked conversation(s)`
       );
-      // Unstick any conversation left in RUNNING state from a previous connector restart
+      // Unstick ONLY conversations that are truly idle on this worker — NEVER kill/reset an actively running turn!
       for (const id of linkedOffsets.keys()) {
-        sendJson({
-          type: "chat.done",
-          requestId: `reset-${Date.now()}`,
-          conversationId: id,
-          finalText: "",
-        });
+        if (isTurnActive(id)) {
+          sendJson({
+            type: "chat.status",
+            requestId: `resume-${Date.now()}`,
+            conversationId: id,
+            status: "Still working on your video...",
+          });
+        } else {
+          sendJson({
+            type: "chat.done",
+            requestId: `reset-${Date.now()}`,
+            conversationId: id,
+            finalText: "",
+          });
+        }
       }
       syncAllLinkedTranscripts();
       scanLinkedMedia(
@@ -219,7 +252,7 @@ function connect() {
     }
 
     if (msg.type === "media.upload_url") {
-      uploadMediaToR2(msg, sendJson);
+      uploadMediaToR2(msg, sendReliable);
     }
 
     if (msg.type === "workspace.provision") {
@@ -292,7 +325,7 @@ function connect() {
           },
           onPromptEngineered: ({ engConversationId, targetTab, rawUserText, upgradedPrompt }) => {
             const ts = new Date().toISOString();
-            sendJson({
+            sendReliable({
               type: "transcript.delta",
               conversationId: engConversationId,
               offset: linkedOffsets.get(engConversationId) || 0,
@@ -335,7 +368,7 @@ function connect() {
                 cliOffsets.set(cliSession.cliConversationId, fs.statSync(p).size);
               }
             }
-            sendJson({
+            sendReliable({
               type: "chat.done",
               requestId,
               conversationId,
@@ -353,7 +386,7 @@ function connect() {
             }, 1000);
           },
           onError: (error) => {
-            sendJson({
+            sendReliable({
               type: "chat.error",
               requestId,
               conversationId,

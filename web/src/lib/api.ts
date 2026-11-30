@@ -256,6 +256,7 @@ export const adminUsersApi = {
     id: string,
     payload: {
       channelName?: string;
+      email?: string;
       active?: boolean;
       newPassword?: string;
       subscriptionStatus?: "ACTIVE" | "PENDING" | "INACTIVE" | "WAITLIST";

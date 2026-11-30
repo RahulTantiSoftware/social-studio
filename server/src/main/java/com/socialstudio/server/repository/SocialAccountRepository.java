@@ -12,4 +12,8 @@ public interface SocialAccountRepository extends JpaRepository<SocialAccount, St
             SocialAccount.Platform platform,
             String platformAccountId
     );
+    Optional<SocialAccount> findFirstByPlatformAndAccountNameIgnoreCase(
+            SocialAccount.Platform platform,
+            String accountName
+    );
 }

@@ -64,6 +64,10 @@ export function TeamPanel({
   const [assignConvId, setAssignConvId] = useState("");
   const [savingAssign, setSavingAssign] = useState(false);
 
+  // Admin Google Email linking for existing accounts
+  const [editingEmailUserId, setEditingEmailUserId] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState("");
+
   // Admin filters & subscription management
   const [searchQuery, setSearchQuery] = useState("");
   const [subFilter, setSubFilter] = useState<"ALL" | "PENDING" | "ACTIVE" | "INACTIVE">("ALL");
@@ -107,6 +111,27 @@ export function TeamPanel({
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update daily limit");
+    } finally {
+      setUpdatingSubId(null);
+    }
+  }
+
+  async function saveGoogleEmail(u: UserDto) {
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminUsersApi.update(u.id, { email: emailInput.trim() });
+      setNotice(
+        emailInput.trim()
+          ? `Linked Google email "${emailInput.trim()}" to @${u.username} — they can now sign in with Google directly into their existing chats!`
+          : `Cleared linked Google email for @${u.username}.`
+      );
+      setEditingEmailUserId(null);
+      setEmailInput("");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save Google email");
     } finally {
       setUpdatingSubId(null);
     }
@@ -530,6 +555,53 @@ export function TeamPanel({
                       </>
                     )}
                   </div>
+                </div>
+
+                {/* Google Sign-In Email Link (links existing account + chats to Continue with Google) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2 text-[11px]">
+                  <span className="truncate text-zinc-400">
+                    Google Login:{" "}
+                    <strong className={u.email ? "text-emerald-300" : "text-zinc-500"}>
+                      {u.email || "Not linked (auto-links via Drive email)"}
+                    </strong>
+                  </span>
+                  {editingEmailUserId === u.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="email"
+                        value={emailInput}
+                        onChange={(e) => setEmailInput(e.target.value)}
+                        placeholder="user@gmail.com"
+                        className="w-44 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-white placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={updatingSubId === u.id}
+                        onClick={() => saveGoogleEmail(u)}
+                        className="rounded-lg bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingEmailUserId(null)}
+                        className="rounded-lg border border-zinc-700 px-2 py-1 text-[10px] text-zinc-400 hover:text-white"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingEmailUserId(u.id);
+                        setEmailInput(u.email || "");
+                      }}
+                      className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] font-medium text-indigo-300 hover:border-indigo-500/40 hover:text-indigo-200"
+                    >
+                      {u.email ? "Change Gmail" : "Link Gmail"}
+                    </button>
+                  )}
                 </div>
 
                 {/* Admin Subscription Controls (for non-Admin users) */}
