@@ -714,7 +714,7 @@ export function ChatsPanel({
   onUserUpdated,
   connectorStatus,
   lastSseMessage,
-  streamState,
+  streamsByConv = {},
   sseConnected = false,
   refreshSignal = 0,
 }: {
@@ -723,7 +723,7 @@ export function ChatsPanel({
   onUserUpdated?: (u: UserDto) => void;
   connectorStatus: ConnectorStatusDto | null;
   lastSseMessage: { conversationId: string; message: ChatMessageDto } | null;
-  streamState: StreamState | null;
+  streamsByConv?: Record<string, StreamState>;
   sseConnected?: boolean;
   refreshSignal?: number;
 }) {
@@ -762,6 +762,15 @@ export function ChatsPanel({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeConvIdRef = useRef<string | null>(null);
+
+  const selectedStream = selected ? streamsByConv[selected.id] ?? null : null;
+
+  function isConversationRunning(conv: ConversationDto): boolean {
+    const live = streamsByConv[conv.id];
+    if (live !== undefined) return live.running;
+    return conv.runState === "RUNNING";
+  }
 
   async function loadUserChat(
     preferType?: "VIDEO" | "ANALYZE" | "PROMPT_ENGINEER",
@@ -821,14 +830,17 @@ export function ChatsPanel({
   }, []);
 
   async function openConversation(conv: ConversationDto) {
+    activeConvIdRef.current = conv.id;
     setSelected(conv);
     setError(null);
-    // Restore live streaming state immediately after page refresh or tab switch!
-    if (conv.runState === "RUNNING") {
+    // Prefer authoritative live SSE state for THIS exact conversation over cached runState!
+    const live = streamsByConv[conv.id];
+    const runningNow = live !== undefined ? live.running : conv.runState === "RUNNING";
+    if (runningNow) {
       setAwaitingReply(true);
-      setHydratedStatus(conv.liveStatus || "Antigravity is working...");
-      setHydratedText(conv.liveText || "");
-      setWaitStartedAt(conv.liveStartedAt || Date.now());
+      setHydratedStatus(live?.status || conv.liveStatus || "Antigravity is working...");
+      setHydratedText(live?.text || conv.liveText || "");
+      setWaitStartedAt(live?.startedAt || conv.liveStartedAt || Date.now());
     } else {
       setAwaitingReply(false);
       setHydratedStatus(null);
@@ -837,16 +849,68 @@ export function ChatsPanel({
     }
     setLoadingMsgs(true);
     try {
-      setMessages(await conversationsApi.messages(conv.id));
+      const listPromise =
+        isAdmin && viewingUserId && viewingUserId !== user?.id
+          ? conversationsApi.listForUserAdmin(viewingUserId)
+          : conversationsApi.list();
+      const [fetched, freshList] = await Promise.all([
+        conversationsApi.messages(conv.id),
+        listPromise.catch(() => null),
+      ]);
+      // Guard against stale async response if user already switched tabs
+      if (activeConvIdRef.current === conv.id) {
+        setMessages(fetched);
+        if (freshList) {
+          setConversations(freshList);
+          const freshConv = freshList.find((c) => c.id === conv.id);
+          if (freshConv) {
+            setSelected(freshConv);
+            const liveAfter = streamsByConv[freshConv.id];
+            const stillRunning =
+              liveAfter !== undefined
+                ? liveAfter.running
+                : freshConv.runState === "RUNNING";
+            if (!stillRunning) {
+              setAwaitingReply(false);
+              setHydratedStatus(null);
+              setHydratedText("");
+              setWaitStartedAt(null);
+            } else {
+              setAwaitingReply(true);
+              setHydratedStatus(
+                liveAfter?.status || freshConv.liveStatus || "Antigravity is working..."
+              );
+              setHydratedText(liveAfter?.text || freshConv.liveText || "");
+              if (liveAfter?.startedAt || freshConv.liveStartedAt) {
+                setWaitStartedAt(liveAfter?.startedAt || freshConv.liveStartedAt || Date.now());
+              }
+            }
+          }
+        }
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load messages");
+      if (activeConvIdRef.current === conv.id) {
+        setError(err instanceof Error ? err.message : "Failed to load messages");
+      }
     } finally {
-      setLoadingMsgs(false);
+      if (activeConvIdRef.current === conv.id) {
+        setLoadingMsgs(false);
+      }
     }
   }
 
   useEffect(() => {
-    if (!lastSseMessage || !selected) return;
+    if (!lastSseMessage) return;
+    if (lastSseMessage.message.role === "ASSISTANT") {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === lastSseMessage.conversationId
+            ? { ...c, runState: "IDLE" }
+            : c
+        )
+      );
+    }
+    if (!selected) return;
     if (lastSseMessage.conversationId === selected.id) {
       setMessages((prev) =>
         prev.some((m) => m.id === lastSseMessage.message.id)
@@ -860,20 +924,43 @@ export function ChatsPanel({
     }
   }, [lastSseMessage, selected]);
 
+  // Keep conversations[] runState in sync with per-conversation live SSE updates so switching tabs never shows stale "working" state!
   useEffect(() => {
-    if (!selected || !streamState) return;
-    if (streamState.conversationId === selected.id) {
-      if (streamState.running) {
-        setAwaitingReply(true);
-        if (streamState.startedAt) setWaitStartedAt(streamState.startedAt);
-      } else {
-        setAwaitingReply(false);
-        setHydratedStatus(null);
-        setHydratedText("");
-        setWaitStartedAt(null);
-      }
+    const entries = Object.values(streamsByConv);
+    if (entries.length === 0) return;
+    setConversations((prev) => {
+      let changed = false;
+      const next = prev.map((c) => {
+        const s = streamsByConv[c.id];
+        if (!s) return c;
+        const desiredState: "IDLE" | "RUNNING" = s.running ? "RUNNING" : "IDLE";
+        if (c.runState !== desiredState) {
+          changed = true;
+          return {
+            ...c,
+            runState: desiredState,
+            liveStatus: s.running ? s.status ?? c.liveStatus : null,
+            liveText: s.running ? s.text ?? c.liveText : null,
+          };
+        }
+        return c;
+      });
+      return changed ? next : prev;
+    });
+  }, [streamsByConv]);
+
+  useEffect(() => {
+    if (!selected || !selectedStream) return;
+    if (selectedStream.running) {
+      setAwaitingReply(true);
+      if (selectedStream.startedAt) setWaitStartedAt(selectedStream.startedAt);
+    } else {
+      setAwaitingReply(false);
+      setHydratedStatus(null);
+      setHydratedText("");
+      setWaitStartedAt(null);
     }
-  }, [streamState, selected]);
+  }, [selectedStream, selected]);
 
   const isStreamingHere = Boolean(selected) && awaitingReply;
 
@@ -938,10 +1025,16 @@ export function ChatsPanel({
     const convId = selected.id;
     const poll = setInterval(async () => {
       try {
+        const listPromise =
+          isAdmin && viewingUserId && viewingUserId !== user?.id
+            ? conversationsApi.listForUserAdmin(viewingUserId)
+            : conversationsApi.list();
         const [list, latest] = await Promise.all([
-          conversationsApi.list(),
+          listPromise,
           conversationsApi.messages(convId),
         ]);
+        if (activeConvIdRef.current !== convId) return;
+        setConversations(list);
         const fresh = list.find((c) => c.id === convId);
         if (fresh) {
           setSelected(fresh);
@@ -968,7 +1061,7 @@ export function ChatsPanel({
       }
     }, 4000);
     return () => clearInterval(poll);
-  }, [isStreamingHere, selected?.id]);
+  }, [isStreamingHere, selected?.id, isAdmin, viewingUserId, user?.id]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -979,7 +1072,7 @@ export function ChatsPanel({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, streamState?.text, isStreamingHere]);
+  }, [messages.length, selectedStream?.text, isStreamingHere]);
 
   function handleFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || []);
@@ -1069,6 +1162,14 @@ export function ChatsPanel({
       });
       setPendingFiles([]);
       setAwaitingReply(true);
+      const sentConvId = selected.id;
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === sentConvId
+            ? { ...c, runState: "RUNNING", liveStartedAt: Date.now() }
+            : c
+        )
+      );
       if (!wasAlreadyWorking) {
         setWaitStartedAt(Date.now());
       } else {
@@ -1226,14 +1327,13 @@ export function ChatsPanel({
   }
 
   if (selected) {
-    const streamErrorHere =
-      streamState?.conversationId === selected.id ? streamState.error : undefined;
+    const streamErrorHere = selectedStream?.error;
     const liveStatusText =
-      (streamState?.conversationId === selected.id && streamState.status) ||
+      (selectedStream?.running && selectedStream.status) ||
       hydratedStatus ||
       "Antigravity is thinking...";
     const liveStreamText =
-      (streamState?.conversationId === selected.id && streamState.text) ||
+      (selectedStream?.running && selectedStream.text) ||
       hydratedText ||
       "";
     const elapsedFormatted = `${Math.floor(elapsedSec / 60)}:${String(
@@ -1268,7 +1368,7 @@ export function ChatsPanel({
                   }`}
                 >
                   <Film className="h-3.5 w-3.5" />
-                  {videoConv.runState === "RUNNING" && (
+                  {isConversationRunning(videoConv) && (
                     <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full border border-zinc-950 bg-emerald-400" />
                   )}
                 </span>
@@ -1293,7 +1393,7 @@ export function ChatsPanel({
                   }`}
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  {analyzeConv.runState === "RUNNING" && (
+                  {isConversationRunning(analyzeConv) && (
                     <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full border border-zinc-950 bg-emerald-400" />
                   )}
                 </span>
@@ -1318,7 +1418,7 @@ export function ChatsPanel({
                   }`}
                 >
                   <Wand2 className="h-3.5 w-3.5" />
-                  {promptEngConv.runState === "RUNNING" && (
+                  {isConversationRunning(promptEngConv) && (
                     <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full border border-zinc-950 bg-emerald-400" />
                   )}
                 </span>

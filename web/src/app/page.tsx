@@ -44,7 +44,9 @@ export default function HomePage() {
     conversationId: string;
     message: ChatMessageDto;
   } | null>(null);
-  const [streamState, setStreamState] = useState<StreamState | null>(null);
+  const [streamsByConv, setStreamsByConv] = useState<
+    Record<string, StreamState>
+  >({});
   const [sseConnected, setSseConnected] = useState(false);
   const [mediaRefresh, setMediaRefresh] = useState(0);
   const [chatRefresh, setChatRefresh] = useState(0);
@@ -129,19 +131,21 @@ export default function HomePage() {
     es.addEventListener("chat.status", (ev) => {
       try {
         const data = JSON.parse(ev.data);
-        setStreamState((prev) => ({
-          conversationId: data.conversationId,
-          text:
-            prev && prev.conversationId === data.conversationId && prev.running
-              ? prev.text
-              : "",
-          status: data.status,
-          startedAt:
-            prev && prev.conversationId === data.conversationId && prev.running
-              ? prev.startedAt
-              : Date.now(),
-          running: true,
-        }));
+        const cid = data.conversationId as string;
+        if (!cid) return;
+        setStreamsByConv((prev) => {
+          const cur = prev[cid];
+          return {
+            ...prev,
+            [cid]: {
+              conversationId: cid,
+              text: cur && cur.running ? cur.text : "",
+              status: data.status,
+              startedAt: cur && cur.running ? cur.startedAt : Date.now(),
+              running: true,
+            },
+          };
+        });
       } catch {
         // ignore
       }
@@ -149,19 +153,21 @@ export default function HomePage() {
     es.addEventListener("chat.chunk", (ev) => {
       try {
         const data = JSON.parse(ev.data);
-        setStreamState((prev) => ({
-          conversationId: data.conversationId,
-          text:
-            prev && prev.conversationId === data.conversationId && prev.running
-              ? prev.text + data.delta
-              : data.delta,
-          status: "Writing response...",
-          startedAt:
-            prev && prev.conversationId === data.conversationId && prev.running
-              ? prev.startedAt
-              : Date.now(),
-          running: true,
-        }));
+        const cid = data.conversationId as string;
+        if (!cid) return;
+        setStreamsByConv((prev) => {
+          const cur = prev[cid];
+          return {
+            ...prev,
+            [cid]: {
+              conversationId: cid,
+              text: cur && cur.running ? cur.text + data.delta : data.delta,
+              status: "Writing response...",
+              startedAt: cur && cur.running ? cur.startedAt : Date.now(),
+              running: true,
+            },
+          };
+        });
       } catch {
         // ignore
       }
@@ -169,12 +175,17 @@ export default function HomePage() {
     es.addEventListener("chat.done", (ev) => {
       try {
         const data = JSON.parse(ev.data);
-        setStreamState({
-          conversationId: data.conversationId,
-          text: "",
-          status: undefined,
-          running: false,
-        });
+        const cid = data.conversationId as string;
+        if (!cid) return;
+        setStreamsByConv((prev) => ({
+          ...prev,
+          [cid]: {
+            conversationId: cid,
+            text: "",
+            status: undefined,
+            running: false,
+          },
+        }));
       } catch {
         // ignore
       }
@@ -182,13 +193,18 @@ export default function HomePage() {
     es.addEventListener("chat.error", (ev) => {
       try {
         const data = JSON.parse(ev.data);
-        setStreamState({
-          conversationId: data.conversationId,
-          text: "",
-          status: undefined,
-          running: false,
-          error: data.error,
-        });
+        const cid = data.conversationId as string;
+        if (!cid) return;
+        setStreamsByConv((prev) => ({
+          ...prev,
+          [cid]: {
+            conversationId: cid,
+            text: "",
+            status: undefined,
+            running: false,
+            error: data.error,
+          },
+        }));
       } catch {
         // ignore
       }
@@ -303,7 +319,7 @@ export default function HomePage() {
             onUserUpdated={setUser}
             connectorStatus={connectorStatus}
             lastSseMessage={lastSseMessage}
-            streamState={streamState}
+            streamsByConv={streamsByConv}
             sseConnected={sseConnected}
             refreshSignal={chatRefresh}
           />
