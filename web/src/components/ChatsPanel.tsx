@@ -1015,11 +1015,11 @@ export function ChatsPanel({
     if (
       !selected ||
       (!promptInput.trim() && pendingFiles.length === 0) ||
-      sending ||
-      isStreamingHere
+      sending
     ) {
       return;
     }
+    const wasAlreadyWorking = isStreamingHere;
     const text = promptInput.trim();
     const filesToSend = [...pendingFiles];
     setSending(true);
@@ -1045,14 +1045,20 @@ export function ChatsPanel({
       });
       setPendingFiles([]);
       setAwaitingReply(true);
-      setWaitStartedAt(Date.now());
+      if (!wasAlreadyWorking) {
+        setWaitStartedAt(Date.now());
+      } else {
+        setHydratedStatus("Follow-up queued — will run right after current step...");
+      }
       setMessages((prev) =>
         prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send prompt");
-      setAwaitingReply(false);
-      setWaitStartedAt(null);
+      if (!wasAlreadyWorking) {
+        setAwaitingReply(false);
+        setWaitStartedAt(null);
+      }
     } finally {
       setSending(false);
     }
@@ -1701,7 +1707,7 @@ export function ChatsPanel({
               />
               <button
                 type="button"
-                disabled={!pcOnline || sending || isStreamingHere}
+                disabled={!pcOnline || sending}
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach photo, PDF, or script"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300 disabled:opacity-40"
@@ -1723,7 +1729,7 @@ export function ChatsPanel({
               <textarea
                 ref={textareaRef}
                 rows={1}
-                disabled={!pcOnline || sending || isStreamingHere}
+                disabled={!pcOnline || sending}
                 value={promptInput}
                 onChange={(e) => setPromptInput(e.target.value)}
                 onKeyDown={handleKeyDown}
@@ -1731,7 +1737,7 @@ export function ChatsPanel({
                   !pcOnline
                     ? "Studio offline..."
                     : isStreamingHere
-                    ? "Working live..."
+                    ? "Add follow-up prompt while AI is working..."
                     : isAnalyzeTab
                     ? "Paste Reel/Short URL or topic..."
                     : isPromptEngTab
@@ -1745,14 +1751,26 @@ export function ChatsPanel({
                 disabled={
                   !pcOnline ||
                   sending ||
-                  isStreamingHere ||
                   (!promptInput.trim() && pendingFiles.length === 0)
                 }
-                title="Send"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-40"
+                title={
+                  isStreamingHere
+                    ? "Queue follow-up prompt (runs right after current step)"
+                    : "Send"
+                }
+                className={`flex h-8 shrink-0 items-center justify-center gap-1 rounded-xl text-white shadow-sm transition disabled:opacity-40 ${
+                  isStreamingHere && (promptInput.trim() || pendingFiles.length > 0)
+                    ? "bg-amber-600 px-2.5 text-[10px] font-semibold hover:bg-amber-500"
+                    : "w-8 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500"
+                }`}
               >
-                {sending || isStreamingHere ? (
+                {sending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
+                ) : isStreamingHere && (promptInput.trim() || pendingFiles.length > 0) ? (
+                  <>
+                    <Send className="h-3 w-3" />
+                    <span>Add</span>
+                  </>
                 ) : (
                   <Send className="h-3.5 w-3.5" />
                 )}

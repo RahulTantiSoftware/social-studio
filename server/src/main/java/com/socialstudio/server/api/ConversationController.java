@@ -402,9 +402,7 @@ public class ConversationController {
         if (!connectorHubService.getStatus().online()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PC Connector is offline");
         }
-        if (conv.getRunState() == UserConversation.RunState.RUNNING) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Conversation is already running a turn");
-        }
+        boolean alreadyRunning = conv.getRunState() == UserConversation.RunState.RUNNING;
 
         String requestId = UUID.randomUUID().toString();
         String visibleContent = prompt;
@@ -448,7 +446,16 @@ public class ConversationController {
 
         conv.setRunState(UserConversation.RunState.RUNNING);
         conversationRepository.save(conv);
-        connectorHubService.markTurnStarted(conv.getAgyConversationId(), "Thinking...");
+        if (!alreadyRunning) {
+            connectorHubService.markTurnStarted(conv.getAgyConversationId(), "Thinking...");
+        } else {
+            sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.status", Map.of(
+                    "conversationId", conv.getId(),
+                    "agyConversationId", conv.getAgyConversationId(),
+                    "requestId", requestId,
+                    "status", "Follow-up queued — will run right after current task..."
+            ));
+        }
 
         // Execution mode is controlled strictly by Admin in Team settings (never overridable by operators)
         String execMode = conv.getExecutionMode();

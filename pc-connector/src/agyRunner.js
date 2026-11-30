@@ -5,6 +5,8 @@ import { enhancePromptWithEngineer } from "./promptEngineer.js";
 
 const activeTurns = new Map();
 const pendingQueue = [];
+/** Per-conversation follow-up prompts added while a turn is already running (Antigravity-style queue) */
+const perConvFollowUpQueue = new Map();
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
 const MAX_CONCURRENT_TURNS = Math.max(1, Number.parseInt(process.env.MAX_CONCURRENT_TURNS || "2", 10) || 2);
 const LOW_PRIORITY_BUSY_DELAY_MS = Math.max(0, Number.parseInt(process.env.LOW_PRIORITY_BUSY_DELAY_MS || "25000", 10) || 25000);
@@ -49,6 +51,46 @@ function buildChildEnv() {
     delete env.ELEVENLABS_API_KEY;
   }
   return env;
+}
+
+function dispatchQueuedFollowUps(linkedConversationId) {
+  const list = perConvFollowUpQueue.get(linkedConversationId);
+  if (!list || list.length === 0) return;
+  perConvFollowUpQueue.delete(linkedConversationId);
+
+  const last = list[list.length - 1];
+  const mergedAttachments = list.flatMap((item) =>
+    Array.isArray(item.attachments) ? item.attachments : []
+  );
+  let mergedPrompt = last.prompt;
+  if (list.length > 1) {
+    // Preserve the wrapper prefix from the first prompt and combine all user requests cleanly
+    const marker = "\nUser request: ";
+    const firstPrefixIdx = list[0].prompt.lastIndexOf(marker);
+    const prefix = firstPrefixIdx !== -1 ? list[0].prompt.slice(0, firstPrefixIdx + marker.length) : "";
+    const bodies = list.map((item, idx) => {
+      const mIdx = item.prompt.lastIndexOf(marker);
+      const body = mIdx !== -1 ? item.prompt.slice(mIdx + marker.length).trim() : item.prompt.trim();
+      return `${idx + 1}. ${body}`;
+    });
+    mergedPrompt = `${prefix}Follow-up instructions added while you were working:\n${bodies.join("\n")}`;
+  }
+
+  console.log(
+    `[queue] Running ${list.length} queued follow-up prompt(s) for ${linkedConversationId} (requestId=${last.requestId})`
+  );
+  if (typeof last.onStatus === "function") {
+    last.onStatus("Starting your queued follow-up...");
+  }
+  setTimeout(() => {
+    runAgyTurn({
+      ...last,
+      prompt: mergedPrompt,
+      attachments: mergedAttachments,
+    }).catch((err) => {
+      console.warn(`[queue] Failed to start queued follow-up for ${linkedConversationId}: ${err.message}`);
+    });
+  }, 500);
 }
 
 function drainQueue() {
@@ -394,6 +436,7 @@ function spawnAgyProcess({
     activeTurns.delete(linkedConversationId);
     onError(`Failed to spawn agy CLI: ${err.message}`);
     drainQueue();
+    dispatchQueuedFollowUps(linkedConversationId);
   });
 
   child.on("close", (code) => {
@@ -448,6 +491,7 @@ function spawnAgyProcess({
       onError(errMsg);
     }
     drainQueue();
+    dispatchQueuedFollowUps(linkedConversationId);
   });
 }
 
@@ -497,7 +541,31 @@ export async function runAgyTurn({
   onError,
 }) {
   if (isTurnActive(conversationId)) {
-    onError("Another turn is already running or queued for this conversation on the PC.");
+    const existing = perConvFollowUpQueue.get(conversationId) || [];
+    existing.push({
+      brainDir,
+      conversationId,
+      prompt,
+      attachments,
+      executionMode,
+      model,
+      priority,
+      requestId,
+      onStatus,
+      onPromptEngineered,
+      onChunk,
+      onDone,
+      onError,
+    });
+    perConvFollowUpQueue.set(conversationId, existing);
+    console.log(
+      `[queue] Queued follow-up #${existing.length} for ${conversationId} while active turn is running (requestId=${requestId})`
+    );
+    if (typeof onStatus === "function") {
+      onStatus(
+        `Follow-up queued (#${existing.length}) — will run right after current step finishes...`
+      );
+    }
     return;
   }
 
