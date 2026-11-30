@@ -69,7 +69,7 @@ public class AuthController {
 
     @GetMapping("/capacity")
     public Map<String, Object> capacity() {
-        long usedSlots = userRepository.countByRoleAndSubscriptionStatusNot(User.Role.OPERATOR, "WAITLIST");
+        long usedSlots = userRepository.countActiveSlots(User.Role.OPERATOR, "WAITLIST");
         long remaining = Math.max(0, maxUsers - usedSlots);
         return Map.of(
                 "maxUsers", maxUsers,
@@ -123,11 +123,11 @@ public class AuthController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username must be 3-64 letters, numbers, dots, underscores, or hyphens");
         }
         validateStrongPassword(request.password());
-        if (userRepository.existsByUsername(normalized)) {
+        if (userRepository.existsByUsernameIgnoreCase(normalized)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Username is already taken");
         }
 
-        long usedSlots = userRepository.countByRoleAndSubscriptionStatusNot(User.Role.OPERATOR, "WAITLIST");
+        long usedSlots = userRepository.countActiveSlots(User.Role.OPERATOR, "WAITLIST");
         boolean isWaitlist = usedSlots >= maxUsers;
 
         User user = new User();
@@ -158,7 +158,7 @@ public class AuthController {
         User user = userRepository.findById(principal.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         if (!user.isSubscribed()) {
-            long usedSlots = userRepository.countByRoleAndSubscriptionStatusNot(User.Role.OPERATOR, "WAITLIST");
+            long usedSlots = userRepository.countActiveSlots(User.Role.OPERATOR, "WAITLIST");
             boolean alreadyWaitlist = "WAITLIST".equalsIgnoreCase(user.getSubscriptionStatus());
             if (alreadyWaitlist && usedSlots >= maxUsers) {
                 user.setSubscriptionStatus("WAITLIST");
@@ -213,6 +213,9 @@ public class AuthController {
     private void validateStrongPassword(String password) {
         if (password == null || password.length() < 8) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at least 8 characters long");
+        }
+        if (password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at most 72 bytes long");
         }
         boolean hasLetter = password.chars().anyMatch(Character::isLetter);
         boolean hasDigit = password.chars().anyMatch(Character::isDigit);

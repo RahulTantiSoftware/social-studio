@@ -102,7 +102,7 @@ public class PaymentController {
         if (principal == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
         }
-        long usedSlots = userRepository.countByRoleAndSubscriptionStatusNot(User.Role.OPERATOR, "WAITLIST");
+        long usedSlots = userRepository.countActiveSlots(User.Role.OPERATOR, "WAITLIST");
         long remaining = Math.max(0, maxUsers - usedSlots);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("enabled", isConfigured());
@@ -133,7 +133,7 @@ public class PaymentController {
         User user = userRepository.findById(principal.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
-        long usedSlots = userRepository.countByRoleAndSubscriptionStatusNot(User.Role.OPERATOR, "WAITLIST");
+        long usedSlots = userRepository.countActiveSlots(User.Role.OPERATOR, "WAITLIST");
         if ("WAITLIST".equalsIgnoreCase(user.getSubscriptionStatus()) && usedSlots >= maxUsers) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,

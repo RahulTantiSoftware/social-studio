@@ -31,10 +31,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -46,6 +49,10 @@ import java.util.UUID;
 public class GoogleAuthController {
 
     private static final Logger log = LoggerFactory.getLogger(GoogleAuthController.class);
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final String DEFAULT_GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token";
+    private static final String DEFAULT_GOOGLE_USERINFO_URI = "https://openidconnect.googleapis.com/v1/userinfo";
+    private static final String FALLBACK_GOOGLE_USERINFO_URI = "https://www.googleapis.com/oauth2/v2/userinfo";
 
     public record OnboardingRequest(
             @NotBlank @Size(min = 2, max = 120) String channelName,
@@ -53,6 +60,8 @@ public class GoogleAuthController {
             @Size(min = 3, max = 64) String username,
             @Size(max = 80) String contentNiche
     ) {}
+
+    private record GoogleProfile(String sub, String email, String fullName, String picture) {}
 
     private final UserRepository userRepository;
     private final SocialAccountRepository socialAccountRepository;
@@ -65,6 +74,8 @@ public class GoogleAuthController {
     private final String frontendUrl;
     private final String googleClientId;
     private final String googleClientSecret;
+    private final String googleTokenUri;
+    private final String googleUserInfoUri;
     private final byte[] stateKeyBytes;
     private final int maxUsers;
     private final int defaultDailyVideos;
@@ -80,6 +91,8 @@ public class GoogleAuthController {
             @Value("${app.oauth.frontend-url:http://localhost:3000}") String frontendUrl,
             @Value("${app.oauth.google.client-id:}") String googleClientId,
             @Value("${app.oauth.google.client-secret:}") String googleClientSecret,
+            @Value("${app.oauth.google.token-uri:" + DEFAULT_GOOGLE_TOKEN_URI + "}") String googleTokenUri,
+            @Value("${app.oauth.google.userinfo-uri:" + DEFAULT_GOOGLE_USERINFO_URI + "}") String googleUserInfoUri,
             @Value("${app.jwt.secret}") String jwtSecret,
             @Value("${app.studio.max-users:50}") int maxUsers,
             @Value("${app.studio.default-daily-videos:4}") int defaultDailyVideos,
@@ -95,6 +108,12 @@ public class GoogleAuthController {
         this.frontendUrl = frontendUrl.replaceAll("/+$", "");
         this.googleClientId = googleClientId == null ? "" : googleClientId.trim();
         this.googleClientSecret = googleClientSecret == null ? "" : googleClientSecret.trim();
+        this.googleTokenUri = (googleTokenUri == null || googleTokenUri.isBlank())
+                ? DEFAULT_GOOGLE_TOKEN_URI
+                : googleTokenUri.trim();
+        this.googleUserInfoUri = (googleUserInfoUri == null || googleUserInfoUri.isBlank())
+                ? DEFAULT_GOOGLE_USERINFO_URI
+                : googleUserInfoUri.trim();
         this.stateKeyBytes = ("google-auth:" + jwtSecret).getBytes(StandardCharsets.UTF_8);
         this.maxUsers = Math.max(1, maxUsers);
         this.defaultDailyVideos = Math.max(1, defaultDailyVideos);
@@ -115,7 +134,7 @@ public class GoogleAuthController {
         String cleanBrand = channelName != null ? channelName.trim() : "";
         if (cleanBrand.length() > 120) cleanBrand = cleanBrand.substring(0, 120);
 
-        long exp = Instant.now().getEpochSecond() + 600;
+        long exp = Instant.now().getEpochSecond() + 1800;
         String rawPayload = exp + "|" + Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(cleanBrand.getBytes(StandardCharsets.UTF_8))
                 + "|" + UUID.randomUUID();
@@ -142,7 +161,10 @@ public class GoogleAuthController {
             HttpServletResponse response
     ) throws IOException {
         if (error != null && !error.isBlank()) {
-            response.sendRedirect(frontendUrl + "/login?google_error=" + enc(error));
+            String friendly = "access_denied".equalsIgnoreCase(error.trim())
+                    ? "Google sign-in was cancelled. Tap Continue with Google to try again."
+                    : "Google sign-in error: " + error.trim();
+            response.sendRedirect(frontendUrl + "/login?google_error=" + enc(friendly));
             return;
         }
         if (code == null || code.isBlank() || state == null || state.isBlank()) {
@@ -159,7 +181,7 @@ public class GoogleAuthController {
         }
 
         try {
-            // 1. Exchange code for Google access token
+            // 1. Exchange authorization code for Google access_token + id_token
             String tokenBody = "code=" + enc(code)
                     + "&client_id=" + enc(googleClientId)
                     + "&client_secret=" + enc(googleClientSecret)
@@ -167,7 +189,7 @@ public class GoogleAuthController {
                     + "&grant_type=authorization_code";
 
             HttpRequest tokenReq = HttpRequest.newBuilder()
-                    .uri(URI.create("https://oauth2.googleapis.com/token"))
+                    .uri(URI.create(googleTokenUri))
                     .timeout(Duration.ofSeconds(15))
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(tokenBody))
@@ -175,51 +197,41 @@ public class GoogleAuthController {
             HttpResponse<String> tokenResp = httpClient.send(tokenReq, HttpResponse.BodyHandlers.ofString());
             if (tokenResp.statusCode() < 200 || tokenResp.statusCode() >= 300) {
                 log.warn("Google auth token exchange failed ({}): {}", tokenResp.statusCode(), tokenResp.body());
-                response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Google sign-in failed. Please try again."));
+                String friendly = describeTokenExchangeError(tokenResp.body());
+                response.sendRedirect(frontendUrl + "/login?google_error=" + enc(friendly));
                 return;
             }
+
             JsonNode tokenJson = objectMapper.readTree(tokenResp.body());
-            String accessToken = tokenJson.path("access_token").asString("");
-            if (accessToken.isBlank()) {
+            String accessToken = textOf(tokenJson, "access_token");
+            String idToken = textOf(tokenJson, "id_token");
+            if (accessToken.isBlank() && idToken.isBlank()) {
                 response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Google did not return an access token."));
                 return;
             }
 
-            // 2. Fetch Google user profile (sub, email, name, picture)
-            HttpRequest infoReq = HttpRequest.newBuilder()
-                    .uri(URI.create("https://www.googleapis.com/oauth2/v3/userinfo"))
-                    .timeout(Duration.ofSeconds(15))
-                    .header("Authorization", "Bearer " + accessToken)
-                    .GET()
-                    .build();
-            HttpResponse<String> infoResp = httpClient.send(infoReq, HttpResponse.BodyHandlers.ofString());
-            if (infoResp.statusCode() < 200 || infoResp.statusCode() >= 300) {
-                response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Could not fetch Google profile."));
-                return;
-            }
-            JsonNode info = objectMapper.readTree(infoResp.body());
-            String sub = info.path("sub").asString("").trim();
-            String email = info.path("email").asString("").trim().toLowerCase();
-            String fullName = info.path("name").asString("").trim();
-            String picture = info.path("picture").asString("").trim();
-
-            if (sub.isBlank() || email.isBlank()) {
+            // 2. Fetch Google user profile (OIDC userinfo -> v2 userinfo -> id_token JWT payload fallback)
+            GoogleProfile profile = fetchGoogleProfile(accessToken, idToken);
+            if (profile == null || profile.sub().isBlank() || profile.email().isBlank()) {
                 response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Google account email is required."));
                 return;
             }
 
-            // 3. Find existing user by googleSub, email, or already-connected Google Drive account (auto-links admin/rajeev/sandeep!)
-            User user = userRepository.findByGoogleSub(sub)
-                    .or(() -> userRepository.findByEmailIgnoreCase(email))
-                    .or(() -> socialAccountRepository
-                            .findFirstByPlatformAndAccountNameIgnoreCase(SocialAccount.Platform.GOOGLE_DRIVE, email)
-                            .map(SocialAccount::getUser))
-                    .or(() -> userRepository.findAll().stream()
-                            .filter(u -> u.getContactInfo() != null && u.getContactInfo().toLowerCase().contains(email))
-                            .findFirst())
-                    .orElse(null);
+            String sub = clamp(profile.sub(), 128);
+            String email = clamp(profile.email().toLowerCase(), 160);
+            String fullName = clamp(profile.fullName(), 160);
+            String picture = clamp(profile.picture(), 512);
+
+            // 3. Find existing user by googleSub, email, or already-connected Google Drive account (duplicate-safe)
+            User user = findExistingUser(sub, email);
 
             if (user != null) {
+                if (user.isPendingDeletion()) {
+                    response.sendRedirect(frontendUrl + "/login?google_error=" + enc(
+                            "This account is scheduled for deletion (recoverable by Admin for 4 hours). Ask Admin to restore or permanently delete it first."
+                    ));
+                    return;
+                }
                 if (!user.isActive()) {
                     response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Your account has been disabled by Admin."));
                     return;
@@ -233,12 +245,13 @@ public class GoogleAuthController {
                 }
                 user = userRepository.save(user);
             } else {
-                long usedSlots = userRepository.countByRoleAndSubscriptionStatusNot(User.Role.OPERATOR, "WAITLIST");
+                long usedSlots = userRepository.countActiveSlots(User.Role.OPERATOR, "WAITLIST");
                 boolean isWaitlist = usedSlots >= maxUsers;
 
                 User created = new User();
                 created.setUsername(generateUniqueUsername(email));
-                created.setPasswordHash(passwordEncoder.encode("G-" + UUID.randomUUID() + UUID.randomUUID()));
+                // Keep random placeholder password <= 45 bytes (BCrypt strictly rejects >72 bytes in Spring Security 7!)
+                created.setPasswordHash(passwordEncoder.encode(generateSafeRandomPassword()));
                 created.setRole(User.Role.OPERATOR);
                 created.setActive(true);
                 created.setGoogleSub(sub);
@@ -258,7 +271,7 @@ public class GoogleAuthController {
             String jwt = jwtService.generateToken(user);
             response.sendRedirect(frontendUrl + "/login?google_token=" + enc(jwt));
         } catch (Exception e) {
-            log.error("Google OAuth callback error: {}", e.getMessage());
+            log.error("Google OAuth callback error", e);
             response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Google sign-in failed. Please try again."));
         }
     }
@@ -288,7 +301,7 @@ public class GoogleAuthController {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username must be 3-64 letters, numbers, dots, underscores, or hyphens");
             }
             if (!desired.equalsIgnoreCase(user.getUsername())) {
-                if (userRepository.existsByUsername(desired)) {
+                if (userRepository.existsByUsernameIgnoreCase(desired)) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "Username @" + desired + " is already taken");
                 }
                 user.setUsername(desired);
@@ -301,7 +314,7 @@ public class GoogleAuthController {
 
         // Keep contactInfo rich for Admin & Razorpay prefill
         String email = user.getEmail() != null ? user.getEmail().trim() : "";
-        user.setContactInfo(!email.isEmpty() ? cleanPhone + " • " + email : cleanPhone);
+        user.setContactInfo(clamp(!email.isEmpty() ? cleanPhone + " • " + email : cleanPhone, 160));
         user.setOnboardingCompleted(true);
 
         User saved = userRepository.save(user);
@@ -312,6 +325,132 @@ public class GoogleAuthController {
         );
     }
 
+    private User findExistingUser(String sub, String email) {
+        User bySub = pickPreferredUser(userRepository.findAllByGoogleSubOrderByCreatedAtAsc(sub));
+        if (bySub != null) return bySub;
+
+        User byEmail = pickPreferredUser(userRepository.findAllByEmailIgnoreCaseOrderByCreatedAtAsc(email));
+        if (byEmail != null) return byEmail;
+
+        Optional<User> byDrive = socialAccountRepository
+                .findFirstByPlatformAndAccountNameIgnoreCase(SocialAccount.Platform.GOOGLE_DRIVE, email)
+                .map(SocialAccount::getUser);
+        if (byDrive.isPresent()) return byDrive.get();
+
+        List<User> byContact = userRepository.findAll().stream()
+                .filter(u -> u.getContactInfo() != null && u.getContactInfo().toLowerCase().contains(email))
+                .toList();
+        return pickPreferredUser(byContact);
+    }
+
+    private User pickPreferredUser(List<User> candidates) {
+        if (candidates == null || candidates.isEmpty()) return null;
+        return candidates.stream()
+                .filter(u -> !u.isPendingDeletion() && u.isActive())
+                .findFirst()
+                .or(() -> candidates.stream().filter(u -> !u.isPendingDeletion()).findFirst())
+                .orElse(candidates.get(0));
+    }
+
+    private GoogleProfile fetchGoogleProfile(String accessToken, String idToken) {
+        if (!accessToken.isBlank()) {
+            GoogleProfile primary = requestUserInfo(googleUserInfoUri, accessToken);
+            if (primary != null && !primary.sub().isBlank() && !primary.email().isBlank()) {
+                return primary;
+            }
+            if (DEFAULT_GOOGLE_USERINFO_URI.equals(googleUserInfoUri)) {
+                GoogleProfile fallback = requestUserInfo(FALLBACK_GOOGLE_USERINFO_URI, accessToken);
+                if (fallback != null && !fallback.sub().isBlank() && !fallback.email().isBlank()) {
+                    return fallback;
+                }
+            }
+        }
+        if (!idToken.isBlank()) {
+            return parseProfileFromIdToken(idToken);
+        }
+        return null;
+    }
+
+    private GoogleProfile requestUserInfo(String uri, String accessToken) {
+        try {
+            HttpRequest infoReq = HttpRequest.newBuilder()
+                    .uri(URI.create(uri))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            HttpResponse<String> infoResp = httpClient.send(infoReq, HttpResponse.BodyHandlers.ofString());
+            if (infoResp.statusCode() < 200 || infoResp.statusCode() >= 300) {
+                log.warn("Google userinfo {} returned status {}", uri, infoResp.statusCode());
+                return null;
+            }
+            JsonNode info = objectMapper.readTree(infoResp.body());
+            String sub = textOf(info, "sub");
+            if (sub.isBlank()) sub = textOf(info, "id");
+            String email = textOf(info, "email");
+            String name = textOf(info, "name");
+            String picture = textOf(info, "picture");
+            return new GoogleProfile(sub, email, name, picture);
+        } catch (Exception e) {
+            log.warn("Failed fetching Google userinfo from {}: {}", uri, e.getMessage());
+            return null;
+        }
+    }
+
+    private GoogleProfile parseProfileFromIdToken(String idToken) {
+        try {
+            String[] parts = idToken.split("\\.");
+            if (parts.length < 2) return null;
+            String payloadJson = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
+            JsonNode claims = objectMapper.readTree(payloadJson);
+            String sub = textOf(claims, "sub");
+            String email = textOf(claims, "email");
+            String name = textOf(claims, "name");
+            String picture = textOf(claims, "picture");
+            return new GoogleProfile(sub, email, name, picture);
+        } catch (Exception e) {
+            log.warn("Failed decoding Google id_token fallback: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private String describeTokenExchangeError(String rawBody) {
+        try {
+            JsonNode json = objectMapper.readTree(rawBody);
+            String err = textOf(json, "error");
+            if ("invalid_grant".equalsIgnoreCase(err)) {
+                return "Google sign-in session expired or code already used. Please tap Continue with Google again.";
+            }
+            if ("redirect_uri_mismatch".equalsIgnoreCase(err)) {
+                return "Google sign-in redirect URI mismatch. Please contact Admin.";
+            }
+            if (!err.isBlank()) {
+                return "Google sign-in failed (" + err + "). Please try again.";
+            }
+        } catch (Exception ignored) {
+        }
+        return "Google sign-in failed. Please try again.";
+    }
+
+    private String generateSafeRandomPassword() {
+        byte[] randomBytes = new byte[32];
+        SECURE_RANDOM.nextBytes(randomBytes);
+        // "G-" (2 bytes) + 43 Base64URL chars = 45 bytes (256-bit entropy, safely under BCrypt's 72-byte limit)
+        return "G-" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
+    }
+
+    private String textOf(JsonNode node, String field) {
+        if (node == null || node.isMissingNode() || node.isNull()) return "";
+        JsonNode val = node.get(field);
+        if (val == null || val.isMissingNode() || val.isNull()) return "";
+        return val.asString("").trim();
+    }
+
+    private String clamp(String value, int maxLen) {
+        if (value == null) return "";
+        return value.length() <= maxLen ? value : value.substring(0, maxLen);
+    }
+
     private String generateUniqueUsername(String email) {
         String localPart = email.contains("@") ? email.substring(0, email.indexOf('@')) : email;
         String base = localPart.toLowerCase().replaceAll("[^a-z0-9._-]", "");
@@ -319,7 +458,7 @@ public class GoogleAuthController {
         if (base.length() > 48) base = base.substring(0, 48);
         String candidate = base;
         int suffix = 2;
-        while (userRepository.existsByUsername(candidate)) {
+        while (userRepository.existsByUsernameIgnoreCase(candidate)) {
             candidate = base + suffix++;
         }
         return candidate;

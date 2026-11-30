@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { authApi, saveAuth, StudioCapacityDto } from "@/lib/api";
+import { authApi, clearAuth, saveAuth, StudioCapacityDto } from "@/lib/api";
 import {
   Sparkles,
   Lock,
@@ -15,9 +15,11 @@ import {
 
 export default function LoginPage() {
   const router = useRouter();
+  const callbackHandledRef = useRef(false);
   const [capacity, setCapacity] = useState<StudioCapacityDto | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isInAppBrowser, setIsInAppBrowser] = useState(false);
 
   // Subtle collapsible password login strictly for Admin / existing team accounts
   const [showAdminLogin, setShowAdminLogin] = useState(false);
@@ -26,32 +28,41 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    // Handle Google OAuth redirect back with ?google_token=... or ?google_error=...
     if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const googleToken = params.get("google_token");
-      const googleError = params.get("google_error");
-      if (googleError) {
-        setError(googleError);
-        window.history.replaceState({}, "", "/login");
-      } else if (googleToken) {
-        setGoogleLoading(true);
-        localStorage.setItem("social_studio_token", googleToken);
-        authApi
-          .me()
-          .then((me) => {
-            saveAuth(googleToken, me);
-            window.history.replaceState({}, "", "/login");
-            router.replace("/");
-          })
-          .catch((err) => {
-            localStorage.removeItem("social_studio_token");
-            setError(
-              err instanceof Error ? err.message : "Google sign-in failed"
-            );
-            setGoogleLoading(false);
-          });
-        return;
+      const ua = navigator.userAgent || "";
+      if (/FBAN|FBAV|Instagram|Line\/|MicroMessenger|; wv\)/i.test(ua)) {
+        setIsInAppBrowser(true);
+      }
+
+      if (!callbackHandledRef.current) {
+        const params = new URLSearchParams(window.location.search);
+        const googleToken = params.get("google_token");
+        const googleError = params.get("google_error");
+        if (googleError) {
+          callbackHandledRef.current = true;
+          setError(googleError);
+          window.history.replaceState({}, "", "/login");
+        } else if (googleToken) {
+          callbackHandledRef.current = true;
+          setGoogleLoading(true);
+          localStorage.setItem("social_studio_token", googleToken);
+          authApi
+            .me()
+            .then((me) => {
+              saveAuth(googleToken, me);
+              window.history.replaceState({}, "", "/login");
+              router.replace("/");
+            })
+            .catch((err) => {
+              clearAuth();
+              window.history.replaceState({}, "", "/login");
+              setError(
+                err instanceof Error ? err.message : "Google sign-in failed"
+              );
+              setGoogleLoading(false);
+            });
+          return;
+        }
       }
     }
 
@@ -65,6 +76,7 @@ export default function LoginPage() {
     setError(null);
     setGoogleLoading(true);
     try {
+      clearAuth();
       const { authUrl } = await authApi.googleStart();
       window.location.href = authUrl;
     } catch (err) {
@@ -173,6 +185,12 @@ export default function LoginPage() {
             <ShieldCheck className="h-3 w-3 text-emerald-500/80" />
             <span>1-Tap Secure Google Sign-In &amp; Sign-Up</span>
           </div>
+
+          {isInAppBrowser && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+              Opened inside an in-app browser? If Google blocks sign-in, tap the menu (⋮) and choose <strong>Open in Chrome / Safari</strong>.
+            </div>
+          )}
         </div>
 
         {/* Collapsible Team / Admin Password Sign-In */}
