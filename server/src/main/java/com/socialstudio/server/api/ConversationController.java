@@ -36,7 +36,9 @@ public class ConversationController {
             @NotBlank String agyConversationId,
             String title,
             String userId,
-            String watchedVideoDir
+            String watchedVideoDir,
+            Boolean replaceExisting,
+            Boolean reassign
     ) {}
 
     public record ConversationDto(
@@ -283,22 +285,92 @@ public class ConversationController {
         }
 
         String agyId = request.agyConversationId().trim();
-        if (conversationRepository.existsByAgyConversationId(agyId)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Conversation ID is already linked");
-        }
+        boolean allowReplace = Boolean.TRUE.equals(request.replaceExisting());
+        boolean allowReassign = Boolean.TRUE.equals(request.reassign());
 
-        User owner = currentUser;
-        if (request.userId() != null && !request.userId().isBlank()) {
-            owner = userRepository.findById(request.userId())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Target user not found"));
-        }
+        final User owner = (request.userId() != null && !request.userId().isBlank())
+                ? userRepository.findById(request.userId())
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Target user not found"))
+                : currentUser;
 
-        // Enforce 1 VIDEO chat per user: unlink any previous VIDEO chat owned by this user (keep synced videos!)
-        List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(owner.getId());
-        for (UserConversation old : existing) {
-            if ("VIDEO".equalsIgnoreCase(old.getChatType())) {
+        var existingByAgyOpt = conversationRepository.findByAgyConversationId(agyId);
+        if (existingByAgyOpt.isPresent()) {
+            UserConversation existingByAgy = existingByAgyOpt.get();
+            final String existingByAgyId = existingByAgy.getId();
+            if (existingByAgy.getUser().getId().equals(owner.getId())) {
+                if (request.title() != null && !request.title().isBlank()) {
+                    existingByAgy.setTitle(request.title().trim());
+                    existingByAgy = conversationRepository.save(existingByAgy);
+                }
+                if (chatMessageRepository.countByConversationId(existingByAgy.getId()) == 0) {
+                    connectorHubService.requestTranscriptReplay(agyId);
+                }
+                return ConversationDto.from(existingByAgy, connectorHubService.getLiveTurn(agyId));
+            }
+            if (!allowReassign) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Conversation ID is already linked to @" + existingByAgy.getUser().getUsername()
+                                + ". Use Reassign to move it safely to @" + owner.getUsername() + "."
+                );
+            }
+            // Check if destination owner already has a different VIDEO chat before overwriting it
+            List<UserConversation> ownerExisting = conversationRepository.findByUserIdOrderByLinkedAtDesc(owner.getId());
+            List<UserConversation> ownerOldVideos = ownerExisting.stream()
+                    .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()) && !c.getId().equals(existingByAgyId))
+                    .toList();
+            if (!ownerOldVideos.isEmpty() && !allowReplace) {
+                String oldShort = ownerOldVideos.get(0).getAgyConversationId();
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "@" + owner.getUsername() + " already has a linked Video chat (" + oldShort
+                                + "). Confirm replacement to avoid losing existing chat history."
+                );
+            }
+            for (UserConversation old : ownerOldVideos) {
                 detachAndDeleteConversation(old);
             }
+            conversationRepository.flush();
+
+            String previousOwnerId = existingByAgy.getUser().getId();
+            existingByAgy.setUser(owner);
+            if (request.title() != null && !request.title().isBlank()) {
+                existingByAgy.setTitle(request.title().trim());
+            }
+            UserConversation moved = conversationRepository.save(existingByAgy);
+
+            // Also move paired analyze- and prompt-eng- chats if they belonged to the previous owner
+            for (String prefix : List.of("analyze-", "prompt-eng-")) {
+                conversationRepository.findByAgyConversationId(prefix + agyId).ifPresent(paired -> {
+                    if (paired.getUser().getId().equals(previousOwnerId)) {
+                        paired.setUser(owner);
+                        conversationRepository.save(paired);
+                    }
+                });
+            }
+            conversationRepository.flush();
+            connectorHubService.sendSyncConfig();
+            if (chatMessageRepository.countByConversationId(moved.getId()) == 0) {
+                connectorHubService.requestTranscriptReplay(agyId);
+            }
+            return ConversationDto.from(moved, connectorHubService.getLiveTurn(agyId));
+        }
+
+        // Enforce 1 VIDEO chat per user, but NEVER silently delete existing chat history without replaceExisting=true
+        List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(owner.getId());
+        List<UserConversation> existingVideos = existing.stream()
+                .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()))
+                .toList();
+        if (!existingVideos.isEmpty() && !allowReplace) {
+            String oldShort = existingVideos.get(0).getAgyConversationId();
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "@" + owner.getUsername() + " already has a linked Video chat (" + oldShort
+                            + "). Confirm replacement to avoid losing existing chat history."
+            );
+        }
+        for (UserConversation old : existingVideos) {
+            detachAndDeleteConversation(old);
         }
         conversationRepository.flush();
 
@@ -312,10 +384,40 @@ public class ConversationController {
         conv.setWatchedVideoDir(request.watchedVideoDir());
         UserConversation saved = conversationRepository.save(conv);
 
-        // Immediately tell the PC Connector to start syncing this conversationId
+        // Immediately tell the PC/Docker Connector to sync this conversationId AND replay saved history
         connectorHubService.sendSyncConfig();
+        connectorHubService.requestTranscriptReplay(agyId);
 
         return ConversationDto.from(saved);
+    }
+
+    @PostMapping("/admin/conversations/{id}/restore-history")
+    public Map<String, Object> restoreConversationHistory(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id
+    ) {
+        if (currentUser.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can restore chat history");
+        }
+        UserConversation conv = conversationRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found"));
+        if (!connectorHubService.getStatus().online()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PC/Docker Connector is offline");
+        }
+        List<String> replayed = new ArrayList<>();
+        connectorHubService.requestTranscriptReplay(conv.getAgyConversationId());
+        replayed.add(conv.getAgyConversationId());
+        // If called on a VIDEO chat, also replay its paired ANALYZE and PROMPT_ENGINEER chats if empty
+        if ("VIDEO".equalsIgnoreCase(conv.getChatType())) {
+            String baseId = conv.getAgyConversationId();
+            for (String pairedId : List.of("analyze-" + baseId, "prompt-eng-" + baseId)) {
+                if (conversationRepository.existsByAgyConversationId(pairedId)) {
+                    connectorHubService.requestTranscriptReplay(pairedId);
+                    replayed.add(pairedId);
+                }
+            }
+        }
+        return Map.of("status", "replaying", "conversationIds", replayed);
     }
 
     @DeleteMapping("/conversations/{id}")

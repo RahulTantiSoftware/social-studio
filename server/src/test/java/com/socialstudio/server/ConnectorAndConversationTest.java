@@ -59,7 +59,7 @@ class ConnectorAndConversationTest {
         MvcResult linked = mockMvc.perform(post("/api/conversations/link")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"agyConversationId\":\"" + agyId + "\",\"title\":\"Fitness Reels Chat\"}"))
+                        .content("{\"agyConversationId\":\"" + agyId + "\",\"title\":\"Fitness Reels Chat\",\"replaceExisting\":true}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.agyConversationId").value(agyId))
                 .andExpect(jsonPath("$.title").value("Fitness Reels Chat"))
@@ -85,6 +85,48 @@ class ConnectorAndConversationTest {
                 .andExpect(jsonPath("$[0].content").value("Generate a 15s workout reel"))
                 .andExpect(jsonPath("$[1].role").value("ASSISTANT"))
                 .andExpect(jsonPath("$[1].content").value("Generated workout_reel.mp4!"));
+
+        // Linking a DIFFERENT conversationId to Admin without replaceExisting=true MUST be rejected (409) so Admin's chat is never wiped!
+        mockMvc.perform(post("/api/conversations/link")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agyConversationId\":\"other-conv-9999\",\"title\":\"Accidental Overwrite\"}"))
+                .andExpect(status().isConflict());
+
+        // Verify Admin's original messages are 100% preserved!
+        mockMvc.perform(get("/api/conversations/" + convDbId + "/messages")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+
+        // Create an operator (Brainora) and safely reassign a conversation to them
+        MvcResult createdOp = mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"brainora_test\",\"password\":\"secret123\",\"channelName\":\"Brainora\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String opUserId = extract(ID_PATTERN, createdOp.getResponse().getContentAsString());
+
+        // Linking Admin's ID to Brainora without reassign=true returns 409
+        mockMvc.perform(post("/api/conversations/link")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agyConversationId\":\"" + agyId + "\",\"userId\":\"" + opUserId + "\"}"))
+                .andExpect(status().isConflict());
+
+        // With reassign=true it safely moves the conversation + preserves all messages!
+        mockMvc.perform(post("/api/conversations/link")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agyConversationId\":\"" + agyId + "\",\"userId\":\"" + opUserId + "\",\"reassign\":true}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.userId").value(opUserId));
+
+        mockMvc.perform(get("/api/conversations/" + convDbId + "/messages")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
     }
 
     private String extract(Pattern p, String body) {

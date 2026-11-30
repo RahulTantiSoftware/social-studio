@@ -56,7 +56,7 @@ class MediaPipelineTest {
         MvcResult linked = mockMvc.perform(post("/api/conversations/link")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"agyConversationId\":\"" + agyId + "\",\"title\":\"Video Gen Chat\"}"))
+                        .content("{\"agyConversationId\":\"" + agyId + "\",\"title\":\"Video Gen Chat\",\"replaceExisting\":true}"))
                 .andExpect(status().isCreated())
                 .andReturn();
         String convDbId = extract(ID_PATTERN, linked.getResponse().getContentAsString());

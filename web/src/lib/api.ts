@@ -489,11 +489,18 @@ export const conversationsApi = {
     title?: string;
     userId?: string;
     watchedVideoDir?: string;
+    replaceExisting?: boolean;
+    reassign?: boolean;
   }) =>
     apiFetch<ConversationDto>("/api/conversations/link", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  restoreHistory: (id: string) =>
+    apiFetch<{ status: string; conversationIds: string[] }>(
+      `/api/admin/conversations/${id}/restore-history`,
+      { method: "POST" }
+    ),
   unlink: (id: string) =>
     apiFetch<void>(`/api/conversations/${id}`, { method: "DELETE" }),
   setExecutionMode: (id: string, executionMode: "LOCAL" | "REMOTE") =>

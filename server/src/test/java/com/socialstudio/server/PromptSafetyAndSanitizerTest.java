@@ -83,7 +83,7 @@ class PromptSafetyAndSanitizerTest {
         MvcResult linked = mockMvc.perform(post("/api/conversations/link")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"agyConversationId\":\"safety-conv-1\",\"title\":\"Safety Test\"}"))
+                        .content("{\"agyConversationId\":\"safety-conv-1\",\"title\":\"Safety Test\",\"replaceExisting\":true}"))
                 .andExpect(status().isCreated())
                 .andReturn();
         String convId = extract(ID_PATTERN, linked.getResponse().getContentAsString());

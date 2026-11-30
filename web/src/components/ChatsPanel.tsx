@@ -1003,19 +1003,31 @@ export function ChatsPanel({
     });
   }
 
-  async function handleAdminLink(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleAdminLink(
+    e?: React.FormEvent,
+    opts?: { reassign?: boolean; replaceExisting?: boolean }
+  ) {
+    if (e) e.preventDefault();
     if (!agyIdInput.trim()) return;
     setLinking(true);
     setError(null);
+    const targetUserId = viewingUserId || user?.id;
+    const targetUser = adminUsers.find((u) => u.id === targetUserId) || user;
     try {
-      const linked = await conversationsApi.link({
+      await conversationsApi.link({
         agyConversationId: agyIdInput.trim(),
-        title: titleInput.trim() || undefined,
+        title:
+          titleInput.trim() ||
+          (targetUser
+            ? `${targetUser.channelName || targetUser.username} Chat`
+            : undefined),
+        userId: targetUserId,
+        reassign: opts?.reassign,
+        replaceExisting: opts?.replaceExisting,
       });
       setAgyIdInput("");
       setTitleInput("");
-      await openConversation(linked);
+      await loadUserChat("VIDEO", targetUserId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to link chat");
     } finally {
@@ -1812,6 +1824,12 @@ export function ChatsPanel({
   }
 
   const available = connectorStatus?.availableConversations || [];
+  const targetUserId = viewingUserId || user?.id || "";
+  const targetUserObj = adminUsers.find((u) => u.id === targetUserId) || user;
+  const targetLabel = targetUserObj
+    ? `${targetUserObj.channelName || targetUserObj.username} (@${targetUserObj.username})`
+    : "Admin";
+  const canReassignError = Boolean(error && /already linked to @/i.test(error));
 
   return (
     <div className="space-y-3 overflow-y-auto pb-8">
@@ -1823,6 +1841,7 @@ export function ChatsPanel({
             onChange={(e) => {
               const nextUid = e.target.value;
               setViewingUserId(nextUid);
+              setError(null);
               loadUserChat("VIDEO", nextUid);
             }}
             className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-white focus:border-indigo-500 focus:outline-none"
@@ -1839,14 +1858,24 @@ export function ChatsPanel({
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
       <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
         <Link2 className="h-4 w-4 text-indigo-400" />
-        Link Your Admin Antigravity Conversation ID
+        Link Conversation ID for {targetLabel}
       </div>
       {error && (
-        <div className="mb-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-          {error}
+        <div className="mb-3 space-y-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <div>{error}</div>
+          {canReassignError && agyIdInput.trim() && (
+            <button
+              type="button"
+              disabled={linking}
+              onClick={() => handleAdminLink(undefined, { reassign: true })}
+              className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+            >
+              {linking ? "Moving..." : `Move & Assign to ${targetLabel}`}
+            </button>
+          )}
         </div>
       )}
-      <form onSubmit={handleAdminLink} className="space-y-3">
+      <form onSubmit={(e) => handleAdminLink(e)} className="space-y-3">
         {available.length > 0 && (
           <select
             value={agyIdInput}
@@ -1892,7 +1921,7 @@ export function ChatsPanel({
           disabled={linking}
           className="w-full rounded-xl bg-indigo-600 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
         >
-          {linking ? "Linking..." : "Link Conversation & Sync"}
+          {linking ? "Linking..." : `Link to ${targetUserObj?.channelName || targetUserObj?.username || "User"} & Sync`}
         </button>
       </form>
     </section>

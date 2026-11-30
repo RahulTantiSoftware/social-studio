@@ -55,7 +55,7 @@ class LiveChatFlowTest {
         MvcResult linked = mockMvc.perform(post("/api/conversations/link")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"agyConversationId\":\"" + agyId + "\",\"title\":\"Live Chat Test\"}"))
+                        .content("{\"agyConversationId\":\"" + agyId + "\",\"title\":\"Live Chat Test\",\"replaceExisting\":true}"))
                 .andExpect(status().isCreated())
                 .andReturn();
         String convDbId = extract(ID_PATTERN, linked.getResponse().getContentAsString());

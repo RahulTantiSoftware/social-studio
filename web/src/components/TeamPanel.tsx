@@ -67,6 +67,13 @@ export function TeamPanel({
   const [assigningUserId, setAssigningUserId] = useState<string | null>(null);
   const [assignConvId, setAssignConvId] = useState("");
   const [savingAssign, setSavingAssign] = useState(false);
+  const [assignConflict, setAssignConflict] = useState<{
+    userId: string;
+    message: string;
+    needsReplace: boolean;
+    needsReassign: boolean;
+  } | null>(null);
+  const [restoringConvId, setRestoringConvId] = useState<string | null>(null);
 
   // Admin Google Email linking for existing accounts
   const [editingEmailUserId, setEditingEmailUserId] = useState<string | null>(null);
@@ -201,25 +208,65 @@ export function TeamPanel({
     }
   }
 
-  async function handleAssignConv(u: UserDto) {
+  async function handleAssignConv(
+    u: UserDto,
+    opts?: { replaceExisting?: boolean; reassign?: boolean }
+  ) {
     if (!assignConvId.trim()) return;
     setSavingAssign(true);
     setError(null);
+    setNotice(null);
+    setAssignConflict(null);
     try {
       await conversationsApi.link({
         agyConversationId: assignConvId.trim(),
         title: `${u.channelName || u.username} Chat`,
         userId: u.id,
+        replaceExisting: opts?.replaceExisting,
+        reassign: opts?.reassign,
       });
       setAssigningUserId(null);
       setAssignConvId("");
+      setAssignConflict(null);
+      setNotice(
+        `Linked conversation ${assignConvId.trim().slice(0, 8)}... to @${u.username} & triggered history sync!`
+      );
       await loadAll();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to assign conversation ID"
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to assign conversation ID";
+      const needsReassign = /already linked to @/i.test(msg);
+      const needsReplace = /already has a linked Video chat/i.test(msg);
+      if (needsReassign || needsReplace) {
+        setAssignConflict({
+          userId: u.id,
+          message: msg,
+          needsReplace,
+          needsReassign,
+        });
+      } else {
+        setError(msg);
+      }
     } finally {
       setSavingAssign(false);
+    }
+  }
+
+  async function handleRestoreChatHistory(conv: ConversationDto, u: UserDto) {
+    setRestoringConvId(conv.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await conversationsApi.restoreHistory(conv.id);
+      setNotice(
+        `Restoring saved transcript history for @${u.username} (${res.conversationIds.length} chat(s)) — messages will appear in Chats within 2–3 seconds!`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to trigger history restore"
+      );
+    } finally {
+      setRestoringConvId(null);
     }
   }
 
@@ -577,10 +624,26 @@ export function TeamPanel({
                   </div>
 
                   <div className="flex items-center gap-1.5">
+                    {linked && (
+                      <button
+                        type="button"
+                        disabled={restoringConvId === linked.id}
+                        onClick={() => handleRestoreChatHistory(linked, u)}
+                        title="Restore saved chat history from worker transcript"
+                        className="rounded-lg border border-zinc-800 p-2 text-emerald-400 hover:bg-zinc-800 disabled:opacity-40"
+                      >
+                        {restoringConvId === linked.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <RotateCcw className="h-4 w-4" />
+                        )}
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         setAssigningUserId(isEditingConv ? null : u.id);
                         setAssignConvId(linked?.agyConversationId || "");
+                        setAssignConflict(null);
                       }}
                       title="Assign / Change Conversation ID"
                       className="rounded-lg border border-zinc-800 p-2 text-indigo-400 hover:bg-zinc-800"
@@ -834,7 +897,10 @@ export function TeamPanel({
                       <input
                         type="text"
                         value={assignConvId}
-                        onChange={(e) => setAssignConvId(e.target.value)}
+                        onChange={(e) => {
+                          setAssignConvId(e.target.value);
+                          setAssignConflict(null);
+                        }}
                         placeholder="Paste Antigravity conversationId"
                         className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-white"
                       />
@@ -846,6 +912,35 @@ export function TeamPanel({
                         {savingAssign ? "Saving..." : "Save"}
                       </button>
                     </div>
+                    {assignConflict && assignConflict.userId === u.id && (
+                      <div className="space-y-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                        <div>{assignConflict.message}</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            disabled={savingAssign}
+                            onClick={() =>
+                              handleAssignConv(u, {
+                                reassign: assignConflict.needsReassign,
+                                replaceExisting: assignConflict.needsReplace || true,
+                              })
+                            }
+                            className="rounded-lg bg-amber-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+                          >
+                            {assignConflict.needsReassign
+                              ? `Confirm Move to @${u.username}`
+                              : `Confirm Replace @${u.username}'s Chat`}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAssignConflict(null)}
+                            className="rounded-lg border border-zinc-700 px-2.5 py-1 text-[10px] text-zinc-300 hover:text-white"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

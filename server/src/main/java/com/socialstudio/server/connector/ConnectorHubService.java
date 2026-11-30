@@ -204,7 +204,7 @@ public class ConnectorHubService {
             }
             String rawContent = m.getOrDefault("content", "");
             boolean isUser = "USER".equalsIgnoreCase(m.get("role"));
-            String content = isUser ? rawContent.trim() : responseSanitizer.sanitizeForChat(rawContent);
+            String content = isUser ? cleanUserTranscriptContent(rawContent) : responseSanitizer.sanitizeForChat(rawContent);
             if (content.isBlank()) continue;
 
             ChatMessage msg = new ChatMessage();
@@ -635,7 +635,8 @@ public class ConnectorHubService {
         List<Map<String, Object>> linked = conversationRepository.findAll().stream()
                 .map(c -> Map.<String, Object>of(
                         "agyConversationId", c.getAgyConversationId(),
-                        "lastSyncedOffset", c.getLastSyncedOffset()
+                        "lastSyncedOffset", c.getLastSyncedOffset(),
+                        "messageCount", chatMessageRepository.countByConversationId(c.getId())
                 ))
                 .toList();
 
@@ -643,6 +644,31 @@ public class ConnectorHubService {
                 "type", "sync.config",
                 "linkedConversations", linked
         ));
+    }
+
+    public boolean requestTranscriptReplay(String agyConversationId) {
+        if (agyConversationId == null || agyConversationId.isBlank()) return false;
+        return sendToConnector(Map.of(
+                "type", "transcript.replay",
+                "conversationId", agyConversationId.trim()
+        ));
+    }
+
+    private String cleanUserTranscriptContent(String raw) {
+        if (raw == null) return "";
+        String text = raw.trim();
+        if (text.startsWith("[SOCIAL_STUDIO_")) {
+            int idx = text.lastIndexOf("\nUser request:");
+            if (idx >= 0) {
+                text = text.substring(idx + "\nUser request:".length()).trim();
+            } else {
+                int rawIdx = text.lastIndexOf("\nRaw input to rewrite as a prompt:");
+                if (rawIdx >= 0) {
+                    text = text.substring(rawIdx + "\nRaw input to rewrite as a prompt:".length()).trim();
+                }
+            }
+        }
+        return text;
     }
 
     public boolean sendToConnector(Map<String, Object> message) {

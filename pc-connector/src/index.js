@@ -3,7 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
 import {
+  cleanTranscriptUserContent,
   discoverLocalConversations,
+  readCleanTranscriptHistory,
   readTranscriptDelta,
 } from "./transcript.js";
 import {
@@ -39,6 +41,76 @@ const CLI_BRAIN_DIR =
 const linkedOffsets = new Map();
 /** Map<cliConversationId, number (byte offset)> for 2-way PC CLI -> Web App sync */
 const cliOffsets = new Map();
+/** Tracks conversations already auto-backfilled in this session to avoid redundant scans */
+const autoReplayedThisSession = new Set();
+
+function replayConversationTranscript(convId) {
+  if (!convId) return 0;
+  const isPromptEngineer = String(convId).startsWith("prompt-eng-");
+  const cliSession = getMappedCliSession(convId);
+  const cliId = cliSession?.cliConversationId || convId;
+
+  // Prefer CLI_BRAIN_DIR (Docker/CLI sessions), fall back to BRAIN_DIR (Desktop app sessions)
+  let sourceDir = CLI_BRAIN_DIR;
+  let sourceId = cliId;
+  let { size, messages } = readCleanTranscriptHistory(CLI_BRAIN_DIR, cliId, { isPromptEngineer });
+  if (messages.length === 0) {
+    const desktop = readCleanTranscriptHistory(BRAIN_DIR, convId, { isPromptEngineer });
+    if (desktop.messages.length > 0) {
+      sourceDir = BRAIN_DIR;
+      sourceId = convId;
+      size = desktop.size;
+      messages = desktop.messages;
+    }
+  }
+
+  if (messages.length === 0) {
+    console.log(`[replay] No saved transcript messages found for ${convId} (cli=${cliId})`);
+    return 0;
+  }
+
+  console.log(
+    `[replay] Restoring ${messages.length} saved message(s) for ${convId} from ${path.basename(sourceDir)}/${sourceId} (${size} bytes)...`
+  );
+
+  // Send in clean chunks of 25 messages so each WebSocket frame stays well under limits
+  const BATCH_SIZE = 25;
+  for (let i = 0; i < messages.length; i += BATCH_SIZE) {
+    const batch = messages.slice(i, i + BATCH_SIZE);
+    const isLast = i + BATCH_SIZE >= messages.length;
+    sendReliable({
+      type: "transcript.delta",
+      conversationId: convId,
+      offset: isLast ? size : 0,
+      messages: batch,
+    });
+  }
+
+  if (sourceDir === CLI_BRAIN_DIR) {
+    cliOffsets.set(sourceId, size);
+  } else {
+    linkedOffsets.set(convId, size);
+  }
+  return messages.length;
+}
+
+function discoverAllAvailableConversations() {
+  const byId = new Map();
+  // First add mapped main VIDEO sessions with clean folder names so Admin can spot them instantly
+  for (const dir of [BRAIN_DIR, CLI_BRAIN_DIR]) {
+    for (const c of discoverLocalConversations(dir)) {
+      if (!byId.has(c.id)) {
+        const mapped = getMappedCliSession(c.id);
+        const labelPrefix = mapped?.cwd ? `[${path.basename(mapped.cwd)}] ` : "";
+        byId.set(c.id, {
+          ...c,
+          title: `${labelPrefix}${c.title}`.slice(0, 72),
+        });
+      }
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+}
 
 let ws = null;
 let heartbeatTimer = null;
@@ -123,18 +195,24 @@ function syncAllLinkedTranscripts() {
               readTranscriptDelta(CLI_BRAIN_DIR, cliId, curCliOffset);
             if (nextCliOffset > curCliOffset) {
               cliOffsets.set(cliId, nextCliOffset);
-              const filtered = cliMsgs
-                .filter(
-                  (m) =>
-                    !(
-                      m.role === "USER" &&
-                      /SYSTEM TRAINING|\[SOCIAL STUDIO/i.test(m.content)
-                    )
-                )
-                .map((m) => ({
-                  ...m,
-                  sourceTurnId: m.sourceTurnId ? `cli-${m.sourceTurnId}` : null,
-                }));
+              const isPe = String(convId).startsWith("prompt-eng-");
+              const filtered = [];
+              for (const m of cliMsgs) {
+                if (m.role === "USER") {
+                  const cleaned = cleanTranscriptUserContent(m.content, { isPromptEngineer: isPe });
+                  if (!cleaned) continue;
+                  filtered.push({
+                    ...m,
+                    content: cleaned,
+                    sourceTurnId: m.sourceTurnId ? `cli-${m.sourceTurnId}` : null,
+                  });
+                } else {
+                  filtered.push({
+                    ...m,
+                    sourceTurnId: m.sourceTurnId ? `cli-${m.sourceTurnId}` : null,
+                  });
+                }
+              }
               if (filtered.length > 0) {
                 console.log(
                   `[sync-cli] Sending ${filtered.length} PC CLI message(s) from ${cliId} -> ${convId}`
@@ -169,10 +247,10 @@ function connect() {
     // Reconcile all latest videos with server after any disconnect/restart
     resetReportedMedia();
 
-    const allConversations = discoverLocalConversations(BRAIN_DIR);
+    const allConversations = discoverAllAvailableConversations();
     const recentConversations = allConversations.slice(0, 100);
     console.log(
-      `[connector] Discovered ${allConversations.length} local Antigravity conversation(s) in ${BRAIN_DIR} (sending latest ${recentConversations.length})`
+      `[connector] Discovered ${allConversations.length} local Antigravity conversation(s) (sending latest ${recentConversations.length})`
     );
 
     sendJson({
@@ -210,11 +288,20 @@ function connect() {
 
     if (msg.type === "sync.config" && Array.isArray(msg.linkedConversations)) {
       const nextIds = new Set();
+      const emptyIdsToBackfill = [];
       for (const item of msg.linkedConversations) {
         const id = item.agyConversationId;
         nextIds.add(id);
         if (!linkedOffsets.has(id)) {
           linkedOffsets.set(id, Number(item.lastSyncedOffset || 0));
+        }
+        // If this linked chat has 0 messages on server (e.g. newly re-linked/restored), auto-replay saved history!
+        if (
+          typeof item.messageCount === "number" &&
+          item.messageCount === 0 &&
+          !autoReplayedThisSession.has(id)
+        ) {
+          emptyIdsToBackfill.push(id);
         }
       }
       for (const existing of linkedOffsets.keys()) {
@@ -241,6 +328,10 @@ function connect() {
           });
         }
       }
+      for (const emptyId of emptyIdsToBackfill) {
+        autoReplayedThisSession.add(emptyId);
+        replayConversationTranscript(emptyId);
+      }
       syncAllLinkedTranscripts();
       scanLinkedMedia(
         BRAIN_DIR,
@@ -249,6 +340,10 @@ function connect() {
         CLI_BRAIN_DIR,
         getMappedCliSession
       ).catch(() => {});
+    }
+
+    if (msg.type === "transcript.replay" && msg.conversationId) {
+      replayConversationTranscript(msg.conversationId);
     }
 
     if (msg.type === "media.upload_url") {
