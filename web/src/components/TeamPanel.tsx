@@ -21,6 +21,9 @@ import {
   Crown,
   Search,
   Clock,
+  AlertTriangle,
+  Loader2,
+  X,
 } from "lucide-react";
 
 const MODEL_OPTIONS: { value: string; label: string }[] = [
@@ -67,6 +70,10 @@ export function TeamPanel({
   // Admin Google Email linking for existing accounts
   const [editingEmailUserId, setEditingEmailUserId] = useState<string | null>(null);
   const [emailInput, setEmailInput] = useState("");
+
+  // Nice Delete User confirmation modal state
+  const [deletingUser, setDeletingUser] = useState<UserDto | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   // Admin filters & subscription management
   const [searchQuery, setSearchQuery] = useState("");
@@ -254,13 +261,29 @@ export function TeamPanel({
     }
   }
 
-  async function handleDelete(u: UserDto) {
-    if (!confirm(`Delete user "${u.username}"?`)) return;
+  function handleDelete(u: UserDto) {
+    setError(null);
+    setDeletingUser(u);
+  }
+
+  async function confirmDeleteUser() {
+    if (!deletingUser) return;
+    setConfirmingDelete(true);
+    setError(null);
+    setNotice(null);
     try {
-      await adminUsersApi.remove(u.id);
+      const target = deletingUser;
+      await adminUsersApi.remove(target.id);
+      setDeletingUser(null);
+      setNotice(
+        `Deleted @${target.username} and permanently removed all their chats, videos, social tokens, and publish jobs.`
+      );
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Delete failed");
+      setDeletingUser(null);
+    } finally {
+      setConfirmingDelete(false);
     }
   }
 
@@ -766,6 +789,89 @@ export function TeamPanel({
           })
         )}
       </section>
+
+      {/* Delete User Confirmation Popup Modal */}
+      {deletingUser && (
+        <div
+          onClick={() => {
+            if (!confirmingDelete) setDeletingUser(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4 py-6 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm overflow-hidden rounded-3xl border border-red-500/30 bg-zinc-950 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-zinc-800 bg-gradient-to-r from-red-950/50 via-zinc-900 to-zinc-950 px-5 py-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-red-500/20 text-red-400 ring-1 ring-red-500/30">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-bold text-white">
+                    Delete @{deletingUser.username}?
+                  </h3>
+                  <p className="truncate text-[11px] text-zinc-400">
+                    {deletingUser.channelName || deletingUser.username}
+                    {deletingUser.email ? ` • ${deletingUser.email}` : ""}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={confirmingDelete}
+                onClick={() => setDeletingUser(null)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 p-5">
+              <p className="text-xs leading-relaxed text-zinc-300">
+                This action is <strong className="text-red-300">permanent</strong>{" "}
+                and cannot be undone. Everything belonging to this user will be
+                completely removed:
+              </p>
+              <ul className="space-y-1.5 rounded-2xl border border-zinc-800/80 bg-zinc-900/60 p-3 text-[11px] text-zinc-300">
+                <li>• User account, login &amp; subscription record</li>
+                <li>• All linked chats (Video, Analyze, Prompt) &amp; message history</li>
+                <li>• All video library records &amp; publish jobs</li>
+                <li>• All connected YouTube, Facebook, Instagram &amp; Drive tokens</li>
+              </ul>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={confirmingDelete}
+                  onClick={() => setDeletingUser(null)}
+                  className="flex-1 rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={confirmingDelete}
+                  onClick={confirmDeleteUser}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-red-950/50 transition hover:bg-red-500 disabled:opacity-50"
+                >
+                  {confirmingDelete ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Deleting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Delete All Data</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
