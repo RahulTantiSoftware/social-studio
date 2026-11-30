@@ -53,6 +53,7 @@ app:
     meta:
       app-id: ${META_APP_ID:}
       app-secret: ${META_APP_SECRET:}
+      config-id: ${META_LOGIN_CONFIG_ID:3068650690145846}
     instagram:
       app-id: ${INSTAGRAM_APP_ID:}
       app-secret: ${INSTAGRAM_APP_SECRET:}

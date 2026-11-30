@@ -63,6 +63,7 @@ public class SocialOAuthService {
     private final String googleClientSecret;
     private final String metaAppId;
     private final String metaAppSecret;
+    private String metaLoginConfigId = "";
     private final String instagramAppId;
     private final String instagramAppSecret;
     private final byte[] stateKeyBytes;
@@ -96,6 +97,11 @@ public class SocialOAuthService {
         this.instagramAppId = instagramAppId == null ? "" : instagramAppId.trim();
         this.instagramAppSecret = instagramAppSecret == null ? "" : instagramAppSecret.trim();
         this.stateKeyBytes = stateSecret.getBytes(StandardCharsets.UTF_8);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setMetaLoginConfigId(@Value("${app.oauth.meta.config-id:}") String metaLoginConfigId) {
+        this.metaLoginConfigId = metaLoginConfigId == null ? "" : metaLoginConfigId.trim();
     }
 
     public boolean isDirectInstagramLoginConfigured() {
@@ -186,21 +192,36 @@ public class SocialOAuthService {
                         + "&response_type=code"
                         + "&scope=" + enc("instagram_business_basic,instagram_business_content_publish")
                         + "&state=" + enc(state)
-                    : "https://www.facebook.com/v21.0/dialog/oauth"
-                        + "?client_id=" + enc(metaAppId)
-                        + "&redirect_uri=" + redirect
-                        + "&response_type=code"
-                        + "&auth_type=rerequest"
-                        + "&scope=" + enc("instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement")
-                        + "&state=" + enc(state);
-            case FACEBOOK -> "https://www.facebook.com/v21.0/dialog/oauth"
-                    + "?client_id=" + enc(metaAppId)
-                    + "&redirect_uri=" + redirect
-                    + "&response_type=code"
-                    + "&auth_type=rerequest"
-                    + "&scope=" + enc("pages_show_list,pages_read_engagement,pages_manage_posts")
-                    + "&state=" + enc(state);
+                    : buildMetaOAuthUrl(
+                        redirect,
+                        state,
+                        "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement"
+                    );
+            case FACEBOOK -> buildMetaOAuthUrl(
+                    redirect,
+                    state,
+                    "pages_show_list,pages_read_engagement,pages_manage_posts"
+            );
         };
+    }
+
+    private String buildMetaOAuthUrl(String encodedRedirect, String state, String fallbackScope) {
+        if (!metaLoginConfigId.isEmpty()) {
+            return "https://www.facebook.com/v21.0/dialog/oauth"
+                    + "?client_id=" + enc(metaAppId)
+                    + "&redirect_uri=" + encodedRedirect
+                    + "&response_type=code"
+                    + "&override_default_response_type=true"
+                    + "&config_id=" + enc(metaLoginConfigId)
+                    + "&state=" + enc(state);
+        }
+        return "https://www.facebook.com/v21.0/dialog/oauth"
+                + "?client_id=" + enc(metaAppId)
+                + "&redirect_uri=" + encodedRedirect
+                + "&response_type=code"
+                + "&auth_type=rerequest"
+                + "&scope=" + enc(fallbackScope)
+                + "&state=" + enc(state);
     }
 
     @Transactional
