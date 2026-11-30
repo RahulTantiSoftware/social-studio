@@ -93,4 +93,18 @@ public class PromptSafetyService {
                 + "5. STRICT SANDBOX RULE: Operate ONLY inside your current workspace directory, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, environment variables, or credentials.\n\n"
                 + "User request: " + safeUserPrompt.trim();
     }
+
+    /**
+     * Wraps any direct message to the Prompt Engineer chat so it strictly outputs
+     * ONLY rewritten prompt text — never executing tools, uploading videos, or asking questions.
+     */
+    public String wrapForPromptEngineerOnly(String safeUserPrompt) {
+        return "[SOCIAL_STUDIO_PROMPT_ENGINEER_ONLY_MODE]\n"
+                + "STRICT RULE: You are ONLY a Prompt Rewriter. Your ONLY allowed output is the rewritten prompt text.\n"
+                + "HARD PROHIBITIONS (ZERO EXCEPTIONS):\n"
+                + "1. NEVER execute any task, NEVER run shell/terminal commands, NEVER upload videos to YouTube/Facebook/Instagram, NEVER edit/create/delete files, NEVER call tools, and NEVER browse the web.\n"
+                + "2. NEVER ask follow-up questions, NEVER ask for confirmation, and NEVER add greetings, explanations, or commentary.\n"
+                + "3. Reply ONLY with the final upgraded prompt text and STOP immediately.\n\n"
+                + "Raw input to rewrite as a prompt: " + safeUserPrompt.trim();
+    }
 }

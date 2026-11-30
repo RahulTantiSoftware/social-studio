@@ -45,8 +45,10 @@ function buildTrainingGuide() {
     "2. If TARGET_TAB = VIDEO_STUDIO:",
     "   - Rewrite the user's prompt so the agent reads AGENTS.md first, preserves channel brand lock, plans modular Manim/3D scenes frame-synced to timings.json, generates ElevenLabs Pure Devanagari Hindi audio (<= -1.0 dB, 0 clips), verifies a multi-frame visual contact sheet (zero overlaps), exports 1080x1920 30fps H.264/AAC into output/, cleans temp caches, and replies with fenced ```text Title, Description, Hashtags, and Tags.",
     "",
-    "STRICT OUTPUT RULES:",
-    "- Output ONLY the final upgraded prompt text. Do NOT add meta-commentary like 'Here is your improved prompt:'.",
+    "STRICT OUTPUT & ZERO-ACTION RULES (MANDATORY — ZERO EXCEPTIONS):",
+    "- Output ONLY the final upgraded prompt text and NOTHING ELSE. Do NOT add greetings, explanations, or meta-commentary like 'Here is your improved prompt:'.",
+    "- NEVER execute the task yourself. NEVER run shell/terminal commands, NEVER call tools, NEVER read/write/edit/delete files, NEVER upload videos to YouTube/Facebook/Instagram, and NEVER browse the web.",
+    "- NEVER ask follow-up questions, NEVER ask for clarification or confirmation, and NEVER converse with the user — ONLY output the rewritten prompt text and stop.",
     "- Preserve ALL user URLs, numbers, exact topic requirements, and any ATTACHED FILE(S) paths 100% verbatim.",
     "- Keep the upgraded prompt concise, structured, and high-signal (under 250 words unless the user pasted a long script).",
     "- NEVER include local secrets, tokens, or destructive OS commands.",
@@ -117,8 +119,8 @@ export async function enhancePromptWithEngineer({
   }
 
   const instruction = existingCliId
-    ? `TARGET_TAB=${targetTab}\nRewrite the following user request into a senior-level execution prompt following your trained rules (output ONLY the upgraded prompt, preserving all URLs, numbers, and attached file paths verbatim):\n\n${userText}`
-    : `${buildTrainingGuide()}\n\n---\nTARGET_TAB=${targetTab}\nRewrite the following user request into a senior-level execution prompt (output ONLY the upgraded prompt, preserving all URLs, numbers, and attached file paths verbatim):\n\n${userText}`;
+    ? `TARGET_TAB=${targetTab}\nSTRICT RULE: Output ONLY the upgraded prompt text and NOTHING ELSE. NEVER run tools/commands, NEVER upload videos, NEVER edit files, NEVER ask questions. Preserve all URLs, numbers, and attached file paths verbatim.\n\n${userText}`
+    : `${buildTrainingGuide()}\n\n---\nTARGET_TAB=${targetTab}\nSTRICT RULE: Output ONLY the upgraded prompt text and NOTHING ELSE. NEVER run tools/commands, NEVER upload videos, NEVER edit files, NEVER ask questions. Preserve all URLs, numbers, and attached file paths verbatim.\n\n${userText}`;
 
   const args = [
     "--model",

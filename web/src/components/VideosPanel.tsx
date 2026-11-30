@@ -256,7 +256,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
   const [selectedPlatforms, setSelectedPlatforms] = useState<SocialPlatform[]>([
     "YOUTUBE",
   ]);
-  const [uploadPrompt, setUploadPrompt] = useState("");
+  const [extraUploadNote, setExtraUploadNote] = useState("");
   const [visibility, setVisibility] = useState<
     "PUBLIC" | "UNLISTED" | "PRIVATE"
   >("PRIVATE");
@@ -346,64 +346,26 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
     const initialPlatforms: SocialPlatform[] =
       connectedPlatforms.length > 0 ? connectedPlatforms : ["YOUTUBE"];
     setSelectedPlatforms(initialPlatforms);
-    setUploadPrompt(
-      buildUploadPromptTemplate(
-        v.fileName,
-        initialPlatforms,
-        defaultVisibility,
-        null
-      )
-    );
+    setExtraUploadNote("");
     setError(null);
   }
 
   function togglePlatform(platform: SocialPlatform) {
-    setSelectedPlatforms((prev) => {
-      const next = prev.includes(platform)
+    setSelectedPlatforms((prev) =>
+      prev.includes(platform)
         ? prev.filter((x) => x !== platform)
-        : [...prev, platform];
-      if (publishingVideo) {
-        setUploadPrompt(
-          buildUploadPromptTemplate(
-            publishingVideo.fileName,
-            next,
-            visibility,
-            scheduleEnabled ? scheduledLocal : null
-          )
-        );
-      }
-      return next;
-    });
+        : [...prev, platform]
+    );
   }
 
   function handleVisibilityChange(nextVis: "PUBLIC" | "UNLISTED" | "PRIVATE") {
     setVisibility(nextVis);
-    if (publishingVideo) {
-      setUploadPrompt(
-        buildUploadPromptTemplate(
-          publishingVideo.fileName,
-          selectedPlatforms,
-          nextVis,
-          scheduleEnabled ? scheduledLocal : null
-        )
-      );
-    }
   }
 
   function handleScheduleModeChange(enabled: boolean, customLocal?: string) {
     const nextLocal = customLocal ?? (scheduledLocal || defaultScheduleLocal());
     setScheduleEnabled(enabled);
     if (enabled) setScheduledLocal(nextLocal);
-    if (publishingVideo) {
-      setUploadPrompt(
-        buildUploadPromptTemplate(
-          publishingVideo.fileName,
-          selectedPlatforms,
-          visibility,
-          enabled ? nextLocal : null
-        )
-      );
-    }
   }
 
   function applySchedulePreset(kind: "2h" | "today19" | "tom9" | "tom18") {
@@ -428,12 +390,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
 
   async function handlePublishSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (
-      !publishingVideo ||
-      selectedPlatforms.length === 0 ||
-      !uploadPrompt.trim()
-    )
-      return;
+    if (!publishingVideo || selectedPlatforms.length === 0) return;
     let scheduledIso: string | null = null;
     if (scheduleEnabled) {
       const parsed = new Date(scheduledLocal);
@@ -453,10 +410,21 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
         )
         .map((a) => a.id);
 
+      const basePrompt = buildUploadPromptTemplate(
+        publishingVideo.fileName,
+        selectedPlatforms,
+        visibility,
+        scheduleEnabled ? scheduledLocal : null
+      );
+      const trimmedExtra = extraUploadNote.trim();
+      const finalPrompt = trimmedExtra
+        ? `${basePrompt}\n- Extra user instructions: ${trimmedExtra}`
+        : basePrompt;
+
       await publishApi.publishViaChat(publishingVideo.id, {
         platforms: selectedPlatforms,
         socialAccountIds: matchedAccountIds,
-        prompt: uploadPrompt.trim(),
+        prompt: finalPrompt,
         scheduledAt: scheduledIso,
         visibility,
       });
@@ -467,8 +435,8 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
         .join(", ");
       setChatNotice(
         scheduledIso
-          ? `Sent scheduled upload (${formatDateTime(scheduledIso)}) for ${chosenNames} to your linked Chat.`
-          : `Sent upload prompt for ${chosenNames} to your linked Chat.`
+          ? `Sent scheduled upload (${formatDateTime(scheduledIso)}) for ${chosenNames} to your Video Chat.`
+          : `Sent upload request for ${chosenNames} to your Video Chat.`
       );
       setPublishingVideo(null);
       await loadAll(true);
@@ -1332,33 +1300,15 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
               </div>
 
               <div>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <label className="truncate text-[11px] font-medium text-zinc-400">
-                    Full Chat Upload Prompt
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setUploadPrompt(
-                        buildUploadPromptTemplate(
-                          publishingVideo.fileName,
-                          selectedPlatforms,
-                          visibility,
-                          scheduleEnabled ? scheduledLocal : null
-                        )
-                      )
-                    }
-                    className="shrink-0 whitespace-nowrap text-[10px] font-medium text-indigo-400 hover:text-indigo-300"
-                  >
-                    Reset template
-                  </button>
-                </div>
-                <textarea
-                  rows={5}
-                  required
-                  value={uploadPrompt}
-                  onChange={(e) => setUploadPrompt(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-white placeholder-zinc-600"
+                <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                  Extra Instructions (optional)
+                </label>
+                <input
+                  type="text"
+                  value={extraUploadNote}
+                  onChange={(e) => setExtraUploadNote(e.target.value)}
+                  placeholder="e.g. Hinglish title, add exam date, custom hashtags..."
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-600 focus:border-indigo-500/60 focus:outline-none"
                 />
               </div>
 
@@ -1450,11 +1400,7 @@ export function VideosPanel({ refreshSignal }: { refreshSignal: number }) {
 
               <button
                 type="submit"
-                disabled={
-                  submitting ||
-                  selectedPlatforms.length === 0 ||
-                  !uploadPrompt.trim()
-                }
+                disabled={submitting || selectedPlatforms.length === 0}
                 className="w-full whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-xs font-semibold text-white hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
               >
                 {submitting

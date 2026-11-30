@@ -453,9 +453,14 @@ public class ConversationController {
         // Execution mode is controlled strictly by Admin in Team settings (never overridable by operators)
         String execMode = conv.getExecutionMode();
 
-        String wrappedPrompt = "ANALYZE".equalsIgnoreCase(conv.getChatType())
-                ? promptSafetyService.wrapForAnalyzerExecution(prompt)
-                : promptSafetyService.wrapForSafeExecution(prompt);
+        String wrappedPrompt;
+        if ("PROMPT_ENGINEER".equalsIgnoreCase(conv.getChatType())) {
+            wrappedPrompt = promptSafetyService.wrapForPromptEngineerOnly(prompt);
+        } else if ("ANALYZE".equalsIgnoreCase(conv.getChatType())) {
+            wrappedPrompt = promptSafetyService.wrapForAnalyzerExecution(prompt);
+        } else {
+            wrappedPrompt = promptSafetyService.wrapForSafeExecution(prompt);
+        }
 
         boolean dispatched = connectorHubService.sendToConnector(Map.of(
                 "type", "chat.send",

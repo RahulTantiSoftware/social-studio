@@ -159,23 +159,28 @@ public class PublishController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Video is not synced to Cloudflare R2 yet");
         }
 
-        // Resolve target linked conversation
+        // Resolve target linked VIDEO conversation (never route uploads to ANALYZE or PROMPT_ENGINEER chats)
         UserConversation conv = null;
         if (req.conversationId() != null && !req.conversationId().isBlank()) {
-            conv = conversationRepository.findById(req.conversationId()).orElse(null);
+            UserConversation candidate = conversationRepository.findById(req.conversationId()).orElse(null);
+            if (isVideoConversation(candidate)) {
+                conv = candidate;
+            }
         }
-        if (conv == null && media.getConversation() != null) {
+        if (conv == null && isVideoConversation(media.getConversation())) {
             conv = media.getConversation();
         }
+        if (conv == null && media.getUser() != null) {
+            conv = findVideoConversationForUser(media.getUser().getId());
+        }
         if (conv == null) {
-            List<UserConversation> userConvs = conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId());
-            if (!userConvs.isEmpty()) conv = userConvs.getFirst();
+            conv = findVideoConversationForUser(user.getId());
         }
         if (conv == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "No Antigravity conversation linked yet. Link a conversation in the Chats tab first.");
+                    "No Video Studio conversation linked yet. Link a Video chat in the Chats tab first.");
         }
-        if (media.getConversation() == null) {
+        if (media.getConversation() == null || !isVideoConversation(media.getConversation())) {
             media.setConversation(conv);
             mediaAssetRepository.save(media);
         }
@@ -393,5 +398,23 @@ public class PublishController {
         PublishJob saved = publishJobRepository.save(job);
         publishService.executeJobAsync(saved.getId());
         return PublishJobDto.from(saved);
+    }
+
+    private boolean isVideoConversation(UserConversation conv) {
+        if (conv == null) return false;
+        String agyId = conv.getAgyConversationId();
+        if (agyId != null && (agyId.startsWith("analyze-") || agyId.startsWith("prompt-eng-"))) {
+            return false;
+        }
+        String type = conv.getChatType();
+        return type == null || type.isBlank() || "VIDEO".equalsIgnoreCase(type);
+    }
+
+    private UserConversation findVideoConversationForUser(String userId) {
+        if (userId == null || userId.isBlank()) return null;
+        return conversationRepository.findByUserIdOrderByLinkedAtDesc(userId).stream()
+                .filter(this::isVideoConversation)
+                .findFirst()
+                .orElse(null);
     }
 }
