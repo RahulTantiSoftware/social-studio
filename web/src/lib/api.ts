@@ -470,6 +470,11 @@ export const mediaApi = {
       method: "POST",
       body: JSON.stringify({ keepLatest }),
     }),
+  syncDrive: () =>
+    apiFetch<{ importedCount: number; totalVideos: number; videos: MediaAssetDto[] }>(
+      "/api/media/sync-drive",
+      { method: "POST" }
+    ),
 };
 
 export interface ChatAttachmentRef {

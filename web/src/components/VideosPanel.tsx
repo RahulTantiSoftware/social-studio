@@ -275,6 +275,29 @@ export function VideosPanel({
   // Clean Drive modal state
   const [cleanModalOpen, setCleanModalOpen] = useState(false);
   const [cleaningDrive, setCleaningDrive] = useState(false);
+  const [syncingDrive, setSyncingDrive] = useState(false);
+
+  async function handleSyncDrive() {
+    setSyncingDrive(true);
+    setError(null);
+    setChatNotice(null);
+    try {
+      const res = await mediaApi.syncDrive();
+      if (Array.isArray(res.videos)) {
+        setVideos(res.videos);
+      }
+      setChatNotice(
+        res.importedCount > 0
+          ? `Restored ${res.importedCount} video${res.importedCount === 1 ? "" : "s"} from Google Drive!`
+          : `Google Drive synced (${res.totalVideos} video${res.totalVideos === 1 ? "" : "s"} in library).`
+      );
+      await loadAll(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to sync from Google Drive");
+    } finally {
+      setSyncingDrive(false);
+    }
+  }
 
   async function loadAll(silent = false) {
     if (!silent) setLoading(true);
@@ -767,21 +790,34 @@ export function VideosPanel({
           </div>
         )}
 
-        {/* Row 3: Library Summary + Clean Drive Action */}
+        {/* Row 3: Library Summary + Sync / Clean Drive Actions */}
         <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-zinc-800/70 pt-2.5">
           <div className="truncate text-[11px] font-medium text-zinc-300">
             {sortedVideos.length} video{sortedVideos.length === 1 ? "" : "s"}
             {totalLibraryMb ? ` • ${totalLibraryMb}` : ""}
           </div>
-          {sortedVideos.length > 0 && (
-            <button
-              onClick={() => setCleanModalOpen(true)}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20"
-            >
-              <Eraser className="h-3.5 w-3.5 shrink-0" />
-              Clean Drive
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {storage?.reachable && (
+              <button
+                type="button"
+                disabled={syncingDrive}
+                onClick={handleSyncDrive}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5 text-[11px] font-semibold text-indigo-200 transition hover:bg-indigo-500/20 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${syncingDrive ? "animate-spin" : ""}`} />
+                {syncingDrive ? "Syncing..." : "Sync Drive"}
+              </button>
+            )}
+            {sortedVideos.length > 0 && (
+              <button
+                onClick={() => setCleanModalOpen(true)}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20"
+              >
+                <Eraser className="h-3.5 w-3.5 shrink-0" />
+                Clean Drive
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -820,6 +856,17 @@ export function VideosPanel({
             Generate a video in Chats — it automatically saves metadata in DB,
             uploads to your Google Drive, and appears here.
           </p>
+          {storage?.reachable && (
+            <button
+              type="button"
+              disabled={syncingDrive}
+              onClick={handleSyncDrive}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingDrive ? "animate-spin" : ""}`} />
+              <span>{syncingDrive ? "Syncing from Google Drive..." : "Sync Videos from Google Drive"}</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-4">

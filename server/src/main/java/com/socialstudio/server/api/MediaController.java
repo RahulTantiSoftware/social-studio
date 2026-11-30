@@ -3,6 +3,7 @@ package com.socialstudio.server.api;
 import com.socialstudio.server.domain.MediaAsset;
 import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
+import com.socialstudio.server.domain.UserConversation;
 import com.socialstudio.server.media.GoogleDriveStorageService;
 import com.socialstudio.server.media.R2StorageService;
 import com.socialstudio.server.realtime.SseHubService;
@@ -11,6 +12,8 @@ import com.socialstudio.server.repository.UserConversationRepository;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -18,10 +21,13 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @RestController
 @RequestMapping("/api/media")
@@ -120,11 +126,14 @@ public class MediaController {
             String aspectRatio
     ) {}
 
+    private static final Logger log = LoggerFactory.getLogger(MediaController.class);
+
     private final MediaAssetRepository mediaAssetRepository;
     private final UserConversationRepository conversationRepository;
     private final R2StorageService r2StorageService;
     private final GoogleDriveStorageService googleDriveStorageService;
     private final SseHubService sseHubService;
+    private final Map<String, Instant> lastAutoDriveSync = new ConcurrentHashMap<>();
 
     public MediaController(
             MediaAssetRepository mediaAssetRepository,
@@ -284,7 +293,108 @@ public class MediaController {
     @GetMapping
     public List<MediaAssetDto> listMedia(@AuthenticationPrincipal User user) {
         List<MediaAsset> list = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+        if (list.isEmpty()) {
+            Instant last = lastAutoDriveSync.get(user.getId());
+            if (last == null || last.isBefore(Instant.now().minusSeconds(120))) {
+                lastAutoDriveSync.put(user.getId(), Instant.now());
+                try {
+                    int imported = syncUserVideosFromDrive(user);
+                    if (imported > 0) {
+                        list = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+                    }
+                } catch (Exception e) {
+                    log.debug("Auto Drive video sync skipped for {}: {}", user.getUsername(), e.getMessage());
+                }
+            }
+        }
         return list.stream().map(m -> MediaAssetDto.from(m, r2StorageService)).toList();
+    }
+
+    @PostMapping("/sync-drive")
+    public Map<String, Object> syncFromDrive(@AuthenticationPrincipal User user) {
+        if (googleDriveStorageService.findDriveAccount(user.getId()).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Connect Google Drive in the Social tab first");
+        }
+        lastAutoDriveSync.put(user.getId(), Instant.now());
+        int imported = syncUserVideosFromDrive(user);
+        List<MediaAssetDto> all = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId())
+                .stream()
+                .map(m -> MediaAssetDto.from(m, r2StorageService))
+                .toList();
+        return Map.of(
+                "importedCount", imported,
+                "totalVideos", all.size(),
+                "videos", all
+        );
+    }
+
+    private int syncUserVideosFromDrive(User user) {
+        Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccount(user.getId());
+        if (driveOpt.isEmpty()) return 0;
+
+        List<GoogleDriveStorageService.DriveMediaItem> driveItems =
+                googleDriveStorageService.listStudioVideos(driveOpt.get());
+        if (driveItems.isEmpty()) return 0;
+
+        List<MediaAsset> existing = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+        Set<String> existingDriveIds = new HashSet<>();
+        for (MediaAsset m : existing) {
+            if (m.getDriveFileId() != null && !m.getDriveFileId().isBlank()) {
+                existingDriveIds.add(m.getDriveFileId().trim());
+            }
+            String extracted = GoogleDriveStorageService.extractFileId(m.getR2VideoKey());
+            if (extracted != null && !extracted.isBlank()) {
+                existingDriveIds.add(extracted.trim());
+            }
+        }
+
+        UserConversation videoConv = conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId()).stream()
+                .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()))
+                .findFirst()
+                .orElse(null);
+
+        int imported = 0;
+        for (GoogleDriveStorageService.DriveMediaItem item : driveItems) {
+            if (existingDriveIds.contains(item.videoFileId())) continue;
+            MediaAsset asset = new MediaAsset();
+            asset.setUser(user);
+            asset.setConversation(videoConv);
+            asset.setLocalFilePath(item.fileName());
+            asset.setDisplayTitle(prettyTitleFromFileName(item.fileName()));
+            asset.setStorageProvider("GOOGLE_DRIVE");
+            asset.setDriveFileId(item.videoFileId());
+            asset.setDriveWebUrl(GoogleDriveStorageService.viewUrl(item.videoFileId()));
+            asset.setR2VideoKey(GoogleDriveStorageService.GDRIVE_PREFIX + item.videoFileId());
+            if (item.thumbFileId() != null && !item.thumbFileId().isBlank()) {
+                asset.setR2ThumbKey(GoogleDriveStorageService.GDRIVE_PREFIX + item.thumbFileId());
+            }
+            asset.setFileSizeBytes(item.fileSizeBytes());
+            asset.setDurationSec(item.durationSec());
+            asset.setResolution(item.resolution());
+            asset.setAspectRatio(item.aspectRatio());
+            asset.setSyncStatus(MediaAsset.SyncStatus.READY);
+            Instant ts = item.createdAt() != null ? item.createdAt() : Instant.now();
+            asset.setCreatedAt(ts);
+            asset.setUpdatedAt(ts);
+            mediaAssetRepository.save(asset);
+            existingDriveIds.add(item.videoFileId());
+            imported++;
+        }
+
+        if (imported > 0) {
+            log.info("Synced {} existing Google Drive video(s) into library for user @{}", imported, user.getUsername());
+        }
+        return imported;
+    }
+
+    private String prettyTitleFromFileName(String fileName) {
+        if (fileName == null || fileName.isBlank()) return "Video";
+        String title = fileName.replaceAll("\\.[^.]+$", "")
+                .replaceFirst("^(?:RivaanshPrep|GramGyanKendra|BrainoraSP|Brainora)[_-]+", "")
+                .replaceAll("[_-]+(?:1080x1920|1920x1080|9x16|16x9)$", "")
+                .replaceAll("[_-]+", " ")
+                .trim();
+        return title.isBlank() ? fileName : title;
     }
 
     @GetMapping("/{id}")

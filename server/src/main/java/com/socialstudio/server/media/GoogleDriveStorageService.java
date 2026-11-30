@@ -18,6 +18,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -244,6 +247,130 @@ public class GoogleDriveStorageService {
             log.warn("Failed to delete Google Drive file {}: {}", fileId, e.getMessage());
             return false;
         }
+    }
+
+    public record DriveMediaItem(
+            String videoFileId,
+            String thumbFileId,
+            String fileName,
+            Long fileSizeBytes,
+            Integer durationSec,
+            String resolution,
+            String aspectRatio,
+            Instant createdAt
+    ) {}
+
+    /**
+     * Lists all non-trashed videos (and pairs their matching *_thumb.jpg/png thumbnails)
+     * created by Social Studio inside the user's connected Google Drive.
+     * Used to automatically restore a user's video library when reconnecting Google Drive.
+     */
+    public List<DriveMediaItem> listStudioVideos(SocialAccount driveAcc) {
+        List<JsonNode> allFiles = new ArrayList<>();
+        try {
+            String accessToken = oauthService.getValidAccessToken(driveAcc);
+            String q = "trashed=false and (mimeType contains 'video/' or name contains '_thumb.' or mimeType contains 'image/')";
+            String pageToken = null;
+            for (int page = 0; page < 3; page++) {
+                String url = "https://www.googleapis.com/drive/v3/files?q="
+                        + URLEncoder.encode(q, StandardCharsets.UTF_8)
+                        + "&orderBy=createdTime+desc&pageSize=100"
+                        + "&fields=nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,videoMediaMetadata(width,height,durationMillis))"
+                        + (pageToken != null && !pageToken.isBlank()
+                            ? "&pageToken=" + URLEncoder.encode(pageToken, StandardCharsets.UTF_8)
+                            : "");
+                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                        .header("Authorization", "Bearer " + accessToken)
+                        .GET()
+                        .build();
+                HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (res.statusCode() >= 300) {
+                    log.warn("Google Drive listStudioVideos failed ({}): {}", res.statusCode(), res.body());
+                    break;
+                }
+                JsonNode root = objectMapper.readTree(res.body());
+                JsonNode files = root.path("files");
+                if (files.isArray()) {
+                    for (JsonNode f : files) {
+                        allFiles.add(f);
+                    }
+                }
+                pageToken = root.path("nextPageToken").asString("");
+                if (pageToken.isBlank()) break;
+            }
+        } catch (Exception e) {
+            log.warn("Failed listing Google Drive studio videos: {}", e.getMessage());
+            return List.of();
+        }
+
+        // Index thumbnails by lowercase filename stem (strip "_thumb.<ext>")
+        Map<String, String> thumbByStem = new HashMap<>();
+        for (JsonNode f : allFiles) {
+            String id = f.path("id").asString("").trim();
+            String name = f.path("name").asString("").trim();
+            String lower = name.toLowerCase();
+            if (!id.isBlank() && lower.matches(".*_thumb\\.(jpg|jpeg|png|webp)$")) {
+                String stem = lower.replaceAll("_thumb\\.(jpg|jpeg|png|webp)$", "");
+                thumbByStem.putIfAbsent(stem, id);
+            }
+        }
+
+        List<DriveMediaItem> videos = new ArrayList<>();
+        for (JsonNode f : allFiles) {
+            String id = f.path("id").asString("").trim();
+            String name = f.path("name").asString("").trim();
+            String mime = f.path("mimeType").asString("").toLowerCase();
+            String lower = name.toLowerCase();
+            boolean isVideo = mime.startsWith("video/")
+                    || lower.endsWith(".mp4")
+                    || lower.endsWith(".mov")
+                    || lower.endsWith(".webm")
+                    || lower.endsWith(".mkv");
+            if (id.isBlank() || name.isBlank() || !isVideo) continue;
+
+            long size = parseLong(f.path("size").asString("0"));
+            if (size <= 0L) continue;
+
+            String stem = lower.replaceAll("\\.[^.]+$", "");
+            String thumbId = thumbByStem.get(stem);
+
+            Instant created = parseInstantOrNow(
+                    f.path("createdTime").asString(""),
+                    f.path("modifiedTime").asString("")
+            );
+
+            JsonNode vmeta = f.path("videoMediaMetadata");
+            Integer width = vmeta.has("width") && !vmeta.get("width").isNull() ? vmeta.get("width").asInt() : null;
+            Integer height = vmeta.has("height") && !vmeta.get("height").isNull() ? vmeta.get("height").asInt() : null;
+            long durMs = parseLong(vmeta.path("durationMillis").asString("0"));
+            Integer durationSec = durMs > 0 ? (int) Math.max(1L, Math.round(durMs / 1000.0)) : null;
+
+            String resolution = (width != null && height != null && width > 0 && height > 0)
+                    ? width + "x" + height
+                    : null;
+            String aspectRatio = null;
+            if (width != null && height != null && width > 0 && height > 0) {
+                if (height > width) aspectRatio = "9:16";
+                else if (width > height) aspectRatio = "16:9";
+                else aspectRatio = "1:1";
+            }
+
+            videos.add(new DriveMediaItem(id, thumbId, name, size, durationSec, resolution, aspectRatio, created));
+        }
+
+        return videos;
+    }
+
+    private static Instant parseInstantOrNow(String primary, String fallback) {
+        for (String candidate : List.of(primary != null ? primary : "", fallback != null ? fallback : "")) {
+            if (!candidate.isBlank()) {
+                try {
+                    return Instant.parse(candidate.trim());
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return Instant.now();
     }
 
     private static long parseLong(String value) {
