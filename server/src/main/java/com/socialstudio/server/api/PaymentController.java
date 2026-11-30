@@ -184,9 +184,23 @@ public class PaymentController {
 
             pendingOrders.put(orderId, new PendingOrder(user.getId(), amountPaise, Instant.now()));
 
-            String contact = user.getContactInfo() != null ? user.getContactInfo().trim() : "";
-            String prefillEmail = contact.contains("@") ? contact : "";
-            String prefillPhone = !contact.contains("@") ? contact.replaceAll("[^0-9+]", "") : "";
+            String prefillEmail = (user.getEmail() != null && user.getEmail().contains("@"))
+                    ? user.getEmail().trim()
+                    : "";
+            String prefillPhone = (user.getMobileNumber() != null && !user.getMobileNumber().isBlank())
+                    ? user.getMobileNumber().replaceAll("[^0-9+]", "")
+                    : "";
+            if (prefillEmail.isEmpty() || prefillPhone.isEmpty()) {
+                String contact = user.getContactInfo() != null ? user.getContactInfo().trim() : "";
+                for (String part : contact.split("[•,|\\s]+")) {
+                    String p = part.trim();
+                    if (prefillEmail.isEmpty() && p.contains("@") && p.contains(".")) {
+                        prefillEmail = p;
+                    } else if (prefillPhone.isEmpty() && p.replaceAll("[^0-9]", "").length() >= 10) {
+                        prefillPhone = p.replaceAll("[^0-9+]", "");
+                    }
+                }
+            }
 
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("orderId", orderId);
@@ -227,17 +241,22 @@ public class PaymentController {
         String paymentId = req.razorpayPaymentId().trim();
         String providedSig = req.razorpaySignature().trim().toLowerCase();
 
-        PendingOrder pending = pendingOrders.get(orderId);
-        if (pending == null || !pending.userId().equals(principal.getId())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Order not found or does not belong to your account");
-        }
-
         String expectedSig = hmacSha256Hex(orderId + "|" + paymentId, keySecret);
         if (!MessageDigest.isEqual(
                 expectedSig.getBytes(StandardCharsets.UTF_8),
                 providedSig.getBytes(StandardCharsets.UTF_8))) {
             log.warn("Razorpay signature mismatch for user={} order={}", principal.getUsername(), orderId);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Payment signature verification failed");
+        }
+
+        // Verify order belongs to this user (check in-memory cache first, fallback to Razorpay Orders API if server restarted)
+        PendingOrder pending = pendingOrders.get(orderId);
+        if (pending != null) {
+            if (!pending.userId().equals(principal.getId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Order does not belong to your account");
+            }
+        } else if (!verifyOrderOwnershipWithRazorpay(orderId, principal.getId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Order could not be verified for your account");
         }
 
         pendingOrders.remove(orderId);
@@ -432,8 +451,33 @@ public class PaymentController {
                 "conversationId", baseAgyId,
                 "folderName", safeFolder,
                 "channelName", brand,
-                "username", user.getUsername()
+                "username", user.getUsername(),
+                "contentNiche", user.getContentNiche() != null ? user.getContentNiche() : ""
         ));
+    }
+
+    private boolean verifyOrderOwnershipWithRazorpay(String orderId, String expectedUserId) {
+        try {
+            String basicAuth = Base64.getEncoder()
+                    .encodeToString((keyId + ":" + keySecret).getBytes(StandardCharsets.UTF_8));
+            HttpRequest httpReq = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.razorpay.com/v1/orders/" + java.net.URLEncoder.encode(orderId, StandardCharsets.UTF_8)))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Basic " + basicAuth)
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                return false;
+            }
+            JsonNode json = objectMapper.readTree(resp.body());
+            String notesUserId = json.path("notes").path("userId").asString("");
+            int amount = json.path("amount").asInt(0);
+            return expectedUserId.equals(notesUserId) && amount >= monthlyPriceInr * 100;
+        } catch (Exception e) {
+            log.warn("Failed to verify order {} with Razorpay API: {}", orderId, e.getMessage());
+            return false;
+        }
     }
 
     private String sanitizeWorkspaceFolder(String channelName, String username) {

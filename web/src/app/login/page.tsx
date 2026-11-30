@@ -7,7 +7,6 @@ import {
   Sparkles,
   Lock,
   User as UserIcon,
-  Tv,
   Loader2,
   ChevronDown,
   ChevronUp,
@@ -16,7 +15,6 @@ import {
 
 export default function LoginPage() {
   const router = useRouter();
-  const [channelName, setChannelName] = useState("");
   const [capacity, setCapacity] = useState<StudioCapacityDto | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +65,7 @@ export default function LoginPage() {
     setError(null);
     setGoogleLoading(true);
     try {
-      const { authUrl } = await authApi.googleStart(channelName.trim() || undefined);
+      const { authUrl } = await authApi.googleStart();
       window.location.href = authUrl;
     } catch (err) {
       setError(
@@ -122,26 +120,8 @@ export default function LoginPage() {
           )}
         </div>
 
-        {/* Channel / Brand Name (optional pre-fill for new creators) */}
+        {/* Pure Google-Only Sign In & Sign Up */}
         <div className="space-y-3.5">
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-              Channel / Brand Name{" "}
-              <span className="font-normal text-zinc-500">(for new accounts)</span>
-            </label>
-            <div className="relative">
-              <Tv className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-              <input
-                type="text"
-                maxLength={120}
-                value={channelName}
-                onChange={(e) => setChannelName(e.target.value)}
-                placeholder="e.g. My Hindi Reels Studio"
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-10 pr-3 text-sm text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
           {error && (
             <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
               {error}

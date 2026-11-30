@@ -893,10 +893,22 @@ export function ChatsPanel({
 
   useEffect(() => {
     if (refreshSignal > 0) {
-      refreshActiveConversation();
+      if (selected) {
+        refreshActiveConversation();
+      } else {
+        loadUserChat();
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal]);
+
+  const isSubscribedFlag = isAdmin || !user || user.subscribed !== false;
+  useEffect(() => {
+    if (isSubscribedFlag && !selected) {
+      loadUserChat();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSubscribedFlag]);
 
   async function refreshActiveConversation() {
     if (!selected) {
@@ -1182,9 +1194,10 @@ export function ChatsPanel({
 
           <RazorpayPayButton
             user={user}
-            onActivated={(updated) => {
+            onActivated={async (updated) => {
               onUserUpdated?.(updated);
-              setSubNotice("Payment verified! AI Video Studio is now unlocked.");
+              setSubNotice("Payment verified! Loading your AI Video Studio...");
+              await loadUserChat();
             }}
           />
         </div>

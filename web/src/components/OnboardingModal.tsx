@@ -9,6 +9,7 @@ import {
   AtSign,
   Loader2,
   CheckCircle2,
+  LogOut,
 } from "lucide-react";
 
 const NICHE_OPTIONS = [
@@ -24,11 +25,19 @@ const NICHE_OPTIONS = [
 export function OnboardingModal({
   user,
   onCompleted,
+  onLogout,
 }: {
   user: UserDto;
   onCompleted: (updated: UserDto) => void;
+  onLogout: () => void;
 }) {
-  const [channelName, setChannelName] = useState(user.channelName || "");
+  const initialChannel =
+    user.channelName &&
+    user.channelName !== user.fullName &&
+    user.channelName !== user.username
+      ? user.channelName
+      : "";
+  const [channelName, setChannelName] = useState(initialChannel);
   const [mobileNumber, setMobileNumber] = useState(user.mobileNumber || "");
   const [username, setUsername] = useState(user.username || "");
   const [contentNiche, setContentNiche] = useState(
@@ -194,9 +203,18 @@ export function OnboardingModal({
             ) : (
               <>
                 <CheckCircle2 className="h-4 w-4" />
-                <span>Save &amp; Enter Social Studio</span>
+                <span>Save &amp; Continue to Social Studio</span>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            className="flex w-full items-center justify-center gap-1.5 pt-1 text-[11px] font-medium text-zinc-500 transition hover:text-zinc-300"
+          >
+            <LogOut className="h-3 w-3" />
+            <span>Sign out &amp; use a different Google account</span>
           </button>
         </form>
       </div>

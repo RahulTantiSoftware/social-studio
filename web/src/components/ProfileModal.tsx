@@ -48,11 +48,13 @@ export function ProfileModal({
   user,
   onClose,
   onUpdated,
+  onSubscriptionActivated,
   onLogout,
 }: {
   user: UserDto;
   onClose: () => void;
   onUpdated: (updated: UserDto) => void;
+  onSubscriptionActivated?: (updated: UserDto) => void;
   onLogout: () => void;
 }) {
   const [tab, setTab] = useState<ProfileTab>("profile");
@@ -471,7 +473,11 @@ export function ProfileModal({
                   compact
                   onActivated={(updated) => {
                     onUpdated(updated);
-                    setSavedMsg("Payment verified! Your Founding Creator Pro plan is now active.");
+                    if (onSubscriptionActivated) {
+                      onSubscriptionActivated(updated);
+                    } else {
+                      setSavedMsg("Payment verified! Your Founding Creator Pro plan is now active.");
+                    }
                   }}
                 />
               )}

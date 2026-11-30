@@ -138,7 +138,7 @@ export function getMappedCliSession(linkedConversationId) {
  * Safely creates an isolated studio workspace directory + output/ folder + trained AGENTS.md
  * for a newly subscribed creator, and maps their base VIDEO conversationId in .cli-sessions.json.
  */
-export function provisionWorkspaceForUser({ conversationId, folderName, channelName, username }) {
+export function provisionWorkspaceForUser({ conversationId, folderName, channelName, username, contentNiche }) {
   if (!conversationId || !folderName) return null;
   const safeFolder = String(folderName).replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
   if (!safeFolder) return null;
@@ -161,6 +161,7 @@ export function provisionWorkspaceForUser({ conversationId, folderName, channelN
         "",
         "## 1. Channel Brand Lock",
         `- **Channel**: ${brand} (@${username || safeFolder})`,
+        ...(contentNiche ? [`- **Content Niche**: ${contentNiche}`] : []),
         "- Always keep visuals, typography, pacing, and brand identity crisp, clean, and 100% original (copyright-safe).",
         "- Operate **strictly** inside this workspace directory (`./`). Never read, modify, or delete files outside this folder.",
         "",

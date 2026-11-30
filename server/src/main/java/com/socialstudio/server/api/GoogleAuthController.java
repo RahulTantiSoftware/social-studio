@@ -246,7 +246,7 @@ public class GoogleAuthController {
                 created.setFullName(fullName.isBlank() ? null : fullName);
                 created.setAvatarUrl(picture.isBlank() ? null : picture);
                 created.setContactInfo(email);
-                created.setChannelName(!prefilledBrand.isBlank() ? prefilledBrand : (!fullName.isBlank() ? fullName : created.getUsername()));
+                created.setChannelName(!prefilledBrand.isBlank() ? prefilledBrand : "");
                 created.setDailyVideoLimit(defaultDailyVideos);
                 created.setSubscriptionStatus(isWaitlist ? "WAITLIST" : "INACTIVE");
                 created.setSubscriptionPlan("PRO_" + monthlyPriceInr);

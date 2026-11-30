@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { paymentsApi, PaymentConfigDto, UserDto } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { getToken, paymentsApi, PaymentConfigDto, saveAuth, UserDto } from "@/lib/api";
 import {
   CheckCircle2,
   Loader2,
@@ -55,6 +55,7 @@ export function RazorpayPayButton({
     "idle" | "creating" | "verifying" | "success"
   >("idle");
   const [error, setError] = useState<string | null>(null);
+  const paymentHandledRef = useRef(false);
 
   useEffect(() => {
     paymentsApi
@@ -82,6 +83,7 @@ export function RazorpayPayButton({
         );
       }
 
+      paymentHandledRef.current = false;
       const rzp = new window.Razorpay({
         key: order.keyId,
         amount: order.amountPaise,
@@ -100,7 +102,9 @@ export function RazorpayPayButton({
         },
         modal: {
           ondismiss: () => {
-            setStage("idle");
+            if (!paymentHandledRef.current) {
+              setStage("idle");
+            }
           },
         },
         handler: async (response: {
@@ -108,6 +112,7 @@ export function RazorpayPayButton({
           razorpay_payment_id: string;
           razorpay_signature: string;
         }) => {
+          paymentHandledRef.current = true;
           setStage("verifying");
           setError(null);
           try {
@@ -116,14 +121,22 @@ export function RazorpayPayButton({
               razorpayPaymentId: response.razorpay_payment_id,
               razorpaySignature: response.razorpay_signature,
             });
+            const existingToken = getToken();
+            if (existingToken) {
+              saveAuth(existingToken, res.user);
+            }
             setStage("success");
-            onActivated(res.user);
+            // Brief confirmation flash then immediately enter/redirect to live Video Studio Chat
+            setTimeout(() => {
+              onActivated(res.user);
+            }, 350);
           } catch (verifyErr) {
+            paymentHandledRef.current = false;
             setStage("idle");
             setError(
               verifyErr instanceof Error
                 ? verifyErr.message
-                : "Payment verification failed. Please contact support."
+                : "Payment verification failed. Please tap Refresh or contact support."
             );
           }
         },

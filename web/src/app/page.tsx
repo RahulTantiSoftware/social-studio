@@ -10,6 +10,7 @@ import {
   connectorApi,
   ConnectorStatusDto,
   getToken,
+  saveAuth,
   UserDto,
 } from "@/lib/api";
 import { TeamPanel } from "@/components/TeamPanel";
@@ -340,11 +341,12 @@ export default function HomePage() {
         )}
       </main>
 
-      {/* 1-Time Post-Google-Auth Onboarding (Channel Name, Mobile, Username, Niche) */}
+      {/* 1-Time Mandatory Post-Google-Auth Onboarding (Channel Name, Mobile, Username, Niche) */}
       {user.onboardingCompleted === false && (
         <OnboardingModal
           user={user}
           onCompleted={(updated) => setUser(updated)}
+          onLogout={handleLogout}
         />
       )}
 
@@ -353,7 +355,19 @@ export default function HomePage() {
         <ProfileModal
           user={user}
           onClose={() => setProfileOpen(false)}
-          onUpdated={(updated) => setUser(updated)}
+          onUpdated={(updated) => {
+            const tok = getToken();
+            if (tok) saveAuth(tok, updated);
+            setUser(updated);
+          }}
+          onSubscriptionActivated={(updated) => {
+            const tok = getToken();
+            if (tok) saveAuth(tok, updated);
+            setUser(updated);
+            setProfileOpen(false);
+            setTab("chats");
+            setChatRefresh((n) => n + 1);
+          }}
           onLogout={handleLogout}
         />
       )}

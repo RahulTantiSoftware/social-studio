@@ -261,6 +261,7 @@ function connect() {
         folderName: msg.folderName,
         channelName: msg.channelName,
         username: msg.username,
+        contentNiche: msg.contentNiche,
       });
     }
 
