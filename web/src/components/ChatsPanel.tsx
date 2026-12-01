@@ -1642,7 +1642,7 @@ export function ChatsPanel({
       ? "Prompt Engineer"
       : isAnalyzeTab
       ? "Script & Analyze"
-      : "Main Chat";
+      : "Video Studio";
     const promptRewritesByMsgId =
       isAdmin && !isAnalyzeTab && !isPromptEngTab
         ? matchPromptRewrites(messages, promptEngMessages)
@@ -1683,16 +1683,25 @@ export function ChatsPanel({
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              {!isPromptEngTab && promptEngConv && (
+              {isPromptEngTab && videoConv ? (
+                <button
+                  type="button"
+                  onClick={() => openConversation(videoConv, videoConv.userId)}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+                >
+                  <Film className="h-2.5 w-2.5" />
+                  <span>Video</span>
+                </button>
+              ) : !isPromptEngTab && promptEngConv ? (
                 <button
                   type="button"
                   onClick={() => openConversation(promptEngConv, promptEngConv.userId)}
                   className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 transition hover:bg-amber-500/20"
                 >
                   <Wand2 className="h-2.5 w-2.5" />
-                  <span>Prompt Tab</span>
+                  <span>Prompt</span>
                 </button>
-              )}
+              ) : null}
               {isViewingOtherChannel && user?.id && (
                 <button
                   type="button"
@@ -1710,30 +1719,30 @@ export function ChatsPanel({
           </div>
         )}
 
-        {/* Admin-Only Floating Overlay Rail (Creators get a clean 1-chat experience with automatic Smart Routing!) */}
+        {/* Admin-Only Floating Overlay Rail: Prompt (Top) -> Analyze -> Video -> Channel */}
         {isAdmin && ((videoConv && analyzeConv) || adminUsers.length > 1) && (
           <div className="pointer-events-none fixed bottom-[184px] right-1.5 z-20 flex flex-col items-center gap-1.5 opacity-85 transition-opacity hover:opacity-100">
-            {videoConv && (
+            {promptEngConv && (
               <button
                 type="button"
-                onClick={() => openConversation(videoConv, videoConv.userId)}
-                title="Main Unified Chat (Prompt Engineer → Video / Analyze)"
+                onClick={() => openConversation(promptEngConv, promptEngConv.userId)}
+                title="1. Prompt Engineer Chat (User Input & Smart Router)"
                 className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
                 <span
                   className={`relative flex h-8 w-8 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition ${
-                    !isAnalyzeTab && !isPromptEngTab
-                      ? "border-indigo-400/70 bg-indigo-600/85 text-white"
-                      : "border-zinc-700/70 bg-zinc-900/65 text-zinc-200 hover:bg-zinc-800/90"
+                    isPromptEngTab
+                      ? "border-amber-400/70 bg-amber-600/85 text-white"
+                      : "border-zinc-700/70 bg-zinc-900/65 text-amber-300 hover:bg-zinc-800/90"
                   }`}
                 >
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  {isConversationRunning(videoConv) && (
+                  <Wand2 className="h-3.5 w-3.5" />
+                  {isConversationRunning(promptEngConv) && (
                     <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full border border-zinc-950 bg-emerald-400" />
                   )}
                 </span>
-                <span className="rounded bg-black/55 px-1 text-[8px] font-semibold text-zinc-200">
-                  Main
+                <span className="rounded bg-black/55 px-1 text-[8px] font-semibold text-amber-200">
+                  Prompt
                 </span>
               </button>
             )}
@@ -1742,7 +1751,7 @@ export function ChatsPanel({
               <button
                 type="button"
                 onClick={() => openConversation(analyzeConv, analyzeConv.userId)}
-                title="Script & Analyze Chat"
+                title="2. Script & Analyze Chat"
                 className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
                 <span
@@ -1763,27 +1772,27 @@ export function ChatsPanel({
               </button>
             )}
 
-            {promptEngConv && (
+            {videoConv && (
               <button
                 type="button"
-                onClick={() => openConversation(promptEngConv, promptEngConv.userId)}
-                title="Admin Prompt Engineer Chat"
+                onClick={() => openConversation(videoConv, videoConv.userId)}
+                title="3. Video Studio Chat"
                 className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
                 <span
                   className={`relative flex h-8 w-8 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition ${
-                    isPromptEngTab
-                      ? "border-amber-400/70 bg-amber-600/85 text-white"
-                      : "border-zinc-700/70 bg-zinc-900/65 text-amber-300 hover:bg-zinc-800/90"
+                    !isAnalyzeTab && !isPromptEngTab
+                      ? "border-indigo-400/70 bg-indigo-600/85 text-white"
+                      : "border-zinc-700/70 bg-zinc-900/65 text-zinc-200 hover:bg-zinc-800/90"
                   }`}
                 >
-                  <Wand2 className="h-3.5 w-3.5" />
-                  {isConversationRunning(promptEngConv) && (
+                  <Film className="h-3.5 w-3.5" />
+                  {isConversationRunning(videoConv) && (
                     <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full border border-zinc-950 bg-emerald-400" />
                   )}
                 </span>
-                <span className="rounded bg-black/55 px-1 text-[8px] font-semibold text-amber-200">
-                  Prompt
+                <span className="rounded bg-black/55 px-1 text-[8px] font-semibold text-zinc-200">
+                  Video
                 </span>
               </button>
             )}
@@ -1821,7 +1830,10 @@ export function ChatsPanel({
                             setChannelMenuOpen(false);
                             viewingUserIdRef.current = u.id;
                             setViewingUserId(u.id);
-                            loadUserChat("VIDEO", u.id);
+                            loadUserChat(
+                              u.id !== user?.id ? "PROMPT_ENGINEER" : "VIDEO",
+                              u.id
+                            );
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11px] transition ${
                             active
