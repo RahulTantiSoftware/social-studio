@@ -389,6 +389,27 @@ function connect() {
             }
           }
         },
+        onTrainingProgress: ({ conversationId, completedChats, totalChats, chatType, ok, message }) => {
+          sendReliable({
+            type: "workspace.training_progress",
+            conversationId,
+            completedChats,
+            totalChats,
+            chatType,
+            ok,
+            message,
+          });
+        },
+        onTrainingComplete: ({ conversationId, allTrained, trainedCount, totalChats, error }) => {
+          sendReliable({
+            type: "workspace.training_done",
+            conversationId,
+            allTrained,
+            trainedCount,
+            totalChats,
+            error: error || "",
+          });
+        },
       });
     }
 
@@ -487,7 +508,7 @@ function connect() {
               delta,
             });
           },
-          onDone: (finalText) => {
+          onDone: (finalText, meta = {}) => {
             // Advance CLI offset past this web-originated turn so CLI tailer doesn't duplicate it
             const cliSession = getMappedCliSession(conversationId);
             if (cliSession?.cliConversationId) {
@@ -507,6 +528,7 @@ function connect() {
               requestId,
               conversationId,
               finalText,
+              creditBlockedZeroSpend: Boolean(meta?.creditBlockedZeroSpend),
             });
             setTimeout(() => {
               syncAllLinkedTranscripts();

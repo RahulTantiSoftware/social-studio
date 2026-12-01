@@ -27,6 +27,8 @@ public record UserDto(
         long creditBalance,
         long totalCreditsPurchased,
         long totalCreditsUsed,
+        String studioTrainingStatus,
+        Instant studioTrainedAt,
         Instant deletedAt,
         Instant purgeAt,
         Instant createdAt
@@ -56,6 +58,8 @@ public record UserDto(
                 u.getCreditBalance(),
                 u.getTotalCreditsPurchased(),
                 u.getTotalCreditsUsed(),
+                u.getStudioTrainingStatus(),
+                u.getStudioTrainedAt(),
                 u.getDeletedAt(),
                 u.getPurgeAt(),
                 u.getCreatedAt()

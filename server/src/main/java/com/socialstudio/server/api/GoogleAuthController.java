@@ -261,8 +261,12 @@ public class GoogleAuthController {
                 created.setContactInfo(email);
                 created.setChannelName(!prefilledBrand.isBlank() ? prefilledBrand : "");
                 created.setDailyVideoLimit(defaultDailyVideos);
+                created.setCreditBalance(0L);
+                created.setTotalCreditsPurchased(0L);
+                created.setTotalCreditsUsed(0L);
+                created.setStudioTrainingStatus("NOT_STARTED");
                 created.setSubscriptionStatus(isWaitlist ? "WAITLIST" : "INACTIVE");
-                created.setSubscriptionPlan("PRO_" + monthlyPriceInr);
+                created.setSubscriptionPlan("CREDITS");
                 created.setOnboardingCompleted(false);
                 user = userRepository.save(created);
                 log.info("New Google creator registered: username={} email={} waitlist={}", user.getUsername(), email, isWaitlist);

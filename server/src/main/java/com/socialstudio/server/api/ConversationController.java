@@ -1,5 +1,6 @@
 package com.socialstudio.server.api;
 
+import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.ChatMessage;
@@ -117,6 +118,7 @@ public class ConversationController {
     private final PromptSafetyService promptSafetyService;
     private final R2StorageService r2StorageService;
     private final CreditService creditService;
+    private final CreditCheckoutService creditCheckoutService;
 
     public ConversationController(
             UserConversationRepository conversationRepository,
@@ -127,7 +129,8 @@ public class ConversationController {
             SseHubService sseHubService,
             PromptSafetyService promptSafetyService,
             R2StorageService r2StorageService,
-            CreditService creditService
+            CreditService creditService,
+            CreditCheckoutService creditCheckoutService
     ) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
@@ -138,6 +141,7 @@ public class ConversationController {
         this.promptSafetyService = promptSafetyService;
         this.r2StorageService = r2StorageService;
         this.creditService = creditService;
+        this.creditCheckoutService = creditCheckoutService;
     }
 
     @GetMapping("/connector/status")
@@ -515,12 +519,26 @@ public class ConversationController {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PC Connector is offline");
         }
 
+        // Mandatory first-payment 3-chat training gate (ZERO credits charged until all 3 chats are trained!)
+        User convOwner = userRepository.findById(conv.getUser().getId()).orElse(conv.getUser());
+        if (convOwner.getRole() != User.Role.ADMIN && !convOwner.isStudioTrained()) {
+            if ("TRAINING".equalsIgnoreCase(convOwner.getStudioTrainingStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Your 3 AI Studio chats (Prompt Engineer, Script & Analyze, Video Studio) are finishing initial training (~30s). Please wait a moment!");
+            }
+            if (convOwner.getCreditBalance() > 0 || convOwner.getTotalCreditsPurchased() > 0) {
+                creditCheckoutService.provisionStudioIfNeeded(convOwner, true);
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Starting initial 3-chat AI Studio training now (~30s). Please wait a moment before sending your first prompt!");
+            }
+        }
+
         String requestId = UUID.randomUUID().toString();
 
         // Atomic credit wallet check & base turn fee deduction (Admin is always unlimited;
-        // runs only AFTER prompt safety, duration check, and worker online check pass!)
+        // runs only AFTER prompt safety, duration check, worker online check, and 3-chat training check pass!)
         CreditService.ChargeResult creditCharge = creditService.checkAndChargeTurnStart(
-                conv.getUser(),
+                convOwner,
                 conv.getChatType(),
                 requestId
         );
@@ -587,7 +605,12 @@ public class ConversationController {
         } else if ("ANALYZE".equalsIgnoreCase(conv.getChatType())) {
             wrappedPrompt = promptSafetyService.wrapForAnalyzerExecution(prompt, maxVideoMinutes);
         } else {
-            wrappedPrompt = promptSafetyService.wrapForSafeExecution(prompt, maxVideoMinutes);
+            wrappedPrompt = promptSafetyService.wrapForSafeExecution(
+                    prompt,
+                    maxVideoMinutes,
+                    creditCharge.remainingCredits(),
+                    creditCharge.unlimited()
+            );
         }
 
         // Soft fair-use priority: first N videos/day (default 4, admin-configurable) run at NORMAL priority;

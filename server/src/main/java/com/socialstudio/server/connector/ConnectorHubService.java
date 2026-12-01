@@ -147,11 +147,71 @@ public class ConnectorHubService {
                 case "media.detected" -> handleMediaDetected(session, root);
                 case "media.uploaded" -> handleMediaUploaded(root);
                 case "tts.usage" -> handleTtsUsage(root);
+                case "workspace.training_progress" -> handleWorkspaceTrainingProgress(root);
+                case "workspace.training_done" -> handleWorkspaceTrainingDone(root);
                 default -> log.debug("Unhandled connector event type: {}", type);
             }
         } catch (Exception e) {
             log.warn("Failed to process connector message: {}", e.getMessage());
         }
+    }
+
+    private void handleWorkspaceTrainingProgress(JsonNode root) {
+        String agyId = root.path("conversationId").asString("");
+        if (agyId.isBlank()) return;
+        int completed = root.path("completedChats").asInt(0);
+        int total = root.path("totalChats").asInt(3);
+        String chatType = root.path("chatType").asString("");
+        String message = root.path("message").asString("Training your 3 AI Studio chats...");
+        conversationRepository.findByAgyConversationId(agyId).ifPresent(conv -> {
+            User owner = conv.getUser();
+            if (owner == null) return;
+            sseHubService.sendToUserOrAdmin(owner.getId(), "studio.training", Map.of(
+                    "userId", owner.getId(),
+                    "status", "TRAINING",
+                    "completedChats", completed,
+                    "totalChats", total,
+                    "currentChat", chatType,
+                    "message", message
+            ));
+        });
+    }
+
+    private void handleWorkspaceTrainingDone(JsonNode root) {
+        String agyId = root.path("conversationId").asString("");
+        if (agyId.isBlank()) return;
+        boolean allTrained = root.path("allTrained").asBoolean(false);
+        int trainedCount = root.path("trainedCount").asInt(0);
+        int total = root.path("totalChats").asInt(3);
+        String error = root.path("error").asString("");
+
+        conversationRepository.findByAgyConversationId(agyId).ifPresent(conv -> {
+            User owner = conv.getUser();
+            if (owner == null) return;
+            User fresh = userRepository.findById(owner.getId()).orElse(owner);
+            if (allTrained) {
+                fresh.setStudioTrainingStatus("READY");
+                fresh.setStudioTrainedAt(Instant.now());
+                userRepository.save(fresh);
+                log.info("All {}/{} studio chats TRAINED & READY for @{} (conv={})",
+                        trainedCount, total, fresh.getUsername(), agyId);
+            } else {
+                fresh.setStudioTrainingStatus("FAILED");
+                userRepository.save(fresh);
+                log.warn("Studio 3-chat training incomplete ({}/{}) for @{}: {}",
+                        trainedCount, total, fresh.getUsername(), error);
+            }
+            sseHubService.sendToUserOrAdmin(fresh.getId(), "studio.training", Map.of(
+                    "userId", fresh.getId(),
+                    "status", fresh.getStudioTrainingStatus(),
+                    "completedChats", trainedCount,
+                    "totalChats", total,
+                    "currentChat", allTrained ? "DONE" : "FAILED",
+                    "message", allTrained
+                            ? "All 3 AI Studio chats are trained & ready!"
+                            : (!error.isBlank() ? error : "Training incomplete — retrying shortly.")
+            ));
+        });
     }
 
     private void handleTtsUsage(JsonNode root) {
@@ -217,6 +277,57 @@ public class ConnectorHubService {
         ));
 
         sendSyncConfig();
+        resumePendingStudioTrainings();
+    }
+
+    /**
+     * Auto-recovery: whenever the Docker worker connects/reconnects, re-dispatch mandatory
+     * 3-chat training for any paid creator whose studioTrainingStatus is still TRAINING, FAILED, or NOT_STARTED.
+     */
+    private void resumePendingStudioTrainings() {
+        try {
+            List<User> all = userRepository.findAll();
+            for (User u : all) {
+                if (u.getRole() == User.Role.ADMIN) continue;
+                if (u.getDeletedAt() != null || !u.isActive()) continue;
+                if (u.getCreditBalance() <= 0 && u.getTotalCreditsPurchased() <= 0) continue;
+                if (u.isStudioTrained()) continue;
+
+                List<UserConversation> convs = conversationRepository.findByUserIdOrderByLinkedAtDesc(u.getId());
+                UserConversation videoConv = convs.stream()
+                        .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()) || c.getChatType() == null || c.getChatType().isBlank())
+                        .findFirst()
+                        .orElse(null);
+                if (videoConv == null) continue;
+
+                String brand = (u.getChannelName() != null && !u.getChannelName().isBlank())
+                        ? u.getChannelName().trim()
+                        : u.getUsername();
+                String safeFolder = brand.replaceAll("[^a-zA-Z0-9_-]+", "_").replaceAll("^_+|_+$", "");
+                if (safeFolder.isBlank()) safeFolder = "Channel_" + u.getUsername().replaceAll("[^a-zA-Z0-9]", "");
+                if (safeFolder.length() > 40) safeFolder = safeFolder.substring(0, 40);
+
+                if (!"TRAINING".equalsIgnoreCase(u.getStudioTrainingStatus())) {
+                    u.setStudioTrainingStatus("TRAINING");
+                    userRepository.save(u);
+                }
+
+                sendToConnector(Map.of(
+                        "type", "workspace.provision",
+                        "conversationId", videoConv.getAgyConversationId(),
+                        "folderName", safeFolder,
+                        "channelName", brand,
+                        "username", u.getUsername(),
+                        "contentNiche", u.getContentNiche() != null ? u.getContentNiche() : "",
+                        "trainChats", true,
+                        "upgradeRules", true
+                ));
+                log.info("Auto-resumed pending 3-chat studio training on worker connect for @{} (conv={})",
+                        u.getUsername(), videoConv.getAgyConversationId());
+            }
+        } catch (Exception e) {
+            log.warn("Failed checking pending studio trainings on worker connect: {}", e.getMessage());
+        }
     }
 
     private void handleHeartbeat(WebSocketSession session) {
@@ -376,11 +487,16 @@ public class ConnectorHubService {
     }
 
     private void handleChatDone(JsonNode root) {
-        completeChatTurn(
-                root.path("conversationId").asString(""),
-                root.path("requestId").asString(""),
-                root.path("finalText").asString("")
-        );
+        String agyId = root.path("conversationId").asString("");
+        String requestId = root.path("requestId").asString("");
+        String finalText = root.path("finalText").asString("");
+        boolean creditBlockedZeroSpend = root.path("creditBlockedZeroSpend").asBoolean(false);
+        if (creditBlockedZeroSpend && !agyId.isBlank() && !requestId.isBlank()) {
+            conversationRepository.findByAgyConversationId(agyId).ifPresent(conv ->
+                    creditService.refundFailedTurnIfEligible(conv.getUser(), requestId, 0)
+            );
+        }
+        completeChatTurn(agyId, requestId, finalText);
     }
 
     private void handleChatError(JsonNode root) {

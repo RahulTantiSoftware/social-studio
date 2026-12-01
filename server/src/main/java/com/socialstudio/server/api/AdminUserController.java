@@ -113,6 +113,10 @@ public class AdminUserController {
         user.setChannelName(request.channelName() != null ? request.channelName().trim() : normalized);
         user.setRole(request.role() != null ? request.role() : User.Role.OPERATOR);
         user.setActive(true);
+        user.setCreditBalance(0L);
+        user.setTotalCreditsPurchased(0L);
+        user.setTotalCreditsUsed(0L);
+        user.setStudioTrainingStatus(user.getRole() == User.Role.ADMIN ? "READY" : "NOT_STARTED");
         return UserDto.from(userRepository.save(user));
     }
 
@@ -329,6 +333,11 @@ public class AdminUserController {
         if (syncNeeded) {
             conversationRepository.flush();
             connectorHubService.sendSyncConfig();
+        }
+
+        if (user.getRole() != User.Role.ADMIN) {
+            user.setStudioTrainingStatus("TRAINING");
+            userRepository.save(user);
         }
 
         boolean dispatched = connectorHubService.sendToConnector(Map.of(

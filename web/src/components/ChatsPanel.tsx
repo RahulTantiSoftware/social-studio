@@ -714,6 +714,7 @@ export function ChatsPanel({
   user,
   onUserUpdated,
   onOpenBuyCredits,
+  trainingProgress,
   connectorStatus,
   lastSseMessage,
   streamsByConv = {},
@@ -724,6 +725,13 @@ export function ChatsPanel({
   user?: UserDto | null;
   onUserUpdated?: (u: UserDto) => void;
   onOpenBuyCredits?: () => void;
+  trainingProgress?: {
+    status: string;
+    completedChats: number;
+    totalChats: number;
+    currentChat?: string;
+    message?: string;
+  } | null;
   connectorStatus: ConnectorStatusDto | null;
   lastSseMessage: { conversationId: string; message: ChatMessageDto } | null;
   streamsByConv?: Record<string, StreamState>;
@@ -999,6 +1007,26 @@ export function ChatsPanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSubscribedFlag]);
+
+  // Fallback poll while brand-new user's 3 AI chats are training post-payment
+  const isTrainingStudio =
+    !isAdmin && Boolean(user) && user?.studioTrainingStatus === "TRAINING";
+  useEffect(() => {
+    if (!isTrainingStudio) return;
+    const timer = setInterval(async () => {
+      try {
+        const me = await authApi.me();
+        onUserUpdated?.(me);
+        if (me.studioTrainingStatus === "READY") {
+          await loadUserChat();
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTrainingStudio]);
 
   async function refreshActiveConversation() {
     if (!selected) {
@@ -1293,6 +1321,87 @@ export function ChatsPanel({
               await loadUserChat();
             }}
           />
+        </div>
+      </div>
+    );
+  }
+
+  if (isTrainingStudio) {
+    const doneCount = Math.min(3, Math.max(0, trainingProgress?.completedChats ?? 0));
+    const steps = [
+      { key: "PROMPT_ENGINEER", label: "1. Prompt Engineer (Brand & Workflow Rules)" },
+      { key: "ANALYZE", label: "2. Script & Analyze AI (Viral Hooks & Structure)" },
+      { key: "VIDEO", label: "3. Video Studio AI (ElevenLabs Hindi VO & Manim QA)" },
+    ];
+    return (
+      <div className="flex h-full items-center justify-center overflow-y-auto px-4 py-6">
+        <div className="w-full max-w-md space-y-4 rounded-3xl border border-indigo-500/30 bg-gradient-to-b from-zinc-900/95 via-zinc-950 to-zinc-950 p-6 shadow-2xl">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40">
+              <Loader2 className="h-5 w-5 animate-spin" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-white">
+                Training Your 3 AI Studio Chats...
+              </h2>
+              <p className="text-[11px] text-zinc-400">
+                One-time setup after payment (~30–45 sec) • Auto-unlocks when ready
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-indigo-200">
+                {trainingProgress?.message || "Locking in brand rules, AGENTS.md & GEMINI.md..."}
+              </span>
+              <span className="font-bold text-indigo-300">{doneCount}/3</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-500"
+                style={{ width: `${Math.max(12, Math.round((doneCount / 3) * 100))}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {steps.map((st, idx) => {
+              const isDone = doneCount > idx;
+              const isCurrent = doneCount === idx;
+              return (
+                <div
+                  key={st.key}
+                  className={`flex items-center justify-between rounded-xl border px-3 py-2 text-[11px] ${
+                    isDone
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                      : isCurrent
+                      ? "border-indigo-500/35 bg-indigo-500/10 text-indigo-200"
+                      : "border-zinc-800/80 bg-zinc-900/40 text-zinc-500"
+                  }`}
+                >
+                  <span>{st.label}</span>
+                  {isDone ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : isCurrent ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                  ) : (
+                    <span className="text-[10px]">Queued</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            disabled={checkingSub}
+            onClick={handleRefreshSubStatus}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 py-2 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${checkingSub ? "animate-spin" : ""}`} />
+            <span>Check Status Now</span>
+          </button>
         </div>
       </div>
     );

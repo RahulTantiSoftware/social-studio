@@ -102,9 +102,22 @@ public class CreditSystemMigrationRunner implements ApplicationRunner {
         if (existingActiveMigrationCredits <= 0) return;
         List<User> allUsers = userRepository.findAll();
         for (User u : allUsers) {
-            if (u.getRole() == User.Role.ADMIN) continue;
+            if (u.getRole() == User.Role.ADMIN) {
+                if (!"READY".equalsIgnoreCase(u.getStudioTrainingStatus())) {
+                    u.setStudioTrainingStatus("READY");
+                    if (u.getStudioTrainedAt() == null) u.setStudioTrainedAt(java.time.Instant.now());
+                    userRepository.save(u);
+                }
+                continue;
+            }
             if (u.getDeletedAt() != null || !u.isActive()) continue;
             if (!"ACTIVE".equalsIgnoreCase(u.getSubscriptionStatus())) continue;
+            // Existing active creators before credit system launch already have trained chats -> mark READY!
+            if (!"READY".equalsIgnoreCase(u.getStudioTrainingStatus()) && !"TRAINING".equalsIgnoreCase(u.getStudioTrainingStatus())) {
+                u.setStudioTrainingStatus("READY");
+                if (u.getStudioTrainedAt() == null) u.setStudioTrainedAt(java.time.Instant.now());
+                userRepository.save(u);
+            }
             if (u.getCreditBalance() > 0 || u.getTotalCreditsPurchased() > 0) continue;
             if (creditTransactionRepository.existsByUserIdAndType(u.getId(), CreditTransaction.TxType.MIGRATION_BONUS)) {
                 continue;

@@ -91,6 +91,16 @@ public class User {
     @Column
     private Long totalCreditsUsed = 0L;
 
+    /**
+     * Post-payment 3-chat AI training lifecycle: NOT_STARTED -> TRAINING -> READY (or FAILED).
+     * Blocks first user prompt until all 3 chats (Prompt Engineer, Analyze, Video Studio) are trained.
+     */
+    @Column(length = 24)
+    private String studioTrainingStatus = "NOT_STARTED";
+
+    @Column
+    private Instant studioTrainedAt;
+
     @Column
     private Integer tokenVersion = 1;
 
@@ -234,6 +244,22 @@ public class User {
 
     public boolean isUnlimitedCredits() {
         return this.role == Role.ADMIN;
+    }
+
+    public String getStudioTrainingStatus() {
+        if (this.role == Role.ADMIN) return "READY";
+        if (studioTrainingStatus == null || studioTrainingStatus.isBlank()) return "NOT_STARTED";
+        return studioTrainingStatus;
+    }
+    public void setStudioTrainingStatus(String studioTrainingStatus) {
+        this.studioTrainingStatus = studioTrainingStatus;
+    }
+
+    public Instant getStudioTrainedAt() { return studioTrainedAt; }
+    public void setStudioTrainedAt(Instant studioTrainedAt) { this.studioTrainedAt = studioTrainedAt; }
+
+    public boolean isStudioTrained() {
+        return "READY".equalsIgnoreCase(getStudioTrainingStatus());
     }
 
     public int getTokenVersion() {

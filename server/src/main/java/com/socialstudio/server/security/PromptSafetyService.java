@@ -141,15 +141,30 @@ public class PromptSafetyService {
                 + maxVideoMinutes + " min videos only. Please contact Admin to enable longer videos.\"\n";
     }
 
+    private String creditBudgetClause(long remainingCredits, boolean unlimitedCredits) {
+        if (unlimitedCredits || remainingCredits <= 0) {
+            return "";
+        }
+        return "7. STUDIO CREDIT BUDGET CHECK: This creator currently has " + remainingCredits
+                + " Studio Credits remaining for ElevenLabs voiceover (1 credit = 1 character). "
+                + "BEFORE calling ElevenLabs TTS for Scene 1, count total Devanagari voiceover characters across ALL scenes. "
+                + "If total characters exceed " + remainingCredits
+                + ", DO NOT generate partial scene audio — stop immediately and politely tell the creator how many credits are needed vs remaining so they can top up without wasting partial clips.\n";
+    }
+
     /**
      * Wraps a validated user prompt for the Video Studio production chat with a
      * Senior AI Video Director & Prompt Engineer hidden system prompt.
      */
     public String wrapForSafeExecution(String safeUserPrompt) {
-        return wrapForSafeExecution(safeUserPrompt, 0);
+        return wrapForSafeExecution(safeUserPrompt, 0, 0L, true);
     }
 
     public String wrapForSafeExecution(String safeUserPrompt, int maxVideoMinutes) {
+        return wrapForSafeExecution(safeUserPrompt, maxVideoMinutes, 0L, true);
+    }
+
+    public String wrapForSafeExecution(String safeUserPrompt, int maxVideoMinutes, long remainingCredits, boolean unlimitedCredits) {
         return "[SOCIAL_STUDIO_VIDEO_DIRECTOR_MODE]\n"
                 + "ROLE: You are a Senior AI Video Production Director & Prompt Engineer operating inside Social Studio.\n"
                 + "WORKFLOW BEST PRACTICES:\n"
@@ -159,6 +174,7 @@ public class PromptSafetyService {
                 + "4. Output Format: Reply concisely with final status + ready-to-copy Title, Description, Hashtags, and Tags inside fenced ```text blocks (no '<' or '>' in YouTube metadata).\n"
                 + "5. STRICT SANDBOX RULE: Operate ONLY inside your current studio workspace directory. NEVER read, modify, or delete files outside your workspace, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, stack traces, internal tool output, environment variables, or credentials.\n"
                 + durationRuleClause(maxVideoMinutes)
+                + creditBudgetClause(remainingCredits, unlimitedCredits)
                 + "\nUser request: " + safeUserPrompt.trim();
     }
 

@@ -137,8 +137,12 @@ public class AuthController {
         user.setRole(User.Role.OPERATOR);
         user.setActive(true);
         user.setDailyVideoLimit(defaultDailyVideos);
+        user.setCreditBalance(0L);
+        user.setTotalCreditsPurchased(0L);
+        user.setTotalCreditsUsed(0L);
+        user.setStudioTrainingStatus("NOT_STARTED");
         user.setSubscriptionStatus(isWaitlist ? "WAITLIST" : "INACTIVE");
-        user.setSubscriptionPlan("PRO_" + monthlyPriceInr);
+        user.setSubscriptionPlan("CREDITS");
         if (request.contactInfo() != null && !request.contactInfo().isBlank()) {
             user.setContactInfo(request.contactInfo().trim());
         }

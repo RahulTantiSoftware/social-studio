@@ -118,7 +118,7 @@ class CreditSystemIntegrationTest {
     void idempotentOrderFulfillmentAtomicDeductionTtsIdempotencyAndCrashRefundWork() throws Exception {
         String adminToken = loginAsAdmin();
 
-        // 1. Create fresh operator (starts at 0 credits)
+        // 1. Create fresh operator (ALWAYS starts at 0 credits & NOT_STARTED training)
         String uname = "creduser_" + UUID.randomUUID().toString().substring(0, 6);
         MvcResult createdRes = mockMvc.perform(post("/api/admin/users")
                         .header("Authorization", "Bearer " + adminToken)
@@ -126,6 +126,7 @@ class CreditSystemIntegrationTest {
                         .content("{\"username\":\"" + uname + "\",\"password\":\"secret123\",\"channelName\":\"Cred Studio\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.creditBalance").value(0))
+                .andExpect(jsonPath("$.studioTrainingStatus").value("NOT_STARTED"))
                 .andReturn();
         String userId = extract(ID_PATTERN, createdRes.getResponse().getContentAsString());
 
@@ -165,9 +166,11 @@ class CreditSystemIntegrationTest {
 
         assertThat(first.alreadyFulfilled()).isFalse();
         assertThat(first.creditsGranted()).isEqualTo(5000L);
+        assertThat(first.user().getStudioTrainingStatus()).isEqualTo("TRAINING");
         assertThat(second.alreadyFulfilled()).isTrue();
         assertThat(second.creditsGranted()).isEqualTo(0L);
         assertThat(userRepository.findById(userId).orElseThrow().getCreditBalance()).isEqualTo(5000L);
+        assertThat(userRepository.findById(userId).orElseThrow().getStudioTrainingStatus()).isEqualTo("TRAINING");
 
         // 4. Start Video Studio turn -> atomically deducts 500 cr base fee (4,500 left)
         String req1 = "req-vid-" + UUID.randomUUID().toString().substring(0, 6);

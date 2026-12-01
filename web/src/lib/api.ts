@@ -31,6 +31,8 @@ export interface UserDto {
   creditBalance?: number;
   totalCreditsPurchased?: number;
   totalCreditsUsed?: number;
+  studioTrainingStatus?: "NOT_STARTED" | "TRAINING" | "READY" | "FAILED" | string;
+  studioTrainedAt?: string | null;
   deletedAt?: string | null;
   purgeAt?: string | null;
   createdAt: string;

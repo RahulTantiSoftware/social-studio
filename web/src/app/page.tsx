@@ -54,6 +54,13 @@ export default function HomePage() {
   const [chatRefresh, setChatRefresh] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   const [buyCreditsOpen, setBuyCreditsOpen] = useState(false);
+  const [trainingProgress, setTrainingProgress] = useState<{
+    status: string;
+    completedChats: number;
+    totalChats: number;
+    currentChat?: string;
+    message?: string;
+  } | null>(null);
   const [oauthNotice, setOauthNotice] = useState<{
     type: "success" | "error";
     text: string;
@@ -255,6 +262,34 @@ export default function HomePage() {
       }
     });
 
+    es.addEventListener("studio.training", (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        setUser((prev) => {
+          if (!prev || prev.id !== data.userId) return prev;
+          const next: UserDto = {
+            ...prev,
+            studioTrainingStatus: data.status || prev.studioTrainingStatus,
+          };
+          const tok = getToken();
+          if (tok) saveAuth(tok, next);
+          return next;
+        });
+        setTrainingProgress({
+          status: data.status || "TRAINING",
+          completedChats: Number(data.completedChats || 0),
+          totalChats: Number(data.totalChats || 3),
+          currentChat: data.currentChat,
+          message: data.message,
+        });
+        if (data.status === "READY") {
+          setChatRefresh((n) => n + 1);
+        }
+      } catch {
+        // ignore
+      }
+    });
+
     return () => es.close();
   }, [router]);
 
@@ -380,6 +415,7 @@ export default function HomePage() {
             user={user}
             onUserUpdated={setUser}
             onOpenBuyCredits={() => setBuyCreditsOpen(true)}
+            trainingProgress={trainingProgress}
             connectorStatus={connectorStatus}
             lastSseMessage={lastSseMessage}
             streamsByConv={streamsByConv}

@@ -334,6 +334,8 @@ export async function trainAllThreeStudioChats({
   contentNiche,
   force = false,
   onTrainedSession,
+  onTrainingProgress,
+  onTrainingComplete,
 }) {
   if (!conversationId || !cwd) return;
   if (trainingInFlight.has(conversationId)) {
@@ -347,18 +349,22 @@ export async function trainAllThreeStudioChats({
 
   const targets = [
     {
+      chatType: "PROMPT_ENGINEER",
+      label: "Prompt Engineer",
       linkedKey: `prompt-eng-${conversationId}`,
       model: process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-low",
       role: "HIDDEN_PROMPT_ENGINEER",
       prompt: [
         `SYSTEM TRAINING - ${brand} PROMPT ENGINEER:`,
         `YOU ARE THE HIDDEN SENIOR PROMPT ENGINEER & ANTIGRAVITY WORKFLOW ARCHITECT FOR ${brand}${nicheNote}.`,
-        "Read AGENTS.md and GEMINI.md in your current workspace right now and permanently lock in this channel's brand, ElevenLabs Pure Devanagari Hindi TTS, 1.0x speed lock, ./build vs ./output isolation, contact-sheet QA, and monetization guardrails.",
+        "Read AGENTS.md and GEMINI.md in your current workspace right now and permanently lock in this channel's brand, ElevenLabs Pure Devanagari Hindi TTS, 1.0x speed lock, ./build vs ./output isolation, contact-sheet QA, Studio Credit / video duration validation, and monetization guardrails.",
         "STRICT OUTPUT & ZERO-ACTION RULES (MANDATORY): For all future prompts, output ONLY the upgraded execution-ready prompt text for VIDEO_STUDIO or SCRIPT_ANALYZER. NEVER execute commands, NEVER edit files, NEVER upload videos, NEVER ask questions.",
         "Reply ONLY with: PROMPT_ENGINEER_READY.",
       ].join("\n"),
     },
     {
+      chatType: "ANALYZE",
+      label: "Script & Analyze",
       linkedKey: `analyze-${conversationId}`,
       model: "gemini-4-neon-medium",
       role: null,
@@ -371,19 +377,24 @@ export async function trainAllThreeStudioChats({
       ].join("\n"),
     },
     {
+      chatType: "VIDEO",
+      label: "Video Studio",
       linkedKey: conversationId,
       model: "gemini-4-neon-xhigh",
       role: null,
       prompt: [
         `SYSTEM TRAINING - ${brand} VIDEO STUDIO (Operator: ${username || brand}):`,
         `Read AGENTS.md and GEMINI.md in your current workspace and permanently lock in ALL ${brand} production rules${nicheNote}:`,
-        "1. ElevenLabs Pure Devanagari Hindi TTS (voice_id FZkK3TvQ0pjyDmT8fzIW via SOCIAL_STUDIO_TTS_PROXY_URL or ELEVENLABS_API_KEY), dynaudnorm mastering (max_volume <= -1.0 dB, 0 clipped samples), and STRICT 1.0x natural speed (zero atempo/setpts speed-up).",
+        "1. ElevenLabs Pure Devanagari Hindi TTS (voice_id FZkK3TvQ0pjyDmT8fzIW via SOCIAL_STUDIO_TTS_PROXY_URL — NEVER bypass proxy), dynaudnorm mastering (max_volume <= -1.0 dB, 0 clipped samples), and STRICT 1.0x natural speed (zero atempo/setpts speed-up).",
         "2. Put ALL intermediate/silent renders (video_silent.mp4, Manim partial renders, raw audio) strictly inside ./build/ — NEVER inside ./output/. Write ONLY the final audio-muxed, ffprobe-verified, contact-sheet-QA-checked 1080x1920 30fps H.264/AAC .mp4 into ./output/.",
         "3. Google Drive is primary storage (never mention Cloudflare R2); clean ./build/ and temp caches after final verification; always reply with clean Hinglish/English summary + fenced ```text SEO blocks (Title, Description, Hashtags, Tags) with zero leaked paths/secrets.",
         "Reply with a 1-line confirmation that all Video Studio rules are locked in.",
       ].join("\n"),
     },
   ];
+
+  let trainedCount = 0;
+  const failedChats = [];
 
   try {
     console.log(`[train] Starting 3-chat training for ${brand} (${conversationId}) in ${cwd}...`);
@@ -392,8 +403,31 @@ export async function trainAllThreeStudioChats({
       const existing = map[target.linkedKey];
       if (!force && existing?.cliConversationId && existing?.trainedAt) {
         console.log(`[train] Skipping already-trained ${target.linkedKey} (cli=${existing.cliConversationId})`);
+        trainedCount++;
+        if (typeof onTrainingProgress === "function") {
+          onTrainingProgress({
+            conversationId,
+            completedChats: trainedCount,
+            totalChats: targets.length,
+            chatType: target.chatType,
+            ok: true,
+            message: `${target.label} verified (${trainedCount}/${targets.length})`,
+          });
+        }
         continue;
       }
+
+      if (typeof onTrainingProgress === "function") {
+        onTrainingProgress({
+          conversationId,
+          completedChats: trainedCount,
+          totalChats: targets.length,
+          chatType: target.chatType,
+          ok: true,
+          message: `Training ${target.label} (${trainedCount + 1}/${targets.length})...`,
+        });
+      }
+
       // Wait briefly if an active user turn is running on this chat so we never collide
       let waited = 0;
       while (isTurnActive(target.linkedKey) && waited < 600) {
@@ -402,18 +436,28 @@ export async function trainAllThreeStudioChats({
       }
       if (isTurnActive(target.linkedKey)) {
         console.warn(`[train] Skipping ${target.linkedKey} — active user turn still running`);
+        failedChats.push(target.chatType);
         continue;
       }
+
       activeTrainingKeys.add(target.linkedKey);
+      let res = { ok: false, cliConversationId: null };
       try {
-        const res = await runBackgroundTrainingTurn({
-          linkedKey: target.linkedKey,
-          existingCliId: existing?.cliConversationId || null,
-          cwd,
-          model: target.model,
-          prompt: target.prompt,
-          role: target.role,
-        });
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          res = await runBackgroundTrainingTurn({
+            linkedKey: target.linkedKey,
+            existingCliId: existing?.cliConversationId || null,
+            cwd,
+            model: target.model,
+            prompt: target.prompt,
+            role: target.role,
+          });
+          if (res.ok) break;
+          if (attempt < 2) {
+            console.warn(`[train] Retrying ${target.linkedKey} (attempt 2/2)...`);
+            await new Promise((r) => setTimeout(r, 2000));
+          }
+        }
         console.log(
           `[train] ${target.linkedKey}: ${res.ok ? "TRAINED" : "FAILED"} (cli=${res.cliConversationId || "none"})`
         );
@@ -423,10 +467,51 @@ export async function trainAllThreeStudioChats({
       } finally {
         activeTrainingKeys.delete(target.linkedKey);
       }
+
+      if (res.ok) {
+        trainedCount++;
+      } else {
+        failedChats.push(target.chatType);
+      }
+
+      if (typeof onTrainingProgress === "function") {
+        onTrainingProgress({
+          conversationId,
+          completedChats: trainedCount,
+          totalChats: targets.length,
+          chatType: target.chatType,
+          ok: res.ok,
+          message: res.ok
+            ? `${target.label} trained (${trainedCount}/${targets.length})`
+            : `${target.label} training retry failed`,
+        });
+      }
     }
-    console.log(`[train] Completed 3-chat studio training for ${brand} (${conversationId})!`);
+
+    const allTrained = trainedCount === targets.length;
+    console.log(
+      `[train] Completed 3-chat studio training for ${brand} (${conversationId}): ${trainedCount}/${targets.length} trained!`
+    );
+    if (typeof onTrainingComplete === "function") {
+      onTrainingComplete({
+        conversationId,
+        allTrained,
+        trainedCount,
+        totalChats: targets.length,
+        error: allTrained ? "" : `Incomplete training for: ${failedChats.join(", ")}`,
+      });
+    }
   } catch (err) {
     console.warn(`[train] Unexpected training error for ${conversationId}: ${err.message}`);
+    if (typeof onTrainingComplete === "function") {
+      onTrainingComplete({
+        conversationId,
+        allTrained: false,
+        trainedCount,
+        totalChats: targets.length,
+        error: err.message,
+      });
+    }
   } finally {
     trainingInFlight.delete(conversationId);
   }
@@ -436,7 +521,7 @@ export async function trainAllThreeStudioChats({
  * Safely creates an isolated studio workspace directory + output/ & build/ folders +
  * production-grade AGENTS.md & GEMINI.md for a subscribed creator, maps their base
  * VIDEO conversationId in .cli-sessions.json, and automatically pre-trains all 3 chats
- * (VIDEO, ANALYZE, PROMPT_ENGINEER) in the background.
+ * (PROMPT_ENGINEER, ANALYZE, VIDEO) in the background with live progress callbacks.
  */
 export function provisionWorkspaceForUser({
   conversationId,
@@ -447,6 +532,8 @@ export function provisionWorkspaceForUser({
   trainChats = true,
   upgradeRules = false,
   onTrainedSession,
+  onTrainingProgress,
+  onTrainingComplete,
 }) {
   if (!conversationId || !folderName) return null;
   const safeFolder = String(folderName).replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
@@ -504,6 +591,8 @@ export function provisionWorkspaceForUser({
         contentNiche,
         force: Boolean(upgradeRules),
         onTrainedSession,
+        onTrainingProgress,
+        onTrainingComplete,
       }).catch((err) => {
         console.warn(`[train] Background training failed for ${conversationId}: ${err.message}`);
       });
@@ -824,6 +913,7 @@ function spawnAgyProcess({
         saveSessionMap(map);
       }
       let finalReply = (explicitFinal || accumulated).trim();
+      const zeroSpendCreditBlock = Boolean(ttsStatus?.creditBlocked && (ttsStatus?.calls || 0) === 0);
       if (ttsStatus?.creditBlocked && ttsStatus.creditBlockMessage) {
         if (!/insufficient studio credits/i.test(finalReply)) {
           finalReply = ttsStatus.creditBlockMessage;
@@ -836,13 +926,13 @@ function spawnAgyProcess({
       console.log(
         `[agy] Turn ${requestId} finished cleanly (${finalReply.length} chars, cli=${discoveredCliId})`
       );
-      onDone(finalReply);
+      onDone(finalReply, { creditBlockedZeroSpend: zeroSpendCreditBlock });
     } else if (ttsStatus?.creditBlocked && ttsStatus.creditBlockMessage) {
       console.warn(`[agy] Turn ${requestId} stopped by Studio Credit balance gate`);
-      onDone(ttsStatus.creditBlockMessage);
+      onDone(ttsStatus.creditBlockMessage, { creditBlockedZeroSpend: (ttsStatus?.calls || 0) === 0 });
     } else if (ttsStatus?.blocked && ttsStatus.blockMessage) {
       console.warn(`[agy] Turn ${requestId} stopped by ElevenLabs video duration limit (${safeMaxMins}m)`);
-      onDone(ttsStatus.blockMessage);
+      onDone(ttsStatus.blockMessage, { creditBlockedZeroSpend: false });
     } else {
       const errMsg = combinedErr || `agy exited with code ${code}`;
       console.warn(`[agy] Turn ${requestId} failed: ${errMsg}`);
@@ -941,6 +1031,17 @@ export async function runAgyTurn({
     : isPromptEng
     ? String(conversationId).slice("prompt-eng-".length)
     : null;
+  const trainingKey = baseVideoId || conversationId;
+  if (trainingInFlight.has(trainingKey)) {
+    if (typeof onStatus === "function") {
+      onStatus("Finishing initial 3-chat AI Studio training...");
+    }
+    let waited = 0;
+    while (trainingInFlight.has(trainingKey) && waited < 180) {
+      await new Promise((r) => setTimeout(r, 2000));
+      waited += 2;
+    }
+  }
   const sessionKey = isRemote ? `${conversationId}:REMOTE` : conversationId;
   const map = loadSessionMap();
   const saved = map[sessionKey];

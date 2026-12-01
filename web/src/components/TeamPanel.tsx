@@ -1106,7 +1106,28 @@ export function TeamPanel({
                       </select>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <span className="text-zinc-400">Studio Training (All 3 Chats)</span>
+                      <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                        <span>Studio Training (All 3 Chats)</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                            u.role === "ADMIN" || u.studioTrainingStatus === "READY"
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : u.studioTrainingStatus === "TRAINING"
+                              ? "bg-amber-500/20 text-amber-300"
+                              : u.studioTrainingStatus === "FAILED"
+                              ? "bg-red-500/20 text-red-300"
+                              : "bg-zinc-800 text-zinc-400"
+                          }`}
+                        >
+                          {u.role === "ADMIN" || u.studioTrainingStatus === "READY"
+                            ? "3/3 Trained"
+                            : u.studioTrainingStatus === "TRAINING"
+                            ? "Training..."
+                            : u.studioTrainingStatus === "FAILED"
+                            ? "Retry Needed"
+                            : "Not Trained"}
+                        </span>
+                      </span>
                       <button
                         type="button"
                         disabled={trainingUserId === u.id}

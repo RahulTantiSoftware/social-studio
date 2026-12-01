@@ -5,6 +5,7 @@ import com.socialstudio.server.domain.CreditTransaction;
 import com.socialstudio.server.domain.PaymentOrder;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.domain.UserConversation;
+import com.socialstudio.server.realtime.SseHubService;
 import com.socialstudio.server.repository.PaymentOrderRepository;
 import com.socialstudio.server.repository.PromoCouponRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
@@ -22,7 +23,7 @@ import java.util.Map;
 
 /**
  * Handles idempotent Razorpay PaymentOrder fulfillment, credit wallet top-up,
- * coupon redemption tracking, and automatic first-purchase 3-chat studio provisioning.
+ * coupon redemption tracking, and mandatory first-payment 3-chat studio provisioning & training.
  */
 @Service
 public class CreditCheckoutService {
@@ -42,6 +43,7 @@ public class CreditCheckoutService {
     private final UserConversationRepository conversationRepository;
     private final ConnectorHubService connectorHubService;
     private final CreditService creditService;
+    private final SseHubService sseHubService;
 
     public CreditCheckoutService(
             PaymentOrderRepository paymentOrderRepository,
@@ -49,7 +51,8 @@ public class CreditCheckoutService {
             UserRepository userRepository,
             UserConversationRepository conversationRepository,
             ConnectorHubService connectorHubService,
-            CreditService creditService
+            CreditService creditService,
+            SseHubService sseHubService
     ) {
         this.paymentOrderRepository = paymentOrderRepository;
         this.promoCouponRepository = promoCouponRepository;
@@ -57,11 +60,13 @@ public class CreditCheckoutService {
         this.conversationRepository = conversationRepository;
         this.connectorHubService = connectorHubService;
         this.creditService = creditService;
+        this.sseHubService = sseHubService;
     }
 
     /**
      * Atomically marks a PaymentOrder PAID and grants credits AT MOST ONCE.
-     * Safe under simultaneous /api/credits/verify + Razorpay webhook delivery and server restarts.
+     * On first successful payment for a new user, creates all 3 chats, marks studioTrainingStatus=TRAINING,
+     * and dispatches mandatory 3-chat training to the worker before the user's first prompt.
      */
     @Transactional
     public FulfillmentResult fulfillPaidOrder(String razorpayOrderId, String razorpayPaymentId) {
@@ -97,17 +102,29 @@ public class CreditCheckoutService {
                 true
         );
 
-        provisionStudioIfNeeded(updatedUser);
-        log.info("Fulfilled credit pack {} (+{} credits, ₹{}) for user @{} (order={}, payment={})",
+        User provisioned = provisionStudioIfNeeded(updatedUser, false);
+        log.info("Fulfilled credit pack {} (+{} credits, ₹{}) for user @{} (order={}, payment={}, training={})",
                 order.getPackCode(), order.getCreditsToGrant(), paidInr,
-                updatedUser.getUsername(), razorpayOrderId, safePaymentId);
+                provisioned.getUsername(), razorpayOrderId, safePaymentId, provisioned.getStudioTrainingStatus());
 
         PaymentOrder freshOrder = paymentOrderRepository.findByRazorpayOrderId(razorpayOrderId).orElse(order);
-        return new FulfillmentResult(false, order.getCreditsToGrant(), updatedUser, freshOrder);
+        return new FulfillmentResult(false, order.getCreditsToGrant(), provisioned, freshOrder);
     }
 
-    public void provisionStudioIfNeeded(User user) {
-        List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId());
+    public User provisionStudioIfNeeded(User user) {
+        return provisionStudioIfNeeded(user, false);
+    }
+
+    /**
+     * Ensures all 3 DB chats (VIDEO, ANALYZE, PROMPT_ENGINEER) exist for the creator.
+     * If this is a new/untrained user (studioTrainingStatus != READY) or forceRetrain is true,
+     * marks studioTrainingStatus = TRAINING, notifies UI via SSE, and dispatches full
+     * AGENTS.md + GEMINI.md + 3-chat training to the Docker worker.
+     */
+    @Transactional
+    public User provisionStudioIfNeeded(User user, boolean forceRetrain) {
+        User fresh = userRepository.findById(user.getId()).orElse(user);
+        List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(fresh.getId());
 
         UserConversation videoConv = existing.stream()
                 .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()) || c.getChatType() == null || c.getChatType().isBlank())
@@ -122,18 +139,18 @@ public class CreditCheckoutService {
                 .findFirst()
                 .orElse(null);
 
-        String brand = (user.getChannelName() != null && !user.getChannelName().isBlank())
-                ? user.getChannelName().trim()
-                : user.getUsername();
-        String safeFolder = sanitizeWorkspaceFolder(brand, user.getUsername());
+        String brand = (fresh.getChannelName() != null && !fresh.getChannelName().isBlank())
+                ? fresh.getChannelName().trim()
+                : fresh.getUsername();
+        String safeFolder = sanitizeWorkspaceFolder(brand, fresh.getUsername());
         String watchedOutputDir = "/workspace/" + safeFolder + "/output";
 
         boolean createdAnyChat = false;
 
         if (videoConv == null) {
             UserConversation created = new UserConversation();
-            created.setUser(user);
-            created.setAgyConversationId("studio-" + user.getId());
+            created.setUser(fresh);
+            created.setAgyConversationId("studio-" + fresh.getId());
             created.setTitle(brand + " — Video Studio");
             created.setChatType("VIDEO");
             created.setExecutionMode("LOCAL");
@@ -149,7 +166,7 @@ public class CreditCheckoutService {
             String analyzeId = "analyze-" + baseAgyId;
             if (!conversationRepository.existsByAgyConversationId(analyzeId)) {
                 UserConversation created = new UserConversation();
-                created.setUser(user);
+                created.setUser(fresh);
                 created.setAgyConversationId(analyzeId);
                 created.setTitle(brand + " — Script & Analyze");
                 created.setChatType("ANALYZE");
@@ -165,7 +182,7 @@ public class CreditCheckoutService {
             String engId = "prompt-eng-" + baseAgyId;
             if (!conversationRepository.existsByAgyConversationId(engId)) {
                 UserConversation created = new UserConversation();
-                created.setUser(user);
+                created.setUser(fresh);
                 created.setAgyConversationId(engId);
                 created.setTitle(brand + " — Prompt Engineer");
                 created.setChatType("PROMPT_ENGINEER");
@@ -180,17 +197,40 @@ public class CreditCheckoutService {
         if (createdAnyChat) {
             conversationRepository.flush();
             connectorHubService.sendSyncConfig();
+        }
+
+        boolean needsTraining = forceRetrain
+                || createdAnyChat
+                || (fresh.getRole() != User.Role.ADMIN && !fresh.isStudioTrained());
+
+        if (needsTraining && fresh.getRole() != User.Role.ADMIN) {
+            fresh.setStudioTrainingStatus("TRAINING");
+            fresh = userRepository.save(fresh);
+
+            sseHubService.sendToUserOrAdmin(fresh.getId(), "studio.training", Map.of(
+                    "userId", fresh.getId(),
+                    "status", "TRAINING",
+                    "completedChats", 0,
+                    "totalChats", 3,
+                    "currentChat", "PROMPT_ENGINEER",
+                    "message", "Setting up your studio workspace & training all 3 AI chats..."
+            ));
+
             connectorHubService.sendToConnector(Map.of(
                     "type", "workspace.provision",
                     "conversationId", baseAgyId,
                     "folderName", safeFolder,
                     "channelName", brand,
-                    "username", user.getUsername(),
-                    "contentNiche", user.getContentNiche() != null ? user.getContentNiche() : "",
+                    "username", fresh.getUsername(),
+                    "contentNiche", fresh.getContentNiche() != null ? fresh.getContentNiche() : "",
                     "trainChats", true,
-                    "upgradeRules", false
+                    "upgradeRules", true
             ));
+            log.info("Dispatched mandatory 3-chat studio training for @{} (conv={}, folder={})",
+                    fresh.getUsername(), baseAgyId, safeFolder);
         }
+
+        return fresh;
     }
 
     private String sanitizeWorkspaceFolder(String channelName, String username) {
