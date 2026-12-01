@@ -74,6 +74,7 @@ export function TeamPanel({
     needsReassign: boolean;
   } | null>(null);
   const [restoringConvId, setRestoringConvId] = useState<string | null>(null);
+  const [trainingUserId, setTrainingUserId] = useState<string | null>(null);
 
   // Admin Google Email linking for existing accounts
   const [editingEmailUserId, setEditingEmailUserId] = useState<string | null>(null);
@@ -127,6 +128,41 @@ export function TeamPanel({
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update daily limit");
+    } finally {
+      setUpdatingSubId(null);
+    }
+  }
+
+  async function updateMaxVideoMinutes(u: UserDto, nextMinutes: number) {
+    const safeMins = Math.max(0, Math.min(120, Math.floor(nextMinutes)));
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminUsersApi.update(u.id, { maxVideoMinutes: safeMins });
+      setNotice(
+        safeMins === 0
+          ? `Enabled Unlimited (Long Videos) for @${u.username} (ElevenLabs duration cap removed).`
+          : `Set @${u.username} max video length to 0–${safeMins} min (validated on ElevenLabs TTS calls).`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update max video length");
+    } finally {
+      setUpdatingSubId(null);
+    }
+  }
+
+  async function resetUserElevenLabsCredits(u: UserDto) {
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminUsersApi.update(u.id, { resetElevenLabsCredits: true });
+      setNotice(`Reset ElevenLabs credits counter for @${u.username} to 0.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reset credits");
     } finally {
       setUpdatingSubId(null);
     }
@@ -267,6 +303,25 @@ export function TeamPanel({
       );
     } finally {
       setRestoringConvId(null);
+    }
+  }
+
+  async function handleTrainStudio(u: UserDto) {
+    setTrainingUserId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminUsersApi.trainStudio(u.id);
+      setNotice(
+        `Training all 3 chats (Video, Analyze, Prompt Engineer) + AGENTS.md/GEMINI.md for @${u.username} in /workspace/${res.folderName} (~30s in background)!`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to start 3-chat training"
+      );
+    } finally {
+      setTrainingUserId(null);
     }
   }
 
@@ -457,23 +512,66 @@ export function TeamPanel({
           const activeCount = users.filter((u) => u.subscribed !== false).length;
           const pendingCount = users.filter((u) => u.subscriptionStatus === "PENDING").length;
           const inactiveCount = users.filter((u) => u.subscribed === false && u.subscriptionStatus !== "PENDING").length;
+          const totalElevenCredits = users.reduce((sum, u) => sum + (u.elevenLabsCreditsUsed ?? 0), 0);
+          const totalElevenSec = users.reduce((sum, u) => sum + (u.elevenLabsAudioSeconds ?? 0), 0);
+          const topSpenders = [...users]
+            .filter((u) => (u.elevenLabsCreditsUsed ?? 0) > 0)
+            .sort((a, b) => (b.elevenLabsCreditsUsed ?? 0) - (a.elevenLabsCreditsUsed ?? 0))
+            .slice(0, 4);
           return (
-            <div className="grid grid-cols-4 gap-2">
-              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5 text-center">
-                <div className="text-base font-bold text-white">{users.length}</div>
-                <div className="text-[10px] text-zinc-400">Total</div>
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-4 gap-2">
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5 text-center">
+                  <div className="text-base font-bold text-white">{users.length}</div>
+                  <div className="text-[10px] text-zinc-400">Total</div>
+                </div>
+                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-2.5 text-center">
+                  <div className="text-base font-bold text-emerald-300">{activeCount}</div>
+                  <div className="text-[10px] text-emerald-200/80">Active</div>
+                </div>
+                <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-2.5 text-center">
+                  <div className="text-base font-bold text-amber-300">{pendingCount}</div>
+                  <div className="text-[10px] text-amber-200/80">Pending</div>
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 text-center">
+                  <div className="text-base font-bold text-zinc-300">{inactiveCount}</div>
+                  <div className="text-[10px] text-zinc-500">Free</div>
+                </div>
               </div>
-              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-2.5 text-center">
-                <div className="text-base font-bold text-emerald-300">{activeCount}</div>
-                <div className="text-[10px] text-emerald-200/80">Active</div>
-              </div>
-              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-2.5 text-center">
-                <div className="text-base font-bold text-amber-300">{pendingCount}</div>
-                <div className="text-[10px] text-amber-200/80">Pending</div>
-              </div>
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 text-center">
-                <div className="text-base font-bold text-zinc-300">{inactiveCount}</div>
-                <div className="text-[10px] text-zinc-500">Free</div>
+
+              {/* Total ElevenLabs Credits Across All Users */}
+              <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300/90">
+                      ElevenLabs Credits Used (All Users)
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-2">
+                      <span className="text-base font-bold text-white">
+                        {totalElevenCredits.toLocaleString()} credits
+                      </span>
+                      <span className="text-[11px] text-indigo-200/80">
+                        • {(totalElevenSec / 60).toFixed(1)} min audio generated
+                      </span>
+                    </div>
+                  </div>
+                  <span className="rounded-lg border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200">
+                    1 credit ≈ 1 char
+                  </span>
+                </div>
+                {topSpenders.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5 border-t border-indigo-500/20 pt-2">
+                    {topSpenders.map((sp) => (
+                      <span
+                        key={sp.id}
+                        className="rounded-md bg-zinc-950/70 px-2 py-0.5 text-[10px] text-zinc-300"
+                      >
+                        <strong className="text-indigo-200">@{sp.username}</strong>:{" "}
+                        {(sp.elevenLabsCreditsUsed ?? 0).toLocaleString()}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           );
@@ -754,6 +852,29 @@ export function TeamPanel({
                   )}
                 </div>
 
+                {/* Per-User ElevenLabs Credits Used */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-2 text-[11px]">
+                  <span className="text-zinc-400">
+                    ElevenLabs Credits Used:{" "}
+                    <strong className="text-indigo-300">
+                      {(u.elevenLabsCreditsUsed ?? 0).toLocaleString()} credits
+                    </strong>
+                    <span className="ml-1 text-[10px] text-zinc-500">
+                      ({((u.elevenLabsAudioSeconds ?? 0) / 60).toFixed(1)} min audio)
+                    </span>
+                  </span>
+                  {(u.elevenLabsCreditsUsed ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      disabled={updatingSubId === u.id}
+                      onClick={() => resetUserElevenLabsCredits(u)}
+                      className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] font-medium text-zinc-400 hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-50"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+
                 {/* Admin Subscription Controls (for non-Admin users) */}
                 {u.role !== "ADMIN" && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2 text-[11px]">
@@ -826,6 +947,47 @@ export function TeamPanel({
                   </div>
                 )}
 
+                {/* Admin Max Video Length Lock (enforced on chat + ElevenLabs TTS calls) */}
+                {u.role !== "ADMIN" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-2 text-[11px]">
+                    <span className="text-zinc-400">
+                      Max Video Length:{" "}
+                      <strong className={(u.maxVideoMinutes ?? 3) === 0 ? "text-emerald-300" : "text-amber-300"}>
+                        {(u.maxVideoMinutes ?? 3) === 0
+                          ? "Unlimited (Long Videos)"
+                          : `0–${u.maxVideoMinutes ?? 3} min only`}
+                      </strong>
+                      <span className="ml-1 text-[10px] text-zinc-500">
+                        (ElevenLabs validated)
+                      </span>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[
+                        { val: 3, label: "0–3 min" },
+                        { val: 5, label: "0–5 min" },
+                        { val: 10, label: "0–10 min" },
+                        { val: 0, label: "Unlimited" },
+                      ].map((opt) => (
+                        <button
+                          key={opt.val}
+                          type="button"
+                          disabled={updatingSubId === u.id}
+                          onClick={() => updateMaxVideoMinutes(u, opt.val)}
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                            (u.maxVideoMinutes ?? 3) === opt.val
+                              ? opt.val === 0
+                                ? "bg-emerald-600 text-white"
+                                : "bg-amber-600 text-white"
+                              : "border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {linked && (
                   <div className="space-y-2 border-t border-zinc-800/80 pt-2 text-[11px]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -871,6 +1033,24 @@ export function TeamPanel({
                           </option>
                         ))}
                       </select>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="text-zinc-400">Studio Training (All 3 Chats)</span>
+                      <button
+                        type="button"
+                        disabled={trainingUserId === u.id}
+                        onClick={() => handleTrainStudio(u)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[10px] font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-50"
+                      >
+                        {trainingUserId === u.id ? (
+                          <>
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <span>Training...</span>
+                          </>
+                        ) : (
+                          <span>Train All 3 Chats</span>
+                        )}
+                      </button>
                     </div>
                   </div>
                 )}

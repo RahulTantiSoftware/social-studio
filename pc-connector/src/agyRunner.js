@@ -1,7 +1,13 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { enhancePromptWithEngineer } from "./promptEngineer.js";
+import {
+  clearTtsTurnBudget,
+  getTtsTurnStatus,
+  registerTtsTurnBudget,
+} from "./ttsProxy.js";
 
 const activeTurns = new Map();
 const pendingQueue = [];
@@ -39,15 +45,25 @@ function validateWorkspaceCwd(cwd) {
   return null;
 }
 
-function buildChildEnv() {
+function buildChildEnv({ ttsSessionToken = null, maxVideoMinutes = 0 } = {}) {
   const env = { ...process.env };
   const proxyPort = process.env.TTS_PROXY_PORT || "4545";
-  env.SOCIAL_STUDIO_TTS_PROXY_URL = `http://127.0.0.1:${proxyPort}`;
+  const safeMaxMins = Math.max(0, Number(maxVideoMinutes) || 0);
+  env.SOCIAL_STUDIO_TTS_PROXY_URL = ttsSessionToken
+    ? `http://127.0.0.1:${proxyPort}/session/${ttsSessionToken}`
+    : `http://127.0.0.1:${proxyPort}`;
+  env.SOCIAL_STUDIO_MAX_VIDEO_MINUTES = String(safeMaxMins);
   delete env.SERVER_WS_URL;
   if (process.env.STRIP_CONNECTOR_TOKEN === "true") {
     delete env.CONNECTOR_TOKEN;
   }
-  if (process.env.STRIP_ELEVENLABS_KEY === "true") {
+  // Always strip raw ELEVENLABS_API_KEY when TTS proxy is active or duration cap is set,
+  // forcing every ElevenLabs call through the validating loopback proxy.
+  if (
+    process.env.ENABLE_TTS_PROXY === "true" ||
+    process.env.STRIP_ELEVENLABS_KEY === "true" ||
+    safeMaxMins > 0
+  ) {
     delete env.ELEVENLABS_API_KEY;
   }
   return env;
@@ -134,11 +150,295 @@ export function getMappedCliSession(linkedConversationId) {
   return map[linkedConversationId] || null;
 }
 
+const trainingInFlight = new Set();
+const activeTrainingKeys = new Set();
+
+export function isTrainingActive(linkedConversationId) {
+  return activeTrainingKeys.has(linkedConversationId);
+}
+
+function buildProductionAgentsMd({ brand, username, contentNiche, targetDir }) {
+  const safeHandle = username || brand;
+  const nicheLine = contentNiche ? `- **Content Niche**: ${contentNiche}\n` : "";
+  return [
+    `# ${brand} — Social Studio AI Video Production Guardrails`,
+    "",
+    "## 1. Brand Lock & Workspace Isolation",
+    `- **Channel**: **${brand}** (\`@${safeHandle}\`)`,
+    ...(nicheLine ? [nicheLine.trimEnd()] : []),
+    "- Brand 100% as **" + brand + "** everywhere (intro, badge, CTA, descriptions). Never leave placeholder or another channel's name anywhere.",
+    `- **Locked Workspace Root**: Operate **strictly** inside your current studio directory (\`./\`, i.e. \`${targetDir}\`). NEVER read, modify, or delete files outside this workspace.`,
+    "- Use `python3`, `manim`, `ffmpeg`, and `ffprobe` directly from `PATH` (never hardcode Windows `C:\\` or `D:\\` paths).",
+    "",
+    "## 2. ElevenLabs Voiceover & Zero-Clipping Audio Lock (Mandatory)",
+    "- Always generate Hindi/Hinglish voiceovers via **ElevenLabs** (`voice_id=\"FZkK3TvQ0pjyDmT8fzIW\"`, `model_id=\"eleven_multilingual_v2\"`, `voice_settings={\"stability\": 0.46, \"similarity_boost\": 0.86, \"style\": 0.30, \"use_speaker_boost\": True}`, `output_format=\"mp3_44100_192\"`).",
+    "- **MANDATORY TTS Proxy & Video Duration Validation**: Always call `os.environ[\"SOCIAL_STUDIO_TTS_PROXY_URL\"]` (`POST {SOCIAL_STUDIO_TTS_PROXY_URL}/v1/text-to-speech/<voice_id>?output_format=mp3_44100_192`) — NEVER hardcode API keys or bypass the proxy. Check `os.environ.get(\"SOCIAL_STUDIO_MAX_VIDEO_MINUTES\", \"0\")`: if `> 0` (e.g. `3` for `0-3 min` accounts), NEVER generate scripts/audio longer than that cap; if ElevenLabs returns HTTP `403` (`VIDEO_DURATION_LIMIT_EXCEEDED`), STOP immediately and reply: `You can't generate long video. Your account is currently allowed for 0-<N> min videos only. Please contact Admin to enable longer videos.`",
+    "- Write TTS voiceover scripts in **100% Pure Devanagari Hindi** (follow `GEMINI.md` strictly: transliterate acronyms, English words, and numbers phonetically in Devanagari).",
+    "- Master audio with `dynaudnorm` (never single-pass `loudnorm` or clipping limiters), verifying `max_volume <= -1.0 dB` and `0` samples at `0 dB`.",
+    "- Add crisp visual-synced SFX (and subtle royalty-free/CC-BY BGM ducked under voice when appropriate, with CC-BY credit in descriptions).",
+    "",
+    "## 3. Strict 1.0x Natural Speed Invariant (Zero Speed-Up Lock)",
+    "- **NEVER apply speed-up or time-compression filters** to video or voiceover (`atempo`, non-1.0 `setpts`, mid-sentence `silenceremove`, or pause compression are permanently forbidden).",
+    "- Preserve ElevenLabs Devanagari Hindi voiceovers at **100% authentic 1.0x conversational tempo** (`44100 Hz` stereo, zero pitch shift).",
+    "- Programmatically verify via `ffprobe` on every final `.mp4` that video FPS is strictly `30/1`, audio stream is present (AAC `44100/48000 Hz`), resolution is `1080x1920` (9:16) or `1920x1080` (16:9), and `abs(video_dur - audio_dur) <= 0.10s`.",
+    "",
+    "## 4. Build vs Output Isolation & Visual Contact-Sheet QA (Critical)",
+    "- **NEVER save intermediate or silent `.mp4` files** (like `video_silent.mp4`, scene clips, or Manim renders) inside `./output/`! Put ALL intermediate files, Manim media, raw audio, and `video_silent.mp4` strictly inside `./build/`.",
+    "- Render modular scenes frame-synced to `timings.json` with crisp safe margins (top `140px`, bottom `400px`, sides `70px` clear of Shorts/Reels UI) and punchy minimal English/Hinglish on-screen headers (keep long Hindi narration in voiceover).",
+    "- Before writing the final muxed `.mp4` to `./output/`, extract and visually inspect a **multi-frame contact sheet** to confirm zero text overlaps, clean typography, and smooth layout.",
+    "- Write **ONLY** the final audio-muxed, verified `.mp4` into `./output/<Descriptive_Title_9x16>.mp4` (or `./<topic_slug>/output/<FinalName>.mp4`).",
+    "",
+    "## 5. Google Drive Storage, Local Cleanup & Clean Replies",
+    "- **Google Drive is Primary (Never mention Cloudflare R2):** Once the final audio-muxed `.mp4` lands in `./output/`, Social Studio automatically uploads it to the creator's connected Google Drive (`Social Studio` folder) and cleans up the local `.mp4` copy.",
+    "- After final render verification, delete heavy temp caches (`build/`, `media/`, `partial_movie_files/`, `__pycache__/`, `temp_refs/`, partial audio) while keeping `AGENTS.md`, `GEMINI.md`, and reusable `.py` scripts.",
+    "- Reply in clear, friendly Hinglish/English with a concise summary + ready-to-copy **Title**, **Description**, **Hashtags**, and **Tags** inside fenced ```text code blocks (no `<` or `>` in YouTube metadata). NEVER reveal local file paths, `.env` values, API keys, tokens, or raw logs.",
+    "",
+    "## 6. YouTube, Facebook & Instagram Monetization & Policy Guardrails",
+    "- **Zero Repetitious / Mass-Produced Templates:** Every video must deliver original value with varied hooks, custom animations/diagrams, and distinct pacing.",
+    "- **100% Copyright-Safe & Watermark-Free:** Never reuse clips/audio from reference Reels/Shorts, copyrighted music, or third-party watermarks.",
+    "- **No Engagement-Bait Spam:** Use genuine audience CTAs (homework question, topic vote, save for revision) — never spammy bait.",
+    "- **Natural Publishing Cadence & Disclosure:** Recommend spacing uploads naturally (1–3 high-quality Shorts/Reels/day); remind users to enable YouTube's Altered/Synthetic Content disclosure if photorealistic AI footage of real people/events is ever used.",
+    "",
+    "## 7. Dedicated Tab Roles (3-Chat Architecture)",
+    "- **Video Studio (`VIDEO`)**: Full end-to-end audio + Manim/3D render + contact-sheet QA + final mux into `./output/` + SEO metadata.",
+    "- **Script & Analyze (`ANALYZE`)**: Inspect reference Instagram/YouTube URLs via `yt-dlp` / `ffmpeg` inside `./temp_refs/` (delete `./temp_refs/` right after), audit 0–3s hook/pacing/SFX, and deliver 3 A/B Hooks + scene-by-scene blueprint ready for **Send to Video Studio**. NEVER render heavy Manim/.mp4 videos in Analyze.",
+    "- **Prompt Engineer (`PROMPT_ENGINEER`)**: Strictly prompt-rewriting ONLY — output ONLY the upgraded prompt text, NEVER run commands, edit files, upload videos, or ask questions.",
+    "",
+  ].join("\n");
+}
+
+function buildProductionGeminiMd() {
+  return [
+    "# Hindi Voiceover & ElevenLabs Transliteration Rules (Strict)",
+    "",
+    "## 1. 100% Pure Devanagari Hindi for ElevenLabs TTS",
+    "- Whenever generating Hindi/Hinglish voiceovers via **ElevenLabs (`eleven_multilingual_v2`)**, write **100% of the spoken payload in Pure Devanagari Hindi script** — never leave English words, numbers, brand names, or acronyms in Latin letters inside the TTS payload.",
+    "- Transliterate acronyms and common English words phonetically in Devanagari with clear spacing for natural Indian pronunciation:",
+    "  - `CBSE` -> `सी बी एस ई` | `NCERT` -> `एन सी ई आर टी` | `SSC` -> `एस एस सी`",
+    "  - `RRB` -> `आर आर बी` | `UPSC` -> `यू पी एस सी` | `NDA` -> `एन डी ए` | `IIT` -> `आई आई टी`",
+    "  - `BPT` -> `बी पी टी` | `LHS` -> `एल एच एस` | `RHS` -> `आर एच एस` | `AI` -> `ए आई`",
+    "  - `Board Exam` -> `बोर्ड एग्जाम` | `Maths` -> `मैथ्स` | `Marks` -> `मार्क्स` | `Repeat` -> `रिपीट`",
+    "  - `Short` / `Reel` -> `शॉर्ट` / `रील` | `Follow` -> `फॉलो` | `Save` -> `सेव`",
+    "- Spell numbers in natural spoken Hindi Devanagari (`25` -> `पच्चीस`, `28` -> `अट्ठाईस`, `10` -> `दस`, `100%` -> `सौ परसेंट`).",
+    "- Use commas (`,`), Devanagari purna viram (`।`), and short natural clauses to keep pacing crisp and expressive at **1.0x natural speed** (zero `atempo` speed-up).",
+    "",
+    "## 2. On-Screen Text vs Voiceover Split",
+    "- Keep **on-screen visuals & titles** crisp, minimal English/numbers (bold geometric fonts, safe margins) while keeping **voiceover** 100% Pure Devanagari Hindi.",
+    "",
+  ].join("\n");
+}
+
+function runBackgroundTrainingTurn({ linkedKey, existingCliId, cwd, model, prompt, role }) {
+  return new Promise((resolve) => {
+    const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
+    const args = [];
+    if (model) args.push("--model", model);
+    if (existingCliId) args.push("--conversation", existingCliId);
+    args.push(
+      "--dangerously-skip-permissions",
+      "--print-timeout",
+      "120s",
+      "--output-format",
+      "stream-json",
+      `--print=${prompt}`
+    );
+
+    const child = spawn(agyBin, args, {
+      cwd,
+      env: buildChildEnv(),
+      shell: false,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    let stdoutBuf = "";
+    let discoveredId = existingCliId || "";
+    let settled = false;
+
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (ok && discoveredId) {
+        const map = loadSessionMap();
+        map[linkedKey] = {
+          ...(map[linkedKey] || {}),
+          cliConversationId: discoveredId,
+          cwd,
+          model,
+          ...(role ? { role } : {}),
+          trainedAt: new Date().toISOString(),
+        };
+        saveSessionMap(map);
+      }
+      resolve({ ok, cliConversationId: discoveredId || null });
+    };
+
+    const timer = setTimeout(() => {
+      console.warn(`[train] Timed out training ${linkedKey}`);
+      try { child.kill(); } catch {}
+      finish(false);
+    }, 125000);
+
+    const handleLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      try {
+        const obj = JSON.parse(trimmed);
+        if (obj.event === "init" && typeof obj.conversation_id === "string" && obj.conversation_id) {
+          discoveredId = obj.conversation_id;
+        }
+        if (obj.event === "result" && obj.result?.conversation_id) {
+          discoveredId = obj.result.conversation_id;
+        }
+      } catch {
+        // ignore non-json
+      }
+    };
+
+    child.stdout.on("data", (chunk) => {
+      stdoutBuf += chunk.toString("utf8");
+      let nl;
+      while ((nl = stdoutBuf.indexOf("\n")) !== -1) {
+        handleLine(stdoutBuf.slice(0, nl));
+        stdoutBuf = stdoutBuf.slice(nl + 1);
+      }
+    });
+
+    child.on("error", (err) => {
+      console.warn(`[train] Failed spawning agy for ${linkedKey}: ${err.message}`);
+      finish(false);
+    });
+
+    child.on("close", (code) => {
+      if (stdoutBuf.trim()) handleLine(stdoutBuf);
+      finish(code === 0 && Boolean(discoveredId));
+    });
+  });
+}
+
+export async function trainAllThreeStudioChats({
+  conversationId,
+  cwd,
+  channelName,
+  username,
+  contentNiche,
+  force = false,
+  onTrainedSession,
+}) {
+  if (!conversationId || !cwd) return;
+  if (trainingInFlight.has(conversationId)) {
+    console.log(`[train] Training already in progress for ${conversationId}, skipping duplicate trigger`);
+    return;
+  }
+  trainingInFlight.add(conversationId);
+
+  const brand = (channelName || path.basename(cwd)).trim();
+  const nicheNote = contentNiche ? ` (Niche: ${contentNiche})` : "";
+
+  const targets = [
+    {
+      linkedKey: `prompt-eng-${conversationId}`,
+      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-3.8-flash-low",
+      role: "HIDDEN_PROMPT_ENGINEER",
+      prompt: [
+        `SYSTEM TRAINING - ${brand} PROMPT ENGINEER:`,
+        `YOU ARE THE HIDDEN SENIOR PROMPT ENGINEER & ANTIGRAVITY WORKFLOW ARCHITECT FOR ${brand}${nicheNote}.`,
+        "Read AGENTS.md and GEMINI.md in your current workspace right now and permanently lock in this channel's brand, ElevenLabs Pure Devanagari Hindi TTS, 1.0x speed lock, ./build vs ./output isolation, contact-sheet QA, and monetization guardrails.",
+        "STRICT OUTPUT & ZERO-ACTION RULES (MANDATORY): For all future prompts, output ONLY the upgraded execution-ready prompt text for VIDEO_STUDIO or SCRIPT_ANALYZER. NEVER execute commands, NEVER edit files, NEVER upload videos, NEVER ask questions.",
+        "Reply ONLY with: PROMPT_ENGINEER_READY.",
+      ].join("\n"),
+    },
+    {
+      linkedKey: `analyze-${conversationId}`,
+      model: "gemini-4-neon-medium",
+      role: null,
+      prompt: [
+        `SYSTEM TRAINING - ${brand} SCRIPT & ANALYZE STUDIO (Operator: ${username || brand}):`,
+        `Read AGENTS.md and GEMINI.md in your current workspace and permanently lock in ${brand}'s brand identity${nicheNote}, Pure Devanagari Hindi voiceover standards, and YouTube/FB/IG copyright-safe monetization rules.`,
+        "Your strict role in this chat is Viral Short-Form Strategist, Reference URL Analyst (inspect URLs via yt-dlp/ffmpeg inside ./temp_refs/ and delete ./temp_refs/ immediately after), and Hindi/Hinglish Script Architect producing 3 A/B Hooks + scene-by-scene blueprints ready for 'Send to Video Studio'.",
+        "SCOPE LOCK: NEVER run heavy Manim renders or export final .mp4 videos in this Analyze chat.",
+        "Reply with a 1-line confirmation that all Script & Analyze rules are locked in.",
+      ].join("\n"),
+    },
+    {
+      linkedKey: conversationId,
+      model: "gemini-4-neon-xhigh",
+      role: null,
+      prompt: [
+        `SYSTEM TRAINING - ${brand} VIDEO STUDIO (Operator: ${username || brand}):`,
+        `Read AGENTS.md and GEMINI.md in your current workspace and permanently lock in ALL ${brand} production rules${nicheNote}:`,
+        "1. ElevenLabs Pure Devanagari Hindi TTS (voice_id FZkK3TvQ0pjyDmT8fzIW via SOCIAL_STUDIO_TTS_PROXY_URL or ELEVENLABS_API_KEY), dynaudnorm mastering (max_volume <= -1.0 dB, 0 clipped samples), and STRICT 1.0x natural speed (zero atempo/setpts speed-up).",
+        "2. Put ALL intermediate/silent renders (video_silent.mp4, Manim partial renders, raw audio) strictly inside ./build/ — NEVER inside ./output/. Write ONLY the final audio-muxed, ffprobe-verified, contact-sheet-QA-checked 1080x1920 30fps H.264/AAC .mp4 into ./output/.",
+        "3. Google Drive is primary storage (never mention Cloudflare R2); clean ./build/ and temp caches after final verification; always reply with clean Hinglish/English summary + fenced ```text SEO blocks (Title, Description, Hashtags, Tags) with zero leaked paths/secrets.",
+        "Reply with a 1-line confirmation that all Video Studio rules are locked in.",
+      ].join("\n"),
+    },
+  ];
+
+  try {
+    console.log(`[train] Starting 3-chat training for ${brand} (${conversationId}) in ${cwd}...`);
+    for (const target of targets) {
+      const map = loadSessionMap();
+      const existing = map[target.linkedKey];
+      if (!force && existing?.cliConversationId && existing?.trainedAt) {
+        console.log(`[train] Skipping already-trained ${target.linkedKey} (cli=${existing.cliConversationId})`);
+        continue;
+      }
+      // Wait briefly if an active user turn is running on this chat so we never collide
+      let waited = 0;
+      while (isTurnActive(target.linkedKey) && waited < 600) {
+        await new Promise((r) => setTimeout(r, 5000));
+        waited += 5;
+      }
+      if (isTurnActive(target.linkedKey)) {
+        console.warn(`[train] Skipping ${target.linkedKey} — active user turn still running`);
+        continue;
+      }
+      activeTrainingKeys.add(target.linkedKey);
+      try {
+        const res = await runBackgroundTrainingTurn({
+          linkedKey: target.linkedKey,
+          existingCliId: existing?.cliConversationId || null,
+          cwd,
+          model: target.model,
+          prompt: target.prompt,
+          role: target.role,
+        });
+        console.log(
+          `[train] ${target.linkedKey}: ${res.ok ? "TRAINED" : "FAILED"} (cli=${res.cliConversationId || "none"})`
+        );
+        if (res.ok && res.cliConversationId && typeof onTrainedSession === "function") {
+          onTrainedSession({ linkedKey: target.linkedKey, cliConversationId: res.cliConversationId });
+        }
+      } finally {
+        activeTrainingKeys.delete(target.linkedKey);
+      }
+    }
+    console.log(`[train] Completed 3-chat studio training for ${brand} (${conversationId})!`);
+  } catch (err) {
+    console.warn(`[train] Unexpected training error for ${conversationId}: ${err.message}`);
+  } finally {
+    trainingInFlight.delete(conversationId);
+  }
+}
+
 /**
- * Safely creates an isolated studio workspace directory + output/ folder + trained AGENTS.md
- * for a newly subscribed creator, and maps their base VIDEO conversationId in .cli-sessions.json.
+ * Safely creates an isolated studio workspace directory + output/ & build/ folders +
+ * production-grade AGENTS.md & GEMINI.md for a subscribed creator, maps their base
+ * VIDEO conversationId in .cli-sessions.json, and automatically pre-trains all 3 chats
+ * (VIDEO, ANALYZE, PROMPT_ENGINEER) in the background.
  */
-export function provisionWorkspaceForUser({ conversationId, folderName, channelName, username, contentNiche }) {
+export function provisionWorkspaceForUser({
+  conversationId,
+  folderName,
+  channelName,
+  username,
+  contentNiche,
+  trainChats = true,
+  upgradeRules = false,
+  onTrainedSession,
+}) {
   if (!conversationId || !folderName) return null;
   const safeFolder = String(folderName).replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
   if (!safeFolder) return null;
@@ -153,35 +453,27 @@ export function provisionWorkspaceForUser({ conversationId, folderName, channelN
 
   try {
     fs.mkdirSync(path.join(targetDir, "output"), { recursive: true });
+    fs.mkdirSync(path.join(targetDir, "build"), { recursive: true });
+    const brand = (channelName || safeFolder).trim();
+
     const agentsPath = path.join(targetDir, "AGENTS.md");
-    if (!fs.existsSync(agentsPath)) {
-      const brand = (channelName || safeFolder).trim();
-      const trainedAgentsMd = [
-        `# ${brand} — Social Studio AI Video Production Rules`,
-        "",
-        "## 1. Channel Brand Lock",
-        `- **Channel**: ${brand} (@${username || safeFolder})`,
-        ...(contentNiche ? [`- **Content Niche**: ${contentNiche}`] : []),
-        "- Always keep visuals, typography, pacing, and brand identity crisp, clean, and 100% original (copyright-safe).",
-        "- Operate **strictly** inside this workspace directory (`./`). Never read, modify, or delete files outside this folder.",
-        "",
-        "## 2. Video Production Pipeline (Video Studio Tab)",
-        "1. **Script & Timings**: Write punchy, high-retention hooks (0–3s scroll-stopper). For Hindi/Hinglish voiceovers, write **Pure Devanagari Hindi** scripts and generate `timings.json` for frame-accurate sync.",
-        "2. **Voiceover & Audio Mastering**: Use the local TTS proxy (`SOCIAL_STUDIO_TTS_PROXY_URL`) or configured TTS, master audio cleanly (`max_volume <= -1.0 dB`, `0` clipped samples), and verify durations programmatically with `ffprobe`.",
-        "3. **Visuals & Animation**: Render modular 9:16 vertical scenes (`1080x1920`, `30fps`) with `manim` / `python3` / `ffmpeg` from `PATH`. Verify a multi-frame visual contact sheet before final export (zero overlapping text, clean safe margins).",
-        "4. **Final Export & Cleanup**: Mux final `1080x1920` 30fps H.264/AAC `.mp4` into `./output/` with a descriptive filename. Delete temporary caches (`media/`, `__pycache__/`, partial audio) after verifying the final video.",
-        "5. **SEO Metadata Output**: Always reply with ready-to-copy **Title**, **Description**, **Hashtags**, and **Tags** inside fenced ```text blocks (never use `<` or `>` in YouTube metadata).",
-        "",
-        "## 3. Script & Viral Analyzer Tab Rules",
-        "- Analyze pasted Instagram/YouTube URLs via `yt-dlp` / `ffmpeg` inside `./temp_refs/` (delete `./temp_refs/` right after).",
-        "- Deliver 3 A/B Hook options + scene-by-scene blueprint ready for **Send to Video Studio**. Do NOT render final `.mp4` files in the Analyze tab.",
-        "",
-        "## 4. Prompt Engineer Tab Rules (Strict Prompt-Only)",
-        "- Output **ONLY** the upgraded prompt text — never execute commands, never edit files, never upload videos, and never ask follow-up questions.",
-        "",
-      ].join("\n");
-      fs.writeFileSync(agentsPath, trainedAgentsMd, "utf8");
-      console.log(`[workspace] Created trained AGENTS.md for ${brand} at ${agentsPath}`);
+    const shouldWriteAgents =
+      upgradeRules ||
+      !fs.existsSync(agentsPath) ||
+      fs.statSync(agentsPath).size < 2500;
+    if (shouldWriteAgents) {
+      fs.writeFileSync(
+        agentsPath,
+        buildProductionAgentsMd({ brand, username, contentNiche, targetDir }),
+        "utf8"
+      );
+      console.log(`[workspace] Wrote production AGENTS.md for ${brand} at ${agentsPath}`);
+    }
+
+    const geminiPath = path.join(targetDir, "GEMINI.md");
+    if (upgradeRules || !fs.existsSync(geminiPath)) {
+      fs.writeFileSync(geminiPath, buildProductionGeminiMd(), "utf8");
+      console.log(`[workspace] Wrote production GEMINI.md for ${brand} at ${geminiPath}`);
     }
 
     const map = loadSessionMap();
@@ -189,9 +481,24 @@ export function provisionWorkspaceForUser({ conversationId, folderName, channelN
     map[conversationId] = {
       ...existing,
       cwd: targetDir,
+      model: existing.model || "gemini-4-neon-xhigh",
     };
     saveSessionMap(map);
     console.log(`[workspace] Provisioned ${targetDir} for conversation ${conversationId}`);
+
+    if (trainChats) {
+      trainAllThreeStudioChats({
+        conversationId,
+        cwd: targetDir,
+        channelName: brand,
+        username,
+        contentNiche,
+        force: Boolean(upgradeRules),
+        onTrainedSession,
+      }).catch((err) => {
+        console.warn(`[train] Background training failed for ${conversationId}: ${err.message}`);
+      });
+    }
     return targetDir;
   } catch (err) {
     console.warn(`[workspace] Provisioning failed for ${conversationId}: ${err.message}`);
@@ -353,6 +660,7 @@ function spawnAgyProcess({
   model = null,
   prompt,
   executionMode = "LOCAL",
+  maxVideoMinutes = 0,
   requestId,
   allowFallback,
   onStatus,
@@ -380,13 +688,20 @@ function spawnAgyProcess({
     `--print=${prompt}`
   );
 
+  const ttsSessionToken = crypto.randomUUID().replace(/-/g, "");
+  const safeMaxMins = Math.max(0, Number(maxVideoMinutes) || 0);
+  registerTtsTurnBudget(ttsSessionToken, {
+    maxVideoMinutes: safeMaxMins,
+    conversationId: linkedConversationId,
+  });
+
   console.log(
-    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${model ? ` [model=${model}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
+    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
   );
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   const child = spawn(agyBin, args, {
     cwd,
-    env: buildChildEnv(),
+    env: buildChildEnv({ ttsSessionToken, maxVideoMinutes: safeMaxMins }),
     shell: false,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
@@ -435,6 +750,7 @@ function spawnAgyProcess({
 
   child.on("error", (err) => {
     activeTurns.delete(linkedConversationId);
+    clearTtsTurnBudget(ttsSessionToken);
     onError(`Failed to spawn agy CLI: ${err.message}`);
     drainQueue();
     dispatchQueuedFollowUps(linkedConversationId);
@@ -442,6 +758,8 @@ function spawnAgyProcess({
 
   child.on("close", (code) => {
     activeTurns.delete(linkedConversationId);
+    const ttsStatus = getTtsTurnStatus(ttsSessionToken);
+    clearTtsTurnBudget(ttsSessionToken);
     if (stdoutBuf.trim()) {
       processLine(stdoutBuf);
     }
@@ -463,6 +781,7 @@ function spawnAgyProcess({
         model,
         prompt,
         executionMode,
+        maxVideoMinutes: safeMaxMins,
         requestId,
         allowFallback: false,
         onStatus,
@@ -481,11 +800,19 @@ function spawnAgyProcess({
         map[key] = { ...prev, cliConversationId: discoveredCliId, cwd, ...(model ? { model } : {}) };
         saveSessionMap(map);
       }
-      const finalReply = (explicitFinal || accumulated).trim();
+      let finalReply = (explicitFinal || accumulated).trim();
+      if (ttsStatus?.blocked && ttsStatus.blockMessage) {
+        if (!/can't generate long video/i.test(finalReply)) {
+          finalReply = ttsStatus.blockMessage;
+        }
+      }
       console.log(
         `[agy] Turn ${requestId} finished cleanly (${finalReply.length} chars, cli=${discoveredCliId})`
       );
       onDone(finalReply);
+    } else if (ttsStatus?.blocked && ttsStatus.blockMessage) {
+      console.warn(`[agy] Turn ${requestId} stopped by ElevenLabs video duration limit (${safeMaxMins}m)`);
+      onDone(ttsStatus.blockMessage);
     } else {
       const errMsg = combinedErr || `agy exited with code ${code}`;
       console.warn(`[agy] Turn ${requestId} failed: ${errMsg}`);
@@ -534,6 +861,7 @@ export async function runAgyTurn({
   executionMode = "LOCAL",
   model = null,
   priority = "NORMAL",
+  maxVideoMinutes = 0,
   requestId,
   onStatus,
   onPromptEngineered,
@@ -551,6 +879,7 @@ export async function runAgyTurn({
       executionMode,
       model,
       priority,
+      maxVideoMinutes,
       requestId,
       onStatus,
       onPromptEngineered,
@@ -640,6 +969,7 @@ export async function runAgyTurn({
       model: targetModel,
       prompt: effectivePrompt,
       executionMode,
+      maxVideoMinutes,
       requestId,
       allowFallback: true,
       onStatus,

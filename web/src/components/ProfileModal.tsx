@@ -285,6 +285,42 @@ export function ProfileModal({
           {/* TAB 1: PROFILE */}
           {tab === "profile" && (
             <form onSubmit={handleSaveProfile} className="space-y-4">
+              {/* Studio Usage & Video Duration Tier */}
+              <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-900/60 p-3 text-[11px]">
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    ElevenLabs Credits Used
+                  </div>
+                  <div className="mt-0.5 font-bold text-indigo-300">
+                    {(user.elevenLabsCreditsUsed ?? 0).toLocaleString()} credits
+                  </div>
+                  <div className="text-[10px] text-zinc-500">
+                    {((user.elevenLabsAudioSeconds ?? 0) / 60).toFixed(1)} min audio
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    Max Video Length
+                  </div>
+                  <div
+                    className={`mt-0.5 font-bold ${
+                      isAdmin || (user.maxVideoMinutes ?? 3) === 0
+                        ? "text-emerald-300"
+                        : "text-amber-300"
+                    }`}
+                  >
+                    {isAdmin || (user.maxVideoMinutes ?? 3) === 0
+                      ? "Unlimited"
+                      : `0–${user.maxVideoMinutes ?? 3} min`}
+                  </div>
+                  <div className="text-[10px] text-zinc-500">
+                    {isAdmin || (user.maxVideoMinutes ?? 3) === 0
+                      ? "Long videos enabled"
+                      : "Shorts/Reels tier"}
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-zinc-300">
                   Channel / Brand Name

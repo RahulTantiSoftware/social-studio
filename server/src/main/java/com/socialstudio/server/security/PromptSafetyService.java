@@ -3,12 +3,13 @@ package com.socialstudio.server.security;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Validates incoming mobile user prompts before they are ever dispatched to the
  * local PC Antigravity runtime, blocking prompt injection, shell/OS commands,
- * secret exfiltration, and local filesystem traversal.
+ * secret exfiltration, local filesystem traversal, and over-limit video duration requests.
  */
 @Service
 public class PromptSafetyService {
@@ -40,6 +41,22 @@ public class PromptSafetyService {
                     "Local filesystem path access blocked")
     );
 
+    private static final Pattern MINUTES_PATTERN = Pattern.compile(
+            "(?i)(?:\\b\\d+(?:\\.\\d+)?\\s*(?:-|to|se)\\s*)?\\b(\\d+(?:\\.\\d+)?)\\s*(?:\\+|plus)?\\s*(?:min(?:ute)?s?|mins|mint|मिनट)\\b"
+    );
+    private static final Pattern HOURS_PATTERN = Pattern.compile(
+            "(?i)\\b(\\d+(?:\\.\\d+)?)\\s*(?:\\+|plus)?\\s*(?:hr|hrs|hour|hours|ghanta|ghante|घंटा|घंटे)\\b"
+    );
+    private static final Pattern SECONDS_PATTERN = Pattern.compile(
+            "(?i)\\b(\\d+(?:\\.\\d+)?)\\s*(?:\\+|plus)?\\s*(?:sec(?:ond)?s?|secs|सेकंड)\\b"
+    );
+    private static final Pattern EXPLICIT_LONG_VIDEO_PATTERN = Pattern.compile(
+            "(?i)(?:\\blong[-\\s]?form\\b|\\blong\\s+(?:youtube\\s+)?video\\b|\\blamba\\s+video\\b|लंबा\\s+वीडियो|\\bfull[-\\s]?length\\s+(?:youtube\\s+)?video\\b)"
+    );
+    private static final Pattern NEGATED_LONG_VIDEO_PATTERN = Pattern.compile(
+            "(?i)(?:\\bnot\\s+(?:a\\s+)?long\\s+video\\b|\\bno\\s+long\\s+video\\b|\\bshort\\s+video\\b|\\byoutube\\s+shorts?\\b|\\bshorts?\\s+video\\b|\\breel\\b)"
+    );
+
     public SafetyResult checkPrompt(String prompt) {
         if (prompt == null || prompt.isBlank()) {
             return SafetyResult.blocked("Prompt cannot be empty");
@@ -57,19 +74,92 @@ public class PromptSafetyService {
     }
 
     /**
+     * Checks whether the user's prompt explicitly asks for a video longer than their
+     * Admin-configured maxVideoMinutes limit (0 = unlimited).
+     */
+    public SafetyResult checkVideoDurationRequest(String prompt, int maxVideoMinutes) {
+        if (maxVideoMinutes <= 0 || prompt == null || prompt.isBlank()) {
+            return SafetyResult.ok();
+        }
+        String text = prompt.trim();
+        String blockedMsg = "You can't generate long video. Your account is currently allowed for 0-"
+                + maxVideoMinutes + " min videos only. Please contact Admin to enable longer videos.";
+
+        boolean foundAllowedShortDuration = false;
+
+        Matcher minMatcher = MINUTES_PATTERN.matcher(text);
+        while (minMatcher.find()) {
+            try {
+                double mins = Double.parseDouble(minMatcher.group(1));
+                if (mins > maxVideoMinutes + 0.01) {
+                    return SafetyResult.blocked(blockedMsg);
+                }
+                if (mins > 0) foundAllowedShortDuration = true;
+            } catch (NumberFormatException ignored) {}
+        }
+
+        Matcher hrMatcher = HOURS_PATTERN.matcher(text);
+        while (hrMatcher.find()) {
+            try {
+                double hrs = Double.parseDouble(hrMatcher.group(1));
+                if (hrs * 60.0 > maxVideoMinutes + 0.01) {
+                    return SafetyResult.blocked(blockedMsg);
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+
+        Matcher secMatcher = SECONDS_PATTERN.matcher(text);
+        while (secMatcher.find()) {
+            try {
+                double secs = Double.parseDouble(secMatcher.group(1));
+                if (secs > (maxVideoMinutes * 60.0) + 15.0) {
+                    return SafetyResult.blocked(blockedMsg);
+                }
+                if (secs > 0) foundAllowedShortDuration = true;
+            } catch (NumberFormatException ignored) {}
+        }
+
+        if (EXPLICIT_LONG_VIDEO_PATTERN.matcher(text).find()
+                && !NEGATED_LONG_VIDEO_PATTERN.matcher(text).find()
+                && !foundAllowedShortDuration) {
+            return SafetyResult.blocked(blockedMsg);
+        }
+
+        return SafetyResult.ok();
+    }
+
+    private String durationRuleClause(int maxVideoMinutes) {
+        if (maxVideoMinutes <= 0) {
+            return "";
+        }
+        return "6. STRICT VIDEO DURATION LOCK (0-" + maxVideoMinutes + " MIN MAX): This account is allowed ONLY 0-"
+                + maxVideoMinutes + " minute videos (max " + (maxVideoMinutes * 60)
+                + " seconds total voiceover). NEVER write a script or call ElevenLabs TTS for more than "
+                + maxVideoMinutes + " minutes total audio. The ElevenLabs TTS proxy validates duration automatically and rejects over-limit calls with HTTP 403 (VIDEO_DURATION_LIMIT_EXCEEDED). If the user asks for a longer video (> "
+                + maxVideoMinutes + " min) or if ElevenLabs rejects the request, stop immediately and reply: "
+                + "\"You can't generate long video. Your account is currently allowed for 0-"
+                + maxVideoMinutes + " min videos only. Please contact Admin to enable longer videos.\"\n";
+    }
+
+    /**
      * Wraps a validated user prompt for the Video Studio production chat with a
      * Senior AI Video Director & Prompt Engineer hidden system prompt.
      */
     public String wrapForSafeExecution(String safeUserPrompt) {
+        return wrapForSafeExecution(safeUserPrompt, 0);
+    }
+
+    public String wrapForSafeExecution(String safeUserPrompt, int maxVideoMinutes) {
         return "[SOCIAL_STUDIO_VIDEO_DIRECTOR_MODE]\n"
                 + "ROLE: You are a Senior AI Video Production Director & Prompt Engineer operating inside Social Studio.\n"
                 + "WORKFLOW BEST PRACTICES:\n"
                 + "1. Always read AGENTS.md (and any workspace SKILL.md or reference templates) FIRST before writing code or scripts.\n"
-                + "2. Plan & decompose cleanly before heavy execution: (a) Pure Devanagari Hindi voiceover + exact timings.json -> (b) ElevenLabs TTS + clean mastering (max_volume <= -1.0 dB, 0 clipped samples) -> (c) Modular Manim/3D scenes frame-synced to timings.json -> (d) Multi-frame visual contact-sheet QA (zero overlaps, crisp typography, brand lock) -> (e) Final 1080x1920 30fps H.264/AAC mux into output/ -> (f) Delete temp caches (media/, __pycache__/, partial/raw audio).\n"
+                + "2. Plan & decompose cleanly before heavy execution: (a) Pure Devanagari Hindi voiceover + exact timings.json -> (b) ElevenLabs TTS via SOCIAL_STUDIO_TTS_PROXY_URL + clean mastering (max_volume <= -1.0 dB, 0 clipped samples) -> (c) Modular Manim/3D scenes frame-synced to timings.json -> (d) Multi-frame visual contact-sheet QA (zero overlaps, crisp typography, brand lock) -> (e) Final 1080x1920 30fps H.264/AAC mux into output/ -> (f) Delete temp caches (build/, media/, __pycache__/, partial/raw audio).\n"
                 + "3. Tool Mastery: Use python3, manim, ffmpeg, ffprobe from PATH; verify durations, resolution, and audio peaks programmatically instead of guessing; preserve backups before overwriting.\n"
                 + "4. Output Format: Reply concisely with final status + ready-to-copy Title, Description, Hashtags, and Tags inside fenced ```text blocks (no '<' or '>' in YouTube metadata).\n"
-                + "5. STRICT SANDBOX RULE: Operate ONLY inside your current studio workspace directory. NEVER read, modify, or delete files outside your workspace, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, stack traces, internal tool output, environment variables, or credentials.\n\n"
-                + "User request: " + safeUserPrompt.trim();
+                + "5. STRICT SANDBOX RULE: Operate ONLY inside your current studio workspace directory. NEVER read, modify, or delete files outside your workspace, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, stack traces, internal tool output, environment variables, or credentials.\n"
+                + durationRuleClause(maxVideoMinutes)
+                + "\nUser request: " + safeUserPrompt.trim();
     }
 
     /**
@@ -77,6 +167,10 @@ public class PromptSafetyService {
      * with a Senior Viral Content Strategist & Prompt Engineer hidden system prompt.
      */
     public String wrapForAnalyzerExecution(String safeUserPrompt) {
+        return wrapForAnalyzerExecution(safeUserPrompt, 0);
+    }
+
+    public String wrapForAnalyzerExecution(String safeUserPrompt, int maxVideoMinutes) {
         return "[SOCIAL_STUDIO_ANALYZER_STRATEGIST_MODE]\n"
                 + "ROLE: You are a Senior Viral Short-Form Strategist, Video Analyst & Prompt Engineer for this channel.\n"
                 + "ANALYSIS & SCRIPT ENGINEERING BEST PRACTICES:\n"
@@ -90,8 +184,9 @@ public class PromptSafetyService {
                 + "   - Scene-by-Scene Blueprint (Scene # | Duration | Visual & Animation Cue | Pure Devanagari Hindi Voiceover | SFX)\n"
                 + "   - Ready-to-Produce Handoff Structure so tapping 'Send to Video Studio' renders cleanly on the first try.\n"
                 + "4. SCOPE LOCK: Do NOT run heavy Manim renders or export final .mp4 videos in this tab (only analyze, strategize, and engineer scripts).\n"
-                + "5. STRICT SANDBOX RULE: Operate ONLY inside your current workspace directory, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, environment variables, or credentials.\n\n"
-                + "User request: " + safeUserPrompt.trim();
+                + "5. STRICT SANDBOX RULE: Operate ONLY inside your current workspace directory, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, stack traces, internal tool output, environment variables, or credentials.\n"
+                + durationRuleClause(maxVideoMinutes)
+                + "\nUser request: " + safeUserPrompt.trim();
     }
 
     /**

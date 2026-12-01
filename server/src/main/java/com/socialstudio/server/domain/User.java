@@ -68,6 +68,19 @@ public class User {
     @Column
     private Integer dailyVideoLimit = 4;
 
+    /**
+     * Max allowed video duration in minutes (enforced in chat & ElevenLabs TTS proxy).
+     * null / 3 = 0-3 min default for creators; 0 = unlimited (long videos allowed).
+     */
+    @Column
+    private Integer maxVideoMinutes;
+
+    @Column
+    private Long elevenLabsCreditsUsed = 0L;
+
+    @Column
+    private Long elevenLabsAudioSeconds = 0L;
+
     @Column
     private Integer tokenVersion = 1;
 
@@ -144,6 +157,48 @@ public class User {
     }
     public void setDailyVideoLimit(Integer dailyVideoLimit) {
         this.dailyVideoLimit = (dailyVideoLimit != null && dailyVideoLimit > 0) ? dailyVideoLimit : 4;
+    }
+
+    /**
+     * Max allowed video duration in minutes. 0 = unlimited (long videos allowed).
+     * ADMIN is always 0 (unlimited); OPERATOR creators default to 3 (0-3 min).
+     */
+    public int getMaxVideoMinutes() {
+        if (this.role == Role.ADMIN) {
+            return 0;
+        }
+        if (maxVideoMinutes == null) return 3;
+        return Math.max(0, maxVideoMinutes);
+    }
+    public void setMaxVideoMinutes(Integer maxVideoMinutes) {
+        if (maxVideoMinutes == null) {
+            this.maxVideoMinutes = (this.role == Role.ADMIN) ? 0 : 3;
+        } else {
+            this.maxVideoMinutes = Math.max(0, maxVideoMinutes);
+        }
+    }
+
+    public long getElevenLabsCreditsUsed() {
+        return elevenLabsCreditsUsed != null && elevenLabsCreditsUsed > 0 ? elevenLabsCreditsUsed : 0L;
+    }
+    public void setElevenLabsCreditsUsed(Long elevenLabsCreditsUsed) {
+        this.elevenLabsCreditsUsed = (elevenLabsCreditsUsed != null && elevenLabsCreditsUsed > 0) ? elevenLabsCreditsUsed : 0L;
+    }
+
+    public long getElevenLabsAudioSeconds() {
+        return elevenLabsAudioSeconds != null && elevenLabsAudioSeconds > 0 ? elevenLabsAudioSeconds : 0L;
+    }
+    public void setElevenLabsAudioSeconds(Long elevenLabsAudioSeconds) {
+        this.elevenLabsAudioSeconds = (elevenLabsAudioSeconds != null && elevenLabsAudioSeconds > 0) ? elevenLabsAudioSeconds : 0L;
+    }
+
+    public void addElevenLabsUsage(long credits, long audioSeconds) {
+        if (credits > 0) {
+            this.elevenLabsCreditsUsed = getElevenLabsCreditsUsed() + credits;
+        }
+        if (audioSeconds > 0) {
+            this.elevenLabsAudioSeconds = getElevenLabsAudioSeconds() + audioSeconds;
+        }
     }
 
     public int getTokenVersion() {

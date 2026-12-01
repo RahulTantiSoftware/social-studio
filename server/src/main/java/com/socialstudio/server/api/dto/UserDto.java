@@ -21,6 +21,9 @@ public record UserDto(
         String contentNiche,
         boolean onboardingCompleted,
         int dailyVideoLimit,
+        int maxVideoMinutes,
+        long elevenLabsCreditsUsed,
+        long elevenLabsAudioSeconds,
         Instant deletedAt,
         Instant purgeAt,
         Instant createdAt
@@ -44,6 +47,9 @@ public record UserDto(
                 u.getContentNiche(),
                 u.isOnboardingCompleted(),
                 u.getDailyVideoLimit(),
+                u.getMaxVideoMinutes(),
+                u.getElevenLabsCreditsUsed(),
+                u.getElevenLabsAudioSeconds(),
                 u.getDeletedAt(),
                 u.getPurgeAt(),
                 u.getCreatedAt()

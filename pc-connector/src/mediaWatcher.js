@@ -6,8 +6,8 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const VIDEO_EXTS = new Set([".mp4"]);
-const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4|recording_\d+\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|_subbed)|\.f\d+\.mp4$/i;
-const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|temp_refs|tmp_refs|\.)/i;
+const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4|recording_\d+\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|raw_|_subbed|silent|no_audio|unmuxed|concat|draft|test_clip|scene_\d+|part_\d+)|\.f\d+\.mp4$/i;
+const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|temp_refs|tmp_refs|build|temp|tmp|cache|frames|renders|staging|scripts|manim_media|videos|\.)/i;
 const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
 const MAX_VIDEOS_PER_CONV = 10;
 const reportedFiles = new Map();
@@ -20,9 +20,19 @@ export function resetReportedMedia() {
 // Matches Windows absolute paths (C:\...mp4) and Linux absolute paths (/workspace/...mp4)
 const WIN_VIDEO_REGEX = /(?:[A-Za-z]:(?:\\\\|\\|\/)|\/workspace\/)[^"'\r\n<>|*?\]]+\.(?:mp4|mov|webm)/gi;
 
+function hasIgnoredPathSegment(filePath) {
+  const parts = path.normalize(filePath).split(/[/\\]+/).filter(Boolean);
+  // Check parent directories (exclude the filename itself)
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (IGNORED_DIR_REGEX.test(parts[i])) return true;
+  }
+  return false;
+}
+
 function isCandidateVideo(filePath) {
   if (!VIDEO_EXTS.has(path.extname(filePath).toLowerCase())) return false;
   if (IGNORED_NAME_REGEX.test(path.basename(filePath))) return false;
+  if (hasIgnoredPathSegment(filePath)) return false;
   try {
     const stat = fs.statSync(filePath);
     return stat.isFile() && stat.size > 1024;
@@ -294,6 +304,10 @@ export async function scanLinkedMedia(
       if (reportedFiles.get(key) === fingerprint) continue;
 
       const meta = await probeVideo(filePath);
+      // Never upload or delete silent intermediate renders (no audio track yet) mid-build!
+      if (!meta.audioCodec) {
+        continue;
+      }
       const sent = sendJson({
         type: "media.detected",
         conversationId: convId,

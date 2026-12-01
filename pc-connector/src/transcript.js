@@ -171,7 +171,7 @@ export function readCleanTranscriptHistory(brainDir, conversationId, { isPromptE
       if (skipNextAssistantAck) {
         // Skip the 1-line "memorized and ready" ack right after a SYSTEM TRAINING / DRIVE LINKED turn
         skipNextAssistantAck = false;
-        if (/locked in|memorized|ready to go|drive is linked/i.test(parsed.content) && parsed.content.length < 400) {
+        if (/locked in|memorized|ready to go|drive is linked|prompt_engineer_ready/i.test(parsed.content) && parsed.content.length < 400) {
           continue;
         }
       }

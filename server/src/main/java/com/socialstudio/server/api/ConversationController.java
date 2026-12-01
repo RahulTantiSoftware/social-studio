@@ -501,6 +501,15 @@ public class ConversationController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsafe prompt blocked: " + safety.reason());
         }
 
+        // Enforce Admin-configured max video duration (default 0-3 min for creators; 0 = unlimited / long video allowed)
+        int maxVideoMinutes = conv.getUser().getMaxVideoMinutes();
+        if (!"PROMPT_ENGINEER".equalsIgnoreCase(conv.getChatType()) && maxVideoMinutes > 0) {
+            PromptSafetyService.SafetyResult durationCheck = promptSafetyService.checkVideoDurationRequest(prompt, maxVideoMinutes);
+            if (!durationCheck.safe()) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, durationCheck.reason());
+            }
+        }
+
         if (!connectorHubService.getStatus().online()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PC Connector is offline");
         }
@@ -566,9 +575,9 @@ public class ConversationController {
         if ("PROMPT_ENGINEER".equalsIgnoreCase(conv.getChatType())) {
             wrappedPrompt = promptSafetyService.wrapForPromptEngineerOnly(prompt);
         } else if ("ANALYZE".equalsIgnoreCase(conv.getChatType())) {
-            wrappedPrompt = promptSafetyService.wrapForAnalyzerExecution(prompt);
+            wrappedPrompt = promptSafetyService.wrapForAnalyzerExecution(prompt, maxVideoMinutes);
         } else {
-            wrappedPrompt = promptSafetyService.wrapForSafeExecution(prompt);
+            wrappedPrompt = promptSafetyService.wrapForSafeExecution(prompt, maxVideoMinutes);
         }
 
         // Soft fair-use priority: first N videos/day (default 4, admin-configurable) run at NORMAL priority;
@@ -591,7 +600,8 @@ public class ConversationController {
                 "attachments", attachmentPayloads,
                 "executionMode", execMode,
                 "model", conv.getModel() != null ? conv.getModel() : "",
-                "priority", priority
+                "priority", priority,
+                "maxVideoMinutes", maxVideoMinutes
         ));
 
         if (!dispatched) {

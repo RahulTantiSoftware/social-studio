@@ -10,6 +10,7 @@ import {
 } from "./transcript.js";
 import {
   getMappedCliSession,
+  isTrainingActive,
   isTurnActive,
   provisionWorkspaceForUser,
   runAgyTurn,
@@ -177,7 +178,7 @@ function syncAllLinkedTranscripts() {
     try {
       const cliSession = getMappedCliSession(convId);
       const cliId = cliSession?.cliConversationId;
-      if (cliId && !isTurnActive(convId)) {
+      if (cliId && !isTurnActive(convId) && !isTrainingActive(convId)) {
         const cliTranscriptPath = path.join(
           CLI_BRAIN_DIR,
           cliId,
@@ -197,16 +198,30 @@ function syncAllLinkedTranscripts() {
               cliOffsets.set(cliId, nextCliOffset);
               const isPe = String(convId).startsWith("prompt-eng-");
               const filtered = [];
+              let skipNextAssistantAck = false;
               for (const m of cliMsgs) {
                 if (m.role === "USER") {
                   const cleaned = cleanTranscriptUserContent(m.content, { isPromptEngineer: isPe });
-                  if (!cleaned) continue;
+                  if (!cleaned) {
+                    skipNextAssistantAck = true;
+                    continue;
+                  }
+                  skipNextAssistantAck = false;
                   filtered.push({
                     ...m,
                     content: cleaned,
                     sourceTurnId: m.sourceTurnId ? `cli-${m.sourceTurnId}` : null,
                   });
                 } else {
+                  if (skipNextAssistantAck) {
+                    skipNextAssistantAck = false;
+                    if (
+                      /locked in|memorized|ready to go|drive is linked|prompt_engineer_ready/i.test(m.content || "") &&
+                      String(m.content || "").length < 400
+                    ) {
+                      continue;
+                    }
+                  }
                   filtered.push({
                     ...m,
                     sourceTurnId: m.sourceTurnId ? `cli-${m.sourceTurnId}` : null,
@@ -357,6 +372,23 @@ function connect() {
         channelName: msg.channelName,
         username: msg.username,
         contentNiche: msg.contentNiche,
+        trainChats: msg.trainChats !== false,
+        upgradeRules: Boolean(msg.upgradeRules),
+        onTrainedSession: ({ cliConversationId }) => {
+          // Advance CLI tailer past silent SYSTEM TRAINING turn so training acks never clutter user chat bubbles
+          if (cliConversationId) {
+            const p = path.join(
+              CLI_BRAIN_DIR,
+              cliConversationId,
+              ".system_generated",
+              "logs",
+              "transcript.jsonl"
+            );
+            if (fs.existsSync(p)) {
+              cliOffsets.set(cliConversationId, fs.statSync(p).size);
+            }
+          }
+        },
       });
     }
 
@@ -369,6 +401,7 @@ function connect() {
         executionMode = "LOCAL",
         model = "",
         priority = "NORMAL",
+        maxVideoMinutes = 0,
       } = msg;
       // Default: always reuse the single persistent CLI conversation (never creates a new chat per prompt).
       // Set USE_DESKTOP_NEW_CHAT=true in .env only if you want a new Desktop App chat per prompt.
@@ -410,6 +443,7 @@ function connect() {
           executionMode,
           model: model || null,
           priority,
+          maxVideoMinutes: Number(maxVideoMinutes || 0),
           requestId,
           onStatus: (status) => {
             sendJson({
@@ -522,6 +556,17 @@ if (!fs.existsSync(BRAIN_DIR)) {
 if (process.env.ENABLE_TTS_PROXY !== "false") {
   startTtsProxy({
     port: Number.parseInt(process.env.TTS_PROXY_PORT || "4545", 10) || 4545,
+    onUsage: (usage) => {
+      if (usage?.conversationId && usage.credits > 0) {
+        sendReliable({
+          type: "tts.usage",
+          conversationId: usage.conversationId,
+          credits: usage.credits,
+          characters: usage.characters || usage.credits,
+          audioSeconds: usage.audioSeconds || 0,
+        });
+      }
+    },
   });
 }
 

@@ -4,6 +4,7 @@ import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.ConnectorNode;
 import com.socialstudio.server.domain.MediaAsset;
 import com.socialstudio.server.domain.SocialAccount;
+import com.socialstudio.server.domain.User;
 import com.socialstudio.server.domain.UserConversation;
 import com.socialstudio.server.media.GoogleDriveStorageService;
 import com.socialstudio.server.media.R2StorageService;
@@ -12,6 +13,7 @@ import com.socialstudio.server.repository.ChatMessageRepository;
 import com.socialstudio.server.repository.ConnectorNodeRepository;
 import com.socialstudio.server.repository.MediaAssetRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
+import com.socialstudio.server.repository.UserRepository;
 import com.socialstudio.server.security.ResponseSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,6 +49,7 @@ public class ConnectorHubService {
 
     private final ObjectMapper objectMapper;
     private final ConnectorNodeRepository connectorNodeRepository;
+    private final UserRepository userRepository;
     private final UserConversationRepository conversationRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final MediaAssetRepository mediaAssetRepository;
@@ -67,6 +70,7 @@ public class ConnectorHubService {
     public ConnectorHubService(
             ObjectMapper objectMapper,
             ConnectorNodeRepository connectorNodeRepository,
+            UserRepository userRepository,
             UserConversationRepository conversationRepository,
             ChatMessageRepository chatMessageRepository,
             MediaAssetRepository mediaAssetRepository,
@@ -78,6 +82,7 @@ public class ConnectorHubService {
     ) {
         this.objectMapper = objectMapper;
         this.connectorNodeRepository = connectorNodeRepository;
+        this.userRepository = userRepository;
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.mediaAssetRepository = mediaAssetRepository;
@@ -137,11 +142,32 @@ public class ConnectorHubService {
                 case "chat.error" -> handleChatError(root);
                 case "media.detected" -> handleMediaDetected(session, root);
                 case "media.uploaded" -> handleMediaUploaded(root);
+                case "tts.usage" -> handleTtsUsage(root);
                 default -> log.debug("Unhandled connector event type: {}", type);
             }
         } catch (Exception e) {
             log.warn("Failed to process connector message: {}", e.getMessage());
         }
+    }
+
+    private void handleTtsUsage(JsonNode root) {
+        String agyId = root.path("conversationId").asString("");
+        long credits = root.path("credits").asLong(0L);
+        long audioSeconds = Math.round(root.path("audioSeconds").asDouble(0.0));
+        recordTtsUsage(agyId, credits, audioSeconds);
+    }
+
+    @Transactional
+    public void recordTtsUsage(String agyConversationId, long credits, long audioSeconds) {
+        if (agyConversationId == null || agyConversationId.isBlank() || credits <= 0) return;
+        conversationRepository.findByAgyConversationId(agyConversationId).ifPresent(conv -> {
+            User owner = conv.getUser();
+            if (owner == null) return;
+            owner.addElevenLabsUsage(credits, Math.max(0L, audioSeconds));
+            userRepository.save(owner);
+            log.info("Recorded ElevenLabs usage for @{}: +{} credits (+{}s), total={} credits",
+                    owner.getUsername(), credits, audioSeconds, owner.getElevenLabsCreditsUsed());
+        });
     }
 
     private void handleHello(WebSocketSession session, JsonNode root) {

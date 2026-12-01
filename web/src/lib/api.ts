@@ -25,6 +25,9 @@ export interface UserDto {
   contentNiche?: string | null;
   onboardingCompleted?: boolean;
   dailyVideoLimit?: number;
+  maxVideoMinutes?: number;
+  elevenLabsCreditsUsed?: number;
+  elevenLabsAudioSeconds?: number;
   deletedAt?: string | null;
   purgeAt?: string | null;
   createdAt: string;
@@ -265,6 +268,8 @@ export const adminUsersApi = {
       subscriptionPlan?: string;
       subscriptionDays?: number;
       dailyVideoLimit?: number;
+      maxVideoMinutes?: number;
+      resetElevenLabsCredits?: boolean;
     }
   ) =>
     apiFetch<UserDto>(`/api/admin/users/${id}`, {
@@ -279,6 +284,11 @@ export const adminUsersApi = {
     apiFetch<UserDto>(`/api/admin/users/${id}/restore`, {
       method: "POST",
     }),
+  trainStudio: (id: string) =>
+    apiFetch<{ status: string; conversationId: string; folderName: string }>(
+      `/api/admin/users/${id}/train-studio`,
+      { method: "POST" }
+    ),
 };
 
 export const connectorApi = {

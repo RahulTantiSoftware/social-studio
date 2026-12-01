@@ -53,7 +53,9 @@ public class AdminUserController {
             String subscriptionStatus,
             String subscriptionPlan,
             Integer subscriptionDays,
-            Integer dailyVideoLimit
+            Integer dailyVideoLimit,
+            Integer maxVideoMinutes,
+            Boolean resetElevenLabsCredits
     ) {}
 
     private final UserRepository userRepository;
@@ -154,7 +156,50 @@ public class AdminUserController {
             }
             user.setDailyVideoLimit(request.dailyVideoLimit());
         }
+        if (request.maxVideoMinutes() != null) {
+            if (request.maxVideoMinutes() < 0 || request.maxVideoMinutes() > 120) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "maxVideoMinutes must be 0 (unlimited) or between 1 and 120");
+            }
+            user.setMaxVideoMinutes(request.maxVideoMinutes());
+        }
+        if (Boolean.TRUE.equals(request.resetElevenLabsCredits())) {
+            user.setElevenLabsCreditsUsed(0L);
+            user.setElevenLabsAudioSeconds(0L);
+        }
         return UserDto.from(userRepository.save(user));
+    }
+
+    /**
+     * Returns total ElevenLabs credits and audio seconds used across all users plus per-user breakdown.
+     */
+    @GetMapping("/elevenlabs-usage")
+    public Map<String, Object> getElevenLabsUsageSummary() {
+        List<User> all = userRepository.findAll();
+        long totalCredits = 0L;
+        long totalSeconds = 0L;
+        List<Map<String, Object>> breakdown = new java.util.ArrayList<>();
+        for (User u : all) {
+            long credits = u.getElevenLabsCreditsUsed();
+            long secs = u.getElevenLabsAudioSeconds();
+            totalCredits += credits;
+            totalSeconds += secs;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("userId", u.getId());
+            row.put("username", u.getUsername());
+            row.put("channelName", u.getChannelName() != null ? u.getChannelName() : u.getUsername());
+            row.put("role", u.getRole().name());
+            row.put("maxVideoMinutes", u.getMaxVideoMinutes());
+            row.put("creditsUsed", credits);
+            row.put("audioSeconds", secs);
+            breakdown.add(row);
+        }
+        breakdown.sort((a, b) -> Long.compare((Long) b.get("creditsUsed"), (Long) a.get("creditsUsed")));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("totalCreditsUsed", totalCredits);
+        result.put("totalAudioSeconds", totalSeconds);
+        result.put("userCount", all.size());
+        result.put("users", breakdown);
+        return result;
     }
 
     /**
@@ -205,6 +250,97 @@ public class AdminUserController {
         User saved = userRepository.save(user);
         log.info("Restored soft-deleted user '{}' (id={})", saved.getUsername(), id);
         return UserDto.from(saved);
+    }
+
+    /**
+     * Ensures all 3 chats (VIDEO, ANALYZE, PROMPT_ENGINEER) exist for a user and
+     * dispatches full workspace AGENTS.md + GEMINI.md upgrade and 3-chat AI training to the worker.
+     */
+    @PostMapping("/{id}/train-studio")
+    @Transactional
+    public Map<String, Object> trainUserStudio(@PathVariable String id) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (!connectorHubService.getStatus().online()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PC/Docker Connector is offline");
+        }
+
+        List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId());
+        UserConversation videoConv = existing.stream()
+                .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()) || c.getChatType() == null || c.getChatType().isBlank())
+                .findFirst()
+                .orElse(null);
+
+        String brand = (user.getChannelName() != null && !user.getChannelName().isBlank())
+                ? user.getChannelName().trim()
+                : user.getUsername();
+        String safeFolder = brand.replaceAll("[^a-zA-Z0-9_-]+", "_").replaceAll("^_+|_+$", "");
+        if (safeFolder.isBlank()) safeFolder = "Channel_" + user.getUsername().replaceAll("[^a-zA-Z0-9]", "");
+        if (safeFolder.length() > 40) safeFolder = safeFolder.substring(0, 40);
+        String watchedOutputDir = "/workspace/" + safeFolder + "/output";
+
+        boolean syncNeeded = false;
+        if (videoConv == null) {
+            UserConversation created = new UserConversation();
+            created.setUser(user);
+            created.setAgyConversationId("studio-" + user.getId());
+            created.setTitle(brand + " — Video Studio");
+            created.setChatType("VIDEO");
+            created.setExecutionMode("LOCAL");
+            created.setModel("gemini-4-neon-xhigh");
+            created.setWatchedVideoDir(watchedOutputDir);
+            videoConv = conversationRepository.save(created);
+            syncNeeded = true;
+        }
+        String baseAgyId = videoConv.getAgyConversationId();
+
+        if (!conversationRepository.existsByAgyConversationId("analyze-" + baseAgyId)) {
+            UserConversation analyze = new UserConversation();
+            analyze.setUser(user);
+            analyze.setAgyConversationId("analyze-" + baseAgyId);
+            analyze.setTitle(brand + " — Script & Analyze");
+            analyze.setChatType("ANALYZE");
+            analyze.setExecutionMode("LOCAL");
+            analyze.setModel("gemini-4-neon-medium");
+            analyze.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
+            conversationRepository.save(analyze);
+            syncNeeded = true;
+        }
+        if (!conversationRepository.existsByAgyConversationId("prompt-eng-" + baseAgyId)) {
+            UserConversation pe = new UserConversation();
+            pe.setUser(user);
+            pe.setAgyConversationId("prompt-eng-" + baseAgyId);
+            pe.setTitle(brand + " — Prompt Engineer");
+            pe.setChatType("PROMPT_ENGINEER");
+            pe.setExecutionMode("LOCAL");
+            pe.setModel("gemini-3.8-flash-low");
+            pe.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
+            conversationRepository.save(pe);
+            syncNeeded = true;
+        }
+        if (syncNeeded) {
+            conversationRepository.flush();
+            connectorHubService.sendSyncConfig();
+        }
+
+        boolean dispatched = connectorHubService.sendToConnector(Map.of(
+                "type", "workspace.provision",
+                "conversationId", baseAgyId,
+                "folderName", safeFolder,
+                "channelName", brand,
+                "username", user.getUsername(),
+                "contentNiche", user.getContentNiche() != null ? user.getContentNiche() : "",
+                "trainChats", true,
+                "upgradeRules", true
+        ));
+        if (!dispatched) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Failed to dispatch training to worker");
+        }
+        return Map.of(
+                "status", "training_started",
+                "conversationId", baseAgyId,
+                "folderName", safeFolder
+        );
     }
 
     /**

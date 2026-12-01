@@ -445,14 +445,17 @@ public class PaymentController {
             connectorHubService.sendSyncConfig();
         }
 
-        // Ask worker to ensure isolated workspace folder + trained AGENTS.md rules exist
+        // Ask worker to ensure isolated workspace folder, production AGENTS.md + GEMINI.md,
+        // and background pre-training of all 3 persistent CLI chats (VIDEO, ANALYZE, PROMPT_ENGINEER)
         connectorHubService.sendToConnector(Map.of(
                 "type", "workspace.provision",
                 "conversationId", baseAgyId,
                 "folderName", safeFolder,
                 "channelName", brand,
                 "username", user.getUsername(),
-                "contentNiche", user.getContentNiche() != null ? user.getContentNiche() : ""
+                "contentNiche", user.getContentNiche() != null ? user.getContentNiche() : "",
+                "trainChats", true,
+                "upgradeRules", false
         ));
     }
 
