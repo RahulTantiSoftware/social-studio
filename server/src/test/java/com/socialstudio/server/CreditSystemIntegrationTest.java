@@ -238,6 +238,21 @@ class CreditSystemIntegrationTest {
                 .andExpect(jsonPath("$.userBreakdown[0].elevenLabsCreditsUsed").value(1100))
                 .andExpect(jsonPath("$.userBreakdown[0].studioCreditBalance").value(3900))
                 .andExpect(jsonPath("$.userBreakdown[0].estShortsRemaining").value(3));
+
+        // 8. Admin can reset test billing/orders/credits cleanly back to 0 / ₹0
+        mockMvc.perform(post("/api/admin/credits/users/" + userId + "/reset-billing")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.creditBalance").value(0))
+                .andExpect(jsonPath("$.totalCreditsPurchased").value(0))
+                .andExpect(jsonPath("$.totalCreditsUsed").value(0))
+                .andExpect(jsonPath("$.subscribed").value(false));
+
+        mockMvc.perform(get("/api/admin/credits/summary")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paidRevenueInr").value(0))
+                .andExpect(jsonPath("$.paidOrdersCount").value(0));
     }
 
     private String loginAsAdmin() throws Exception {

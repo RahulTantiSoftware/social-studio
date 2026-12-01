@@ -289,6 +289,16 @@ public class AdminCreditController {
         return UserDto.from(updated);
     }
 
+    /**
+     * Clears a creator's test payment orders, revenue contribution, credit transactions,
+     * and resets their Studio Credit balance back to 0 (Admin-only).
+     */
+    @PostMapping("/users/{userId}/reset-billing")
+    @Transactional
+    public UserDto resetUserBilling(@PathVariable String userId) {
+        return UserDto.from(creditService.resetUserBilling(userId));
+    }
+
     @GetMapping("/users/{userId}/history")
     public List<Map<String, Object>> userHistory(
             @PathVariable String userId,

@@ -158,6 +158,7 @@ export function TeamPanel({
   }
 
   const [pricingRefresh, setPricingRefresh] = useState(0);
+  const [confirmResetBillingId, setConfirmResetBillingId] = useState<string | null>(null);
 
   async function adjustUserCredits(u: UserDto, delta: number, reason?: string) {
     setUpdatingSubId(u.id);
@@ -172,6 +173,25 @@ export function TeamPanel({
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to adjust credits");
+    } finally {
+      setUpdatingSubId(null);
+    }
+  }
+
+  async function resetUserBilling(u: UserDto) {
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminCreditsApi.resetUserBilling(u.id);
+      setConfirmResetBillingId(null);
+      setNotice(
+        `Cleared all test orders, revenue & credits for @${u.username} back to 0 cr / ₹0.`
+      );
+      setPricingRefresh((n) => n + 1);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to clear billing");
     } finally {
       setUpdatingSubId(null);
     }
@@ -878,6 +898,38 @@ export function TeamPanel({
                           −1k
                         </button>
                       )}
+                      {((u.creditBalance ?? 0) > 0 ||
+                        (u.totalCreditsPurchased ?? 0) > 0 ||
+                        (u.totalCreditsUsed ?? 0) > 0) &&
+                        (confirmResetBillingId === u.id ? (
+                          <span className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={updatingSubId === u.id}
+                              onClick={() => resetUserBilling(u)}
+                              className="rounded-md bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                            >
+                              Confirm Clear ₹0
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmResetBillingId(null)}
+                              className="rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800"
+                            >
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={updatingSubId === u.id}
+                            onClick={() => setConfirmResetBillingId(u.id)}
+                            title="Clear test payment orders, revenue & reset credits to 0"
+                            className="rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-50"
+                          >
+                            Clear ₹0
+                          </button>
+                        ))}
                     </div>
                   )}
                 </div>

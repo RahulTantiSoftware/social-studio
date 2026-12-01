@@ -779,6 +779,10 @@ export const adminCreditsApi = {
       method: "POST",
       body: JSON.stringify({ delta, reason }),
     }),
+  resetUserBilling: (userId: string) =>
+    apiFetch<UserDto>(`/api/admin/credits/users/${userId}/reset-billing`, {
+      method: "POST",
+    }),
   userHistory: (userId: string, limit = 50) =>
     apiFetch<CreditTransactionDto[]>(
       `/api/admin/credits/users/${userId}/history?limit=${limit}`

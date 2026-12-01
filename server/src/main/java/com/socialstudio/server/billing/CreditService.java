@@ -293,6 +293,34 @@ public class CreditService {
         return updated;
     }
 
+    /**
+     * Admin-only full billing reset for a creator account (e.g., clearing Test Mode orders & credits before going Live).
+     * Deletes the user's PaymentOrders and CreditTransactions, resets balance/purchased/used/ElevenLabs counters to 0,
+     * and sets subscriptionStatus = INACTIVE (0 credits) while keeping their workspace & trained chats intact.
+     */
+    @Transactional
+    public User resetUserBilling(String userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (user.getRole() == User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot reset billing for an ADMIN account");
+        }
+        paymentOrderRepository.deleteByUserId(userId);
+        creditTransactionRepository.deleteByUserId(userId);
+        user.setCreditBalance(0L);
+        user.setTotalCreditsPurchased(0L);
+        user.setTotalCreditsUsed(0L);
+        user.setElevenLabsCreditsUsed(0L);
+        user.setElevenLabsAudioSeconds(0L);
+        user.setSubscriptionStatus("INACTIVE");
+        user.setSubscriptionPlan("FREE");
+        user.setSubscriptionExpiresAt(null);
+        User saved = userRepository.save(user);
+        log.info("Admin reset billing/orders/credits to 0 for @{}", saved.getUsername());
+        broadcastCreditUpdate(saved.getId());
+        return saved;
+    }
+
     public List<CreditTransaction> getRecentTransactions(String userId, int limit) {
         int clamped = Math.max(1, Math.min(200, limit));
         return creditTransactionRepository.findByUserIdOrderByCreatedAtDesc(userId, PageRequest.of(0, clamped));
