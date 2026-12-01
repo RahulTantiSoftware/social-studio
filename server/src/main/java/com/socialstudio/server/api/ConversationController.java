@@ -252,7 +252,7 @@ public class ConversationController {
                 created.setTitle(brand + " — Prompt Engineer");
                 created.setChatType("PROMPT_ENGINEER");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-3.8-flash-low");
+                created.setModel("gemini-4-neon-low");
                 promptEngConv = conversationRepository.save(created);
                 syncNeeded = true;
             } else {

@@ -35,10 +35,9 @@ const MODEL_OPTIONS: { value: string; label: string }[] = [
   { value: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
   { value: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
   { value: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
-  { value: "gemini-4-argon-high", label: "Gemini 4 Argon (High)" },
+  { value: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)" },
   { value: "gemini-4-hydrogen-xhigh", label: "Gemini 4 Hydrogen (XHigh)" },
   { value: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" },
-  { value: "gemini-3.8-flash-high", label: "Gemini 3.8 Flash (High)" },
   { value: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
   { value: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
 ];

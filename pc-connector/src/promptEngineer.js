@@ -3,7 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
-const ENGINEER_MODEL = process.env.PROMPT_ENGINEER_MODEL || "gemini-3.8-flash-low";
+const ENGINEER_MODEL = process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-low";
 const ENGINEER_TIMEOUT_MS = 45000;
 
 function loadSessionMap() {

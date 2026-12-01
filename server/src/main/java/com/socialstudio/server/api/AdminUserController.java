@@ -313,7 +313,7 @@ public class AdminUserController {
             pe.setTitle(brand + " — Prompt Engineer");
             pe.setChatType("PROMPT_ENGINEER");
             pe.setExecutionMode("LOCAL");
-            pe.setModel("gemini-3.8-flash-low");
+            pe.setModel("gemini-4-neon-low");
             pe.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
             conversationRepository.save(pe);
             syncNeeded = true;

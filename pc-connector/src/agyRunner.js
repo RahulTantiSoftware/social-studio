@@ -339,7 +339,7 @@ export async function trainAllThreeStudioChats({
   const targets = [
     {
       linkedKey: `prompt-eng-${conversationId}`,
-      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-3.8-flash-low",
+      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-low",
       role: "HIDDEN_PROMPT_ENGINEER",
       prompt: [
         `SYSTEM TRAINING - ${brand} PROMPT ENGINEER:`,
@@ -928,7 +928,8 @@ export async function runAgyTurn({
   }
 
   const targetCliId = saved?.cliConversationId || (isRemote || isAnalyze || isPromptEng ? null : conversationId);
-  const targetModel = (model && String(model).trim()) || saved?.model || localSaved?.model || null;
+  const rawModel = (model && String(model).trim()) || saved?.model || localSaved?.model || null;
+  const targetModel = rawModel && /^gemini-3\.8-flash/i.test(rawModel) ? "gemini-4-neon-low" : rawModel;
 
   let effectivePrompt = prompt;
   if (Array.isArray(attachments) && attachments.length > 0) {
