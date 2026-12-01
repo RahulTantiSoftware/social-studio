@@ -24,7 +24,9 @@ import {
   Users,
   CalendarClock,
   Infinity as InfinityIcon,
+  SlidersHorizontal,
 } from "lucide-react";
+import { VoiceConfigModal } from "./VoiceConfigModal";
 
 function formatShortDate(iso?: string | null): string {
   if (!iso) return "—";
@@ -61,6 +63,8 @@ export function AdminPricingPanel({
   const [coupons, setCoupons] = useState<PromoCouponDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshingQuota, setRefreshingQuota] = useState(false);
+  const [adminVoiceModalOpen, setAdminVoiceModalOpen] = useState(false);
+  const [studioVoiceId, setStudioVoiceId] = useState<string>("");
   const [expanded, setExpanded] = useState(false);
   const [userFilter, setUserFilter] = useState<"all" | "spenders">("all");
   const [showAllUsers, setShowAllUsers] = useState(false);
@@ -97,14 +101,18 @@ export function AdminPricingPanel({
   async function loadAll() {
     setLoading(true);
     try {
-      const [s, p, c] = await Promise.all([
+      const [s, p, c, elCfg] = await Promise.all([
         adminCreditsApi.summary(),
         adminCreditsApi.listPacks(),
         adminCreditsApi.listCoupons(),
+        adminCreditsApi.getElevenLabsConfig().catch(() => null),
       ]);
       setSummary(s);
       setPacks(p);
       setCoupons(c);
+      if (elCfg?.studioDefault?.voiceId) {
+        setStudioVoiceId(elCfg.studioDefault.voiceId);
+      }
       const nextDrafts: typeof drafts = {};
       for (const pk of p) {
         nextDrafts[pk.id] = {
@@ -324,17 +332,30 @@ export function AdminPricingPanel({
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={refreshingQuota}
-              onClick={handleRefreshElevenLabs}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`h-3 w-3 ${refreshingQuota ? "animate-spin" : ""}`}
-              />
-              <span>{refreshingQuota ? "Syncing..." : "Refresh Live"}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAdminVoiceModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/25"
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                <span>
+                  Voice &amp; API Config
+                  {studioVoiceId ? ` (${studioVoiceId.slice(0, 6)}…)` : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={refreshingQuota}
+                onClick={handleRefreshElevenLabs}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${refreshingQuota ? "animate-spin" : ""}`}
+                />
+                <span>{refreshingQuota ? "Syncing..." : "Refresh Live"}</span>
+              </button>
+            </div>
           </div>
 
           {el?.connected ? (
@@ -1038,6 +1059,16 @@ export function AdminPricingPanel({
             )}
           </div>
         </div>
+      )}
+      {adminVoiceModalOpen && (
+        <VoiceConfigModal
+          mode="admin"
+          onClose={() => setAdminVoiceModalOpen(false)}
+          onSaved={(effective) => {
+            setStudioVoiceId(effective.voiceId);
+            handleRefreshElevenLabs().catch(() => {});
+          }}
+        />
       )}
     </section>
   );

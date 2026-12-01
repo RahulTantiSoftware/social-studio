@@ -9,9 +9,12 @@ import {
   ConnectorStatusDto,
   ConversationDto,
   conversationsApi,
+  ElevenLabsVoiceConfigDto,
+  ElevenLabsVoiceDto,
   UserDto,
 } from "@/lib/api";
 import { BuyCreditsModal } from "./BuyCreditsModal";
+import { getShortModelLabel, VoiceConfigModal } from "./VoiceConfigModal";
 import {
   MessageSquare,
   RefreshCw,
@@ -37,6 +40,8 @@ import {
   ArrowRight,
   Users,
   Zap,
+  AudioLines,
+  SlidersHorizontal,
 } from "lucide-react";
 
 export interface StreamState {
@@ -768,7 +773,20 @@ export function ChatsPanel({
   const [lightboxImage, setLightboxImage] = useState<ExtractedMediaItem | null>(null);
   const [showQuickPrompts, setShowQuickPrompts] = useState(false);
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [activeVoiceCfg, setActiveVoiceCfg] = useState<ElevenLabsVoiceConfigDto | null>(null);
+  const [voiceCatalog, setVoiceCatalog] = useState<ElevenLabsVoiceDto[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    authApi
+      .getElevenLabsConfig()
+      .then((res) => {
+        setActiveVoiceCfg(res.effective);
+        setVoiceCatalog(res.voices || []);
+      })
+      .catch(() => {});
+  }, [user?.id]);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1899,6 +1917,43 @@ export function ChatsPanel({
               </div>
             )}
 
+          {/* Visible ElevenLabs Voice & Config Strip right inside Video Studio chat */}
+          {!isAnalyzeTab && !isPromptEngTab && (
+            <button
+              type="button"
+              onClick={() => setVoiceModalOpen(true)}
+              className="mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl border border-cyan-500/25 bg-zinc-900/85 px-2.5 py-1.5 text-left transition hover:border-cyan-500/50 hover:bg-zinc-900"
+            >
+              <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-zinc-200">
+                <AudioLines className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                <span className="truncate">
+                  <span className="text-zinc-400">Voice:</span>{" "}
+                  <strong className="font-semibold text-white">
+                    {(() => {
+                      const vid =
+                        activeVoiceCfg?.voiceId ||
+                        user?.elevenLabsVoiceId ||
+                        "FZkK3TvQ0pjyDmT8fzIW";
+                      const match = voiceCatalog.find((v) => v.voiceId === vid);
+                      return match
+                        ? match.name
+                        : vid.length > 14
+                        ? `${vid.slice(0, 12)}…`
+                        : vid;
+                    })()}
+                  </strong>
+                  <span className="ml-1.5 text-[10px] text-zinc-400">
+                    • {getShortModelLabel(activeVoiceCfg?.modelId || user?.elevenLabsModelId)}
+                  </span>
+                </span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
+                <SlidersHorizontal className="h-2.5 w-2.5" />
+                <span>Voice / Config</span>
+              </span>
+            </button>
+          )}
+
           <form
             onSubmit={handleSend}
             className="rounded-2xl border border-zinc-800 bg-zinc-900/95 px-1.5 py-1 shadow-inner transition focus-within:border-indigo-500/70"
@@ -1965,6 +2020,16 @@ export function ChatsPanel({
               >
                 <Sparkles className="h-4 w-4" />
               </button>
+              {!isPromptEngTab && (
+                <button
+                  type="button"
+                  onClick={() => setVoiceModalOpen(true)}
+                  title="ElevenLabs Voice ID & Config"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-cyan-400 transition hover:bg-cyan-500/15 hover:text-cyan-300"
+                >
+                  <AudioLines className="h-4 w-4" />
+                </button>
+              )}
               <textarea
                 ref={textareaRef}
                 rows={1}
@@ -2017,6 +2082,17 @@ export function ChatsPanel({
             </div>
           </form>
         </div>
+
+        {voiceModalOpen && (
+          <VoiceConfigModal
+            mode="user"
+            onClose={() => setVoiceModalOpen(false)}
+            onSaved={(effective, voices) => {
+              setActiveVoiceCfg(effective);
+              setVoiceCatalog(voices);
+            }}
+          />
+        )}
       </div>
     );
   }

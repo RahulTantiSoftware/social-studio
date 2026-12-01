@@ -23,7 +23,9 @@ import {
   History,
   ArrowDownLeft,
   ArrowUpRight,
+  AudioLines,
 } from "lucide-react";
+import { VoiceConfigModal } from "./VoiceConfigModal";
 
 type ProfileTab = "profile" | "credits" | "security";
 
@@ -57,6 +59,7 @@ export function ProfileModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
 
   const isAdmin = user.role === "ADMIN";
   const creditBalance = user.creditBalance ?? 0;
@@ -312,6 +315,15 @@ export function ProfileModal({
                   <span>Top Up Studio Credits</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setVoiceModalOpen(true)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/20"
+              >
+                <AudioLines className="h-3.5 w-3.5 text-cyan-300" />
+                <span>ElevenLabs Voice ID &amp; Config</span>
+              </button>
 
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-zinc-300">
@@ -585,6 +597,21 @@ export function ProfileModal({
           )}
         </div>
       </div>
+
+      {voiceModalOpen && (
+        <VoiceConfigModal
+          mode="user"
+          onClose={() => setVoiceModalOpen(false)}
+          onSaved={(effective) => {
+            onUpdated({
+              ...user,
+              elevenLabsVoiceId: effective.voiceId,
+              elevenLabsModelId: effective.modelId,
+            });
+            setSavedMsg(`Saved ElevenLabs Voice (${effective.voiceId})!`);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 package com.socialstudio.server.api;
 
 import com.socialstudio.server.api.dto.UserDto;
+import com.socialstudio.server.billing.ElevenLabsConfigService;
+import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.UserRepository;
 import com.socialstudio.server.security.JwtService;
@@ -16,6 +18,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestController
@@ -45,6 +48,8 @@ public class AuthController {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final LoginRateLimiterService rateLimiter;
+    private final ElevenLabsConfigService elevenLabsConfigService;
+    private final ConnectorHubService connectorHubService;
     private final int maxUsers;
     private final int defaultDailyVideos;
     private final int monthlyPriceInr;
@@ -55,6 +60,8 @@ public class AuthController {
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             LoginRateLimiterService rateLimiter,
+            ElevenLabsConfigService elevenLabsConfigService,
+            ConnectorHubService connectorHubService,
             @Value("${app.studio.max-users:50}") int maxUsers,
             @Value("${app.studio.default-daily-videos:4}") int defaultDailyVideos,
             @Value("${app.studio.monthly-price-inr:2999}") int monthlyPriceInr,
@@ -64,6 +71,8 @@ public class AuthController {
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.rateLimiter = rateLimiter;
+        this.elevenLabsConfigService = elevenLabsConfigService;
+        this.connectorHubService = connectorHubService;
         this.maxUsers = Math.max(1, maxUsers);
         this.defaultDailyVideos = Math.max(1, defaultDailyVideos);
         this.monthlyPriceInr = Math.max(0, monthlyPriceInr);
@@ -217,6 +226,72 @@ public class AuthController {
             user.bumpTokenVersion(); // Revoke all previously issued tokens on password change
         }
         return UserDto.from(userRepository.save(user));
+    }
+
+    @GetMapping("/elevenlabs/config")
+    public Map<String, Object> getMyElevenLabsConfig(@AuthenticationPrincipal User principal) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        User fresh = userRepository.findById(principal.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        return buildUserElevenLabsPayload(fresh);
+    }
+
+    @PatchMapping("/elevenlabs/config")
+    public Map<String, Object> updateMyElevenLabsConfig(
+            @AuthenticationPrincipal User principal,
+            @RequestBody ElevenLabsConfigService.UpdateVoiceConfigInput req
+    ) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        User updated = elevenLabsConfigService.updateUserConfig(
+                principal.getId(),
+                req != null ? req : new ElevenLabsConfigService.UpdateVoiceConfigInput(null, null, null, null, null, null, null, false)
+        );
+        return buildUserElevenLabsPayload(updated);
+    }
+
+    @PostMapping("/elevenlabs/voices/refresh")
+    public Map<String, Object> refreshElevenLabsVoices(@AuthenticationPrincipal User principal) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        String before = connectorHubService.getVoicesFetchedAt();
+        boolean requested = connectorHubService.requestElevenLabsVoicesRefresh();
+        if (requested) {
+            for (int i = 0; i < 16; i++) {
+                try {
+                    Thread.sleep(150L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                String after = connectorHubService.getVoicesFetchedAt();
+                if (after != null && !after.equals(before)) {
+                    break;
+                }
+            }
+        }
+        User fresh = userRepository.findById(principal.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        return buildUserElevenLabsPayload(fresh);
+    }
+
+    private Map<String, Object> buildUserElevenLabsPayload(User user) {
+        ElevenLabsConfigService.ElevenLabsVoiceConfig effective = elevenLabsConfigService.resolveForUser(user);
+        ElevenLabsConfigService.ElevenLabsVoiceConfig studioDefault = elevenLabsConfigService.getStudioDefaultConfig();
+        ElevenLabsConfigService.UserOverrideView override = elevenLabsConfigService.getUserOverrideView(user);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("effective", effective);
+        out.put("studioDefault", studioDefault);
+        out.put("userOverride", override);
+        out.put("hasUserOverride", override.hasAnyOverride());
+        out.put("voices", connectorHubService.getCachedElevenLabsVoices());
+        out.put("voicesFetchedAt", connectorHubService.getVoicesFetchedAt());
+        out.put("workerOnline", connectorHubService.getStatus().online());
+        return out;
     }
 
     private void validateStrongPassword(String password) {

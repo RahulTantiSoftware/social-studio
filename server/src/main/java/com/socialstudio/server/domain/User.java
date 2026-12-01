@@ -81,6 +81,28 @@ public class User {
     @Column
     private Long elevenLabsAudioSeconds = 0L;
 
+    /** Optional per-creator ElevenLabs voice & synthesis overrides (null -> inherits Studio Default). */
+    @Column(length = 64)
+    private String elevenLabsVoiceId;
+
+    @Column(length = 64)
+    private String elevenLabsModelId;
+
+    @Column
+    private Double elevenLabsStability;
+
+    @Column
+    private Double elevenLabsSimilarityBoost;
+
+    @Column
+    private Double elevenLabsStyle;
+
+    @Column
+    private Boolean elevenLabsUseSpeakerBoost;
+
+    @Column(length = 32)
+    private String elevenLabsOutputFormat;
+
     /** Prepaid Studio Credit wallet balance (1 credit = 1 ElevenLabs char; 500 = render; 100 = analyze). */
     @Column
     private Long creditBalance = 0L;
@@ -289,4 +311,25 @@ public class User {
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+
+    public String getElevenLabsVoiceId() { return elevenLabsVoiceId; }
+    public void setElevenLabsVoiceId(String elevenLabsVoiceId) { this.elevenLabsVoiceId = elevenLabsVoiceId; }
+
+    public String getElevenLabsModelId() { return elevenLabsModelId; }
+    public void setElevenLabsModelId(String elevenLabsModelId) { this.elevenLabsModelId = elevenLabsModelId; }
+
+    public Double getElevenLabsStability() { return elevenLabsStability; }
+    public void setElevenLabsStability(Double elevenLabsStability) { this.elevenLabsStability = elevenLabsStability; }
+
+    public Double getElevenLabsSimilarityBoost() { return elevenLabsSimilarityBoost; }
+    public void setElevenLabsSimilarityBoost(Double elevenLabsSimilarityBoost) { this.elevenLabsSimilarityBoost = elevenLabsSimilarityBoost; }
+
+    public Double getElevenLabsStyle() { return elevenLabsStyle; }
+    public void setElevenLabsStyle(Double elevenLabsStyle) { this.elevenLabsStyle = elevenLabsStyle; }
+
+    public Boolean getElevenLabsUseSpeakerBoost() { return elevenLabsUseSpeakerBoost; }
+    public void setElevenLabsUseSpeakerBoost(Boolean elevenLabsUseSpeakerBoost) { this.elevenLabsUseSpeakerBoost = elevenLabsUseSpeakerBoost; }
+
+    public String getElevenLabsOutputFormat() { return elevenLabsOutputFormat; }
+    public void setElevenLabsOutputFormat(String elevenLabsOutputFormat) { this.elevenLabsOutputFormat = elevenLabsOutputFormat; }
 }

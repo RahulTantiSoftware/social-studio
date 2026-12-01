@@ -24,7 +24,12 @@ import {
   scanLinkedMedia,
   uploadMediaToR2,
 } from "./mediaWatcher.js";
-import { fetchElevenLabsQuota, startTtsProxy } from "./ttsProxy.js";
+import {
+  fetchElevenLabsQuota,
+  fetchElevenLabsVoices,
+  setRuntimeElevenLabsApiKey,
+  startTtsProxy,
+} from "./ttsProxy.js";
 
 const SERVER_WS_URL =
   process.env.SERVER_WS_URL || "ws://localhost:8080/ws/connector";
@@ -120,6 +125,8 @@ let quotaTimer = null;
 let pendingQuotaDebounce = null;
 let lastQuotaFetchAt = 0;
 let quotaFetchInFlight = false;
+let lastVoicesFetchAt = 0;
+let voicesFetchInFlight = false;
 let reconnectDelayMs = 2000;
 /** Outbound delivery buffer for critical events (chat.done, chat.error, media.uploaded, transcript.delta) while reconnecting */
 const pendingOutbound = [];
@@ -150,6 +157,35 @@ async function pushElevenLabsQuota(force = false) {
     console.warn(`[connector] Failed to push ElevenLabs quota: ${err.message}`);
   } finally {
     quotaFetchInFlight = false;
+  }
+}
+
+async function pushElevenLabsVoices(force = false) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (voicesFetchInFlight) return;
+  const now = Date.now();
+  if (!force && now - lastVoicesFetchAt < 5000) return;
+
+  voicesFetchInFlight = true;
+  try {
+    const res = await fetchElevenLabsVoices();
+    lastVoicesFetchAt = Date.now();
+    sendJson({
+      type: "tts.voices",
+      ok: Boolean(res.ok),
+      voices: res.voices || [],
+      fetchedAt: res.fetchedAt,
+      error: res.error || "",
+    });
+    if (res.ok) {
+      console.log(`[connector] ElevenLabs voices synced: ${(res.voices || []).length} voice(s)`);
+    } else if (res.error) {
+      console.warn(`[connector] ElevenLabs voices sync notice: ${res.error}`);
+    }
+  } catch (err) {
+    console.warn(`[connector] Failed to push ElevenLabs voices: ${err.message}`);
+  } finally {
+    voicesFetchInFlight = false;
   }
 }
 
@@ -332,8 +368,9 @@ function connect() {
       ).catch(() => {});
     }, 3000);
 
-    // Push live ElevenLabs remaining quota immediately on connect + refresh every 5 min
+    // Push live ElevenLabs remaining quota + voice catalog immediately on connect + refresh quota every 5 min
     pushElevenLabsQuota(true).catch(() => {});
+    pushElevenLabsVoices(true).catch(() => {});
     quotaTimer = setInterval(() => {
       pushElevenLabsQuota(false).catch(() => {});
     }, 5 * 60 * 1000);
@@ -411,6 +448,20 @@ function connect() {
       pushElevenLabsQuota(true).catch(() => {});
     }
 
+    if (msg.type === "tts.voices_request") {
+      pushElevenLabsVoices(true).catch(() => {});
+    }
+
+    if (msg.type === "tts.config_update") {
+      if (msg.clearCustomApiKey) {
+        setRuntimeElevenLabsApiKey(null, true);
+      } else if (typeof msg.apiKey === "string" && msg.apiKey.trim()) {
+        setRuntimeElevenLabsApiKey(msg.apiKey.trim(), false);
+      }
+      pushElevenLabsQuota(true).catch(() => {});
+      pushElevenLabsVoices(true).catch(() => {});
+    }
+
     if (msg.type === "media.upload_url") {
       uploadMediaToR2(msg, sendReliable);
     }
@@ -475,6 +526,7 @@ function connect() {
         maxVideoMinutes = 0,
         remainingCredits = 0,
         unlimitedCredits = false,
+        elevenLabsConfig = null,
       } = msg;
       // Default: always reuse the single persistent CLI conversation (never creates a new chat per prompt).
       // Set USE_DESKTOP_NEW_CHAT=true in .env only if you want a new Desktop App chat per prompt.
@@ -519,6 +571,7 @@ function connect() {
           maxVideoMinutes: Number(maxVideoMinutes || 0),
           remainingCredits: Number(remainingCredits || 0),
           unlimitedCredits: Boolean(unlimitedCredits),
+          elevenLabsConfig: elevenLabsConfig && typeof elevenLabsConfig === "object" ? elevenLabsConfig : null,
           requestId,
           onStatus: (status) => {
             sendJson({

@@ -28,6 +28,8 @@ export interface UserDto {
   maxVideoMinutes?: number;
   elevenLabsCreditsUsed?: number;
   elevenLabsAudioSeconds?: number;
+  elevenLabsVoiceId?: string | null;
+  elevenLabsModelId?: string | null;
   creditBalance?: number;
   totalCreditsPurchased?: number;
   totalCreditsUsed?: number;
@@ -163,7 +165,82 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getElevenLabsConfig: () =>
+    apiFetch<UserElevenLabsConfigDto>("/api/auth/elevenlabs/config"),
+  updateElevenLabsConfig: (payload: UpdateElevenLabsConfigPayload) =>
+    apiFetch<UserElevenLabsConfigDto>("/api/auth/elevenlabs/config", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  refreshElevenLabsVoices: () =>
+    apiFetch<UserElevenLabsConfigDto>("/api/auth/elevenlabs/voices/refresh", {
+      method: "POST",
+    }),
 };
+
+export interface ElevenLabsVoiceConfigDto {
+  voiceId: string;
+  modelId: string;
+  stability: number;
+  similarityBoost: number;
+  style: number;
+  useSpeakerBoost: boolean;
+  outputFormat: string;
+}
+
+export interface ElevenLabsVoiceDto {
+  voiceId: string;
+  name: string;
+  category: string;
+  accent: string;
+  gender: string;
+  description: string;
+  previewUrl: string;
+}
+
+export interface UserElevenLabsConfigDto {
+  effective: ElevenLabsVoiceConfigDto;
+  studioDefault: ElevenLabsVoiceConfigDto;
+  userOverride: Partial<ElevenLabsVoiceConfigDto>;
+  hasUserOverride: boolean;
+  voices: ElevenLabsVoiceDto[];
+  voicesFetchedAt?: string | null;
+  workerOnline: boolean;
+}
+
+export interface AdminElevenLabsConfigDto {
+  studioDefault: ElevenLabsVoiceConfigDto;
+  hasCustomApiKey: boolean;
+  apiKeyHint: string;
+  updatedAt?: string | null;
+  voices: ElevenLabsVoiceDto[];
+  voicesFetchedAt?: string | null;
+  workerOnline: boolean;
+  syncedToWorker?: boolean;
+}
+
+export interface UpdateElevenLabsConfigPayload {
+  voiceId?: string;
+  modelId?: string;
+  stability?: number;
+  similarityBoost?: number;
+  style?: number;
+  useSpeakerBoost?: boolean;
+  outputFormat?: string;
+  resetToDefault?: boolean;
+}
+
+export interface UpdateAdminElevenLabsConfigPayload {
+  voiceId?: string;
+  modelId?: string;
+  stability?: number;
+  similarityBoost?: number;
+  style?: number;
+  useSpeakerBoost?: boolean;
+  outputFormat?: string;
+  apiKey?: string;
+  clearCustomApiKey?: boolean;
+}
 
 export interface PaymentConfigDto {
   enabled: boolean;
@@ -774,6 +851,13 @@ export const adminCreditsApi = {
   refreshElevenLabsQuota: () =>
     apiFetch<CreditSummaryDto>("/api/admin/credits/elevenlabs/refresh", {
       method: "POST",
+    }),
+  getElevenLabsConfig: () =>
+    apiFetch<AdminElevenLabsConfigDto>("/api/admin/credits/elevenlabs/config"),
+  updateElevenLabsConfig: (payload: UpdateAdminElevenLabsConfigPayload) =>
+    apiFetch<AdminElevenLabsConfigDto>("/api/admin/credits/elevenlabs/config", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     }),
   adjustUser: (userId: string, delta: number, reason?: string) =>
     apiFetch<UserDto>(`/api/admin/credits/users/${userId}/adjust`, {

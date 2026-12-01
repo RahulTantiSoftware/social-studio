@@ -1,13 +1,110 @@
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 
 /**
  * Per-turn ElevenLabs TTS budgets keyed by cryptographic turnToken.
- * Enforces BOTH:
+ * Enforces:
  *   1. Prepaid Studio Credit balance (HTTP 402 BEFORE calling ElevenLabs -> zero wasted spend!)
  *   2. Admin-configured maxVideoMinutes duration cap (HTTP 403)
+ *   3. Per-creator / Studio-default ElevenLabs Voice ID & synthesis config override
  * And reports exact `character-cost` credit usage with an idempotent `callId`.
  */
 const turnBudgets = new Map();
+
+const VOICE_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+const MODEL_ID_RE = /^[a-zA-Z0-9_.-]{4,64}$/;
+const ALLOWED_FORMATS = new Set([
+  "mp3_44100_192",
+  "mp3_44100_128",
+  "mp3_44100_96",
+  "mp3_22050_32",
+]);
+
+const RUNTIME_KEY_FILE = path.join(os.homedir(), ".social-studio-tts-key.json");
+let runtimeApiKeyOverride = null;
+
+function loadRuntimeApiKeyFromDisk() {
+  try {
+    if (fs.existsSync(RUNTIME_KEY_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(RUNTIME_KEY_FILE, "utf8"));
+      if (typeof raw?.apiKey === "string" && raw.apiKey.trim().length >= 16) {
+        runtimeApiKeyOverride = raw.apiKey.trim();
+        console.log("[tts-proxy] Loaded custom ElevenLabs API key override from private config.");
+      }
+    }
+  } catch {
+    // ignore corrupt/missing file
+  }
+}
+loadRuntimeApiKeyFromDisk();
+
+export function getActiveElevenLabsApiKey() {
+  return (runtimeApiKeyOverride || process.env.ELEVENLABS_API_KEY || "").trim();
+}
+
+export function setRuntimeElevenLabsApiKey(apiKey, clearCustom = false) {
+  if (clearCustom) {
+    runtimeApiKeyOverride = null;
+    try {
+      if (fs.existsSync(RUNTIME_KEY_FILE)) fs.unlinkSync(RUNTIME_KEY_FILE);
+    } catch {
+      // ignore
+    }
+    console.log("[tts-proxy] Cleared custom ElevenLabs API key override — reverted to worker env key.");
+    return;
+  }
+  const clean = typeof apiKey === "string" ? apiKey.trim() : "";
+  if (clean.length >= 16 && !/\s/.test(clean)) {
+    runtimeApiKeyOverride = clean;
+    try {
+      fs.writeFileSync(
+        RUNTIME_KEY_FILE,
+        JSON.stringify({ apiKey: clean, updatedAt: new Date().toISOString() }),
+        { encoding: "utf8", mode: 0o600 }
+      );
+    } catch (err) {
+      console.warn(`[tts-proxy] Could not persist runtime API key override: ${err.message}`);
+    }
+    console.log("[tts-proxy] Applied custom ElevenLabs API key override in memory.");
+  }
+}
+
+function sanitizeElevenLabsConfig(cfg) {
+  if (!cfg || typeof cfg !== "object") return null;
+  const out = {};
+  if (typeof cfg.voiceId === "string" && VOICE_ID_RE.test(cfg.voiceId.trim())) {
+    out.voiceId = cfg.voiceId.trim();
+  }
+  if (typeof cfg.modelId === "string" && MODEL_ID_RE.test(cfg.modelId.trim())) {
+    out.modelId = cfg.modelId.trim();
+  }
+  const numClamp = (v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return null;
+    return Math.round(Math.max(0, Math.min(1, n)) * 100) / 100;
+  };
+  if (cfg.stability !== undefined && cfg.stability !== null) {
+    const n = numClamp(cfg.stability);
+    if (n !== null) out.stability = n;
+  }
+  if (cfg.similarityBoost !== undefined && cfg.similarityBoost !== null) {
+    const n = numClamp(cfg.similarityBoost);
+    if (n !== null) out.similarityBoost = n;
+  }
+  if (cfg.style !== undefined && cfg.style !== null) {
+    const n = numClamp(cfg.style);
+    if (n !== null) out.style = n;
+  }
+  if (typeof cfg.useSpeakerBoost === "boolean") {
+    out.useSpeakerBoost = cfg.useSpeakerBoost;
+  }
+  if (typeof cfg.outputFormat === "string" && ALLOWED_FORMATS.has(cfg.outputFormat.trim())) {
+    out.outputFormat = cfg.outputFormat.trim();
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
 
 const DURATION_TOLERANCE_SEC = 15; // allows ~3m15s max for a 3-min plan without false blocks
 const MAX_BODY_BYTES = 256 * 1024; // 256 KB safety cap against loopback memory abuse
@@ -94,6 +191,7 @@ export function registerTtsTurnBudget(
     unlimitedCredits = false,
     conversationId = "",
     requestId = "",
+    elevenLabsConfig = null,
   } = {}
 ) {
   if (!turnToken) return;
@@ -110,6 +208,7 @@ export function registerTtsTurnBudget(
     maxAllowedSeconds: mins > 0 ? mins * 60 + DURATION_TOLERANCE_SEC : 0,
     remainingCredits: credits,
     unlimitedCredits: Boolean(unlimitedCredits),
+    elevenLabsConfig: sanitizeElevenLabsConfig(elevenLabsConfig),
     actualSeconds: 0,
     totalChars: 0,
     totalWords: 0,
@@ -137,7 +236,7 @@ export function clearTtsTurnBudget(turnToken) {
  * worker-only ELEVENLABS_API_KEY. Returns strictly sanitized numeric/tier fields (never secrets/PII).
  */
 export async function fetchElevenLabsQuota() {
-  const apiKey = process.env.ELEVENLABS_API_KEY;
+  const apiKey = getActiveElevenLabsApiKey();
   const fetchedAt = new Date().toISOString();
   if (!apiKey) {
     return {
@@ -208,6 +307,61 @@ export async function fetchElevenLabsQuota() {
       fetchedAt,
       error: err?.message || "Failed to reach ElevenLabs",
     };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetches available voices from ElevenLabs (/v1/voices) using the active worker API key.
+ * Returns strictly sanitized public voice metadata + preview URLs (never exposes API key).
+ */
+export async function fetchElevenLabsVoices() {
+  const apiKey = getActiveElevenLabsApiKey();
+  const fetchedAt = new Date().toISOString();
+  if (!apiKey) {
+    return { ok: false, voices: [], fetchedAt, error: "ELEVENLABS_API_KEY not configured on worker" };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const resp = await fetch("https://api.elevenlabs.io/v1/voices", {
+      method: "GET",
+      headers: { "xi-api-key": apiKey },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      return { ok: false, voices: [], fetchedAt, error: `ElevenLabs /v1/voices returned HTTP ${resp.status}` };
+    }
+    const j = await resp.json();
+    const rawList = Array.isArray(j?.voices) ? j.voices : [];
+    const voices = rawList
+      .map((v) => {
+        const labels = v?.labels && typeof v.labels === "object" ? v.labels : {};
+        return {
+          voiceId: String(v?.voice_id || "").trim(),
+          name: String(v?.name || "").trim(),
+          category: String(v?.category || "").trim(),
+          accent: String(labels.accent || labels.language || "").trim(),
+          gender: String(labels.gender || "").trim(),
+          description: String(labels.description || v?.description || "").trim().slice(0, 120),
+          previewUrl: String(v?.preview_url || "").trim(),
+        };
+      })
+      .filter((v) => v.voiceId && v.name);
+
+    // Put user's custom/cloned/generated voices & Indian/Hindi accents first!
+    const rank = (v) => {
+      let score = 0;
+      if (v.category === "cloned" || v.category === "generated" || v.category === "professional") score += 20;
+      if (/hindi|indian/i.test(`${v.name} ${v.accent} ${v.description}`)) score += 10;
+      return score;
+    };
+    voices.sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
+
+    return { ok: true, voices: voices.slice(0, 100), fetchedAt, error: "" };
+  } catch (err) {
+    return { ok: false, voices: [], fetchedAt, error: err?.message || "Failed to fetch ElevenLabs voices" };
   } finally {
     clearTimeout(timer);
   }
@@ -289,7 +443,7 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
         res.end(
           JSON.stringify({
             ok: true,
-            hasKey: Boolean(process.env.ELEVENLABS_API_KEY),
+            hasKey: Boolean(getActiveElevenLabsApiKey()),
             activeBudgets: turnBudgets.size,
           })
         );
@@ -310,7 +464,7 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
         return;
       }
 
-      const apiKey = process.env.ELEVENLABS_API_KEY;
+      const apiKey = getActiveElevenLabsApiKey();
       if (!apiKey) {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "ELEVENLABS_API_KEY not configured on connector" }));
@@ -330,18 +484,61 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
       }
       const body = Buffer.concat(chunks);
 
-      // Parse incoming TTS payload for pre-call credit & duration validation (zero wasted ElevenLabs spend!)
+      const budget = resolveBudget(turnToken);
+      const activeCfg = budget?.elevenLabsConfig || null;
+
+      // Apply per-creator / studio-default ElevenLabs Voice ID, model, voice_settings & output_format
+      // automatically so voice changes work IMMEDIATELY even on existing workspaces & templates!
+      let effectiveUpstreamPath = upstreamPath;
+      let forwardBody = body;
       let ttsText = "";
       let modelId = "";
+
+      if (activeCfg) {
+        try {
+          const u = new URL(upstreamPath, "https://api.elevenlabs.io");
+          if (activeCfg.voiceId) {
+            const m = u.pathname.match(/^\/v1\/text-to-speech\/([^/]+)(\/.*)?$/);
+            if (m) {
+              u.pathname = `/v1/text-to-speech/${activeCfg.voiceId}${m[2] || ""}`;
+            }
+          }
+          if (activeCfg.outputFormat) {
+            u.searchParams.set("output_format", activeCfg.outputFormat);
+          }
+          effectiveUpstreamPath = `${u.pathname}${u.search}`;
+        } catch {
+          // keep original path on parse failure
+        }
+      }
+
       try {
         const parsed = JSON.parse(body.toString("utf8"));
         if (typeof parsed?.text === "string") ttsText = parsed.text.trim();
         if (typeof parsed?.model_id === "string") modelId = parsed.model_id.trim();
+
+        if (activeCfg && parsed && typeof parsed === "object") {
+          if (activeCfg.modelId) {
+            parsed.model_id = activeCfg.modelId;
+            modelId = activeCfg.modelId;
+          }
+          const vs =
+            parsed.voice_settings && typeof parsed.voice_settings === "object"
+              ? { ...parsed.voice_settings }
+              : {};
+          if (activeCfg.stability !== undefined) vs.stability = activeCfg.stability;
+          if (activeCfg.similarityBoost !== undefined) vs.similarity_boost = activeCfg.similarityBoost;
+          if (activeCfg.style !== undefined) vs.style = activeCfg.style;
+          if (activeCfg.useSpeakerBoost !== undefined) vs.use_speaker_boost = activeCfg.useSpeakerBoost;
+          if (Object.keys(vs).length > 0) {
+            parsed.voice_settings = vs;
+          }
+          forwardBody = Buffer.from(JSON.stringify(parsed), "utf8");
+        }
       } catch {
         // non-JSON body
       }
 
-      const budget = resolveBudget(turnToken);
       const estSeconds = estimateTextDurationSeconds(ttsText);
       const estCredits = estimateCreditsForPayload(ttsText, modelId);
 
@@ -367,7 +564,7 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
         }
       }
 
-      const upstreamUrl = `https://api.elevenlabs.io${upstreamPath}`;
+      const upstreamUrl = `https://api.elevenlabs.io${effectiveUpstreamPath}`;
       const upstream = await fetch(upstreamUrl, {
         method: "POST",
         headers: {
@@ -375,14 +572,14 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
           "Content-Type": req.headers["content-type"] || "application/json",
           Accept: req.headers["accept"] || "audio/mpeg",
         },
-        body,
+        body: forwardBody,
       });
 
       const responseBuf = Buffer.from(await upstream.arrayBuffer());
       const contentType = upstream.headers.get("content-type") || "audio/mpeg";
 
       if (upstream.ok) {
-        const actualSec = measureReturnedAudioSeconds(responseBuf, contentType, upstreamPath) || estSeconds;
+        const actualSec = measureReturnedAudioSeconds(responseBuf, contentType, effectiveUpstreamPath) || estSeconds;
         const headerCost = Number.parseInt(upstream.headers.get("character-cost") || "", 10);
         const creditsUsed = Number.isFinite(headerCost) && headerCost > 0 ? headerCost : estCredits;
 

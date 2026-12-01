@@ -1,6 +1,7 @@
 package com.socialstudio.server.connector;
 
 import com.socialstudio.server.billing.CreditService;
+import com.socialstudio.server.billing.ElevenLabsConfigService;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.ConnectorNode;
 import com.socialstudio.server.domain.MediaAsset;
@@ -61,6 +62,15 @@ public class ConnectorHubService {
             String fetchedAt,
             String error
     ) {}
+    public record ElevenLabsVoiceDto(
+            String voiceId,
+            String name,
+            String category,
+            String accent,
+            String gender,
+            String description,
+            String previewUrl
+    ) {}
 
     private final ObjectMapper objectMapper;
     private final ConnectorNodeRepository connectorNodeRepository;
@@ -73,6 +83,7 @@ public class ConnectorHubService {
     private final SseHubService sseHubService;
     private final ResponseSanitizer responseSanitizer;
     private final CreditService creditService;
+    private final ElevenLabsConfigService elevenLabsConfigService;
     private final String expectedToken;
 
     public record LiveTurnState(String status, String text, long startedAt) {}
@@ -81,6 +92,8 @@ public class ConnectorHubService {
     private final AtomicReference<String> activePcName = new AtomicReference<>("Main-PC");
     private final AtomicReference<Instant> lastSeenAt = new AtomicReference<>();
     private final AtomicReference<ElevenLabsQuotaDto> latestElevenLabsQuota = new AtomicReference<>();
+    private final AtomicReference<List<ElevenLabsVoiceDto>> cachedElevenLabsVoices = new AtomicReference<>(List.of());
+    private final AtomicReference<String> voicesFetchedAt = new AtomicReference<>(null);
     private final List<DiscoveredConversation> discoveredConversations = new CopyOnWriteArrayList<>();
     private final Map<String, LiveTurnState> liveTurns = new ConcurrentHashMap<>();
 
@@ -96,6 +109,7 @@ public class ConnectorHubService {
             SseHubService sseHubService,
             ResponseSanitizer responseSanitizer,
             CreditService creditService,
+            ElevenLabsConfigService elevenLabsConfigService,
             @Value("${app.connector.token}") String expectedToken
     ) {
         this.objectMapper = objectMapper;
@@ -109,6 +123,7 @@ public class ConnectorHubService {
         this.sseHubService = sseHubService;
         this.responseSanitizer = responseSanitizer;
         this.creditService = creditService;
+        this.elevenLabsConfigService = elevenLabsConfigService;
         this.expectedToken = expectedToken;
     }
 
@@ -163,6 +178,7 @@ public class ConnectorHubService {
                 case "media.uploaded" -> handleMediaUploaded(root);
                 case "tts.usage" -> handleTtsUsage(root);
                 case "tts.quota" -> handleTtsQuota(root);
+                case "tts.voices" -> handleTtsVoices(root);
                 case "workspace.training_progress" -> handleWorkspaceTrainingProgress(root);
                 case "workspace.training_done" -> handleWorkspaceTrainingDone(root);
                 default -> log.debug("Unhandled connector event type: {}", type);
@@ -279,6 +295,53 @@ public class ConnectorHubService {
         return sendToConnector(Map.of("type", "tts.quota_request"));
     }
 
+    private void handleTtsVoices(JsonNode root) {
+        List<ElevenLabsVoiceDto> voices = new ArrayList<>();
+        JsonNode arr = root.path("voices");
+        if (arr.isArray()) {
+            for (JsonNode v : arr) {
+                String vid = v.path("voiceId").asString("").trim();
+                String name = v.path("name").asString("").trim();
+                if (vid.isEmpty() || name.isEmpty()) continue;
+                voices.add(new ElevenLabsVoiceDto(
+                        vid,
+                        name,
+                        v.path("category").asString(""),
+                        v.path("accent").asString(""),
+                        v.path("gender").asString(""),
+                        v.path("description").asString(""),
+                        v.path("previewUrl").asString("")
+                ));
+            }
+        }
+        cachedElevenLabsVoices.set(List.copyOf(voices));
+        voicesFetchedAt.set(root.path("fetchedAt").asString(Instant.now().toString()));
+        log.info("Synced {} ElevenLabs voice(s) from worker", voices.size());
+    }
+
+    public List<ElevenLabsVoiceDto> getCachedElevenLabsVoices() {
+        return cachedElevenLabsVoices.get();
+    }
+
+    public String getVoicesFetchedAt() {
+        return voicesFetchedAt.get();
+    }
+
+    public boolean requestElevenLabsVoicesRefresh() {
+        return sendToConnector(Map.of("type", "tts.voices_request"));
+    }
+
+    public boolean pushElevenLabsWorkerConfig(String plaintextApiKeyOrNull, boolean clearCustomKey) {
+        Map<String, Object> msg = new LinkedHashMap<>();
+        msg.put("type", "tts.config_update");
+        if (clearCustomKey) {
+            msg.put("clearCustomApiKey", true);
+        } else if (plaintextApiKeyOrNull != null && !plaintextApiKeyOrNull.isBlank()) {
+            msg.put("apiKey", plaintextApiKeyOrNull.trim());
+        }
+        return sendToConnector(msg);
+    }
+
     private void handleTtsUsage(JsonNode root) {
         String agyId = root.path("conversationId").asString("");
         long credits = root.path("credits").asLong(0L);
@@ -342,6 +405,10 @@ public class ConnectorHubService {
         ));
 
         sendSyncConfig();
+        String customKey = elevenLabsConfigService.getDecryptedCustomApiKeyOrNull();
+        if (customKey != null && !customKey.isBlank()) {
+            sendRaw(session, Map.of("type", "tts.config_update", "apiKey", customKey));
+        }
         resumePendingStudioTrainings();
     }
 

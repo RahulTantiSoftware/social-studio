@@ -2,6 +2,7 @@ package com.socialstudio.server.api;
 
 import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
+import com.socialstudio.server.billing.ElevenLabsConfigService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.User;
@@ -119,6 +120,7 @@ public class ConversationController {
     private final R2StorageService r2StorageService;
     private final CreditService creditService;
     private final CreditCheckoutService creditCheckoutService;
+    private final ElevenLabsConfigService elevenLabsConfigService;
 
     public ConversationController(
             UserConversationRepository conversationRepository,
@@ -130,7 +132,8 @@ public class ConversationController {
             PromptSafetyService promptSafetyService,
             R2StorageService r2StorageService,
             CreditService creditService,
-            CreditCheckoutService creditCheckoutService
+            CreditCheckoutService creditCheckoutService,
+            ElevenLabsConfigService elevenLabsConfigService
     ) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
@@ -142,6 +145,7 @@ public class ConversationController {
         this.r2StorageService = r2StorageService;
         this.creditService = creditService;
         this.creditCheckoutService = creditCheckoutService;
+        this.elevenLabsConfigService = elevenLabsConfigService;
     }
 
     @GetMapping("/connector/status")
@@ -599,6 +603,9 @@ public class ConversationController {
         // Execution mode is controlled strictly by Admin in Team settings (never overridable by operators)
         String execMode = conv.getExecutionMode();
 
+        // Resolve active ElevenLabs voice & synthesis config (user custom override ?? studio default)
+        Map<String, Object> resolvedElevenLabs = elevenLabsConfigService.resolveForUser(convOwner).toMap();
+
         String wrappedPrompt;
         if ("PROMPT_ENGINEER".equalsIgnoreCase(conv.getChatType())) {
             wrappedPrompt = promptSafetyService.wrapForPromptEngineerOnly(prompt);
@@ -609,7 +616,8 @@ public class ConversationController {
                     prompt,
                     maxVideoMinutes,
                     creditCharge.remainingCredits(),
-                    creditCharge.unlimited()
+                    creditCharge.unlimited(),
+                    resolvedElevenLabs
             );
         }
 
@@ -637,6 +645,7 @@ public class ConversationController {
         chatPayload.put("maxVideoMinutes", maxVideoMinutes);
         chatPayload.put("remainingCredits", creditCharge.remainingCredits());
         chatPayload.put("unlimitedCredits", creditCharge.unlimited());
+        chatPayload.put("elevenLabsConfig", resolvedElevenLabs);
 
         boolean dispatched = connectorHubService.sendToConnector(chatPayload);
 

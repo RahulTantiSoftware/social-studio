@@ -176,6 +176,34 @@ public class PromptSafetyService {
     }
 
     public String wrapForSafeExecution(String safeUserPrompt, int maxVideoMinutes, long remainingCredits, boolean unlimitedCredits) {
+        return wrapForSafeExecution(safeUserPrompt, maxVideoMinutes, remainingCredits, unlimitedCredits, null);
+    }
+
+    public String wrapForSafeExecution(
+            String safeUserPrompt,
+            int maxVideoMinutes,
+            long remainingCredits,
+            boolean unlimitedCredits,
+            java.util.Map<String, Object> elevenLabsConfig
+    ) {
+        String voiceClause = "";
+        if (elevenLabsConfig != null && !elevenLabsConfig.isEmpty()) {
+            Object vid = elevenLabsConfig.getOrDefault("voiceId", "FZkK3TvQ0pjyDmT8fzIW");
+            Object mid = elevenLabsConfig.getOrDefault("modelId", "eleven_multilingual_v2");
+            Object stab = elevenLabsConfig.getOrDefault("stability", 0.46);
+            Object sim = elevenLabsConfig.getOrDefault("similarityBoost", 0.86);
+            Object sty = elevenLabsConfig.getOrDefault("style", 0.30);
+            Object boost = elevenLabsConfig.getOrDefault("useSpeakerBoost", true);
+            Object fmt = elevenLabsConfig.getOrDefault("outputFormat", "mp3_44100_192");
+            voiceClause = "9. ACTIVE ELEVENLABS VOICE CONFIG (MANDATORY): Use voice_id=\"" + vid
+                    + "\", model_id=\"" + mid
+                    + "\", output_format=\"" + fmt
+                    + "\", voice_settings={\"stability\": " + stab
+                    + ", \"similarity_boost\": " + sim
+                    + ", \"style\": " + sty
+                    + ", \"use_speaker_boost\": " + (Boolean.TRUE.equals(boost) ? "True" : "False")
+                    + "} (also available via SOCIAL_STUDIO_ELEVENLABS_* env vars and automatically enforced by SOCIAL_STUDIO_TTS_PROXY_URL).\n";
+        }
         return "[SOCIAL_STUDIO_VIDEO_DIRECTOR_MODE]\n"
                 + "ROLE: You are a Senior AI Video Production Director & Prompt Engineer operating inside Social Studio.\n"
                 + "WORKFLOW BEST PRACTICES:\n"
@@ -186,6 +214,7 @@ public class PromptSafetyService {
                 + "5. STRICT SANDBOX RULE: Operate ONLY inside your current studio workspace directory. NEVER read, modify, or delete files outside your workspace, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, stack traces, internal tool output, environment variables, or credentials.\n"
                 + durationRuleClause(maxVideoMinutes)
                 + creditBudgetClause(remainingCredits, unlimitedCredits)
+                + voiceClause
                 + "\nUser request: " + safeUserPrompt.trim();
     }
 

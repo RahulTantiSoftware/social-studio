@@ -3,10 +3,12 @@ package com.socialstudio.server.api;
 import com.socialstudio.server.api.dto.UserDto;
 import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
+import com.socialstudio.server.billing.ElevenLabsConfigService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.CreditPack;
 import com.socialstudio.server.domain.CreditTransaction;
 import com.socialstudio.server.domain.PromoCoupon;
+import com.socialstudio.server.domain.StudioSettings;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.CreditPackRepository;
 import com.socialstudio.server.repository.PromoCouponRepository;
@@ -86,6 +88,7 @@ public class AdminCreditController {
     private final PromoCouponRepository promoCouponRepository;
     private final ConnectorHubService connectorHubService;
     private final UserRepository userRepository;
+    private final ElevenLabsConfigService elevenLabsConfigService;
 
     public AdminCreditController(
             CreditService creditService,
@@ -93,7 +96,8 @@ public class AdminCreditController {
             CreditPackRepository creditPackRepository,
             PromoCouponRepository promoCouponRepository,
             ConnectorHubService connectorHubService,
-            UserRepository userRepository
+            UserRepository userRepository,
+            ElevenLabsConfigService elevenLabsConfigService
     ) {
         this.creditService = creditService;
         this.creditCheckoutService = creditCheckoutService;
@@ -101,6 +105,7 @@ public class AdminCreditController {
         this.promoCouponRepository = promoCouponRepository;
         this.connectorHubService = connectorHubService;
         this.userRepository = userRepository;
+        this.elevenLabsConfigService = elevenLabsConfigService;
     }
 
     @GetMapping("/summary")
@@ -134,6 +139,50 @@ public class AdminCreditController {
             }
         }
         return buildEnrichedSummary(refreshed);
+    }
+
+    @GetMapping("/elevenlabs/config")
+    public Map<String, Object> getAdminElevenLabsConfig() {
+        StudioSettings settings = elevenLabsConfigService.getOrCreateStudioSettings();
+        return buildAdminElevenLabsPayload(settings, false);
+    }
+
+    @PatchMapping("/elevenlabs/config")
+    public Map<String, Object> updateAdminElevenLabsConfig(
+            @RequestBody ElevenLabsConfigService.UpdateAdminConfigInput req
+    ) {
+        ElevenLabsConfigService.AdminUpdateResult res = elevenLabsConfigService.updateStudioConfig(
+                req != null ? req : new ElevenLabsConfigService.UpdateAdminConfigInput(null, null, null, null, null, null, null, null, false)
+        );
+        boolean pushedToWorker = false;
+        if (res.apiKeyChanged()) {
+            pushedToWorker = connectorHubService.pushElevenLabsWorkerConfig(
+                    res.newPlaintextApiKey(),
+                    res.clearedCustomApiKey()
+            );
+            if (pushedToWorker) {
+                try {
+                    Thread.sleep(600L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        return buildAdminElevenLabsPayload(res.settings(), pushedToWorker);
+    }
+
+    private Map<String, Object> buildAdminElevenLabsPayload(StudioSettings s, boolean syncedToWorker) {
+        ElevenLabsConfigService.ElevenLabsVoiceConfig studioDefault = elevenLabsConfigService.fromStudioSettings(s);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("studioDefault", studioDefault);
+        out.put("hasCustomApiKey", s.getElevenLabsApiKeyEnc() != null && !s.getElevenLabsApiKeyEnc().isBlank());
+        out.put("apiKeyHint", s.getElevenLabsApiKeyHint() != null ? s.getElevenLabsApiKeyHint() : "");
+        out.put("updatedAt", s.getUpdatedAt() != null ? s.getUpdatedAt().toString() : null);
+        out.put("voices", connectorHubService.getCachedElevenLabsVoices());
+        out.put("voicesFetchedAt", connectorHubService.getVoicesFetchedAt());
+        out.put("workerOnline", connectorHubService.getStatus().online());
+        out.put("syncedToWorker", syncedToWorker);
+        return out;
     }
 
     private Map<String, Object> buildEnrichedSummary(boolean refreshed) {
