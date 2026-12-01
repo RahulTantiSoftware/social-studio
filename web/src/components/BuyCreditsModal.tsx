@@ -1,0 +1,448 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  X,
+  Zap,
+  Sparkles,
+  CheckCircle2,
+  Tag,
+  Loader2,
+  ShieldCheck,
+  Infinity as InfinityIcon,
+} from "lucide-react";
+import {
+  creditsApi,
+  type CreditPackDto,
+  type PackQuoteDto,
+  type UserDto,
+} from "@/lib/api";
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => {
+      open: () => void;
+      on: (event: string, cb: (resp: unknown) => void) => void;
+    };
+  }
+}
+
+async function loadRazorpayScript(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (window.Razorpay) return true;
+  return new Promise((resolve) => {
+    const existing = document.querySelector(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+    if (existing) {
+      existing.addEventListener("load", () => resolve(Boolean(window.Razorpay)));
+      existing.addEventListener("error", () => resolve(false));
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => resolve(Boolean(window.Razorpay));
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
+export function BuyCreditsModal({
+  user,
+  onClose,
+  onPurchased,
+  inline = false,
+}: {
+  user: UserDto;
+  onClose?: () => void;
+  onPurchased: (updatedUser: UserDto, creditsGranted: number) => void;
+  inline?: boolean;
+}) {
+  const [packs, setPacks] = useState<CreditPackDto[]>([]);
+  const [selectedCode, setSelectedCode] = useState<string>("CREATOR_11K");
+  const [razorpayEnabled, setRazorpayEnabled] = useState(true);
+  const [testMode, setTestMode] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [paying, setPaying] = useState(false);
+
+  const [showCouponBox, setShowCouponBox] = useState(false);
+  const [couponInput, setCouponInput] = useState("");
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
+  const [quote, setQuote] = useState<PackQuoteDto | null>(null);
+
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await creditsApi.packs();
+        if (!active) return;
+        setPacks(res.packs || []);
+        setRazorpayEnabled(res.enabled);
+        setTestMode(Boolean(res.testMode));
+        const popular = res.packs.find((p) => p.popular) || res.packs[0];
+        if (popular) setSelectedCode(popular.code);
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load credit packs"
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const selectedPack = packs.find((p) => p.code === selectedCode) || packs[0] || null;
+
+  function handleSelectPack(code: string) {
+    setSelectedCode(code);
+    setQuote(null);
+    setError(null);
+  }
+
+  async function handleApplyCoupon() {
+    if (!selectedPack || !couponInput.trim()) return;
+    setApplyingCoupon(true);
+    setError(null);
+    try {
+      const q = await creditsApi.previewCoupon(selectedPack.code, couponInput.trim());
+      setQuote(q);
+    } catch (err) {
+      setQuote(null);
+      setError(err instanceof Error ? err.message : "Invalid promo code");
+    } finally {
+      setApplyingCoupon(false);
+    }
+  }
+
+  async function handleCheckout() {
+    if (!selectedPack) return;
+    setPaying(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !window.Razorpay) {
+        throw new Error("Could not load Razorpay checkout. Please check your internet connection.");
+      }
+
+      const appliedCode = quote?.appliedCouponCode || undefined;
+      const order = await creditsApi.createOrder(selectedPack.code, appliedCode);
+
+      await new Promise<void>((resolve, reject) => {
+        const rzp = new window.Razorpay!({
+          key: order.keyId,
+          amount: order.amountPaise,
+          currency: order.currency || "INR",
+          name: "Social Studio",
+          description: `${order.packName} (${order.creditsToGrant.toLocaleString()} Studio Credits)`,
+          order_id: order.orderId,
+          prefill: {
+            name: order.prefillName || user.channelName || user.username,
+            email: order.prefillEmail || user.email || "",
+            contact: order.prefillContact || user.mobileNumber || "",
+          },
+          theme: { color: "#4f46e5" },
+          modal: {
+            ondismiss: () => {
+              resolve();
+            },
+          },
+          handler: async (response: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+          }) => {
+            try {
+              const verified = await creditsApi.verify({
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              });
+              setSuccessMsg(
+                `Added +${(verified.creditsGranted || order.creditsToGrant).toLocaleString()} Studio Credits!`
+              );
+              onPurchased(verified.user, verified.creditsGranted || order.creditsToGrant);
+              resolve();
+            } catch (verErr) {
+              reject(verErr);
+            }
+          },
+        });
+        rzp.open();
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Checkout failed");
+    } finally {
+      setPaying(false);
+    }
+  }
+
+  const finalPriceInr = quote?.finalPriceInr ?? selectedPack?.effectivePriceInr ?? 0;
+  const finalCredits = quote?.totalCredits ?? selectedPack?.effectiveCredits ?? 0;
+
+  const content = (
+    <div className="flex flex-col overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-3 border-b border-zinc-800 bg-gradient-to-r from-indigo-950/60 via-zinc-900 to-zinc-950 px-5 py-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/30">
+            <Zap className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate text-sm font-bold text-white">
+                Studio Credits
+              </h2>
+              {testMode && (
+                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[9px] font-bold uppercase text-amber-300">
+                  Test Mode
+                </span>
+              )}
+            </div>
+            <p className="truncate text-[11px] text-zinc-400">
+              Current Balance:{" "}
+              <strong className="text-indigo-300">
+                {user.role === "ADMIN"
+                  ? "Unlimited"
+                  : `${(user.creditBalance ?? 0).toLocaleString()} credits`}
+              </strong>{" "}
+              • Prepaid, never expires
+            </p>
+          </div>
+        </div>
+        {onClose && !inline && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      <div className="space-y-4 overflow-y-auto p-5">
+        {/* Transparent ElevenLabs-style credit rate strip */}
+        <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/60 px-3.5 py-2.5 text-[11px] text-zinc-300">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="inline-flex items-center gap-1 text-indigo-300 font-medium">
+              <Sparkles className="h-3 w-3" />
+              1 credit = 1 voiceover char
+            </span>
+            <span className="text-zinc-500">•</span>
+            <span>500 cr / Video render</span>
+            <span className="text-zinc-500">•</span>
+            <span>100 cr / Analyze</span>
+            <span className="text-zinc-500">•</span>
+            <span className="text-emerald-300">Drive &amp; Publish Free</span>
+          </div>
+          <div className="mt-1 flex items-center gap-1.5 text-[10px] text-zinc-400">
+            <InfinityIcon className="h-3 w-3 text-emerald-400" />
+            <span>
+              ~1,650 credits = 1 complete 1-min HD Short · No monthly lock-in · Credits never expire
+            </span>
+          </div>
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            {error}
+          </div>
+        )}
+        {successMsg && (
+          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{successMsg}</span>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex items-center justify-center py-8 text-xs text-zinc-400">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-indigo-400" />
+            Loading credit packs...
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {packs.map((pack) => {
+              const isSelected = selectedPack?.code === pack.code;
+              return (
+                <button
+                  key={pack.id}
+                  type="button"
+                  onClick={() => handleSelectPack(pack.code)}
+                  className={`relative flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
+                    isSelected
+                      ? "border-indigo-500 bg-indigo-500/15 ring-1 ring-indigo-500/50"
+                      : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-700"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">
+                        {pack.name}
+                      </span>
+                      {pack.offerActive && pack.offerBadge ? (
+                        <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+                          {pack.offerBadge}
+                        </span>
+                      ) : pack.popular ? (
+                        <span className="rounded-full bg-indigo-500/25 px-2 py-0.5 text-[9px] font-bold text-indigo-200">
+                          Popular
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-1.5 flex items-baseline gap-1.5">
+                      <span className="text-lg font-extrabold text-indigo-300">
+                        {pack.effectiveCredits.toLocaleString()}
+                      </span>
+                      <span className="text-[10px] font-medium text-zinc-400">
+                        credits
+                      </span>
+                    </div>
+                    {pack.tagline && (
+                      <p className="mt-0.5 text-[10px] text-zinc-400">
+                        {pack.tagline}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="mt-3 flex items-baseline justify-between border-t border-zinc-800/70 pt-2">
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-base font-extrabold text-white">
+                        ₹{pack.effectivePriceInr.toLocaleString()}
+                      </span>
+                      {pack.offerActive && pack.regularPriceInr > pack.effectivePriceInr && (
+                        <span className="text-[11px] text-zinc-500 line-through">
+                          ₹{pack.regularPriceInr.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-zinc-500">
+                      ₹{Math.round((pack.effectivePriceInr / pack.effectiveCredits) * 1000)}/1k
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Collapsible Promo Coupon Box */}
+        {selectedPack && (
+          <div className="space-y-2">
+            {!showCouponBox && !quote?.appliedCouponCode ? (
+              <button
+                type="button"
+                onClick={() => setShowCouponBox(true)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300 hover:text-indigo-200"
+              >
+                <Tag className="h-3 w-3" />
+                <span>Have a promo code?</span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                  placeholder="Enter promo code (e.g. LAUNCH20)"
+                  className="flex-1 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs uppercase text-white placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={applyingCoupon || !couponInput.trim()}
+                  onClick={handleApplyCoupon}
+                  className="rounded-xl bg-zinc-800 px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-700 disabled:opacity-50"
+                >
+                  {applyingCoupon ? "..." : "Apply"}
+                </button>
+              </div>
+            )}
+
+            {quote?.appliedCouponCode && (
+              <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] text-emerald-300">
+                <span>
+                  Code <strong>{quote.appliedCouponCode}</strong> applied:{" "}
+                  {quote.couponSummary}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuote(null);
+                    setCouponInput("");
+                  }}
+                  className="text-[10px] text-zinc-400 hover:text-white"
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Pay Button */}
+        {selectedPack && (
+          <div className="space-y-2 pt-1">
+            <button
+              type="button"
+              disabled={paying || !razorpayEnabled}
+              onClick={handleCheckout}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 py-3 text-xs font-bold text-white shadow-lg shadow-indigo-950/50 transition hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {paying ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Opening Secure Checkout...</span>
+                </>
+              ) : !razorpayEnabled ? (
+                <span>Checkout Temporarily Unavailable — Contact Admin</span>
+              ) : (
+                <>
+                  <Zap className="h-4 w-4" />
+                  <span>
+                    Pay ₹{finalPriceInr.toLocaleString()} for{" "}
+                    {finalCredits.toLocaleString()} Credits
+                  </span>
+                </>
+              )}
+            </button>
+            <div className="flex items-center justify-center gap-1.5 text-[10px] text-zinc-500">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              <span>
+                Instant UPI / Card via Razorpay • Auto-refunds on system crash
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  if (inline) return content;
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4 py-6 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-lg max-h-[92dvh] overflow-y-auto"
+      >
+        {content}
+      </div>
+    </div>
+  );
+}

@@ -81,6 +81,16 @@ public class User {
     @Column
     private Long elevenLabsAudioSeconds = 0L;
 
+    /** Prepaid Studio Credit wallet balance (1 credit = 1 ElevenLabs char; 500 = render; 100 = analyze). */
+    @Column
+    private Long creditBalance = 0L;
+
+    @Column
+    private Long totalCreditsPurchased = 0L;
+
+    @Column
+    private Long totalCreditsUsed = 0L;
+
     @Column
     private Integer tokenVersion = 1;
 
@@ -201,6 +211,31 @@ public class User {
         }
     }
 
+    public long getCreditBalance() {
+        return creditBalance != null && creditBalance > 0 ? creditBalance : 0L;
+    }
+    public void setCreditBalance(Long creditBalance) {
+        this.creditBalance = (creditBalance != null && creditBalance > 0) ? creditBalance : 0L;
+    }
+
+    public long getTotalCreditsPurchased() {
+        return totalCreditsPurchased != null && totalCreditsPurchased > 0 ? totalCreditsPurchased : 0L;
+    }
+    public void setTotalCreditsPurchased(Long totalCreditsPurchased) {
+        this.totalCreditsPurchased = (totalCreditsPurchased != null && totalCreditsPurchased > 0) ? totalCreditsPurchased : 0L;
+    }
+
+    public long getTotalCreditsUsed() {
+        return totalCreditsUsed != null && totalCreditsUsed > 0 ? totalCreditsUsed : 0L;
+    }
+    public void setTotalCreditsUsed(Long totalCreditsUsed) {
+        this.totalCreditsUsed = (totalCreditsUsed != null && totalCreditsUsed > 0) ? totalCreditsUsed : 0L;
+    }
+
+    public boolean isUnlimitedCredits() {
+        return this.role == Role.ADMIN;
+    }
+
     public int getTokenVersion() {
         return tokenVersion != null && tokenVersion > 0 ? tokenVersion : 1;
     }
@@ -220,6 +255,7 @@ public class User {
 
     public boolean isSubscribed() {
         if (this.role == Role.ADMIN) return true;
+        if (getCreditBalance() > 0) return true;
         String status = getSubscriptionStatus();
         if (!"ACTIVE".equalsIgnoreCase(status)) return false;
         return subscriptionExpiresAt == null || subscriptionExpiresAt.isAfter(Instant.now());

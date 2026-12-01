@@ -19,6 +19,7 @@ import { VideosPanel } from "@/components/VideosPanel";
 import { SocialPanel } from "@/components/SocialPanel";
 import { ProfileModal } from "@/components/ProfileModal";
 import { OnboardingModal } from "@/components/OnboardingModal";
+import { BuyCreditsModal } from "@/components/BuyCreditsModal";
 import {
   MessageSquare,
   Film,
@@ -29,6 +30,7 @@ import {
   WifiOff,
   Sparkles,
   RefreshCw,
+  Zap,
 } from "lucide-react";
 
 type Tab = "chats" | "videos" | "social" | "team";
@@ -51,6 +53,7 @@ export default function HomePage() {
   const [mediaRefresh, setMediaRefresh] = useState(0);
   const [chatRefresh, setChatRefresh] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [buyCreditsOpen, setBuyCreditsOpen] = useState(false);
   const [oauthNotice, setOauthNotice] = useState<{
     type: "success" | "error";
     text: string;
@@ -215,6 +218,42 @@ export default function HomePage() {
     es.addEventListener("publish.status", () => {
       setMediaRefresh((n) => n + 1);
     });
+    es.addEventListener("credit.updated", (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        setUser((prev) => {
+          if (!prev || prev.id !== data.userId) return prev;
+          const next: UserDto = {
+            ...prev,
+            creditBalance:
+              typeof data.creditBalance === "number"
+                ? data.creditBalance
+                : prev.creditBalance,
+            totalCreditsPurchased:
+              typeof data.totalCreditsPurchased === "number"
+                ? data.totalCreditsPurchased
+                : prev.totalCreditsPurchased,
+            totalCreditsUsed:
+              typeof data.totalCreditsUsed === "number"
+                ? data.totalCreditsUsed
+                : prev.totalCreditsUsed,
+            elevenLabsCreditsUsed:
+              typeof data.elevenLabsCreditsUsed === "number"
+                ? data.elevenLabsCreditsUsed
+                : prev.elevenLabsCreditsUsed,
+            elevenLabsAudioSeconds:
+              typeof data.elevenLabsAudioSeconds === "number"
+                ? data.elevenLabsAudioSeconds
+                : prev.elevenLabsAudioSeconds,
+          };
+          const tok = getToken();
+          if (tok) saveAuth(tok, next);
+          return next;
+        });
+      } catch {
+        // ignore
+      }
+    });
 
     return () => es.close();
   }, [router]);
@@ -271,6 +310,29 @@ export default function HomePage() {
         </button>
 
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setBuyCreditsOpen(true)}
+            title={
+              user.role === "ADMIN"
+                ? "Admin Unlimited Credits"
+                : "Studio Credits — Tap to Top Up"
+            }
+            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+              user.role === "ADMIN"
+                ? "border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                : (user.creditBalance ?? 0) < 1000
+                ? "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                : "border-indigo-500/35 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
+            }`}
+          >
+            <Zap className="h-3 w-3 shrink-0" />
+            <span>
+              {user.role === "ADMIN"
+                ? "Unlimited"
+                : `${(user.creditBalance ?? 0).toLocaleString()} cr`}
+            </span>
+          </button>
           <span
             title={pcOnline ? "Studio Online" : "Studio Offline"}
             className={`inline-flex items-center justify-center rounded-lg border p-1.5 ${
@@ -317,6 +379,7 @@ export default function HomePage() {
             isAdmin={user.role === "ADMIN"}
             user={user}
             onUserUpdated={setUser}
+            onOpenBuyCredits={() => setBuyCreditsOpen(true)}
             connectorStatus={connectorStatus}
             lastSseMessage={lastSseMessage}
             streamsByConv={streamsByConv}
@@ -376,15 +439,24 @@ export default function HomePage() {
             if (tok) saveAuth(tok, updated);
             setUser(updated);
           }}
-          onSubscriptionActivated={(updated) => {
+          onOpenBuyCredits={() => setBuyCreditsOpen(true)}
+          onLogout={handleLogout}
+        />
+      )}
+
+      {/* Prepaid Studio Credits Top-Up Modal */}
+      {buyCreditsOpen && (
+        <BuyCreditsModal
+          user={user}
+          onClose={() => setBuyCreditsOpen(false)}
+          onPurchased={(updated) => {
             const tok = getToken();
             if (tok) saveAuth(tok, updated);
             setUser(updated);
-            setProfileOpen(false);
+            setBuyCreditsOpen(false);
             setTab("chats");
             setChatRefresh((n) => n + 1);
           }}
-          onLogout={handleLogout}
         />
       )}
 

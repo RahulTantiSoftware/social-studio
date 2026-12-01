@@ -1,5 +1,6 @@
 package com.socialstudio.server.api;
 
+import com.socialstudio.server.billing.CreditService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.User;
@@ -24,6 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -114,6 +116,7 @@ public class ConversationController {
     private final SseHubService sseHubService;
     private final PromptSafetyService promptSafetyService;
     private final R2StorageService r2StorageService;
+    private final CreditService creditService;
 
     public ConversationController(
             UserConversationRepository conversationRepository,
@@ -123,7 +126,8 @@ public class ConversationController {
             ConnectorHubService connectorHubService,
             SseHubService sseHubService,
             PromptSafetyService promptSafetyService,
-            R2StorageService r2StorageService
+            R2StorageService r2StorageService,
+            CreditService creditService
     ) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
@@ -133,6 +137,7 @@ public class ConversationController {
         this.sseHubService = sseHubService;
         this.promptSafetyService = promptSafetyService;
         this.r2StorageService = r2StorageService;
+        this.creditService = creditService;
     }
 
     @GetMapping("/connector/status")
@@ -485,10 +490,6 @@ public class ConversationController {
     ) {
         UserConversation conv = requireAccess(currentUser, id);
 
-        if (!currentUser.isSubscribed()) {
-            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED, "Active subscription required to use AI Studio Chat. Please subscribe to start.");
-        }
-
         List<AttachmentRef> attachments = request.attachments() != null ? request.attachments() : List.of();
         String rawPrompt = request.content() != null ? request.content().trim() : "";
         if (rawPrompt.isBlank() && attachments.isEmpty()) {
@@ -513,9 +514,18 @@ public class ConversationController {
         if (!connectorHubService.getStatus().online()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PC Connector is offline");
         }
-        boolean alreadyRunning = conv.getRunState() == UserConversation.RunState.RUNNING;
 
         String requestId = UUID.randomUUID().toString();
+
+        // Atomic credit wallet check & base turn fee deduction (Admin is always unlimited;
+        // runs only AFTER prompt safety, duration check, and worker online check pass!)
+        CreditService.ChargeResult creditCharge = creditService.checkAndChargeTurnStart(
+                conv.getUser(),
+                conv.getChatType(),
+                requestId
+        );
+
+        boolean alreadyRunning = conv.getRunState() == UserConversation.RunState.RUNNING;
         String visibleContent = prompt;
         List<Map<String, String>> attachmentPayloads = new ArrayList<>();
         if (!attachments.isEmpty()) {
@@ -592,17 +602,20 @@ public class ConversationController {
                 ? "LOW"
                 : "NORMAL";
 
-        boolean dispatched = connectorHubService.sendToConnector(Map.of(
-                "type", "chat.send",
-                "requestId", requestId,
-                "conversationId", conv.getAgyConversationId(),
-                "prompt", wrappedPrompt,
-                "attachments", attachmentPayloads,
-                "executionMode", execMode,
-                "model", conv.getModel() != null ? conv.getModel() : "",
-                "priority", priority,
-                "maxVideoMinutes", maxVideoMinutes
-        ));
+        Map<String, Object> chatPayload = new LinkedHashMap<>();
+        chatPayload.put("type", "chat.send");
+        chatPayload.put("requestId", requestId);
+        chatPayload.put("conversationId", conv.getAgyConversationId());
+        chatPayload.put("prompt", wrappedPrompt);
+        chatPayload.put("attachments", attachmentPayloads);
+        chatPayload.put("executionMode", execMode);
+        chatPayload.put("model", conv.getModel() != null ? conv.getModel() : "");
+        chatPayload.put("priority", priority);
+        chatPayload.put("maxVideoMinutes", maxVideoMinutes);
+        chatPayload.put("remainingCredits", creditCharge.remainingCredits());
+        chatPayload.put("unlimitedCredits", creditCharge.unlimited());
+
+        boolean dispatched = connectorHubService.sendToConnector(chatPayload);
 
         if (!dispatched) {
             conv.setRunState(UserConversation.RunState.IDLE);

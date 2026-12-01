@@ -402,6 +402,8 @@ function connect() {
         model = "",
         priority = "NORMAL",
         maxVideoMinutes = 0,
+        remainingCredits = 0,
+        unlimitedCredits = false,
       } = msg;
       // Default: always reuse the single persistent CLI conversation (never creates a new chat per prompt).
       // Set USE_DESKTOP_NEW_CHAT=true in .env only if you want a new Desktop App chat per prompt.
@@ -444,6 +446,8 @@ function connect() {
           model: model || null,
           priority,
           maxVideoMinutes: Number(maxVideoMinutes || 0),
+          remainingCredits: Number(remainingCredits || 0),
+          unlimitedCredits: Boolean(unlimitedCredits),
           requestId,
           onStatus: (status) => {
             sendJson({
@@ -515,12 +519,13 @@ function connect() {
               ).catch(() => {});
             }, 1000);
           },
-          onError: (error) => {
+          onError: (error, meta = {}) => {
             sendReliable({
               type: "chat.error",
               requestId,
               conversationId,
               error,
+              ttsCalls: Number(meta?.ttsCalls || 0),
             });
           },
         });
@@ -561,6 +566,8 @@ if (process.env.ENABLE_TTS_PROXY !== "false") {
         sendReliable({
           type: "tts.usage",
           conversationId: usage.conversationId,
+          requestId: usage.requestId || "",
+          callId: usage.callId || "",
           credits: usage.credits,
           characters: usage.characters || usage.credits,
           audioSeconds: usage.audioSeconds || 0,

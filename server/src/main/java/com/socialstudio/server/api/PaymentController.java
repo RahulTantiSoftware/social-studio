@@ -1,9 +1,11 @@
 package com.socialstudio.server.api;
 
 import com.socialstudio.server.api.dto.UserDto;
+import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.domain.UserConversation;
+import com.socialstudio.server.repository.PaymentOrderRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
 import com.socialstudio.server.repository.UserRepository;
 import jakarta.validation.Valid;
@@ -54,6 +56,8 @@ public class PaymentController {
 
     private final UserRepository userRepository;
     private final UserConversationRepository conversationRepository;
+    private final PaymentOrderRepository paymentOrderRepository;
+    private final CreditCheckoutService creditCheckoutService;
     private final ConnectorHubService connectorHubService;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -69,6 +73,8 @@ public class PaymentController {
     public PaymentController(
             UserRepository userRepository,
             UserConversationRepository conversationRepository,
+            PaymentOrderRepository paymentOrderRepository,
+            CreditCheckoutService creditCheckoutService,
             ConnectorHubService connectorHubService,
             ObjectMapper objectMapper,
             @Value("${app.razorpay.key-id:}") String keyId,
@@ -79,6 +85,8 @@ public class PaymentController {
     ) {
         this.userRepository = userRepository;
         this.conversationRepository = conversationRepository;
+        this.paymentOrderRepository = paymentOrderRepository;
+        this.creditCheckoutService = creditCheckoutService;
         this.connectorHubService = connectorHubService;
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
@@ -312,6 +320,20 @@ public class PaymentController {
             String orderId = !paymentEntity.path("order_id").asString("").isBlank()
                     ? paymentEntity.path("order_id").asString("")
                     : orderEntity.path("id").asString("");
+
+            // First check DB-persisted Prepaid Credit Pack PaymentOrders (atomic & restart-safe!)
+            if (!orderId.isBlank() && paymentOrderRepository.findByRazorpayOrderId(orderId).isPresent()) {
+                CreditCheckoutService.FulfillmentResult res = creditCheckoutService.fulfillPaidOrder(orderId, paymentId);
+                log.info("Razorpay webhook {} fulfilled credit order={} (alreadyFulfilled={}, +{} credits) for user={}",
+                        event, orderId, res.alreadyFulfilled(), res.creditsGranted(), res.user().getUsername());
+                return Map.of(
+                        "ok", true,
+                        "event", event,
+                        "orderId", orderId,
+                        "creditsGranted", res.creditsGranted(),
+                        "alreadyFulfilled", res.alreadyFulfilled()
+                );
+            }
 
             String userId = paymentEntity.path("notes").path("userId").asString("");
             if (userId.isBlank()) {

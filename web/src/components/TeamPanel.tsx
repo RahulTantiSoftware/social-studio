@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import {
+  adminCreditsApi,
   adminUsersApi,
   ConnectorStatusDto,
   ConversationDto,
   conversationsApi,
   UserDto,
 } from "@/lib/api";
+import { AdminPricingPanel } from "./AdminPricingPanel";
 import {
   UserPlus,
   Trash2,
@@ -25,6 +27,7 @@ import {
   Loader2,
   X,
   RotateCcw,
+  Zap,
 } from "lucide-react";
 
 const MODEL_OPTIONS: { value: string; label: string }[] = [
@@ -147,6 +150,26 @@ export function TeamPanel({
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update max video length");
+    } finally {
+      setUpdatingSubId(null);
+    }
+  }
+
+  const [pricingRefresh, setPricingRefresh] = useState(0);
+
+  async function adjustUserCredits(u: UserDto, delta: number, reason?: string) {
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await adminCreditsApi.adjustUser(u.id, delta, reason);
+      setNotice(
+        `${delta > 0 ? "Added +" : "Deducted "}${delta.toLocaleString()} Studio Credits for @${u.username} (new balance: ${(updated.creditBalance ?? 0).toLocaleString()} cr).`
+      );
+      setPricingRefresh((n) => n + 1);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to adjust credits");
     } finally {
       setUpdatingSubId(null);
     }
@@ -505,6 +528,8 @@ export function TeamPanel({
         </div>
       )}
 
+      <AdminPricingPanel refreshKey={pricingRefresh} />
+
       <section className="space-y-3">
         {/* Admin Subscription KPI Summary */}
         {(() => {
@@ -848,6 +873,53 @@ export function TeamPanel({
                     >
                       {u.email ? "Change Gmail" : "Link Gmail"}
                     </button>
+                  )}
+                </div>
+
+                {/* Per-User Studio Credit Wallet & Quick Admin Top-Up */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                    <Zap className="h-3 w-3 text-indigo-400" />
+                    <span>Studio Credits:</span>
+                    <strong className={u.role === "ADMIN" ? "text-amber-300" : (u.creditBalance ?? 0) > 0 ? "text-emerald-300" : "text-zinc-400"}>
+                      {u.role === "ADMIN"
+                        ? "Unlimited"
+                        : `${(u.creditBalance ?? 0).toLocaleString()} cr`}
+                    </strong>
+                    {u.role !== "ADMIN" && (
+                      <span className="text-[10px] text-zinc-500">
+                        (used {(u.totalCreditsUsed ?? 0).toLocaleString()})
+                      </span>
+                    )}
+                  </span>
+                  {u.role !== "ADMIN" && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[1000, 5000, 11000].map((amt) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          disabled={updatingSubId === u.id}
+                          onClick={() =>
+                            adjustUserCredits(u, amt, `Admin quick top-up +${amt.toLocaleString()} credits`)
+                          }
+                          className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-50"
+                        >
+                          +{amt >= 1000 ? `${amt / 1000}k` : amt}
+                        </button>
+                      ))}
+                      {(u.creditBalance ?? 0) >= 1000 && (
+                        <button
+                          type="button"
+                          disabled={updatingSubId === u.id}
+                          onClick={() =>
+                            adjustUserCredits(u, -1000, "Admin manual deduction -1,000 credits")
+                          }
+                          className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-50"
+                        >
+                          −1k
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 

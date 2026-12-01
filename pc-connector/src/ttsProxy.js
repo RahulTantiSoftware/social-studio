@@ -1,16 +1,31 @@
 import http from "node:http";
 
 /**
- * Per-turn ElevenLabs TTS duration budgets keyed by turnToken.
- * Enforces Admin-configured maxVideoMinutes (e.g. 3 = 0-3 min only, 0 = unlimited)
- * BOTH before calling ElevenLabs (saving credits) AND on actual returned audio length!
+ * Per-turn ElevenLabs TTS budgets keyed by cryptographic turnToken.
+ * Enforces BOTH:
+ *   1. Prepaid Studio Credit balance (HTTP 402 BEFORE calling ElevenLabs -> zero wasted spend!)
+ *   2. Admin-configured maxVideoMinutes duration cap (HTTP 403)
+ * And reports exact `character-cost` credit usage with an idempotent `callId`.
  */
 const turnBudgets = new Map();
 
 const DURATION_TOLERANCE_SEC = 15; // allows ~3m15s max for a 3-min plan without false blocks
+const MAX_BODY_BYTES = 256 * 1024; // 256 KB safety cap against loopback memory abuse
+const BUDGET_TTL_MS = 3 * 60 * 60 * 1000; // 3 hours max sweep TTL
 
-function buildBlockMessage(maxVideoMinutes) {
+function sweepStaleBudgets() {
+  const cutoff = Date.now() - BUDGET_TTL_MS;
+  for (const [key, b] of turnBudgets.entries()) {
+    if (b.createdAt < cutoff) turnBudgets.delete(key);
+  }
+}
+
+function buildDurationBlockMessage(maxVideoMinutes) {
   return `You can't generate long video. Your account is currently allowed for 0-${maxVideoMinutes} min videos only. Please contact Admin to enable longer videos.`;
+}
+
+function buildCreditBlockMessage(remaining, needed) {
+  return `Insufficient Studio Credits (remaining: ${Math.max(0, Math.floor(remaining))}, needed: ~${Math.ceil(needed)}). Please top up Studio Credits to generate this video.`;
 }
 
 function estimateTextDurationSeconds(text) {
@@ -18,10 +33,17 @@ function estimateTextDurationSeconds(text) {
   if (!clean) return 0;
   const chars = clean.length;
   const words = clean.split(/\s+/).filter(Boolean).length;
-  // ElevenLabs multilingual_v2 (Hindi Devanagari & English at 1.0x natural speed):
-  // ~2.4-2.7 words/sec (~145-160 words/min) and ~13.5-15.5 chars/sec.
-  // Conservative lower bound avoids false positives on valid 3-min scripts while reliably catching >3.25 min.
   return Math.max(words / 2.75, chars / 16.0);
+}
+
+function estimateCreditsForPayload(text, modelId) {
+  const len = String(text || "").trim().length;
+  if (len <= 0) return 0;
+  const m = String(modelId || "").toLowerCase();
+  if (m.includes("flash") || m.includes("turbo")) {
+    return Math.max(1, Math.ceil(len * 0.5));
+  }
+  return len;
 }
 
 function bytesPerSecondForFormat(upstreamPath) {
@@ -64,20 +86,38 @@ function measureReturnedAudioSeconds(responseBuf, contentType, upstreamPath) {
   return responseBuf.length / bps;
 }
 
-export function registerTtsTurnBudget(turnToken, { maxVideoMinutes = 0, conversationId = "" } = {}) {
+export function registerTtsTurnBudget(
+  turnToken,
+  {
+    maxVideoMinutes = 0,
+    remainingCredits = 0,
+    unlimitedCredits = false,
+    conversationId = "",
+    requestId = "",
+  } = {}
+) {
   if (!turnToken) return;
+  sweepStaleBudgets();
   const mins = Math.max(0, Number(maxVideoMinutes) || 0);
+  const credits = unlimitedCredits
+    ? Number.MAX_SAFE_INTEGER
+    : Math.max(0, Number(remainingCredits) || 0);
   turnBudgets.set(turnToken, {
     turnToken,
     conversationId,
+    requestId,
     maxVideoMinutes: mins,
     maxAllowedSeconds: mins > 0 ? mins * 60 + DURATION_TOLERANCE_SEC : 0,
+    remainingCredits: credits,
+    unlimitedCredits: Boolean(unlimitedCredits),
     actualSeconds: 0,
     totalChars: 0,
     totalWords: 0,
     calls: 0,
     blocked: false,
     blockMessage: null,
+    creditBlocked: false,
+    creditBlockMessage: null,
     createdAt: Date.now(),
   });
 }
@@ -96,15 +136,25 @@ function resolveBudget(turnToken) {
   if (turnToken && turnBudgets.has(turnToken)) {
     return turnBudgets.get(turnToken);
   }
-  // Fallback if a legacy script hardcoded http://127.0.0.1:4545/v1/text-to-speech/... without /session/<token>
-  if (!turnToken && turnBudgets.size === 1) {
-    return turnBudgets.values().next().value || null;
+  // Security fallback: if a legacy script omits /session/<token>, apply the strictest
+  // active non-unlimited turn budget so restricted creators can never bypass metering.
+  if (!turnToken && turnBudgets.size > 0) {
+    let strictest = null;
+    for (const b of turnBudgets.values()) {
+      if (!b.unlimitedCredits) {
+        if (!strictest || b.remainingCredits < strictest.remainingCredits) {
+          strictest = b;
+        }
+      }
+    }
+    if (strictest) return strictest;
+    if (turnBudgets.size === 1) return turnBudgets.values().next().value || null;
   }
   return null;
 }
 
-function sendLimitBlockedResponse(res, budget, estSeconds) {
-  const msg = budget.blockMessage || buildBlockMessage(budget.maxVideoMinutes);
+function sendDurationBlockedResponse(res, budget, estSeconds) {
+  const msg = budget.blockMessage || buildDurationBlockMessage(budget.maxVideoMinutes);
   budget.blocked = true;
   budget.blockMessage = msg;
   res.writeHead(403, { "Content-Type": "application/json" });
@@ -123,8 +173,27 @@ function sendLimitBlockedResponse(res, budget, estSeconds) {
   );
 }
 
+function sendCreditsBlockedResponse(res, budget, estCredits) {
+  const msg = budget.creditBlockMessage || buildCreditBlockMessage(budget.remainingCredits, estCredits);
+  budget.creditBlocked = true;
+  budget.creditBlockMessage = msg;
+  res.writeHead(402, { "Content-Type": "application/json" });
+  res.end(
+    JSON.stringify({
+      error: "INSUFFICIENT_CREDITS",
+      message: msg,
+      detail: {
+        status: "insufficient_credits",
+        message: msg,
+      },
+      remainingCredits: Math.max(0, Math.floor(budget.remainingCredits)),
+      estimatedCreditsNeeded: Math.ceil(estCredits),
+    })
+  );
+}
+
 /**
- * Lightweight loopback-only ElevenLabs TTS proxy with per-turn duration enforcement.
+ * Lightweight loopback-only ElevenLabs TTS proxy with real-time credit & duration enforcement.
  * Supports:
  *   POST /session/<turnToken>/v1/text-to-speech/<voiceId>[?...]
  *   POST /v1/text-to-speech/<voiceId>[?...]
@@ -168,29 +237,51 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
       }
 
       const chunks = [];
+      let totalBytes = 0;
       for await (const chunk of req) {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_BODY_BYTES) {
+          res.writeHead(413, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "TTS request payload too large" }));
+          return;
+        }
         chunks.push(chunk);
       }
       const body = Buffer.concat(chunks);
 
-      // Parse incoming TTS payload for pre-call duration validation (saves ElevenLabs credits!)
+      // Parse incoming TTS payload for pre-call credit & duration validation (zero wasted ElevenLabs spend!)
       let ttsText = "";
+      let modelId = "";
       try {
         const parsed = JSON.parse(body.toString("utf8"));
         if (typeof parsed?.text === "string") ttsText = parsed.text.trim();
+        if (typeof parsed?.model_id === "string") modelId = parsed.model_id.trim();
       } catch {
-        // non-JSON body, let upstream handle
+        // non-JSON body
       }
 
       const budget = resolveBudget(turnToken);
       const estSeconds = estimateTextDurationSeconds(ttsText);
+      const estCredits = estimateCreditsForPayload(ttsText, modelId);
 
+      // 1. Pre-call Studio Credit balance gate (HTTP 402 — zero ElevenLabs cost!)
+      if (budget && !budget.unlimitedCredits) {
+        if (budget.creditBlocked || budget.remainingCredits < estCredits) {
+          console.warn(
+            `[tts-proxy] BLOCKED (402 credits) for ${budget.conversationId || turnToken}: remaining=${budget.remainingCredits}, needed=~${estCredits}`
+          );
+          sendCreditsBlockedResponse(res, budget, estCredits);
+          return;
+        }
+      }
+
+      // 2. Pre-call maxVideoMinutes duration gate (HTTP 403 — zero ElevenLabs cost!)
       if (budget && budget.maxVideoMinutes > 0) {
         if (budget.blocked || budget.actualSeconds + estSeconds > budget.maxAllowedSeconds) {
           console.warn(
-            `[tts-proxy] BLOCKED pre-call for ${budget.conversationId || turnToken}: limit=0-${budget.maxVideoMinutes}m (${budget.maxAllowedSeconds}s), used=${budget.actualSeconds.toFixed(1)}s + est=${estSeconds.toFixed(1)}s`
+            `[tts-proxy] BLOCKED (403 duration) for ${budget.conversationId || turnToken}: limit=0-${budget.maxVideoMinutes}m (${budget.maxAllowedSeconds}s), used=${budget.actualSeconds.toFixed(1)}s + est=${estSeconds.toFixed(1)}s`
           );
-          sendLimitBlockedResponse(res, budget, estSeconds);
+          sendDurationBlockedResponse(res, budget, estSeconds);
           return;
         }
       }
@@ -212,13 +303,29 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
       if (upstream.ok) {
         const actualSec = measureReturnedAudioSeconds(responseBuf, contentType, upstreamPath) || estSeconds;
         const headerCost = Number.parseInt(upstream.headers.get("character-cost") || "", 10);
-        const creditsUsed = Number.isFinite(headerCost) && headerCost > 0 ? headerCost : ttsText.length;
+        const creditsUsed = Number.isFinite(headerCost) && headerCost > 0 ? headerCost : estCredits;
+
+        let callSeq = 1;
+        if (budget) {
+          budget.actualSeconds += actualSec;
+          budget.calls += 1;
+          callSeq = budget.calls;
+          budget.totalChars += ttsText.length;
+          budget.totalWords += ttsText ? ttsText.split(/\s+/).filter(Boolean).length : 0;
+          if (!budget.unlimitedCredits) {
+            budget.remainingCredits = Math.max(0, budget.remainingCredits - creditsUsed);
+          }
+        }
+
+        const callId = `tts-${budget?.turnToken || turnToken || "anon"}-${callSeq}`;
 
         if (typeof onUsage === "function" && creditsUsed > 0) {
           try {
             onUsage({
               conversationId: budget?.conversationId || "",
-              turnToken,
+              requestId: budget?.requestId || "",
+              callId,
+              turnToken: budget?.turnToken || turnToken,
               credits: creditsUsed,
               characters: ttsText.length,
               audioSeconds: Math.round(actualSec * 10) / 10,
@@ -229,25 +336,20 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
         }
 
         if (budget) {
-          budget.actualSeconds += actualSec;
-          budget.calls += 1;
-          budget.totalChars += ttsText.length;
-          budget.totalWords += ttsText ? ttsText.split(/\s+/).filter(Boolean).length : 0;
-
           if (budget.maxVideoMinutes > 0) {
             console.log(
-              `[tts-proxy] TTS #${budget.calls} for ${budget.conversationId || turnToken}: +${actualSec.toFixed(1)}s, +${creditsUsed} credits (total=${budget.actualSeconds.toFixed(1)}s / max=${budget.maxAllowedSeconds}s)`
+              `[tts-proxy] TTS #${budget.calls} for ${budget.conversationId || turnToken}: +${actualSec.toFixed(1)}s, -${creditsUsed} cr (left=${budget.unlimitedCredits ? "INF" : budget.remainingCredits}, dur=${budget.actualSeconds.toFixed(1)}s/${budget.maxAllowedSeconds}s)`
             );
             if (budget.actualSeconds > budget.maxAllowedSeconds) {
               console.warn(
                 `[tts-proxy] BLOCKED post-call for ${budget.conversationId || turnToken}: actual total ${budget.actualSeconds.toFixed(1)}s > ${budget.maxAllowedSeconds}s`
               );
-              sendLimitBlockedResponse(res, budget, actualSec);
+              sendDurationBlockedResponse(res, budget, actualSec);
               return;
             }
           } else {
             console.log(
-              `[tts-proxy] TTS #${budget.calls} for ${budget.conversationId || turnToken}: +${actualSec.toFixed(1)}s, +${creditsUsed} credits (unlimited)`
+              `[tts-proxy] TTS #${budget.calls} for ${budget.conversationId || turnToken}: +${actualSec.toFixed(1)}s, -${creditsUsed} cr (left=${budget.unlimitedCredits ? "INF" : budget.remainingCredits})`
             );
           }
         }

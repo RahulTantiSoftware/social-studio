@@ -1,12 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import { authApi, UserDto } from "@/lib/api";
-import { RazorpayPayButton } from "./RazorpayPayButton";
+import { useEffect, useState } from "react";
+import {
+  authApi,
+  creditsApi,
+  type CreditTransactionDto,
+  type UserDto,
+} from "@/lib/api";
 import {
   X,
   User as UserIcon,
-  Crown,
+  Zap,
   Lock,
   Phone,
   Tv,
@@ -14,57 +18,36 @@ import {
   CheckCircle2,
   Loader2,
   ShieldCheck,
-  Sparkles,
   RefreshCw,
-  Calendar,
   ExternalLink,
-  Check,
+  History,
+  ArrowDownLeft,
+  ArrowUpRight,
 } from "lucide-react";
 
-type ProfileTab = "profile" | "plan" | "security";
-
-const PLANS: {
-  id: "PRO_2999";
-  name: string;
-  price: string;
-  badge?: string;
-  features: string[];
-}[] = [
-  {
-    id: "PRO_2999",
-    name: "Founding Creator Pro",
-    price: "₹2,999/mo",
-    badge: "Limited 50 Creators",
-    features: [
-      "AI 3D / Manim Reels + Studio-Quality Hindi Voiceover",
-      "Viral Script & Reel Analyzer AI to boost views",
-      "1-Click & Scheduled Publish to YouTube, FB & Instagram",
-      "Auto Google Drive Sync • Zero Video Editing Needed",
-    ],
-  },
-];
+type ProfileTab = "profile" | "credits" | "security";
 
 export function ProfileModal({
   user,
   onClose,
   onUpdated,
-  onSubscriptionActivated,
+  onOpenBuyCredits,
   onLogout,
 }: {
   user: UserDto;
   onClose: () => void;
   onUpdated: (updated: UserDto) => void;
-  onSubscriptionActivated?: (updated: UserDto) => void;
+  onOpenBuyCredits?: () => void;
   onLogout: () => void;
 }) {
   const [tab, setTab] = useState<ProfileTab>("profile");
   const [channelName, setChannelName] = useState(user.channelName || "");
   const [contactInfo, setContactInfo] = useState(user.contactInfo || "");
 
-  // Plan & Upgrade
-  const [selectedPlan, setSelectedPlan] = useState<"PRO_2999">("PRO_2999");
-  const [requestingPlan, setRequestingPlan] = useState(false);
-  const [refreshingPlan, setRefreshingPlan] = useState(false);
+  // Credits & Usage History
+  const [transactions, setTransactions] = useState<CreditTransactionDto[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [refreshingCredits, setRefreshingCredits] = useState(false);
 
   // Security / Password
   const [currentPassword, setCurrentPassword] = useState("");
@@ -76,23 +59,13 @@ export function ProfileModal({
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
   const isAdmin = user.role === "ADMIN";
-  const isSub = isAdmin || user.subscribed !== false;
-  const isPending = user.subscriptionStatus === "PENDING";
+  const creditBalance = user.creditBalance ?? 0;
   const memberSince = user.createdAt
     ? new Date(user.createdAt).toLocaleDateString(undefined, {
         day: "2-digit",
         month: "short",
         year: "numeric",
       })
-    : null;
-  const expiryDate = user.subscriptionExpiresAt
-    ? new Date(user.subscriptionExpiresAt)
-    : null;
-  const daysLeft = expiryDate
-    ? Math.max(
-        0,
-        Math.ceil((expiryDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
-      )
     : null;
 
   const initials = (user.channelName || user.username || "U")
@@ -104,6 +77,24 @@ export function ProfileModal({
     setError(null);
     setSavedMsg(null);
   }
+
+  async function loadCreditHistory() {
+    setLoadingHistory(true);
+    try {
+      const res = await creditsApi.history(50);
+      setTransactions(res.transactions || []);
+    } catch {
+      // ignore transient error
+    } finally {
+      setLoadingHistory(false);
+    }
+  }
+
+  useEffect(() => {
+    if (tab === "credits") {
+      loadCreditHistory();
+    }
+  }, [tab]);
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -156,36 +147,18 @@ export function ProfileModal({
     }
   }
 
-  async function handleUpgradeRequest() {
-    clearAlerts();
-    setRequestingPlan(true);
-    try {
-      const updated = await authApi.requestSubscription(
-        selectedPlan,
-        contactInfo.trim() || undefined
-      );
-      onUpdated(updated);
-      setSavedMsg(
-        `Upgrade / plan request for ${selectedPlan} sent! Admin will activate it shortly.`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to request plan");
-    } finally {
-      setRequestingPlan(false);
-    }
-  }
-
   async function handleRefreshStatus() {
     clearAlerts();
-    setRefreshingPlan(true);
+    setRefreshingCredits(true);
     try {
       const me = await authApi.me();
       onUpdated(me);
-      setSavedMsg("Account status refreshed.");
+      await loadCreditHistory();
+      setSavedMsg("Credit balance refreshed.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to refresh status");
     } finally {
-      setRefreshingPlan(false);
+      setRefreshingCredits(false);
     }
   }
 
@@ -213,12 +186,14 @@ export function ProfileModal({
                   className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                     isAdmin
                       ? "bg-amber-500/20 text-amber-300"
-                      : isSub
+                      : creditBalance > 0
                       ? "bg-emerald-500/20 text-emerald-300"
                       : "bg-zinc-800 text-zinc-400"
                   }`}
                 >
-                  {isAdmin ? "ADMIN" : isSub ? user.subscriptionPlan || "PRO" : "FREE"}
+                  {isAdmin
+                    ? "ADMIN"
+                    : `${creditBalance.toLocaleString()} CR`}
                 </span>
               </div>
               <p className="truncate text-[11px] text-zinc-400">
@@ -241,7 +216,7 @@ export function ProfileModal({
           {(
             [
               { id: "profile", label: "Profile", icon: UserIcon },
-              { id: "plan", label: "Plan & Upgrade", icon: Crown },
+              { id: "credits", label: "Credits & Ledger", icon: Zap },
               { id: "security", label: "Security", icon: ShieldCheck },
             ] as const
           ).map((item) => {
@@ -285,17 +260,20 @@ export function ProfileModal({
           {/* TAB 1: PROFILE */}
           {tab === "profile" && (
             <form onSubmit={handleSaveProfile} className="space-y-4">
-              {/* Studio Usage & Video Duration Tier */}
+              {/* Studio Credit Wallet & Duration Tier */}
               <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-900/60 p-3 text-[11px]">
                 <div>
                   <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                    ElevenLabs Credits Used
+                    Studio Credit Balance
                   </div>
                   <div className="mt-0.5 font-bold text-indigo-300">
-                    {(user.elevenLabsCreditsUsed ?? 0).toLocaleString()} credits
+                    {isAdmin
+                      ? "Unlimited"
+                      : `${creditBalance.toLocaleString()} credits`}
                   </div>
                   <div className="text-[10px] text-zinc-500">
-                    {((user.elevenLabsAudioSeconds ?? 0) / 60).toFixed(1)} min audio
+                    {(user.elevenLabsCreditsUsed ?? 0).toLocaleString()} VO chars •{" "}
+                    {((user.elevenLabsAudioSeconds ?? 0) / 60).toFixed(1)}m audio
                   </div>
                 </div>
                 <div>
@@ -320,6 +298,20 @@ export function ProfileModal({
                   </div>
                 </div>
               </div>
+
+              {!isAdmin && onOpenBuyCredits && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenBuyCredits();
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25"
+                >
+                  <Zap className="h-3.5 w-3.5 text-indigo-300" />
+                  <span>Top Up Studio Credits</span>
+                </button>
+              )}
 
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-zinc-300">
@@ -397,126 +389,131 @@ export function ProfileModal({
             </form>
           )}
 
-          {/* TAB 2: PLAN & UPGRADE */}
-          {tab === "plan" && (
+          {/* TAB 2: CREDITS & USAGE LEDGER (ElevenLabs-style) */}
+          {tab === "credits" && (
             <div className="space-y-3.5">
-              {/* Current Plan Status Card */}
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
+              <div className="rounded-2xl border border-indigo-500/30 bg-indigo-500/10 p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-[11px] text-zinc-400">Current Plan</div>
-                    <div className="mt-0.5 flex items-center gap-2 text-sm font-bold text-white">
-                      <Sparkles className="h-4 w-4 text-indigo-400" />
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300/90">
+                      Available Studio Credits
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-2 text-lg font-extrabold text-white">
+                      <Zap className="h-4 w-4 text-indigo-400" />
                       <span>
                         {isAdmin
-                          ? "Admin Unlimited"
-                          : isSub
-                          ? `${user.subscriptionPlan || "PRO"} Plan`
-                          : isPending
-                          ? `${user.subscriptionPlan || "PRO"} (Pending)`
-                          : "Free Plan (Chat Locked)"}
+                          ? "Unlimited (Admin)"
+                          : `${creditBalance.toLocaleString()} credits`}
                       </span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-zinc-400">
+                      Used: {(user.totalCreditsUsed ?? 0).toLocaleString()} cr •
+                      Purchased: {(user.totalCreditsPurchased ?? 0).toLocaleString()} cr
                     </div>
                   </div>
                   <button
                     type="button"
-                    disabled={refreshingPlan}
+                    disabled={refreshingCredits}
                     onClick={handleRefreshStatus}
-                    title="Refresh subscription status"
+                    title="Refresh balance & ledger"
                     className="rounded-xl border border-zinc-800 bg-zinc-950 p-2 text-zinc-300 hover:bg-zinc-800 hover:text-white disabled:opacity-50"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${
-                        refreshingPlan ? "animate-spin" : ""
+                        refreshingCredits ? "animate-spin" : ""
                       }`}
                     />
                   </button>
                 </div>
-                {!isAdmin && (
-                  <div className="mt-2 flex items-center gap-1.5 text-[11px] text-zinc-400">
-                    <Calendar className="h-3 w-3 text-indigo-400" />
-                    <span>
-                      {isSub
-                        ? expiryDate
-                          ? `Renews / expires ${expiryDate.toLocaleDateString()} (${daysLeft}d left)`
-                          : "Active • Unlimited access"
-                        : isPending
-                        ? "Upgrade request sent — waiting for Admin activation"
-                        : "Select a plan below to unlock AI Video Studio Chat"}
-                    </span>
-                  </div>
+
+                {!isAdmin && onOpenBuyCredits && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenBuyCredits();
+                    }}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2 text-xs font-bold text-white transition hover:bg-indigo-500"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    <span>Buy More Credits (Starts ₹449)</span>
+                  </button>
                 )}
               </div>
 
-              {/* Plan Cards */}
-              <div className="space-y-2">
-                {PLANS.map((p) => {
-                  const selected = selectedPlan === p.id;
-                  const isCurrent =
-                    !isAdmin &&
-                    isSub &&
-                    (user.subscriptionPlan || "PRO").toUpperCase() === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setSelectedPlan(p.id)}
-                      className={`w-full rounded-2xl border p-3 text-left transition ${
-                        selected
-                          ? "border-indigo-400 bg-indigo-500/15 ring-1 ring-indigo-400/40"
-                          : "border-zinc-800 bg-zinc-900/50 hover:border-zinc-700"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-white">
-                            {p.name}
-                          </span>
-                          {p.badge && (
-                            <span className="rounded-full bg-indigo-500/25 px-2 py-0.5 text-[9px] font-semibold text-indigo-200">
-                              {p.badge}
-                            </span>
-                          )}
-                          {isCurrent && (
-                            <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-semibold text-emerald-300">
-                              Current
-                            </span>
-                          )}
-                        </div>
-                        <span className="whitespace-nowrap text-xs font-bold text-indigo-300">
-                          {p.price}
-                        </span>
-                      </div>
-                      <ul className="mt-2 space-y-1">
-                        {p.features.map((f) => (
-                          <li
-                            key={f}
-                            className="flex items-center gap-1.5 text-[11px] text-zinc-300"
-                          >
-                            <Check className="h-3 w-3 shrink-0 text-emerald-400" />
-                            <span>{f}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </button>
-                  );
-                })}
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-3 py-2 text-[10px] text-zinc-400">
+                <strong className="text-zinc-200">Credit Rates:</strong> 1 cr = 1
+                ElevenLabs char • 500 cr / Video render • 100 cr / Analyze •
+                Auto-refunded on crash
               </div>
 
-              {!isAdmin && (
-                <RazorpayPayButton
-                  user={user}
-                  compact
-                  onActivated={(updated) => {
-                    onUpdated(updated);
-                    if (onSubscriptionActivated) {
-                      onSubscriptionActivated(updated);
-                    } else {
-                      setSavedMsg("Payment verified! Your Founding Creator Pro plan is now active.");
-                    }
-                  }}
-                />
-              )}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                  <History className="h-3.5 w-3.5 text-indigo-400" />
+                  <span>Usage &amp; Top-Up History</span>
+                </div>
+                {loadingHistory ? (
+                  <div className="flex items-center justify-center py-6 text-xs text-zinc-400">
+                    <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                    Loading ledger...
+                  </div>
+                ) : transactions.length === 0 ? (
+                  <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4 text-center text-[11px] text-zinc-500">
+                    No credit transactions yet.
+                  </div>
+                ) : (
+                  <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                    {transactions.map((tx) => {
+                      const isPositive = tx.delta > 0;
+                      return (
+                        <div
+                          key={tx.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/50 px-3 py-2 text-[11px]"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
+                                isPositive
+                                  ? "bg-emerald-500/15 text-emerald-400"
+                                  : "bg-zinc-800 text-zinc-400"
+                              }`}
+                            >
+                              {isPositive ? (
+                                <ArrowDownLeft className="h-3.5 w-3.5" />
+                              ) : (
+                                <ArrowUpRight className="h-3.5 w-3.5" />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-zinc-200">
+                                {tx.description || tx.type}
+                              </div>
+                              <div className="text-[10px] text-zinc-500">
+                                {new Date(tx.createdAt).toLocaleString()}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <div
+                              className={`font-bold ${
+                                isPositive ? "text-emerald-400" : "text-zinc-200"
+                              }`}
+                            >
+                              {isPositive ? "+" : ""}
+                              {tx.delta.toLocaleString()}
+                            </div>
+                            {!isAdmin && (
+                              <div className="text-[9px] text-zinc-500">
+                                Bal: {tx.balanceAfter.toLocaleString()}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

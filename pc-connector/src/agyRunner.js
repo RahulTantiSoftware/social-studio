@@ -45,7 +45,12 @@ function validateWorkspaceCwd(cwd) {
   return null;
 }
 
-function buildChildEnv({ ttsSessionToken = null, maxVideoMinutes = 0 } = {}) {
+function buildChildEnv({
+  ttsSessionToken = null,
+  maxVideoMinutes = 0,
+  remainingCredits = 0,
+  unlimitedCredits = false,
+} = {}) {
   const env = { ...process.env };
   const proxyPort = process.env.TTS_PROXY_PORT || "4545";
   const safeMaxMins = Math.max(0, Number(maxVideoMinutes) || 0);
@@ -53,15 +58,19 @@ function buildChildEnv({ ttsSessionToken = null, maxVideoMinutes = 0 } = {}) {
     ? `http://127.0.0.1:${proxyPort}/session/${ttsSessionToken}`
     : `http://127.0.0.1:${proxyPort}`;
   env.SOCIAL_STUDIO_MAX_VIDEO_MINUTES = String(safeMaxMins);
+  env.SOCIAL_STUDIO_REMAINING_CREDITS = unlimitedCredits
+    ? "UNLIMITED"
+    : String(Math.max(0, Math.floor(Number(remainingCredits) || 0)));
   delete env.SERVER_WS_URL;
   if (process.env.STRIP_CONNECTOR_TOKEN === "true") {
     delete env.CONNECTOR_TOKEN;
   }
-  // Always strip raw ELEVENLABS_API_KEY when TTS proxy is active or duration cap is set,
-  // forcing every ElevenLabs call through the validating loopback proxy.
+  // Always strip raw ELEVENLABS_API_KEY when TTS proxy is active, credits are metered, or duration cap is set,
+  // forcing every ElevenLabs call through our validating loopback proxy.
   if (
     process.env.ENABLE_TTS_PROXY === "true" ||
     process.env.STRIP_ELEVENLABS_KEY === "true" ||
+    !unlimitedCredits ||
     safeMaxMins > 0
   ) {
     delete env.ELEVENLABS_API_KEY;
@@ -661,6 +670,8 @@ function spawnAgyProcess({
   prompt,
   executionMode = "LOCAL",
   maxVideoMinutes = 0,
+  remainingCredits = 0,
+  unlimitedCredits = false,
   requestId,
   allowFallback,
   onStatus,
@@ -690,18 +701,27 @@ function spawnAgyProcess({
 
   const ttsSessionToken = crypto.randomUUID().replace(/-/g, "");
   const safeMaxMins = Math.max(0, Number(maxVideoMinutes) || 0);
+  const safeRemainingCredits = Math.max(0, Number(remainingCredits) || 0);
   registerTtsTurnBudget(ttsSessionToken, {
     maxVideoMinutes: safeMaxMins,
+    remainingCredits: safeRemainingCredits,
+    unlimitedCredits: Boolean(unlimitedCredits),
     conversationId: linkedConversationId,
+    requestId,
   });
 
   console.log(
-    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
+    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}] on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
   );
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   const child = spawn(agyBin, args, {
     cwd,
-    env: buildChildEnv({ ttsSessionToken, maxVideoMinutes: safeMaxMins }),
+    env: buildChildEnv({
+      ttsSessionToken,
+      maxVideoMinutes: safeMaxMins,
+      remainingCredits: safeRemainingCredits,
+      unlimitedCredits: Boolean(unlimitedCredits),
+    }),
     shell: false,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
@@ -750,8 +770,9 @@ function spawnAgyProcess({
 
   child.on("error", (err) => {
     activeTurns.delete(linkedConversationId);
+    const ttsStatus = getTtsTurnStatus(ttsSessionToken);
     clearTtsTurnBudget(ttsSessionToken);
-    onError(`Failed to spawn agy CLI: ${err.message}`);
+    onError(`Failed to spawn agy CLI: ${err.message}`, { ttsCalls: ttsStatus?.calls || 0 });
     drainQueue();
     dispatchQueuedFollowUps(linkedConversationId);
   });
@@ -782,6 +803,8 @@ function spawnAgyProcess({
         prompt,
         executionMode,
         maxVideoMinutes: safeMaxMins,
+        remainingCredits: ttsStatus ? ttsStatus.remainingCredits : safeRemainingCredits,
+        unlimitedCredits: Boolean(unlimitedCredits),
         requestId,
         allowFallback: false,
         onStatus,
@@ -801,7 +824,11 @@ function spawnAgyProcess({
         saveSessionMap(map);
       }
       let finalReply = (explicitFinal || accumulated).trim();
-      if (ttsStatus?.blocked && ttsStatus.blockMessage) {
+      if (ttsStatus?.creditBlocked && ttsStatus.creditBlockMessage) {
+        if (!/insufficient studio credits/i.test(finalReply)) {
+          finalReply = ttsStatus.creditBlockMessage;
+        }
+      } else if (ttsStatus?.blocked && ttsStatus.blockMessage) {
         if (!/can't generate long video/i.test(finalReply)) {
           finalReply = ttsStatus.blockMessage;
         }
@@ -810,13 +837,16 @@ function spawnAgyProcess({
         `[agy] Turn ${requestId} finished cleanly (${finalReply.length} chars, cli=${discoveredCliId})`
       );
       onDone(finalReply);
+    } else if (ttsStatus?.creditBlocked && ttsStatus.creditBlockMessage) {
+      console.warn(`[agy] Turn ${requestId} stopped by Studio Credit balance gate`);
+      onDone(ttsStatus.creditBlockMessage);
     } else if (ttsStatus?.blocked && ttsStatus.blockMessage) {
       console.warn(`[agy] Turn ${requestId} stopped by ElevenLabs video duration limit (${safeMaxMins}m)`);
       onDone(ttsStatus.blockMessage);
     } else {
       const errMsg = combinedErr || `agy exited with code ${code}`;
       console.warn(`[agy] Turn ${requestId} failed: ${errMsg}`);
-      onError(errMsg);
+      onError(errMsg, { ttsCalls: ttsStatus?.calls || 0 });
     }
     drainQueue();
     dispatchQueuedFollowUps(linkedConversationId);
@@ -862,6 +892,8 @@ export async function runAgyTurn({
   model = null,
   priority = "NORMAL",
   maxVideoMinutes = 0,
+  remainingCredits = 0,
+  unlimitedCredits = false,
   requestId,
   onStatus,
   onPromptEngineered,
@@ -880,6 +912,8 @@ export async function runAgyTurn({
       model,
       priority,
       maxVideoMinutes,
+      remainingCredits,
+      unlimitedCredits,
       requestId,
       onStatus,
       onPromptEngineered,
@@ -971,6 +1005,8 @@ export async function runAgyTurn({
       prompt: effectivePrompt,
       executionMode,
       maxVideoMinutes,
+      remainingCredits,
+      unlimitedCredits,
       requestId,
       allowFallback: true,
       onStatus,

@@ -1,5 +1,6 @@
 package com.socialstudio.server.connector;
 
+import com.socialstudio.server.billing.CreditService;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.ConnectorNode;
 import com.socialstudio.server.domain.MediaAsset;
@@ -57,6 +58,7 @@ public class ConnectorHubService {
     private final GoogleDriveStorageService googleDriveStorageService;
     private final SseHubService sseHubService;
     private final ResponseSanitizer responseSanitizer;
+    private final CreditService creditService;
     private final String expectedToken;
 
     public record LiveTurnState(String status, String text, long startedAt) {}
@@ -78,6 +80,7 @@ public class ConnectorHubService {
             GoogleDriveStorageService googleDriveStorageService,
             SseHubService sseHubService,
             ResponseSanitizer responseSanitizer,
+            CreditService creditService,
             @Value("${app.connector.token}") String expectedToken
     ) {
         this.objectMapper = objectMapper;
@@ -90,6 +93,7 @@ public class ConnectorHubService {
         this.googleDriveStorageService = googleDriveStorageService;
         this.sseHubService = sseHubService;
         this.responseSanitizer = responseSanitizer;
+        this.creditService = creditService;
         this.expectedToken = expectedToken;
     }
 
@@ -154,19 +158,25 @@ public class ConnectorHubService {
         String agyId = root.path("conversationId").asString("");
         long credits = root.path("credits").asLong(0L);
         long audioSeconds = Math.round(root.path("audioSeconds").asDouble(0.0));
-        recordTtsUsage(agyId, credits, audioSeconds);
+        String callId = root.path("callId").asString("");
+        recordTtsUsage(agyId, credits, audioSeconds, callId);
     }
 
     @Transactional
     public void recordTtsUsage(String agyConversationId, long credits, long audioSeconds) {
+        recordTtsUsage(agyConversationId, credits, audioSeconds, "");
+    }
+
+    @Transactional
+    public void recordTtsUsage(String agyConversationId, long credits, long audioSeconds, String callRefId) {
         if (agyConversationId == null || agyConversationId.isBlank() || credits <= 0) return;
         conversationRepository.findByAgyConversationId(agyConversationId).ifPresent(conv -> {
             User owner = conv.getUser();
             if (owner == null) return;
-            owner.addElevenLabsUsage(credits, Math.max(0L, audioSeconds));
-            userRepository.save(owner);
-            log.info("Recorded ElevenLabs usage for @{}: +{} credits (+{}s), total={} credits",
-                    owner.getUsername(), credits, audioSeconds, owner.getElevenLabsCreditsUsed());
+            String desc = "ElevenLabs voiceover (" + Math.max(0L, audioSeconds) + "s • " + credits + " chars)";
+            creditService.recordAndDeductTtsUsage(owner, credits, Math.max(0L, audioSeconds), callRefId, desc);
+            log.info("Recorded ElevenLabs usage for @{}: +{} credits (+{}s, ref={})",
+                    owner.getUsername(), credits, audioSeconds, callRefId);
         });
     }
 
@@ -377,11 +387,14 @@ public class ConnectorHubService {
         String agyId = root.path("conversationId").asString("");
         String requestId = root.path("requestId").asString("");
         String error = root.path("error").asString("Antigravity turn failed");
+        int ttsCalls = root.path("ttsCalls").asInt(0);
         liveTurns.remove(agyId);
 
         conversationRepository.findByAgyConversationId(agyId).ifPresent(conv -> {
             conv.setRunState(UserConversation.RunState.IDLE);
             conversationRepository.save(conv);
+            // Auto-refund base turn fee if worker failed before any ElevenLabs TTS call
+            creditService.refundFailedTurnIfEligible(conv.getUser(), requestId, ttsCalls);
             sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.error", Map.of(
                     "conversationId", conv.getId(),
                     "agyConversationId", agyId,

@@ -11,7 +11,7 @@ import {
   conversationsApi,
   UserDto,
 } from "@/lib/api";
-import { RazorpayPayButton } from "./RazorpayPayButton";
+import { BuyCreditsModal } from "./BuyCreditsModal";
 import {
   MessageSquare,
   RefreshCw,
@@ -36,6 +36,7 @@ import {
   Lock,
   ArrowRight,
   Users,
+  Zap,
 } from "lucide-react";
 
 export interface StreamState {
@@ -712,6 +713,7 @@ export function ChatsPanel({
   isAdmin,
   user,
   onUserUpdated,
+  onOpenBuyCredits,
   connectorStatus,
   lastSseMessage,
   streamsByConv = {},
@@ -721,6 +723,7 @@ export function ChatsPanel({
   isAdmin: boolean;
   user?: UserDto | null;
   onUserUpdated?: (u: UserDto) => void;
+  onOpenBuyCredits?: () => void;
   connectorStatus: ConnectorStatusDto | null;
   lastSseMessage: { conversationId: string; message: ChatMessageDto } | null;
   streamsByConv?: Record<string, StreamState>;
@@ -1260,30 +1263,19 @@ export function ChatsPanel({
     }
   }
 
-  if (!isSubscribed) {
-    const isPending = user?.subscriptionStatus === "PENDING";
+  if (!isSubscribed && user) {
     return (
       <div className="h-full overflow-y-auto px-3 py-4 pb-10">
-        <div className="mx-auto max-w-md rounded-3xl border border-indigo-500/25 bg-gradient-to-b from-zinc-900/95 via-zinc-950 to-zinc-950 p-5 shadow-2xl">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/40">
-                <Crown className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="text-sm font-bold text-white">
-                  Unlock AI Video Studio
-                </h2>
-                <p className="text-[11px] text-zinc-400">
-                  Instant 1-tap activation • Zero waiting
-                </p>
-              </div>
-            </div>
+        <div className="mx-auto max-w-lg space-y-3">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-semibold text-zinc-300">
+              Top up Studio Credits to unlock AI Video Studio
+            </span>
             <button
               type="button"
               disabled={checkingSub}
               onClick={handleRefreshSubStatus}
-              title="Refresh subscription status"
+              title="Refresh credit balance"
               className="inline-flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
             >
               <RefreshCw
@@ -1292,24 +1284,12 @@ export function ChatsPanel({
               <span>Refresh</span>
             </button>
           </div>
-
-          {(error || subNotice) && (
-            <div
-              className={`mb-3 rounded-xl border px-3 py-2 text-xs ${
-                error
-                  ? "border-red-500/30 bg-red-500/10 text-red-300"
-                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-              }`}
-            >
-              {error || subNotice}
-            </div>
-          )}
-
-          <RazorpayPayButton
+          <BuyCreditsModal
+            inline
             user={user}
-            onActivated={async (updated) => {
+            onPurchased={async (updated) => {
               onUserUpdated?.(updated);
-              setSubNotice("Payment verified! Loading your AI Video Studio...");
+              setSubNotice("Credits added! Loading your AI Video Studio...");
               await loadUserChat();
             }}
           />
@@ -1784,6 +1764,31 @@ export function ChatsPanel({
               })}
             </div>
           )}
+
+          {!isAdmin &&
+            user &&
+            !isPromptEngTab &&
+            (user.creditBalance ?? 0) < (isAnalyzeTab ? 100 : 1000) && (
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+                <span className="inline-flex items-center gap-1.5">
+                  <Zap className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span>
+                    Low Studio Credits:{" "}
+                    <strong>{(user.creditBalance ?? 0).toLocaleString()} cr</strong>{" "}
+                    left (need {isAnalyzeTab ? "100+" : "1,000+"} cr)
+                  </span>
+                </span>
+                {onOpenBuyCredits && (
+                  <button
+                    type="button"
+                    onClick={onOpenBuyCredits}
+                    className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-indigo-500"
+                  >
+                    Top Up Credits
+                  </button>
+                )}
+              </div>
+            )}
 
           <form
             onSubmit={handleSend}

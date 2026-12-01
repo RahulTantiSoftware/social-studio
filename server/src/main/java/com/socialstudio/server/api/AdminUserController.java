@@ -8,7 +8,9 @@ import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.domain.UserConversation;
 import com.socialstudio.server.repository.ChatMessageRepository;
+import com.socialstudio.server.repository.CreditTransactionRepository;
 import com.socialstudio.server.repository.MediaAssetRepository;
+import com.socialstudio.server.repository.PaymentOrderRepository;
 import com.socialstudio.server.repository.PublishJobRepository;
 import com.socialstudio.server.repository.SocialAccountRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
@@ -64,6 +66,8 @@ public class AdminUserController {
     private final MediaAssetRepository mediaAssetRepository;
     private final SocialAccountRepository socialAccountRepository;
     private final PublishJobRepository publishJobRepository;
+    private final CreditTransactionRepository creditTransactionRepository;
+    private final PaymentOrderRepository paymentOrderRepository;
     private final ConnectorHubService connectorHubService;
     private final PasswordEncoder passwordEncoder;
 
@@ -74,6 +78,8 @@ public class AdminUserController {
             MediaAssetRepository mediaAssetRepository,
             SocialAccountRepository socialAccountRepository,
             PublishJobRepository publishJobRepository,
+            CreditTransactionRepository creditTransactionRepository,
+            PaymentOrderRepository paymentOrderRepository,
             ConnectorHubService connectorHubService,
             PasswordEncoder passwordEncoder
     ) {
@@ -83,6 +89,8 @@ public class AdminUserController {
         this.mediaAssetRepository = mediaAssetRepository;
         this.socialAccountRepository = socialAccountRepository;
         this.publishJobRepository = publishJobRepository;
+        this.creditTransactionRepository = creditTransactionRepository;
+        this.paymentOrderRepository = paymentOrderRepository;
         this.connectorHubService = connectorHubService;
         this.passwordEncoder = passwordEncoder;
     }
@@ -414,6 +422,12 @@ public class AdminUserController {
             socialAccountRepository.deleteAll(accounts);
             socialAccountRepository.flush();
         }
+
+        // 5b. Delete CreditTransactions & PaymentOrders referencing this user
+        creditTransactionRepository.deleteByUserId(id);
+        paymentOrderRepository.deleteByUserId(id);
+        creditTransactionRepository.flush();
+        paymentOrderRepository.flush();
 
         // 6. Delete the User
         userRepository.delete(user);

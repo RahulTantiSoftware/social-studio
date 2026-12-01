@@ -24,6 +24,9 @@ public record UserDto(
         int maxVideoMinutes,
         long elevenLabsCreditsUsed,
         long elevenLabsAudioSeconds,
+        long creditBalance,
+        long totalCreditsPurchased,
+        long totalCreditsUsed,
         Instant deletedAt,
         Instant purgeAt,
         Instant createdAt
@@ -50,6 +53,9 @@ public record UserDto(
                 u.getMaxVideoMinutes(),
                 u.getElevenLabsCreditsUsed(),
                 u.getElevenLabsAudioSeconds(),
+                u.getCreditBalance(),
+                u.getTotalCreditsPurchased(),
+                u.getTotalCreditsUsed(),
                 u.getDeletedAt(),
                 u.getPurgeAt(),
                 u.getCreatedAt()

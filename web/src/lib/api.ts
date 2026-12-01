@@ -28,6 +28,9 @@ export interface UserDto {
   maxVideoMinutes?: number;
   elevenLabsCreditsUsed?: number;
   elevenLabsAudioSeconds?: number;
+  creditBalance?: number;
+  totalCreditsPurchased?: number;
+  totalCreditsUsed?: number;
   deletedAt?: string | null;
   purgeAt?: string | null;
   createdAt: string;
@@ -560,4 +563,228 @@ export const conversationsApi = {
         }),
       }
     ),
+};
+
+export interface CreditPackDto {
+  id: string;
+  code: string;
+  name: string;
+  tagline: string | null;
+  credits: number;
+  bonusCredits: number;
+  effectiveCredits: number;
+  regularPriceInr: number;
+  offerPriceInr: number | null;
+  effectivePriceInr: number;
+  offerEnabled: boolean;
+  offerActive: boolean;
+  offerBadge: string | null;
+  offerEndsAt: string | null;
+  discountPercent: number;
+  popular: boolean;
+  active: boolean;
+  sortOrder: number;
+}
+
+export interface PackQuoteDto {
+  packCode: string;
+  packName: string;
+  baseCredits: number;
+  bonusCredits: number;
+  totalCredits: number;
+  regularPriceInr: number;
+  basePayableInr: number;
+  finalPriceInr: number;
+  discountInr: number;
+  offerActive: boolean;
+  offerBadge: string | null;
+  appliedCouponCode: string | null;
+  couponSummary: string | null;
+}
+
+export interface CreditTransactionDto {
+  id: string;
+  delta: number;
+  balanceAfter: number;
+  type:
+    | "PURCHASE"
+    | "TTS_DEDUCTION"
+    | "VIDEO_RENDER_FEE"
+    | "ANALYZE_FEE"
+    | "REFUND_CRASH"
+    | "ADMIN_ADJUSTMENT"
+    | "MIGRATION_BONUS"
+    | "COUPON_BONUS"
+    | string;
+  referenceId: string | null;
+  description: string | null;
+  createdAt: string;
+}
+
+export interface CreditSummaryDto {
+  paidRevenueInr: number;
+  paidOrdersCount: number;
+  totalCreditsPurchased: number;
+  totalCreditsUsed: number;
+  totalCreatorBalanceLiability: number;
+  totalElevenLabsCreditsUsed: number;
+  totalElevenLabsAudioSeconds: number;
+  estElevenLabsCostInr: number;
+  videoRenderFeeCredits: number;
+  analyzeFeeCredits: number;
+}
+
+export interface PromoCouponDto {
+  id: string;
+  code: string;
+  discountType: "PERCENT" | "FLAT_INR" | "BONUS_CREDITS";
+  discountValue: number;
+  minPackPriceInr: number;
+  maxRedemptions: number | null;
+  redemptionCount: number;
+  expiresAt: string | null;
+  active: boolean;
+  usableNow: boolean;
+  createdAt: string;
+}
+
+export const creditsApi = {
+  packs: () =>
+    apiFetch<{
+      enabled: boolean;
+      testMode: boolean;
+      keyId: string;
+      currency: string;
+      creditBalance: number;
+      unlimited: boolean;
+      videoRenderFeeCredits: number;
+      videoMinBalanceCredits: number;
+      analyzeFeeCredits: number;
+      packs: CreditPackDto[];
+    }>("/api/credits/packs"),
+  previewCoupon: (packCode: string, couponCode?: string) =>
+    apiFetch<PackQuoteDto>("/api/credits/coupon/preview", {
+      method: "POST",
+      body: JSON.stringify({ packCode, couponCode }),
+    }),
+  createOrder: (packCode: string, couponCode?: string) =>
+    apiFetch<{
+      orderId: string;
+      keyId: string;
+      testMode: boolean;
+      amountPaise: number;
+      amountInr: number;
+      regularPriceInr: number;
+      currency: string;
+      packCode: string;
+      packName: string;
+      creditsToGrant: number;
+      appliedCouponCode: string | null;
+      prefillName: string;
+      prefillEmail: string;
+      prefillContact: string;
+    }>("/api/credits/order", {
+      method: "POST",
+      body: JSON.stringify({ packCode, couponCode }),
+    }),
+  verify: (payload: {
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+  }) =>
+    apiFetch<{
+      status: string;
+      alreadyFulfilled: boolean;
+      creditsGranted: number;
+      packName: string;
+      user: UserDto;
+    }>("/api/credits/verify", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  history: (limit = 50) =>
+    apiFetch<{
+      creditBalance: number;
+      totalCreditsPurchased: number;
+      totalCreditsUsed: number;
+      unlimited: boolean;
+      transactions: CreditTransactionDto[];
+    }>(`/api/credits/history?limit=${limit}`),
+};
+
+export const adminCreditsApi = {
+  summary: () => apiFetch<CreditSummaryDto>("/api/admin/credits/summary"),
+  adjustUser: (userId: string, delta: number, reason?: string) =>
+    apiFetch<UserDto>(`/api/admin/credits/users/${userId}/adjust`, {
+      method: "POST",
+      body: JSON.stringify({ delta, reason }),
+    }),
+  userHistory: (userId: string, limit = 50) =>
+    apiFetch<CreditTransactionDto[]>(
+      `/api/admin/credits/users/${userId}/history?limit=${limit}`
+    ),
+  listPacks: () => apiFetch<CreditPackDto[]>("/api/admin/credits/packs"),
+  updatePack: (
+    id: string,
+    payload: {
+      name?: string;
+      tagline?: string;
+      credits?: number;
+      bonusCredits?: number;
+      regularPriceInr?: number;
+      offerPriceInr?: number;
+      offerEnabled?: boolean;
+      offerBadge?: string;
+      offerEndsAt?: string;
+      clearOfferEndsAt?: boolean;
+      popular?: boolean;
+      active?: boolean;
+      sortOrder?: number;
+    }
+  ) =>
+    apiFetch<CreditPackDto>(`/api/admin/credits/packs/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  toggleAllOffers: (payload: {
+    offerEnabled: boolean;
+    offerBadge?: string;
+    offerEndsAt?: string;
+    clearOfferEndsAt?: boolean;
+  }) =>
+    apiFetch<CreditPackDto[]>("/api/admin/credits/offers/toggle-all", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listCoupons: () => apiFetch<PromoCouponDto[]>("/api/admin/credits/coupons"),
+  createCoupon: (payload: {
+    code: string;
+    discountType: "PERCENT" | "FLAT_INR" | "BONUS_CREDITS";
+    discountValue: number;
+    minPackPriceInr?: number;
+    maxRedemptions?: number;
+    expiresAt?: string;
+    active?: boolean;
+  }) =>
+    apiFetch<PromoCouponDto>("/api/admin/credits/coupons", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateCoupon: (
+    id: string,
+    payload: {
+      active?: boolean;
+      discountValue?: number;
+      minPackPriceInr?: number;
+      maxRedemptions?: number;
+      expiresAt?: string;
+      clearExpiresAt?: boolean;
+    }
+  ) =>
+    apiFetch<PromoCouponDto>(`/api/admin/credits/coupons/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteCoupon: (id: string) =>
+    apiFetch<void>(`/api/admin/credits/coupons/${id}`, { method: "DELETE" }),
 };

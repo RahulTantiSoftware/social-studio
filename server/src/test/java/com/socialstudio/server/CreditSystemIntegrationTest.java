@@ -1,0 +1,222 @@
+package com.socialstudio.server;
+
+import com.socialstudio.server.billing.CreditCheckoutService;
+import com.socialstudio.server.billing.CreditService;
+import com.socialstudio.server.domain.PaymentOrder;
+import com.socialstudio.server.domain.User;
+import com.socialstudio.server.repository.PaymentOrderRepository;
+import com.socialstudio.server.repository.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@ActiveProfiles("test")
+class CreditSystemIntegrationTest {
+
+    @Autowired
+    private WebApplicationContext wac;
+
+    @Autowired
+    private CreditService creditService;
+
+    @Autowired
+    private CreditCheckoutService creditCheckoutService;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PaymentOrderRepository paymentOrderRepository;
+
+    private MockMvc mockMvc;
+
+    private static final Pattern TOKEN_PATTERN = Pattern.compile("\"token\":\"([^\"]+)\"");
+    private static final Pattern ID_PATTERN = Pattern.compile("\"id\":\"([^\"]+)\"");
+
+    @BeforeEach
+    void setup() {
+        this.mockMvc = MockMvcBuilders.webAppContextSetup(wac)
+                .apply(springSecurity())
+                .build();
+    }
+
+    @Test
+    void regularMrpPacksSeededWithOffersOffAndAdminCanToggleOffersAndCoupons() throws Exception {
+        String adminToken = loginAsAdmin();
+
+        // 1. Default Regular MRP packs are active with offers OFF
+        mockMvc.perform(get("/api/credits/packs")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.packs.length()").value(4))
+                .andExpect(jsonPath("$.packs[0].code").value("STARTER_5K"))
+                .andExpect(jsonPath("$.packs[0].regularPriceInr").value(449))
+                .andExpect(jsonPath("$.packs[0].effectivePriceInr").value(449))
+                .andExpect(jsonPath("$.packs[0].offerActive").value(false))
+                .andExpect(jsonPath("$.packs[1].code").value("CREATOR_11K"))
+                .andExpect(jsonPath("$.packs[1].regularPriceInr").value(899))
+                .andExpect(jsonPath("$.packs[1].effectivePriceInr").value(899));
+
+        // 2. Admin flips global offers ON -> effective prices switch to offer prices (₹299 / ₹599 / ...)
+        mockMvc.perform(post("/api/admin/credits/offers/toggle-all")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"offerEnabled\":true,\"offerBadge\":\"Diwali Sale\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].effectivePriceInr").value(299))
+                .andExpect(jsonPath("$[0].offerActive").value(true))
+                .andExpect(jsonPath("$[1].effectivePriceInr").value(599));
+
+        // 3. Admin flips offers back OFF -> Regular MRP restored cleanly
+        mockMvc.perform(post("/api/admin/credits/offers/toggle-all")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"offerEnabled\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].effectivePriceInr").value(449))
+                .andExpect(jsonPath("$[0].offerActive").value(false));
+
+        // 4. Admin creates a 20% promo coupon and creator previews exact server-computed quote
+        mockMvc.perform(post("/api/admin/credits/coupons")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"FEST20\",\"discountType\":\"PERCENT\",\"discountValue\":20,\"minPackPriceInr\":449,\"maxRedemptions\":50}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.code").value("FEST20"));
+
+        mockMvc.perform(post("/api/credits/coupon/preview")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"packCode\":\"CREATOR_11K\",\"couponCode\":\"fest20\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.regularPriceInr").value(899))
+                .andExpect(jsonPath("$.finalPriceInr").value(719))
+                .andExpect(jsonPath("$.appliedCouponCode").value("FEST20"));
+    }
+
+    @Test
+    void idempotentOrderFulfillmentAtomicDeductionTtsIdempotencyAndCrashRefundWork() throws Exception {
+        String adminToken = loginAsAdmin();
+
+        // 1. Create fresh operator (starts at 0 credits)
+        String uname = "creduser_" + UUID.randomUUID().toString().substring(0, 6);
+        MvcResult createdRes = mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"" + uname + "\",\"password\":\"secret123\",\"channelName\":\"Cred Studio\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.creditBalance").value(0))
+                .andReturn();
+        String userId = extract(ID_PATTERN, createdRes.getResponse().getContentAsString());
+
+        MvcResult opLogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"" + uname + "\",\"password\":\"secret123\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String opToken = extract(TOKEN_PATTERN, opLogin.getResponse().getContentAsString());
+
+        // Non-admin is forbidden from /api/admin/credits/**
+        mockMvc.perform(get("/api/admin/credits/summary")
+                        .header("Authorization", "Bearer " + opToken))
+                .andExpect(status().isForbidden());
+
+        // 2. With 0 credits, starting VIDEO turn is rejected with HTTP 402 Payment Required
+        User op = userRepository.findById(userId).orElseThrow();
+        assertThatThrownBy(() -> creditService.checkAndChargeTurnStart(op, "VIDEO", "req-empty"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.PAYMENT_REQUIRED));
+
+        // 3. Simulate DB-persisted Razorpay PaymentOrder + duplicate fulfillment (webhook + /verify race)
+        PaymentOrder order = new PaymentOrder();
+        order.setUser(op);
+        order.setPackCode("STARTER_5K");
+        order.setPackName("Starter Pack");
+        order.setCreditsToGrant(5000L);
+        order.setRegularAmountPaise(44900);
+        order.setFinalAmountPaise(44900);
+        order.setRazorpayOrderId("order_test_" + UUID.randomUUID().toString().substring(0, 8));
+        order.setStatus(PaymentOrder.Status.CREATED);
+        paymentOrderRepository.save(order);
+
+        String payId = "pay_test_" + UUID.randomUUID().toString().substring(0, 8);
+        var first = creditCheckoutService.fulfillPaidOrder(order.getRazorpayOrderId(), payId);
+        var second = creditCheckoutService.fulfillPaidOrder(order.getRazorpayOrderId(), payId);
+
+        assertThat(first.alreadyFulfilled()).isFalse();
+        assertThat(first.creditsGranted()).isEqualTo(5000L);
+        assertThat(second.alreadyFulfilled()).isTrue();
+        assertThat(second.creditsGranted()).isEqualTo(0L);
+        assertThat(userRepository.findById(userId).orElseThrow().getCreditBalance()).isEqualTo(5000L);
+
+        // 4. Start Video Studio turn -> atomically deducts 500 cr base fee (4,500 left)
+        String req1 = "req-vid-" + UUID.randomUUID().toString().substring(0, 6);
+        var charge = creditService.checkAndChargeTurnStart(userRepository.findById(userId).orElseThrow(), "VIDEO", req1);
+        assertThat(charge.feeCharged()).isEqualTo(500L);
+        assertThat(charge.remainingCredits()).isEqualTo(4500L);
+
+        // 5. Record ElevenLabs TTS call (1,100 chars) + duplicate replay with same callRefId -> debited ONCE!
+        String callRef = "tts-tok-1";
+        User afterVid = userRepository.findById(userId).orElseThrow();
+        creditService.recordAndDeductTtsUsage(afterVid, 1100L, 62L, callRef, "ElevenLabs VO 62s");
+        creditService.recordAndDeductTtsUsage(afterVid, 1100L, 62L, callRef, "ElevenLabs VO 62s");
+        assertThat(userRepository.findById(userId).orElseThrow().getCreditBalance()).isEqualTo(3400L);
+
+        // 6. Crashed turn with 0 TTS calls -> auto-refunds 500 cr cleanly (and second refund call is no-op!)
+        String reqCrash = "req-crash-" + UUID.randomUUID().toString().substring(0, 6);
+        creditService.checkAndChargeTurnStart(userRepository.findById(userId).orElseThrow(), "VIDEO", reqCrash);
+        assertThat(userRepository.findById(userId).orElseThrow().getCreditBalance()).isEqualTo(2900L);
+
+        creditService.refundFailedTurnIfEligible(userRepository.findById(userId).orElseThrow(), reqCrash, 0);
+        creditService.refundFailedTurnIfEligible(userRepository.findById(userId).orElseThrow(), reqCrash, 0);
+        assertThat(userRepository.findById(userId).orElseThrow().getCreditBalance()).isEqualTo(3400L);
+
+        // 7. Operator can read their immutable ledger & Admin sees platform summary
+        mockMvc.perform(get("/api/credits/history?limit=20")
+                        .header("Authorization", "Bearer " + opToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.creditBalance").value(3400))
+                .andExpect(jsonPath("$.transactions.length()").value(5));
+
+        mockMvc.perform(get("/api/admin/credits/summary")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paidRevenueInr").value(449))
+                .andExpect(jsonPath("$.paidOrdersCount").value(1));
+    }
+
+    private String loginAsAdmin() throws Exception {
+        MvcResult adminLogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"admin\",\"password\":\"admin123\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        return extract(TOKEN_PATTERN, adminLogin.getResponse().getContentAsString());
+    }
+
+    private String extract(Pattern p, String body) {
+        Matcher m = p.matcher(body);
+        assertThat(m.find()).isTrue();
+        return m.group(1);
+    }
+}
