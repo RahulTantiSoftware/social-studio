@@ -47,6 +47,20 @@ public class ConnectorHubService {
             Instant lastSeenAt,
             List<DiscoveredConversation> availableConversations
     ) {}
+    public record ElevenLabsQuotaDto(
+            boolean connected,
+            String tier,
+            String status,
+            long usedCredits,
+            long limitCredits,
+            long remainingCredits,
+            double usedPercent,
+            double estAudioMinutesLeft,
+            String nextResetAt,
+            String currency,
+            String fetchedAt,
+            String error
+    ) {}
 
     private final ObjectMapper objectMapper;
     private final ConnectorNodeRepository connectorNodeRepository;
@@ -66,6 +80,7 @@ public class ConnectorHubService {
     private final AtomicReference<WebSocketSession> activeSession = new AtomicReference<>();
     private final AtomicReference<String> activePcName = new AtomicReference<>("Main-PC");
     private final AtomicReference<Instant> lastSeenAt = new AtomicReference<>();
+    private final AtomicReference<ElevenLabsQuotaDto> latestElevenLabsQuota = new AtomicReference<>();
     private final List<DiscoveredConversation> discoveredConversations = new CopyOnWriteArrayList<>();
     private final Map<String, LiveTurnState> liveTurns = new ConcurrentHashMap<>();
 
@@ -147,6 +162,7 @@ public class ConnectorHubService {
                 case "media.detected" -> handleMediaDetected(session, root);
                 case "media.uploaded" -> handleMediaUploaded(root);
                 case "tts.usage" -> handleTtsUsage(root);
+                case "tts.quota" -> handleTtsQuota(root);
                 case "workspace.training_progress" -> handleWorkspaceTrainingProgress(root);
                 case "workspace.training_done" -> handleWorkspaceTrainingDone(root);
                 default -> log.debug("Unhandled connector event type: {}", type);
@@ -212,6 +228,55 @@ public class ConnectorHubService {
                             : (!error.isBlank() ? error : "Training incomplete — retrying shortly.")
             ));
         });
+    }
+
+    private void handleTtsQuota(JsonNode root) {
+        boolean connected = root.path("connected").asBoolean(false);
+        String tier = root.path("tier").asString("");
+        String status = root.path("status").asString(connected ? "active" : "offline");
+        long used = Math.max(0L, root.path("usedCredits").asLong(0L));
+        long limit = Math.max(0L, root.path("limitCredits").asLong(0L));
+        long remaining = root.has("remainingCredits")
+                ? Math.max(0L, root.path("remainingCredits").asLong(0L))
+                : Math.max(0L, limit - used);
+        long nextResetUnix = root.path("nextResetUnix").asLong(0L);
+        String nextResetAt = nextResetUnix > 0 ? Instant.ofEpochSecond(nextResetUnix).toString() : null;
+        String currency = root.path("currency").asString("usd");
+        String fetchedAt = root.path("fetchedAt").asString(Instant.now().toString());
+        String error = root.path("error").asString("");
+        double usedPct = limit > 0 ? Math.round((used * 1000.0) / limit) / 10.0 : 0.0;
+        double estMinLeft = Math.round((remaining / 1050.0) * 10.0) / 10.0;
+
+        ElevenLabsQuotaDto dto = new ElevenLabsQuotaDto(
+                connected,
+                tier,
+                status,
+                used,
+                limit,
+                remaining,
+                usedPct,
+                estMinLeft,
+                nextResetAt,
+                currency,
+                fetchedAt,
+                error
+        );
+        latestElevenLabsQuota.set(dto);
+        sseHubService.sendToAdmins("elevenlabs.quota", dto);
+        if (connected) {
+            log.info("Synced live ElevenLabs quota: {}/{} used ({} remaining, {}%, tier={})",
+                    used, limit, remaining, usedPct, tier);
+        } else if (!error.isBlank()) {
+            log.warn("ElevenLabs quota sync notice: {}", error);
+        }
+    }
+
+    public ElevenLabsQuotaDto getLatestElevenLabsQuota() {
+        return latestElevenLabsQuota.get();
+    }
+
+    public boolean requestElevenLabsQuotaRefresh() {
+        return sendToConnector(Map.of("type", "tts.quota_request"));
     }
 
     private void handleTtsUsage(JsonNode root) {

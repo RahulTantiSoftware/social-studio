@@ -48,9 +48,11 @@ const MODEL_OPTIONS: { value: string; label: string }[] = [
 export function TeamPanel({
   currentUserId,
   connectorStatus,
+  liveRefreshSignal = 0,
 }: {
   currentUserId: string;
   connectorStatus: ConnectorStatusDto | null;
+  liveRefreshSignal?: number;
 }) {
   const [users, setUsers] = useState<UserDto[]>([]);
   const [allConvs, setAllConvs] = useState<ConversationDto[]>([]);
@@ -447,6 +449,8 @@ export function TeamPanel({
 
   return (
     <div className="space-y-5">
+      <AdminPricingPanel refreshKey={pricingRefresh + liveRefreshSignal} />
+
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
         <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
           <UserPlus className="h-4 w-4 text-indigo-400" />
@@ -528,74 +532,29 @@ export function TeamPanel({
         </div>
       )}
 
-      <AdminPricingPanel refreshKey={pricingRefresh} />
-
       <section className="space-y-3">
         {/* Admin Subscription KPI Summary */}
         {(() => {
           const activeCount = users.filter((u) => u.subscribed !== false).length;
           const pendingCount = users.filter((u) => u.subscriptionStatus === "PENDING").length;
           const inactiveCount = users.filter((u) => u.subscribed === false && u.subscriptionStatus !== "PENDING").length;
-          const totalElevenCredits = users.reduce((sum, u) => sum + (u.elevenLabsCreditsUsed ?? 0), 0);
-          const totalElevenSec = users.reduce((sum, u) => sum + (u.elevenLabsAudioSeconds ?? 0), 0);
-          const topSpenders = [...users]
-            .filter((u) => (u.elevenLabsCreditsUsed ?? 0) > 0)
-            .sort((a, b) => (b.elevenLabsCreditsUsed ?? 0) - (a.elevenLabsCreditsUsed ?? 0))
-            .slice(0, 4);
           return (
-            <div className="space-y-2.5">
-              <div className="grid grid-cols-4 gap-2">
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5 text-center">
-                  <div className="text-base font-bold text-white">{users.length}</div>
-                  <div className="text-[10px] text-zinc-400">Total</div>
-                </div>
-                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-2.5 text-center">
-                  <div className="text-base font-bold text-emerald-300">{activeCount}</div>
-                  <div className="text-[10px] text-emerald-200/80">Active</div>
-                </div>
-                <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-2.5 text-center">
-                  <div className="text-base font-bold text-amber-300">{pendingCount}</div>
-                  <div className="text-[10px] text-amber-200/80">Pending</div>
-                </div>
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 text-center">
-                  <div className="text-base font-bold text-zinc-300">{inactiveCount}</div>
-                  <div className="text-[10px] text-zinc-500">Free</div>
-                </div>
+            <div className="grid grid-cols-4 gap-2">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5 text-center">
+                <div className="text-base font-bold text-white">{users.length}</div>
+                <div className="text-[10px] text-zinc-400">Total</div>
               </div>
-
-              {/* Total ElevenLabs Credits Across All Users */}
-              <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 px-3 py-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300/90">
-                      ElevenLabs Credits Used (All Users)
-                    </div>
-                    <div className="mt-0.5 flex items-baseline gap-2">
-                      <span className="text-base font-bold text-white">
-                        {totalElevenCredits.toLocaleString()} credits
-                      </span>
-                      <span className="text-[11px] text-indigo-200/80">
-                        • {(totalElevenSec / 60).toFixed(1)} min audio generated
-                      </span>
-                    </div>
-                  </div>
-                  <span className="rounded-lg border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200">
-                    1 credit ≈ 1 char
-                  </span>
-                </div>
-                {topSpenders.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5 border-t border-indigo-500/20 pt-2">
-                    {topSpenders.map((sp) => (
-                      <span
-                        key={sp.id}
-                        className="rounded-md bg-zinc-950/70 px-2 py-0.5 text-[10px] text-zinc-300"
-                      >
-                        <strong className="text-indigo-200">@{sp.username}</strong>:{" "}
-                        {(sp.elevenLabsCreditsUsed ?? 0).toLocaleString()}
-                      </span>
-                    ))}
-                  </div>
-                )}
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-2.5 text-center">
+                <div className="text-base font-bold text-emerald-300">{activeCount}</div>
+                <div className="text-[10px] text-emerald-200/80">Active</div>
+              </div>
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-2.5 text-center">
+                <div className="text-base font-bold text-amber-300">{pendingCount}</div>
+                <div className="text-[10px] text-amber-200/80">Pending</div>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 text-center">
+                <div className="text-base font-bold text-zinc-300">{inactiveCount}</div>
+                <div className="text-[10px] text-zinc-500">Free</div>
               </div>
             </div>
           );

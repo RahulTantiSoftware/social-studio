@@ -2,6 +2,7 @@ package com.socialstudio.server;
 
 import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
+import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.PaymentOrder;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.PaymentOrderRepository;
@@ -47,6 +48,9 @@ class CreditSystemIntegrationTest {
 
     @Autowired
     private PaymentOrderRepository paymentOrderRepository;
+
+    @Autowired
+    private ConnectorHubService connectorHubService;
 
     private MockMvc mockMvc;
 
@@ -141,6 +145,9 @@ class CreditSystemIntegrationTest {
         mockMvc.perform(get("/api/admin/credits/summary")
                         .header("Authorization", "Bearer " + opToken))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/admin/credits/elevenlabs/refresh")
+                        .header("Authorization", "Bearer " + opToken))
+                .andExpect(status().isForbidden());
 
         // 2. With 0 credits, starting VIDEO turn is rejected with HTTP 402 Payment Required
         User op = userRepository.findById(userId).orElseThrow();
@@ -201,11 +208,40 @@ class CreditSystemIntegrationTest {
                 .andExpect(jsonPath("$.creditBalance").value(3400))
                 .andExpect(jsonPath("$.transactions.length()").value(5));
 
+        // 8. Simulate live ElevenLabs quota sync from worker -> summary reflects live remaining, solvency & user breakdown
+        connectorHubService.handleIncomingMessage(null, """
+                {
+                  "type": "tts.quota",
+                  "connected": true,
+                  "tier": "creator",
+                  "status": "active",
+                  "usedCredits": 29679,
+                  "limitCredits": 131000,
+                  "remainingCredits": 101321,
+                  "nextResetUnix": 1798183509,
+                  "currency": "inr",
+                  "fetchedAt": "2026-12-01T08:00:00Z",
+                  "error": ""
+                }
+                """);
+
         mockMvc.perform(get("/api/admin/credits/summary")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paidRevenueInr").value(449))
-                .andExpect(jsonPath("$.paidOrdersCount").value(1));
+                .andExpect(jsonPath("$.paidOrdersCount").value(1))
+                .andExpect(jsonPath("$.elevenLabsAccount.connected").value(true))
+                .andExpect(jsonPath("$.elevenLabsAccount.tier").value("creator"))
+                .andExpect(jsonPath("$.elevenLabsAccount.usedCredits").value(29679))
+                .andExpect(jsonPath("$.elevenLabsAccount.limitCredits").value(131000))
+                .andExpect(jsonPath("$.elevenLabsAccount.remainingCredits").value(101321))
+                .andExpect(jsonPath("$.poolHealth.known").value(true))
+                .andExpect(jsonPath("$.poolHealth.remainingElevenLabsCredits").value(101321))
+                .andExpect(jsonPath("$.poolHealth.healthy").value(true))
+                .andExpect(jsonPath("$.userBreakdown[0].username").value(uname))
+                .andExpect(jsonPath("$.userBreakdown[0].elevenLabsCreditsUsed").value(1100))
+                .andExpect(jsonPath("$.userBreakdown[0].studioCreditBalance").value(3400))
+                .andExpect(jsonPath("$.userBreakdown[0].estShortsRemaining").value(2));
     }
 
     private String loginAsAdmin() throws Exception {

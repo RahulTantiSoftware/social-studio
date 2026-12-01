@@ -17,7 +17,39 @@ import {
   ChevronDown,
   ChevronUp,
   Check,
+  RefreshCw,
+  AudioLines,
+  ShieldCheck,
+  AlertTriangle,
+  Users,
+  CalendarClock,
+  Infinity as InfinityIcon,
 } from "lucide-react";
+
+function formatShortDate(iso?: string | null): string {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  } catch {
+    return "—";
+  }
+}
+
+function formatSyncTime(iso?: string | null): string {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
 
 export function AdminPricingPanel({
   refreshKey = 0,
@@ -28,7 +60,10 @@ export function AdminPricingPanel({
   const [packs, setPacks] = useState<CreditPackDto[]>([]);
   const [coupons, setCoupons] = useState<PromoCouponDto[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshingQuota, setRefreshingQuota] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [userFilter, setUserFilter] = useState<"all" | "spenders">("all");
+  const [showAllUsers, setShowAllUsers] = useState(false);
 
   const [savingId, setSavingId] = useState<string | null>(null);
   const [globalBadge, setGlobalBadge] = useState("Launch Offer • 33% OFF");
@@ -94,6 +129,21 @@ export function AdminPricingPanel({
   }, [refreshKey]);
 
   const anyOfferOn = packs.some((p) => p.offerEnabled);
+
+  async function handleRefreshElevenLabs() {
+    setRefreshingQuota(true);
+    setError(null);
+    try {
+      const fresh = await adminCreditsApi.refreshElevenLabsQuota();
+      setSummary(fresh);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to refresh ElevenLabs quota"
+      );
+    } finally {
+      setRefreshingQuota(false);
+    }
+  }
 
   async function handleToggleAllOffers(enable: boolean) {
     setTogglingOffers(true);
@@ -198,8 +248,461 @@ export function AdminPricingPanel({
     }
   }
 
+  const el = summary?.elevenLabsAccount;
+  const pool = summary?.poolHealth;
+  const allUserRows = summary?.userBreakdown || [];
+  const filteredUserRows =
+    userFilter === "spenders"
+      ? allUserRows.filter(
+          (u) => u.elevenLabsCreditsUsed > 0 || u.totalCreditsUsed > 0
+        )
+      : allUserRows;
+  const visibleUserRows = showAllUsers
+    ? filteredUserRows
+    : filteredUserRows.slice(0, 6);
+  const maxUserElUsed = Math.max(
+    1,
+    ...allUserRows.map((u) => u.elevenLabsCreditsUsed || 0)
+  );
+
+  const usedPct = Math.min(100, Math.max(0, el?.usedPercent ?? 0));
+  const remainingPct = el?.connected
+    ? Math.max(0, Math.round((100 - usedPct) * 10) / 10)
+    : 0;
+  const progressBarTone =
+    pool?.lowAlert || usedPct >= 80
+      ? "from-rose-500 to-amber-500"
+      : usedPct >= 60
+      ? "from-amber-400 to-orange-500"
+      : "from-cyan-400 via-indigo-400 to-emerald-400";
+
   return (
     <section className="space-y-3">
+      {error && !expanded && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          {error}
+        </div>
+      )}
+      {/* Live ElevenLabs Remaining Quota & Pool Health Card */}
+      {summary && (
+        <div
+          className={`rounded-2xl border p-3.5 ${
+            pool?.lowAlert
+              ? "border-rose-500/40 bg-gradient-to-br from-rose-950/35 via-zinc-900/95 to-zinc-950"
+              : "border-cyan-500/30 bg-gradient-to-br from-cyan-950/30 via-zinc-900/95 to-zinc-950"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300">
+                <AudioLines className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-white">
+                    ElevenLabs Live Quota
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${
+                      el?.connected
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                        : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                    }`}
+                  >
+                    {el?.connected
+                      ? `${el.tier || "Active"} • ${el.status || "live"}`
+                      : el?.workerOnline
+                      ? "Syncing..."
+                      : "Worker Offline"}
+                  </span>
+                </div>
+                <div className="text-[10px] text-zinc-400">
+                  {el?.fetchedAt
+                    ? `Live from ElevenLabs • Synced ${formatSyncTime(el.fetchedAt)}`
+                    : el?.error || "Connecting to ElevenLabs subscription API..."}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={refreshingQuota}
+              onClick={handleRefreshElevenLabs}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${refreshingQuota ? "animate-spin" : ""}`}
+              />
+              <span>{refreshingQuota ? "Syncing..." : "Refresh Live"}</span>
+            </button>
+          </div>
+
+          {el?.connected ? (
+            <div className="mt-3 space-y-3">
+              {/* Hero Remaining Readout + Progress Bar */}
+              <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-3">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-400">
+                      Remaining on ElevenLabs
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-2">
+                      <span
+                        className={`text-2xl font-extrabold tracking-tight ${
+                          pool?.lowAlert ? "text-rose-300" : "text-emerald-300"
+                        }`}
+                      >
+                        {el.remainingCredits.toLocaleString()}
+                      </span>
+                      <span className="text-xs font-medium text-zinc-400">
+                        credits left ({remainingPct}%)
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-cyan-200/80">
+                      ~{el.estAudioMinutesLeft.toFixed(1)} min Hindi voiceover • ~
+                      {(pool?.estVideosLeftOnPool ?? 0).toLocaleString()} Shorts capacity
+                    </div>
+                  </div>
+
+                  <div className="text-right">
+                    <div className="text-xs font-bold text-white">
+                      {el.usedCredits.toLocaleString()}{" "}
+                      <span className="font-normal text-zinc-500">
+                        / {el.limitCredits.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-zinc-400">
+                      {usedPct}% used this cycle
+                    </div>
+                    {el.nextResetAt && (
+                      <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-zinc-500">
+                        <CalendarClock className="h-3 w-3" />
+                        <span>Resets {formatShortDate(el.nextResetAt)}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Live Quota Meter */}
+                <div className="mt-2.5">
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                    <div
+                      className={`h-full rounded-full bg-gradient-to-r ${progressBarTone} transition-all duration-500`}
+                      style={{ width: `${Math.max(usedPct > 0 ? 2 : 0, usedPct)}%` }}
+                    />
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-[9px] text-zinc-500">
+                    <span>Used: {el.usedCredits.toLocaleString()} cr ({usedPct}%)</span>
+                    <span>Remaining: {el.remainingCredits.toLocaleString()} cr ({remainingPct}%)</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3-Column Live Pool Solvency Boxes */}
+              {pool && (
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-2.5">
+                    <div className="text-[9px] uppercase tracking-wide text-cyan-200/80">
+                      Tracked App Used
+                    </div>
+                    <div className="mt-0.5 text-sm font-bold text-white">
+                      {pool.trackedUserElevenLabsCredits.toLocaleString()}
+                    </div>
+                    <div className="text-[9px] text-zinc-400">
+                      {(summary.totalElevenLabsAudioSeconds / 60).toFixed(1)} min audio
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-2.5">
+                    <div className="text-[9px] uppercase tracking-wide text-amber-200/80">
+                      User Wallets Left
+                    </div>
+                    <div className="mt-0.5 text-sm font-bold text-amber-300">
+                      {pool.totalCreatorWalletLiability.toLocaleString()}
+                    </div>
+                    <div className="text-[9px] text-zinc-400">
+                      unspent creator cr
+                    </div>
+                  </div>
+
+                  <div
+                    className={`rounded-xl border p-2.5 ${
+                      pool.surplusOrDeficit >= 0
+                        ? "border-emerald-500/25 bg-emerald-500/10"
+                        : "border-rose-500/35 bg-rose-500/15"
+                    }`}
+                  >
+                    <div className="text-[9px] uppercase tracking-wide text-zinc-300">
+                      Pool Buffer
+                    </div>
+                    <div
+                      className={`mt-0.5 text-sm font-bold ${
+                        pool.surplusOrDeficit >= 0
+                          ? "text-emerald-300"
+                          : "text-rose-300"
+                      }`}
+                    >
+                      {pool.surplusOrDeficit >= 0 ? "+" : ""}
+                      {pool.surplusOrDeficit.toLocaleString()}
+                    </div>
+                    <div className="text-[9px] text-zinc-400">
+                      {pool.surplusOrDeficit >= 0 ? "wallets covered" : "top up needed"}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Solvency Health Alert Banner */}
+              {pool && (
+                <div
+                  className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-[11px] ${
+                    pool.lowAlert
+                      ? "border-rose-500/35 bg-rose-500/10 text-rose-200"
+                      : "border-emerald-500/25 bg-emerald-500/10 text-emerald-200"
+                  }`}
+                >
+                  {pool.lowAlert ? (
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                  ) : (
+                    <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  )}
+                  <div className="space-y-0.5">
+                    <div>{pool.alertMessage}</div>
+                    {pool.unattributedElevenLabsCredits > 0 && (
+                      <div className="text-[10px] text-zinc-400">
+                        Includes{" "}
+                        {pool.unattributedElevenLabsCredits.toLocaleString()} cr used
+                        on ElevenLabs before per-user tracking or via direct tests.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+              {el?.error ||
+                "Waiting for worker to fetch live ElevenLabs quota. Tap Refresh Live once the worker is online."}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* User-Level Credits Breakdown (How Many Used vs How Many Remain) */}
+      {summary && allUserRows.length > 0 && (
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-3.5">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Users className="h-4 w-4 text-cyan-400" />
+              <span className="text-xs font-bold text-white">
+                User-Level Credits (Used &amp; Remaining)
+              </span>
+              <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
+                {allUserRows.length}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-0.5 text-[10px]">
+              <button
+                type="button"
+                onClick={() => setUserFilter("all")}
+                className={`rounded-lg px-2 py-0.5 font-semibold transition ${
+                  userFilter === "all"
+                    ? "bg-indigo-600 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                All Users
+              </button>
+              <button
+                type="button"
+                onClick={() => setUserFilter("spenders")}
+                className={`rounded-lg px-2 py-0.5 font-semibold transition ${
+                  userFilter === "spenders"
+                    ? "bg-indigo-600 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Active Spenders
+              </button>
+            </div>
+          </div>
+
+          {visibleUserRows.length === 0 ? (
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-4 text-center text-xs text-zinc-500">
+              No users have spent voiceover credits yet.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {visibleUserRows.map((u) => {
+                const elBarPct =
+                  u.elevenLabsCreditsUsed > 0
+                    ? Math.max(
+                        4,
+                        Math.min(
+                          100,
+                          Math.round((u.elevenLabsCreditsUsed / maxUserElUsed) * 100)
+                        )
+                      )
+                    : 0;
+                const walletRemainPct = u.unlimited
+                  ? 100
+                  : u.totalCreditsPurchased > 0
+                  ? Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        Math.round(
+                          (u.studioCreditBalance / u.totalCreditsPurchased) * 100
+                        )
+                      )
+                    )
+                  : u.studioCreditBalance > 0
+                  ? 100
+                  : 0;
+                const lowBal = !u.unlimited && u.studioCreditBalance < 1550;
+                const zeroBal = !u.unlimited && u.studioCreditBalance <= 0;
+
+                return (
+                  <div
+                    key={u.userId}
+                    className="rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-xs font-bold text-white">
+                            {u.channelName || u.username}
+                          </span>
+                          <span className="font-mono text-[10px] text-zinc-500">
+                            @{u.username}
+                          </span>
+                          {u.role === "ADMIN" ? (
+                            <span className="rounded-md bg-indigo-500/20 px-1.5 py-0.5 text-[9px] font-bold text-indigo-300">
+                              ADMIN
+                            </span>
+                          ) : u.studioTrainingStatus === "READY" ? (
+                            <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                              3/3 Ready
+                            </span>
+                          ) : u.studioTrainingStatus === "TRAINING" ? (
+                            <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
+                              Training
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        {u.unlimited ? (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-200">
+                            <InfinityIcon className="h-3 w-3" />
+                            <span>Unlimited Wallet</span>
+                          </span>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
+                                zeroBal
+                                  ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                                  : lowBal
+                                  ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                              }`}
+                            >
+                              ⚡ {u.studioCreditBalance.toLocaleString()} left
+                            </span>
+                            <span className="text-[10px] text-zinc-500">
+                              ~{u.estShortsRemaining} Shorts
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Dual Usage & Remaining Bars */}
+                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                      {/* Left: ElevenLabs Used */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="text-zinc-400">
+                            ElevenLabs Used:{" "}
+                            <strong className="text-cyan-200">
+                              {u.elevenLabsCreditsUsed.toLocaleString()} cr
+                            </strong>{" "}
+                            <span className="text-zinc-500">
+                              ({(u.elevenLabsAudioSeconds / 60).toFixed(1)}m)
+                            </span>
+                          </span>
+                          <span className="font-mono text-[9px] text-cyan-300/80">
+                            {u.shareOfTrackedPercent}% share
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-indigo-400"
+                            style={{ width: `${elBarPct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Right: User Studio Wallet Used vs Remaining */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="text-zinc-400">
+                            Total Spent:{" "}
+                            <strong className="text-white">
+                              {u.totalCreditsUsed.toLocaleString()} cr
+                            </strong>
+                            {!u.unlimited && u.totalCreditsPurchased > 0 && (
+                              <span className="text-zinc-500">
+                                {" "}
+                                / {u.totalCreditsPurchased.toLocaleString()}
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-mono text-[9px] text-zinc-400">
+                            {u.unlimited
+                              ? "Admin"
+                              : `${walletRemainPct}% left`}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                          <div
+                            className={`h-full rounded-full ${
+                              u.unlimited
+                                ? "bg-indigo-400/70"
+                                : zeroBal
+                                ? "bg-rose-500/70"
+                                : lowBal
+                                ? "bg-amber-400"
+                                : "bg-emerald-400"
+                            }`}
+                            style={{ width: `${walletRemainPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {filteredUserRows.length > 6 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllUsers((v) => !v)}
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950/70 py-1.5 text-[11px] font-semibold text-zinc-300 hover:border-zinc-700 hover:text-white"
+                >
+                  {showAllUsers
+                    ? "Show fewer users"
+                    : `Show all ${filteredUserRows.length} users`}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Platform Credits & Revenue KPI Card */}
       {summary && (
         <div className="rounded-2xl border border-indigo-500/25 bg-gradient-to-br from-indigo-950/35 via-zinc-900/90 to-zinc-950 p-3.5">

@@ -3,12 +3,14 @@ package com.socialstudio.server.api;
 import com.socialstudio.server.api.dto.UserDto;
 import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
+import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.CreditPack;
 import com.socialstudio.server.domain.CreditTransaction;
 import com.socialstudio.server.domain.PromoCoupon;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.CreditPackRepository;
 import com.socialstudio.server.repository.PromoCouponRepository;
+import com.socialstudio.server.repository.UserRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.HttpStatus;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -81,22 +84,180 @@ public class AdminCreditController {
     private final CreditCheckoutService creditCheckoutService;
     private final CreditPackRepository creditPackRepository;
     private final PromoCouponRepository promoCouponRepository;
+    private final ConnectorHubService connectorHubService;
+    private final UserRepository userRepository;
 
     public AdminCreditController(
             CreditService creditService,
             CreditCheckoutService creditCheckoutService,
             CreditPackRepository creditPackRepository,
-            PromoCouponRepository promoCouponRepository
+            PromoCouponRepository promoCouponRepository,
+            ConnectorHubService connectorHubService,
+            UserRepository userRepository
     ) {
         this.creditService = creditService;
         this.creditCheckoutService = creditCheckoutService;
         this.creditPackRepository = creditPackRepository;
         this.promoCouponRepository = promoCouponRepository;
+        this.connectorHubService = connectorHubService;
+        this.userRepository = userRepository;
     }
 
     @GetMapping("/summary")
     public Map<String, Object> summary() {
-        return creditService.getPlatformSummary();
+        return buildEnrichedSummary(false);
+    }
+
+    /**
+     * Triggers an on-demand live ElevenLabs subscription refresh from the sandboxed worker
+     * (never exposes ELEVENLABS_API_KEY) and waits briefly for the fresh snapshot.
+     */
+    @PostMapping("/elevenlabs/refresh")
+    public Map<String, Object> refreshElevenLabsQuota() {
+        ConnectorHubService.ElevenLabsQuotaDto before = connectorHubService.getLatestElevenLabsQuota();
+        String prevFetchedAt = before != null ? before.fetchedAt() : null;
+        boolean requested = connectorHubService.requestElevenLabsQuotaRefresh();
+        boolean refreshed = false;
+        if (requested) {
+            for (int i = 0; i < 16; i++) {
+                try {
+                    Thread.sleep(150L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                ConnectorHubService.ElevenLabsQuotaDto after = connectorHubService.getLatestElevenLabsQuota();
+                if (after != null && after.fetchedAt() != null && !after.fetchedAt().equals(prevFetchedAt)) {
+                    refreshed = true;
+                    break;
+                }
+            }
+        }
+        return buildEnrichedSummary(refreshed);
+    }
+
+    private Map<String, Object> buildEnrichedSummary(boolean refreshed) {
+        Map<String, Object> out = new LinkedHashMap<>(creditService.getPlatformSummary());
+        ConnectorHubService.ConnectorStatusDto status = connectorHubService.getStatus();
+        ConnectorHubService.ElevenLabsQuotaDto quota = connectorHubService.getLatestElevenLabsQuota();
+
+        boolean workerOnline = status.online();
+        boolean known = quota != null && quota.connected();
+        long liveUsed = known ? quota.usedCredits() : 0L;
+        long liveLimit = known ? quota.limitCredits() : 0L;
+        long liveRemaining = known ? quota.remainingCredits() : 0L;
+        double liveUsedPct = known ? quota.usedPercent() : 0.0;
+
+        Map<String, Object> elevenAccount = new LinkedHashMap<>();
+        elevenAccount.put("connected", known);
+        elevenAccount.put("workerOnline", workerOnline);
+        elevenAccount.put("tier", quota != null ? quota.tier() : "");
+        elevenAccount.put("status", quota != null ? quota.status() : (workerOnline ? "syncing" : "offline"));
+        elevenAccount.put("usedCredits", liveUsed);
+        elevenAccount.put("limitCredits", liveLimit);
+        elevenAccount.put("remainingCredits", liveRemaining);
+        elevenAccount.put("usedPercent", liveUsedPct);
+        elevenAccount.put("estAudioMinutesLeft", quota != null ? quota.estAudioMinutesLeft() : 0.0);
+        elevenAccount.put("nextResetAt", quota != null ? quota.nextResetAt() : null);
+        elevenAccount.put("currency", quota != null ? quota.currency() : "");
+        elevenAccount.put("fetchedAt", quota != null ? quota.fetchedAt() : null);
+        elevenAccount.put("error", quota != null && quota.error() != null && !quota.error().isBlank()
+                ? quota.error()
+                : (known ? "" : (workerOnline
+                    ? "Waiting for worker to sync live ElevenLabs quota..."
+                    : "PC worker offline — reconnect worker to fetch live ElevenLabs quota")));
+        elevenAccount.put("refreshed", refreshed);
+        out.put("elevenLabsAccount", elevenAccount);
+
+        long totalCreatorLiability = ((Number) out.getOrDefault("totalCreatorBalanceLiability", 0L)).longValue();
+        long trackedElevenCredits = ((Number) out.getOrDefault("totalElevenLabsCreditsUsed", 0L)).longValue();
+        long unattributedUsed = known ? Math.max(0L, liveUsed - trackedElevenCredits) : 0L;
+        long surplusOrDeficit = known ? (liveRemaining - totalCreatorLiability) : 0L;
+        long estVideosLeftOnPool = known ? Math.max(0L, liveRemaining / 1050L) : 0L;
+        boolean belowLiability = known && liveRemaining < totalCreatorLiability;
+        boolean highUsage = known && liveUsedPct >= 80.0;
+        boolean lowAlert = belowLiability || highUsage;
+        boolean healthy = known && !lowAlert;
+
+        String alertMessage;
+        if (!known) {
+            alertMessage = workerOnline
+                    ? "Syncing live ElevenLabs quota from worker..."
+                    : "Worker offline — live ElevenLabs pool health unavailable";
+        } else if (belowLiability) {
+            alertMessage = "Top up ElevenLabs soon! Remaining pool (" + String.format("%,d", liveRemaining)
+                    + " cr) is below unspent creator wallets (" + String.format("%,d", totalCreatorLiability) + " cr).";
+        } else if (highUsage) {
+            alertMessage = "ElevenLabs quota is " + liveUsedPct + "% used (" + String.format("%,d", liveRemaining)
+                    + " cr left) — plan your next refill.";
+        } else {
+            alertMessage = "Healthy pool: live ElevenLabs covers all creator wallets with +"
+                    + String.format("%,d", surplusOrDeficit) + " cr buffer.";
+        }
+
+        Map<String, Object> poolHealth = new LinkedHashMap<>();
+        poolHealth.put("known", known);
+        poolHealth.put("remainingElevenLabsCredits", liveRemaining);
+        poolHealth.put("limitElevenLabsCredits", liveLimit);
+        poolHealth.put("usedElevenLabsCredits", liveUsed);
+        poolHealth.put("trackedUserElevenLabsCredits", trackedElevenCredits);
+        poolHealth.put("unattributedElevenLabsCredits", unattributedUsed);
+        poolHealth.put("totalCreatorWalletLiability", totalCreatorLiability);
+        poolHealth.put("surplusOrDeficit", surplusOrDeficit);
+        poolHealth.put("estVideosLeftOnPool", estVideosLeftOnPool);
+        poolHealth.put("healthy", healthy);
+        poolHealth.put("lowAlert", lowAlert);
+        poolHealth.put("alertMessage", alertMessage);
+        out.put("poolHealth", poolHealth);
+
+        List<User> activeUsers = userRepository.findAll().stream()
+                .filter(u -> u.getDeletedAt() == null)
+                .sorted(Comparator
+                        .comparingLong(User::getElevenLabsCreditsUsed).reversed()
+                        .thenComparing(Comparator.comparingLong(User::getTotalCreditsUsed).reversed())
+                        .thenComparing(Comparator.comparingLong(User::getCreditBalance).reversed())
+                        .thenComparing(u -> u.getUsername() != null ? u.getUsername() : "", String.CASE_INSENSITIVE_ORDER))
+                .toList();
+
+        List<Map<String, Object>> userBreakdown = activeUsers.stream().map(u -> {
+            long elUsed = u.getElevenLabsCreditsUsed();
+            long elSecs = u.getElevenLabsAudioSeconds();
+            long bal = u.getCreditBalance();
+            long purchased = u.getTotalCreditsPurchased();
+            long totalUsed = u.getTotalCreditsUsed();
+            double shareTracked = trackedElevenCredits > 0
+                    ? Math.round((elUsed * 1000.0) / trackedElevenCredits) / 10.0
+                    : 0.0;
+            double shareLimit = liveLimit > 0
+                    ? Math.min(100.0, Math.round((elUsed * 1000.0) / liveLimit) / 10.0)
+                    : 0.0;
+            double walletUsedPct = purchased > 0
+                    ? Math.min(100.0, Math.round((totalUsed * 1000.0) / purchased) / 10.0)
+                    : 0.0;
+            long estShortsRemaining = u.isUnlimitedCredits() ? -1L : Math.max(0L, bal / 1550L);
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("userId", u.getId());
+            row.put("username", u.getUsername());
+            row.put("channelName", u.getChannelName());
+            row.put("role", u.getRole().name());
+            row.put("unlimited", u.isUnlimitedCredits());
+            row.put("elevenLabsCreditsUsed", elUsed);
+            row.put("elevenLabsAudioSeconds", elSecs);
+            row.put("shareOfTrackedPercent", shareTracked);
+            row.put("shareOfElevenLabsLimitPercent", shareLimit);
+            row.put("studioCreditBalance", bal);
+            row.put("totalCreditsPurchased", purchased);
+            row.put("totalCreditsUsed", totalUsed);
+            row.put("walletUsedPercent", walletUsedPct);
+            row.put("estShortsRemaining", estShortsRemaining);
+            row.put("maxVideoMinutes", u.getMaxVideoMinutes());
+            row.put("studioTrainingStatus", u.getStudioTrainingStatus());
+            return row;
+        }).toList();
+
+        out.put("userBreakdown", userBreakdown);
+        return out;
     }
 
     @PostMapping("/users/{userId}/adjust")

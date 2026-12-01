@@ -48,6 +48,14 @@ public class SseHubService {
         }
     }
 
+    public void sendToAdmins(String eventName, Object payload) {
+        for (ClientEmitter client : clients) {
+            if (client.isAdmin()) {
+                sendSafe(client, eventName, payload);
+            }
+        }
+    }
+
     /**
      * Keep mobile 4G/5G & Nginx SSE connections alive indefinitely during long video renders.
      */

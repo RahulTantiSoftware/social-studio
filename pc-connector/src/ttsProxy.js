@@ -132,6 +132,87 @@ export function clearTtsTurnBudget(turnToken) {
   turnBudgets.delete(turnToken);
 }
 
+/**
+ * Fetches live account quota directly from ElevenLabs (/v1/user/subscription) using the
+ * worker-only ELEVENLABS_API_KEY. Returns strictly sanitized numeric/tier fields (never secrets/PII).
+ */
+export async function fetchElevenLabsQuota() {
+  const apiKey = process.env.ELEVENLABS_API_KEY;
+  const fetchedAt = new Date().toISOString();
+  if (!apiKey) {
+    return {
+      ok: false,
+      connected: false,
+      tier: "",
+      status: "unconfigured",
+      usedCredits: 0,
+      limitCredits: 0,
+      remainingCredits: 0,
+      nextResetUnix: 0,
+      currency: "",
+      fetchedAt,
+      error: "ELEVENLABS_API_KEY not configured on worker",
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const resp = await fetch("https://api.elevenlabs.io/v1/user/subscription", {
+      method: "GET",
+      headers: { "xi-api-key": apiKey },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      return {
+        ok: false,
+        connected: false,
+        tier: "",
+        status: "error",
+        usedCredits: 0,
+        limitCredits: 0,
+        remainingCredits: 0,
+        nextResetUnix: 0,
+        currency: "",
+        fetchedAt,
+        error: `ElevenLabs API returned HTTP ${resp.status}`,
+      };
+    }
+    const j = await resp.json();
+    const used = Math.max(0, Number(j.character_count || 0));
+    const limit = Math.max(0, Number(j.character_limit || 0));
+    const remaining = Math.max(0, limit - used);
+    return {
+      ok: true,
+      connected: true,
+      tier: String(j.tier || ""),
+      status: String(j.status || "active"),
+      usedCredits: used,
+      limitCredits: limit,
+      remainingCredits: remaining,
+      nextResetUnix: Number(j.next_character_count_reset_unix || 0),
+      currency: String(j.currency || "usd"),
+      fetchedAt,
+      error: "",
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      connected: false,
+      tier: "",
+      status: "error",
+      usedCredits: 0,
+      limitCredits: 0,
+      remainingCredits: 0,
+      nextResetUnix: 0,
+      currency: "",
+      fetchedAt,
+      error: err?.message || "Failed to reach ElevenLabs",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function resolveBudget(turnToken) {
   if (turnToken && turnBudgets.has(turnToken)) {
     return turnBudgets.get(turnToken);

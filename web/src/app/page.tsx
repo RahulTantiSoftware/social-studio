@@ -52,6 +52,7 @@ export default function HomePage() {
   const [sseConnected, setSseConnected] = useState(false);
   const [mediaRefresh, setMediaRefresh] = useState(0);
   const [chatRefresh, setChatRefresh] = useState(0);
+  const [adminRefresh, setAdminRefresh] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   const [buyCreditsOpen, setBuyCreditsOpen] = useState(false);
   const [trainingProgress, setTrainingProgress] = useState<{
@@ -225,7 +226,11 @@ export default function HomePage() {
     es.addEventListener("publish.status", () => {
       setMediaRefresh((n) => n + 1);
     });
+    es.addEventListener("elevenlabs.quota", () => {
+      setAdminRefresh((n) => n + 1);
+    });
     es.addEventListener("credit.updated", (ev) => {
+      setAdminRefresh((n) => n + 1);
       try {
         const data = JSON.parse(ev.data);
         setUser((prev) => {
@@ -452,6 +457,7 @@ export default function HomePage() {
           <TeamPanel
             currentUserId={user.id}
             connectorStatus={connectorStatus}
+            liveRefreshSignal={adminRefresh}
           />
         )}
       </main>

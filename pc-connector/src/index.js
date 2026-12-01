@@ -24,7 +24,7 @@ import {
   scanLinkedMedia,
   uploadMediaToR2,
 } from "./mediaWatcher.js";
-import { startTtsProxy } from "./ttsProxy.js";
+import { fetchElevenLabsQuota, startTtsProxy } from "./ttsProxy.js";
 
 const SERVER_WS_URL =
   process.env.SERVER_WS_URL || "ws://localhost:8080/ws/connector";
@@ -116,10 +116,50 @@ function discoverAllAvailableConversations() {
 let ws = null;
 let heartbeatTimer = null;
 let syncTimer = null;
+let quotaTimer = null;
+let pendingQuotaDebounce = null;
+let lastQuotaFetchAt = 0;
+let quotaFetchInFlight = false;
 let reconnectDelayMs = 2000;
 /** Outbound delivery buffer for critical events (chat.done, chat.error, media.uploaded, transcript.delta) while reconnecting */
 const pendingOutbound = [];
 const MAX_PENDING_OUTBOUND = 200;
+
+async function pushElevenLabsQuota(force = false) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (quotaFetchInFlight) return;
+  const now = Date.now();
+  if (!force && now - lastQuotaFetchAt < 4000) return;
+
+  quotaFetchInFlight = true;
+  try {
+    const q = await fetchElevenLabsQuota();
+    lastQuotaFetchAt = Date.now();
+    sendJson({
+      type: "tts.quota",
+      ...q,
+    });
+    if (q.connected) {
+      console.log(
+        `[connector] ElevenLabs quota synced: ${q.usedCredits.toLocaleString()} / ${q.limitCredits.toLocaleString()} used (${q.remainingCredits.toLocaleString()} remaining, tier=${q.tier || "unknown"})`
+      );
+    } else if (q.error) {
+      console.warn(`[connector] ElevenLabs quota sync notice: ${q.error}`);
+    }
+  } catch (err) {
+    console.warn(`[connector] Failed to push ElevenLabs quota: ${err.message}`);
+  } finally {
+    quotaFetchInFlight = false;
+  }
+}
+
+function scheduleQuotaRefreshAfterTts() {
+  if (pendingQuotaDebounce) clearTimeout(pendingQuotaDebounce);
+  pendingQuotaDebounce = setTimeout(() => {
+    pendingQuotaDebounce = null;
+    pushElevenLabsQuota(false).catch(() => {});
+  }, 5000);
+}
 
 function sendJson(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) {
@@ -291,6 +331,12 @@ function connect() {
         getMappedCliSession
       ).catch(() => {});
     }, 3000);
+
+    // Push live ElevenLabs remaining quota immediately on connect + refresh every 5 min
+    pushElevenLabsQuota(true).catch(() => {});
+    quotaTimer = setInterval(() => {
+      pushElevenLabsQuota(false).catch(() => {});
+    }, 5 * 60 * 1000);
   });
 
   ws.on("message", (data) => {
@@ -359,6 +405,10 @@ function connect() {
 
     if (msg.type === "transcript.replay" && msg.conversationId) {
       replayConversationTranscript(msg.conversationId);
+    }
+
+    if (msg.type === "tts.quota_request") {
+      pushElevenLabsQuota(true).catch(() => {});
     }
 
     if (msg.type === "media.upload_url") {
@@ -572,8 +622,12 @@ function connect() {
 function cleanupTimers() {
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   if (syncTimer) clearInterval(syncTimer);
+  if (quotaTimer) clearInterval(quotaTimer);
+  if (pendingQuotaDebounce) clearTimeout(pendingQuotaDebounce);
   heartbeatTimer = null;
   syncTimer = null;
+  quotaTimer = null;
+  pendingQuotaDebounce = null;
 }
 
 if (!fs.existsSync(BRAIN_DIR)) {
@@ -594,6 +648,7 @@ if (process.env.ENABLE_TTS_PROXY !== "false") {
           characters: usage.characters || usage.credits,
           audioSeconds: usage.audioSeconds || 0,
         });
+        scheduleQuotaRefreshAfterTts();
       }
     },
   });

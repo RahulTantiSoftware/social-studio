@@ -623,6 +623,57 @@ export interface CreditTransactionDto {
   createdAt: string;
 }
 
+export interface ElevenLabsAccountDto {
+  connected: boolean;
+  workerOnline: boolean;
+  tier: string;
+  status: string;
+  usedCredits: number;
+  limitCredits: number;
+  remainingCredits: number;
+  usedPercent: number;
+  estAudioMinutesLeft: number;
+  nextResetAt: string | null;
+  currency: string;
+  fetchedAt: string | null;
+  error: string;
+  refreshed?: boolean;
+}
+
+export interface ElevenLabsPoolHealthDto {
+  known: boolean;
+  remainingElevenLabsCredits: number;
+  limitElevenLabsCredits: number;
+  usedElevenLabsCredits: number;
+  trackedUserElevenLabsCredits: number;
+  unattributedElevenLabsCredits: number;
+  totalCreatorWalletLiability: number;
+  surplusOrDeficit: number;
+  estVideosLeftOnPool: number;
+  healthy: boolean;
+  lowAlert: boolean;
+  alertMessage: string;
+}
+
+export interface UserCreditBreakdownDto {
+  userId: string;
+  username: string;
+  channelName: string | null;
+  role: "ADMIN" | "OPERATOR" | string;
+  unlimited: boolean;
+  elevenLabsCreditsUsed: number;
+  elevenLabsAudioSeconds: number;
+  shareOfTrackedPercent: number;
+  shareOfElevenLabsLimitPercent: number;
+  studioCreditBalance: number;
+  totalCreditsPurchased: number;
+  totalCreditsUsed: number;
+  walletUsedPercent: number;
+  estShortsRemaining: number;
+  maxVideoMinutes: number;
+  studioTrainingStatus: string;
+}
+
 export interface CreditSummaryDto {
   paidRevenueInr: number;
   paidOrdersCount: number;
@@ -634,6 +685,9 @@ export interface CreditSummaryDto {
   estElevenLabsCostInr: number;
   videoRenderFeeCredits: number;
   analyzeFeeCredits: number;
+  elevenLabsAccount?: ElevenLabsAccountDto;
+  poolHealth?: ElevenLabsPoolHealthDto;
+  userBreakdown?: UserCreditBreakdownDto[];
 }
 
 export interface PromoCouponDto {
@@ -716,6 +770,10 @@ export const creditsApi = {
 
 export const adminCreditsApi = {
   summary: () => apiFetch<CreditSummaryDto>("/api/admin/credits/summary"),
+  refreshElevenLabsQuota: () =>
+    apiFetch<CreditSummaryDto>("/api/admin/credits/elevenlabs/refresh", {
+      method: "POST",
+    }),
   adjustUser: (userId: string, delta: number, reason?: string) =>
     apiFetch<UserDto>(`/api/admin/credits/users/${userId}/adjust`, {
       method: "POST",
