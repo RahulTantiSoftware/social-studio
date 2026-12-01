@@ -127,7 +127,7 @@ export default function LoginPage() {
             >
               {capacity.waitlistOpen
                 ? `Waitlist Open (${capacity.maxUsers}/${capacity.maxUsers} spots filled)`
-                : `${capacity.spotsRemaining} of ${capacity.maxUsers} Founding Spots Left • ₹${capacity.monthlyPriceInr.toLocaleString("en-IN")}/mo`}
+                : `${capacity.spotsRemaining} of ${capacity.maxUsers} Creator Spots Open • Pay-as-you-go Credits`}
             </div>
           )}
         </div>

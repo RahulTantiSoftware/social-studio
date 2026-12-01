@@ -31,10 +31,10 @@ public class CreditService {
 
     private static final Logger log = LoggerFactory.getLogger(CreditService.class);
 
-    public static final long VIDEO_RENDER_FEE = 500L;
-    public static final long VIDEO_MIN_BALANCE = 1000L;
-    public static final long ANALYZE_FEE = 100L;
-    public static final long ANALYZE_MIN_BALANCE = 100L;
+    public static final long VIDEO_RENDER_FEE = 0L;
+    public static final long VIDEO_MIN_BALANCE = 0L;
+    public static final long ANALYZE_FEE = 0L;
+    public static final long ANALYZE_MIN_BALANCE = 0L;
 
     public record PackQuote(
             String packCode,
@@ -152,11 +152,14 @@ public class CreditService {
     }
 
     /**
-     * Atomically verifies minimum balance and deducts the base turn fee before dispatching a chat turn.
-     * - ADMIN: unlimited (tracks usage only, never blocked).
-     * - PROMPT_ENGINEER direct chat (admin-only): 0 fee.
-     * - ANALYZE: requires >= 100 cr, deducts 100 cr.
-     * - VIDEO: requires >= 1,000 cr, deducts 500 cr base render fee; remaining balance is sent to ttsProxy.
+     * Verifies studio credit access before dispatching a chat turn.
+     * Studio Credits are deducted strictly 1:1 ONLY when ElevenLabs TTS generates voiceover audio —
+     * NEVER upfront on chat/render turns, so creators can edit visuals and re-render with the same
+     * voiceover as many times as they want for 0 credits.
+     * - ADMIN: unlimited (never blocked).
+     * - Brand-new unpaid user (0 balance & 0 purchased, or inactive): rejected with HTTP 402.
+     * - Paid creator: 0 upfront deduction; exact live balance is passed to ttsProxy so any new
+     *   ElevenLabs voiceover is strictly gated before calling ElevenLabs.
      */
     @Transactional
     public ChargeResult checkAndChargeTurnStart(User owner, String chatType, String requestId) {
@@ -168,47 +171,24 @@ public class CreditService {
             return new ChargeResult(owner.getCreditBalance(), owner.isUnlimitedCredits(), 0L);
         }
 
-        boolean isAnalyze = "ANALYZE".equals(normalizedType);
-        long minRequired = isAnalyze ? ANALYZE_MIN_BALANCE : VIDEO_MIN_BALANCE;
-        long baseFee = isAnalyze ? ANALYZE_FEE : VIDEO_RENDER_FEE;
-        CreditTransaction.TxType txType = isAnalyze
-                ? CreditTransaction.TxType.ANALYZE_FEE
-                : CreditTransaction.TxType.VIDEO_RENDER_FEE;
-        String desc = isAnalyze
-                ? "Script & Analyze turn"
-                : "Video Studio render turn (AI Director + Manim + QA)";
-
         if (owner.isUnlimitedCredits()) {
-            userRepository.atomicAddUsageOnly(owner.getId(), baseFee);
-            appendLedger(owner.getId(), -baseFee, 0L, txType, requestId, desc + " (Admin)");
-            return new ChargeResult(Long.MAX_VALUE, true, baseFee);
+            return new ChargeResult(Long.MAX_VALUE, true, 0L);
         }
 
         User fresh = userRepository.findById(owner.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         long currentBalance = fresh.getCreditBalance();
-        if (currentBalance < minRequired) {
+        boolean neverPurchased = fresh.getTotalCreditsPurchased() <= 0L && currentBalance <= 0L;
+        if (neverPurchased || !fresh.isSubscribed()) {
             throw new ResponseStatusException(
                     HttpStatus.PAYMENT_REQUIRED,
-                    "Insufficient Studio Credits. You have " + currentBalance
-                            + " credits remaining (minimum " + minRequired + " credits needed to start "
-                            + (isAnalyze ? "Script & Analyze" : "Video Studio")
-                            + "). Please top up Studio Credits to continue."
+                    "Insufficient Studio Credits. Your balance is " + currentBalance
+                            + " credits. Please purchase a Studio Credit pack to activate your AI Studio."
             );
         }
 
-        int updated = userRepository.atomicDeductCredits(owner.getId(), baseFee);
-        if (updated == 0) {
-            throw new ResponseStatusException(
-                    HttpStatus.PAYMENT_REQUIRED,
-                    "Insufficient Studio Credits. Please top up Studio Credits to continue."
-            );
-        }
-
-        long afterBalance = userRepository.findById(owner.getId()).map(User::getCreditBalance).orElse(0L);
-        appendLedger(owner.getId(), -baseFee, afterBalance, txType, requestId, desc);
-        broadcastCreditUpdate(owner.getId());
-        return new ChargeResult(afterBalance, false, baseFee);
+        // Zero upfront deduction: Studio Credits deduct 1:1 ONLY when ElevenLabs TTS credits deduct.
+        return new ChargeResult(currentBalance, false, 0L);
     }
 
     /**

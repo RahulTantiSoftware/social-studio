@@ -664,7 +664,7 @@ export function TeamPanel({
                             : u.subscriptionStatus === "WAITLIST"
                             ? "WAITLIST"
                             : isPendingSub
-                            ? `PENDING (${u.subscriptionPlan || "PRO_2999"})`
+                            ? `PENDING (${u.subscriptionPlan || "CREDITS"})`
                             : "FREE / LOCKED"}
                         </span>
                       </div>
@@ -909,28 +909,22 @@ export function TeamPanel({
                 {u.role !== "ADMIN" && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2 text-[11px]">
                     <span className="text-zinc-400">
-                      Subscription:{" "}
+                      Studio Access:{" "}
                       <strong className={isSub ? "text-emerald-300" : isPendingSub ? "text-amber-300" : "text-zinc-300"}>
-                        {isSub ? `Active (${u.subscriptionPlan || "PRO"})` : isPendingSub ? `Pending (${u.subscriptionPlan || "PRO"})` : "Not Subscribed"}
+                        {isSub ? "Active (Prepaid Credits)" : isPendingSub ? "Pending" : "Locked (0 Credits)"}
                       </strong>
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={updatingSubId === u.id}
-                        onClick={() => updateSubscription(u, "ACTIVE", 30)}
-                        className="whitespace-nowrap rounded-lg bg-emerald-600/90 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
-                      >
-                        {isSub ? "+30d Renew" : "Activate 30d"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={updatingSubId === u.id}
-                        onClick={() => updateSubscription(u, "ACTIVE", 0)}
-                        className="whitespace-nowrap rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[10px] font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-50"
-                      >
-                        Unlimited
-                      </button>
+                      {!isSub && (
+                        <button
+                          type="button"
+                          disabled={updatingSubId === u.id}
+                          onClick={() => updateSubscription(u, "ACTIVE", 0)}
+                          className="whitespace-nowrap rounded-lg bg-emerald-600/90 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                        >
+                          Unlock Studio
+                        </button>
+                      )}
                       {isSub && (
                         <button
                           type="button"

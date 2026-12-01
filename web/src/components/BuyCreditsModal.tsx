@@ -179,6 +179,14 @@ export function BuyCreditsModal({
             }
           },
         });
+        rzp.on("payment.failed", (resp: unknown) => {
+          const errObj = (resp as { error?: { description?: string; reason?: string } })?.error;
+          const desc =
+            errObj?.description ||
+            errObj?.reason ||
+            "Payment failed. No credits were added.";
+          reject(new Error(desc));
+        });
         rzp.open();
       });
     } catch (err) {
@@ -238,19 +246,17 @@ export function BuyCreditsModal({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1 text-indigo-300 font-medium">
               <Sparkles className="h-3 w-3" />
-              1 credit = 1 voiceover char
+              1 credit = 1 ElevenLabs voiceover char
             </span>
             <span className="text-zinc-500">•</span>
-            <span>500 cr / Video render</span>
+            <span className="text-emerald-300 font-medium">Visual edits (same voice): FREE</span>
             <span className="text-zinc-500">•</span>
-            <span>100 cr / Analyze</span>
-            <span className="text-zinc-500">•</span>
-            <span className="text-emerald-300">Drive &amp; Publish Free</span>
+            <span className="text-emerald-300">Analyze, Drive &amp; Publish: FREE</span>
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[10px] text-zinc-400">
             <InfinityIcon className="h-3 w-3 text-emerald-400" />
             <span>
-              ~1,650 credits = 1 complete 1-min HD Short · No monthly lock-in · Credits never expire
+              ~1,050 credits = 1 complete 1-min HD Short · Edit visuals unlimited times with same voice for 0 cr · Credits never expire
             </span>
           </div>
         </div>

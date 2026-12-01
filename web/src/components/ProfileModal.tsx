@@ -443,8 +443,8 @@ export function ProfileModal({
 
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-3 py-2 text-[10px] text-zinc-400">
                 <strong className="text-zinc-200">Credit Rates:</strong> 1 cr = 1
-                ElevenLabs char • 500 cr / Video render • 100 cr / Analyze •
-                Auto-refunded on crash
+                ElevenLabs voiceover char • Visual re-edits with same voice = FREE
+                (0 cr) • Script &amp; Analyze = FREE
               </div>
 
               <div className="space-y-2">

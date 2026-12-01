@@ -560,7 +560,7 @@ export function AdminPricingPanel({
                   : u.studioCreditBalance > 0
                   ? 100
                   : 0;
-                const lowBal = !u.unlimited && u.studioCreditBalance < 1550;
+                const lowBal = !u.unlimited && u.studioCreditBalance < 1050;
                 const zeroBal = !u.unlimited && u.studioCreditBalance <= 0;
 
                 return (

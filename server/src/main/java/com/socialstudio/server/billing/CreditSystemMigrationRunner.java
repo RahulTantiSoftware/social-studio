@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Idempotently seeds the 4 Regular MRP Credit Packs (offers OFF by default, ready for Admin 1-click toggle)
@@ -55,16 +56,41 @@ public class CreditSystemMigrationRunner implements ApplicationRunner {
     }
 
     private void seedDefaultPacks() {
-        if (creditPackRepository.count() > 0) return;
+        if (creditPackRepository.count() > 0) {
+            // Keep default taglines aligned with ElevenLabs-only 1:1 billing (0 visual-edit fee)
+            Map<String, String> upgradedTaglines = Map.of(
+                    "STARTER_5K", "~4–5 Shorts (1-min) • Free visual re-edits",
+                    "CREATOR_11K", "~10 Shorts (1-min) • Free visual re-edits",
+                    "PRO_24K", "~22–23 Shorts • Free visual re-edits",
+                    "STUDIO_55K", "~52 Shorts • Free visual re-edits"
+            );
+            List<CreditPack> existing = creditPackRepository.findAll();
+            boolean dirty = false;
+            for (CreditPack p : existing) {
+                String oldTag = p.getTagline() != null ? p.getTagline() : "";
+                if (oldTag.startsWith("~3 Shorts") || oldTag.startsWith("~6–7 Shorts")
+                        || oldTag.startsWith("~14–15 Shorts") || oldTag.startsWith("~33 Shorts")) {
+                    String nextTag = upgradedTaglines.get(p.getCode());
+                    if (nextTag != null) {
+                        p.setTagline(nextTag);
+                        dirty = true;
+                    }
+                }
+            }
+            if (dirty) {
+                creditPackRepository.saveAll(existing);
+            }
+            return;
+        }
 
         List<CreditPack> defaults = List.of(
-                buildPack("STARTER_5K", "Starter Pack", "~3 Shorts (1-min) or 1× 3-min Video",
+                buildPack("STARTER_5K", "Starter Pack", "~4–5 Shorts (1-min) • Free visual re-edits",
                         5000L, 449, 299, "Launch Offer • 33% OFF", false, 1),
-                buildPack("CREATOR_11K", "Creator Pack", "~6–7 Shorts or 3× 3-min Videos",
+                buildPack("CREATOR_11K", "Creator Pack", "~10 Shorts (1-min) • Free visual re-edits",
                         11000L, 899, 599, "Most Popular • 33% OFF", true, 2),
-                buildPack("PRO_24K", "Pro Pack", "~14–15 Shorts or 2× 10-min Long Videos",
+                buildPack("PRO_24K", "Pro Pack", "~22–23 Shorts • Free visual re-edits",
                         24000L, 1799, 1199, "Save 33%", false, 3),
-                buildPack("STUDIO_55K", "Studio Bulk", "~33 Shorts or 5× 10-min Long Videos",
+                buildPack("STUDIO_55K", "Studio Bulk", "~52 Shorts • Free visual re-edits",
                         55000L, 3799, 2499, "Best Value • 34% OFF", false, 4)
         );
         creditPackRepository.saveAll(defaults);

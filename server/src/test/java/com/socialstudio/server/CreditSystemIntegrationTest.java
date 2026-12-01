@@ -179,36 +179,32 @@ class CreditSystemIntegrationTest {
         assertThat(userRepository.findById(userId).orElseThrow().getCreditBalance()).isEqualTo(5000L);
         assertThat(userRepository.findById(userId).orElseThrow().getStudioTrainingStatus()).isEqualTo("TRAINING");
 
-        // 4. Start Video Studio turn -> atomically deducts 500 cr base fee (4,500 left)
+        // 4. Start Video Studio turn -> ZERO upfront fee (Studio Credits deduct ONLY when ElevenLabs deducts!)
         String req1 = "req-vid-" + UUID.randomUUID().toString().substring(0, 6);
         var charge = creditService.checkAndChargeTurnStart(userRepository.findById(userId).orElseThrow(), "VIDEO", req1);
-        assertThat(charge.feeCharged()).isEqualTo(500L);
-        assertThat(charge.remainingCredits()).isEqualTo(4500L);
+        assertThat(charge.feeCharged()).isEqualTo(0L);
+        assertThat(charge.remainingCredits()).isEqualTo(5000L);
 
-        // 5. Record ElevenLabs TTS call (1,100 chars) + duplicate replay with same callRefId -> debited ONCE!
+        // Multiple visual-only re-edits with same voiceover deduct 0 credits!
+        var visualEditCharge = creditService.checkAndChargeTurnStart(userRepository.findById(userId).orElseThrow(), "VIDEO", "req-visual-edit");
+        assertThat(visualEditCharge.feeCharged()).isEqualTo(0L);
+        assertThat(visualEditCharge.remainingCredits()).isEqualTo(5000L);
+
+        // 5. Record ElevenLabs TTS call (1,100 chars) + duplicate replay with same callRefId -> debited ONCE (exact 1:1)!
         String callRef = "tts-tok-1";
         User afterVid = userRepository.findById(userId).orElseThrow();
         creditService.recordAndDeductTtsUsage(afterVid, 1100L, 62L, callRef, "ElevenLabs VO 62s");
         creditService.recordAndDeductTtsUsage(afterVid, 1100L, 62L, callRef, "ElevenLabs VO 62s");
-        assertThat(userRepository.findById(userId).orElseThrow().getCreditBalance()).isEqualTo(3400L);
+        assertThat(userRepository.findById(userId).orElseThrow().getCreditBalance()).isEqualTo(3900L);
 
-        // 6. Crashed turn with 0 TTS calls -> auto-refunds 500 cr cleanly (and second refund call is no-op!)
-        String reqCrash = "req-crash-" + UUID.randomUUID().toString().substring(0, 6);
-        creditService.checkAndChargeTurnStart(userRepository.findById(userId).orElseThrow(), "VIDEO", reqCrash);
-        assertThat(userRepository.findById(userId).orElseThrow().getCreditBalance()).isEqualTo(2900L);
-
-        creditService.refundFailedTurnIfEligible(userRepository.findById(userId).orElseThrow(), reqCrash, 0);
-        creditService.refundFailedTurnIfEligible(userRepository.findById(userId).orElseThrow(), reqCrash, 0);
-        assertThat(userRepository.findById(userId).orElseThrow().getCreditBalance()).isEqualTo(3400L);
-
-        // 7. Operator can read their immutable ledger & Admin sees platform summary
+        // 6. Operator can read their immutable ledger (1 PURCHASE + 1 TTS_DEDUCTION = 2 rows; 0 upfront render fees!)
         mockMvc.perform(get("/api/credits/history?limit=20")
                         .header("Authorization", "Bearer " + opToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.creditBalance").value(3400))
-                .andExpect(jsonPath("$.transactions.length()").value(5));
+                .andExpect(jsonPath("$.creditBalance").value(3900))
+                .andExpect(jsonPath("$.transactions.length()").value(2));
 
-        // 8. Simulate live ElevenLabs quota sync from worker -> summary reflects live remaining, solvency & user breakdown
+        // 7. Simulate live ElevenLabs quota sync from worker -> summary reflects live remaining, solvency & user breakdown
         connectorHubService.handleIncomingMessage(null, """
                 {
                   "type": "tts.quota",
@@ -240,8 +236,8 @@ class CreditSystemIntegrationTest {
                 .andExpect(jsonPath("$.poolHealth.healthy").value(true))
                 .andExpect(jsonPath("$.userBreakdown[0].username").value(uname))
                 .andExpect(jsonPath("$.userBreakdown[0].elevenLabsCreditsUsed").value(1100))
-                .andExpect(jsonPath("$.userBreakdown[0].studioCreditBalance").value(3400))
-                .andExpect(jsonPath("$.userBreakdown[0].estShortsRemaining").value(2));
+                .andExpect(jsonPath("$.userBreakdown[0].studioCreditBalance").value(3900))
+                .andExpect(jsonPath("$.userBreakdown[0].estShortsRemaining").value(3));
     }
 
     private String loginAsAdmin() throws Exception {

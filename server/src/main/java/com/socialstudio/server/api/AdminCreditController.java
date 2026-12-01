@@ -234,7 +234,7 @@ public class AdminCreditController {
             double walletUsedPct = purchased > 0
                     ? Math.min(100.0, Math.round((totalUsed * 1000.0) / purchased) / 10.0)
                     : 0.0;
-            long estShortsRemaining = u.isUnlimitedCredits() ? -1L : Math.max(0L, bal / 1550L);
+            long estShortsRemaining = u.isUnlimitedCredits() ? -1L : Math.max(0L, bal / 1050L);
 
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("userId", u.getId());

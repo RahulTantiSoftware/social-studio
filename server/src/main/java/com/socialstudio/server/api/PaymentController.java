@@ -322,17 +322,38 @@ public class PaymentController {
                     : orderEntity.path("id").asString("");
 
             // First check DB-persisted Prepaid Credit Pack PaymentOrders (atomic & restart-safe!)
-            if (!orderId.isBlank() && paymentOrderRepository.findByRazorpayOrderId(orderId).isPresent()) {
-                CreditCheckoutService.FulfillmentResult res = creditCheckoutService.fulfillPaidOrder(orderId, paymentId);
-                log.info("Razorpay webhook {} fulfilled credit order={} (alreadyFulfilled={}, +{} credits) for user={}",
-                        event, orderId, res.alreadyFulfilled(), res.creditsGranted(), res.user().getUsername());
-                return Map.of(
-                        "ok", true,
-                        "event", event,
-                        "orderId", orderId,
-                        "creditsGranted", res.creditsGranted(),
-                        "alreadyFulfilled", res.alreadyFulfilled()
-                );
+            if (!orderId.isBlank()) {
+                var orderOpt = paymentOrderRepository.findByRazorpayOrderId(orderId);
+                if (orderOpt.isPresent()) {
+                    var po = orderOpt.get();
+                    if ("payment.captured".equals(event)) {
+                        String payStatus = paymentEntity.path("status").asString("").toLowerCase();
+                        int payAmount = paymentEntity.path("amount").asInt(-1);
+                        if (!"captured".equals(payStatus) || payAmount != po.getFinalAmountPaise()) {
+                            log.warn("Rejected webhook payment.captured for order={}: status={} amount={} expected={}",
+                                    orderId, payStatus, payAmount, po.getFinalAmountPaise());
+                            return Map.of("ok", true, "ignored", "status_or_amount_mismatch");
+                        }
+                    } else if ("order.paid".equals(event)) {
+                        String ordStatus = orderEntity.path("status").asString("").toLowerCase();
+                        int amountPaid = orderEntity.path("amount_paid").asInt(-1);
+                        if (!"paid".equals(ordStatus) || amountPaid < po.getFinalAmountPaise()) {
+                            log.warn("Rejected webhook order.paid for order={}: status={} amount_paid={} expected={}",
+                                    orderId, ordStatus, amountPaid, po.getFinalAmountPaise());
+                            return Map.of("ok", true, "ignored", "order_not_paid_or_amount_mismatch");
+                        }
+                    }
+                    CreditCheckoutService.FulfillmentResult res = creditCheckoutService.fulfillPaidOrder(orderId, paymentId);
+                    log.info("Razorpay webhook {} fulfilled credit order={} (alreadyFulfilled={}, +{} credits) for user={}",
+                            event, orderId, res.alreadyFulfilled(), res.creditsGranted(), res.user().getUsername());
+                    return Map.of(
+                            "ok", true,
+                            "event", event,
+                            "orderId", orderId,
+                            "creditsGranted", res.creditsGranted(),
+                            "alreadyFulfilled", res.alreadyFulfilled()
+                    );
+                }
             }
 
             String userId = paymentEntity.path("notes").path("userId").asString("");

@@ -142,12 +142,23 @@ public class PromptSafetyService {
     }
 
     private String creditBudgetClause(long remainingCredits, boolean unlimitedCredits) {
-        if (unlimitedCredits || remainingCredits <= 0) {
-            return "";
+        String reuseRule = "7. VOICEOVER REUSE FOR VISUAL EDITS (0 CREDITS): Studio Credits are deducted 1:1 ONLY when ElevenLabs TTS is called. "
+                + "Whenever the user asks to tweak, fix, redesign, or re-render visuals, animations, text, colors, layout, or pacing WITHOUT changing the spoken narration, "
+                + "ALWAYS reuse the existing mastered voiceover audio (extract it from the previous output/*.mp4 via `ffmpeg -y -i <prev.mp4> -vn -c:a copy build/reused_audio.m4a` or reuse the saved audio track) "
+                + "and NEVER call ElevenLabs TTS again — visual re-edits with the same voice cost 0 credits!\n";
+        if (unlimitedCredits) {
+            return reuseRule;
         }
-        return "7. STUDIO CREDIT BUDGET CHECK: This creator currently has " + remainingCredits
-                + " Studio Credits remaining for ElevenLabs voiceover (1 credit = 1 character). "
-                + "BEFORE calling ElevenLabs TTS for Scene 1, count total Devanagari voiceover characters across ALL scenes. "
+        if (remainingCredits <= 0) {
+            return reuseRule
+                    + "8. STUDIO CREDIT BUDGET (0 VOICEOVER CREDITS LEFT): This creator currently has 0 Studio Credits remaining for NEW ElevenLabs voiceovers. "
+                    + "You MAY freely edit visuals/animations and re-render using existing voiceover audio from their previous video (0 credits charged). "
+                    + "Do NOT call ElevenLabs TTS for new narration — if a new voiceover or script change is needed, stop immediately and politely tell the creator to top up Studio Credits.\n";
+        }
+        return reuseRule
+                + "8. STUDIO CREDIT BUDGET CHECK: This creator currently has " + remainingCredits
+                + " Studio Credits remaining for ElevenLabs voiceover (1 credit = 1 ElevenLabs character; visual re-edits with the same voice are FREE). "
+                + "BEFORE calling ElevenLabs TTS for Scene 1 of a NEW voiceover, count total Devanagari voiceover characters across ALL scenes. "
                 + "If total characters exceed " + remainingCredits
                 + ", DO NOT generate partial scene audio — stop immediately and politely tell the creator how many credits are needed vs remaining so they can top up without wasting partial clips.\n";
     }
