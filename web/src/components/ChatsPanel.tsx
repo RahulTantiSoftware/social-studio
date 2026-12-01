@@ -792,6 +792,7 @@ export function ChatsPanel({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeConvIdRef = useRef<string | null>(null);
+  const viewingUserIdRef = useRef<string>(user?.id || "");
 
   const selectedStream = selected ? streamsByConv[selected.id] ?? null : null;
 
@@ -807,19 +808,27 @@ export function ChatsPanel({
   ) {
     setLoading(true);
     try {
-      const uid = targetUserId ?? viewingUserId;
+      const uid = targetUserId ?? viewingUserIdRef.current ?? viewingUserId ?? user?.id ?? "";
+      if (uid) {
+        viewingUserIdRef.current = uid;
+      }
       const list =
         isAdmin && uid && uid !== user?.id
           ? await conversationsApi.listForUserAdmin(uid)
           : await conversationsApi.list();
+      // Ignore stale response if Admin already switched to another channel mid-request
+      if (uid && viewingUserIdRef.current && viewingUserIdRef.current !== uid) {
+        return;
+      }
       setConversations(list);
       if (list.length > 0) {
         const target =
           (preferType && list.find((c) => (c.chatType || "VIDEO") === preferType)) ||
           list.find((c) => (c.chatType || "VIDEO") === "VIDEO") ||
           list[0];
-        await openConversation(target);
+        await openConversation(target, uid, true);
       } else {
+        activeConvIdRef.current = null;
         setSelected(null);
         setMessages([]);
       }
@@ -836,7 +845,10 @@ export function ChatsPanel({
         .list()
         .then((u) => {
           setAdminUsers(u);
-          if (!viewingUserId && user?.id) setViewingUserId(user.id);
+          if (!viewingUserIdRef.current && user?.id) {
+            viewingUserIdRef.current = user.id;
+            setViewingUserId(user.id);
+          }
         })
         .catch(() => {});
     }
@@ -846,7 +858,7 @@ export function ChatsPanel({
   async function sendScriptToVideoStudio(scriptContent: string) {
     const videoConv = conversations.find((c) => (c.chatType || "VIDEO") === "VIDEO");
     if (!videoConv) return;
-    await openConversation(videoConv);
+    await openConversation(videoConv, videoConv.userId);
     const handoffPrompt = `Create a new 9:16 viral Short/Reel using this approved script & analysis from Script & Analyze:\n\n${scriptContent.trim()}`;
     setPromptInput(handoffPrompt);
     setHandoffNotice("Script loaded into Video Studio — review or tap Send to start rendering!");
@@ -858,7 +870,13 @@ export function ChatsPanel({
     loadUserChat();
   }, []);
 
-  async function openConversation(conv: ConversationDto) {
+  async function openConversation(
+    conv: ConversationDto,
+    explicitUserId?: string,
+    skipListRefresh = false
+  ) {
+    const ownerUid =
+      explicitUserId || conv.userId || viewingUserIdRef.current || user?.id || "";
     activeConvIdRef.current = conv.id;
     setSelected(conv);
     setError(null);
@@ -878,16 +896,19 @@ export function ChatsPanel({
     }
     setLoadingMsgs(true);
     try {
-      const listPromise =
-        isAdmin && viewingUserId && viewingUserId !== user?.id
-          ? conversationsApi.listForUserAdmin(viewingUserId)
-          : conversationsApi.list();
+      const listPromise = skipListRefresh
+        ? Promise.resolve(null)
+        : isAdmin && ownerUid && ownerUid !== user?.id
+        ? conversationsApi.listForUserAdmin(ownerUid)
+        : conversationsApi.list();
       const [fetched, freshList] = await Promise.all([
         conversationsApi.messages(conv.id),
         listPromise.catch(() => null),
       ]);
-      // Guard against stale async response if user already switched tabs
-      if (activeConvIdRef.current === conv.id) {
+      // Guard against stale async response if user already switched tabs or channels
+      const sameChannel =
+        !viewingUserIdRef.current || !ownerUid || viewingUserIdRef.current === ownerUid;
+      if (activeConvIdRef.current === conv.id && sameChannel) {
         setMessages(fetched);
         if (freshList) {
           setConversations(freshList);
@@ -1053,14 +1074,18 @@ export function ChatsPanel({
     }
     setRefreshingChat(true);
     try {
+      const uid = selected.userId || viewingUserIdRef.current || viewingUserId;
       const list =
-        isAdmin && viewingUserId && viewingUserId !== user?.id
-          ? await conversationsApi.listForUserAdmin(viewingUserId)
+        isAdmin && uid && uid !== user?.id
+          ? await conversationsApi.listForUserAdmin(uid)
           : await conversationsApi.list();
+      if (uid && viewingUserIdRef.current && viewingUserIdRef.current !== uid) {
+        return;
+      }
       setConversations(list);
       const fresh = list.find((c) => c.id === selected.id) || list[0];
       if (fresh) {
-        await openConversation(fresh);
+        await openConversation(fresh, uid, true);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to refresh chat");
@@ -1072,17 +1097,19 @@ export function ChatsPanel({
   useEffect(() => {
     if (!isStreamingHere || !selected) return;
     const convId = selected.id;
+    const ownerUid = selected.userId || viewingUserIdRef.current || viewingUserId;
     const poll = setInterval(async () => {
       try {
         const listPromise =
-          isAdmin && viewingUserId && viewingUserId !== user?.id
-            ? conversationsApi.listForUserAdmin(viewingUserId)
+          isAdmin && ownerUid && ownerUid !== user?.id
+            ? conversationsApi.listForUserAdmin(ownerUid)
             : conversationsApi.list();
         const [list, latest] = await Promise.all([
           listPromise,
           conversationsApi.messages(convId),
         ]);
         if (activeConvIdRef.current !== convId) return;
+        if (ownerUid && viewingUserIdRef.current && viewingUserIdRef.current !== ownerUid) return;
         setConversations(list);
         const fresh = list.find((c) => c.id === convId);
         if (fresh) {
@@ -1454,16 +1481,74 @@ export function ChatsPanel({
     const isAnalyzeTab = selected.chatType === "ANALYZE";
     const isPromptEngTab = selected.chatType === "PROMPT_ENGINEER";
     const activeQuickPrompts = isAnalyzeTab ? ANALYZER_QUICK_PROMPTS : QUICK_PROMPTS;
+    const activeChannelUser =
+      adminUsers.find((u) => u.id === (selected.userId || viewingUserId || user?.id)) || user;
+    const isViewingOtherChannel = Boolean(
+      isAdmin && selected.userId && user?.id && selected.userId !== user.id
+    );
+    const activeChatModeLabel = isPromptEngTab
+      ? "Prompt Engineer"
+      : isAnalyzeTab
+      ? "Script & Analyze"
+      : "Video Studio";
 
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
+        {/* Compact Admin-Only Channel & Chat Mode Indicator */}
+        {isAdmin && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab) && (
+          <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-indigo-500/25 bg-zinc-900/90 px-3 py-1.5 text-[11px]">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  isPromptEngTab
+                    ? "bg-amber-400"
+                    : isAnalyzeTab
+                    ? "bg-violet-400"
+                    : "bg-indigo-400"
+                }`}
+              />
+              <span className="truncate font-semibold text-white">
+                {activeChannelUser?.channelName || selected.username}
+              </span>
+              <span className="shrink-0 text-zinc-400">
+                @{activeChannelUser?.username || selected.username}
+              </span>
+              <span className="shrink-0 text-zinc-600">•</span>
+              <span
+                className={`shrink-0 font-medium ${
+                  isPromptEngTab
+                    ? "text-amber-300"
+                    : isAnalyzeTab
+                    ? "text-violet-300"
+                    : "text-indigo-300"
+                }`}
+              >
+                {activeChatModeLabel}
+              </span>
+            </div>
+            {isViewingOtherChannel && user?.id && (
+              <button
+                type="button"
+                onClick={() => {
+                  viewingUserIdRef.current = user.id;
+                  setViewingUserId(user.id);
+                  loadUserChat("VIDEO", user.id);
+                }}
+                className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-zinc-700 hover:text-white"
+              >
+                My Chat
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Admin-Only Floating Overlay Rail (Creators get a clean 1-chat experience with automatic Smart Routing!) */}
         {isAdmin && ((videoConv && analyzeConv) || adminUsers.length > 1) && (
           <div className="pointer-events-none fixed bottom-[184px] right-1.5 z-20 flex flex-col items-center gap-1.5 opacity-85 transition-opacity hover:opacity-100">
             {videoConv && (
               <button
                 type="button"
-                onClick={() => openConversation(videoConv)}
+                onClick={() => openConversation(videoConv, videoConv.userId)}
                 title="Video Studio Chat"
                 className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
@@ -1488,7 +1573,7 @@ export function ChatsPanel({
             {analyzeConv && (
               <button
                 type="button"
-                onClick={() => openConversation(analyzeConv)}
+                onClick={() => openConversation(analyzeConv, analyzeConv.userId)}
                 title="Script & Analyze Chat"
                 className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
@@ -1513,7 +1598,7 @@ export function ChatsPanel({
             {promptEngConv && (
               <button
                 type="button"
-                onClick={() => openConversation(promptEngConv)}
+                onClick={() => openConversation(promptEngConv, promptEngConv.userId)}
                 title="Admin Prompt Engineer Chat"
                 className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
@@ -1566,6 +1651,7 @@ export function ChatsPanel({
                           type="button"
                           onClick={() => {
                             setChannelMenuOpen(false);
+                            viewingUserIdRef.current = u.id;
                             setViewingUserId(u.id);
                             loadUserChat("VIDEO", u.id);
                           }}
@@ -1613,11 +1699,18 @@ export function ChatsPanel({
             <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 text-center">
               <Sparkles className="mx-auto mb-2.5 h-7 w-7 text-indigo-400" />
               <div className="text-sm font-semibold text-white">
-                Ready to create &amp; publish
+                {isPromptEngTab
+                  ? `${activeChannelUser?.channelName || selected.username} — Prompt Engineer Ready`
+                  : isAnalyzeTab
+                  ? `${activeChannelUser?.channelName || selected.username} — Script & Analyze Ready`
+                  : "Ready to create & publish"}
               </div>
               <p className="mt-1 text-xs text-zinc-400">
-                Attach a photo/PDF, paste a full script or Reel URL, or tap a
-                quick prompt below.
+                {isPromptEngTab
+                  ? "Trained & standing by. Prompt rewrites appear here automatically whenever this channel sends a message."
+                  : isAnalyzeTab
+                  ? "Trained & ready (0 messages yet). Paste a Reel/Short URL or ask for a script to start analyzing."
+                  : "Attach a photo/PDF, paste a full script or Reel URL, or tap a quick prompt below."}
               </p>
             </div>
           ) : (
@@ -2143,6 +2236,7 @@ export function ChatsPanel({
             value={viewingUserId || user?.id || ""}
             onChange={(e) => {
               const nextUid = e.target.value;
+              viewingUserIdRef.current = nextUid;
               setViewingUserId(nextUid);
               setError(null);
               loadUserChat("VIDEO", nextUid);
