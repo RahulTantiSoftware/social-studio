@@ -157,7 +157,8 @@ export function BuyCreditsModal({
           key: order.keyId,
           amount: order.amountPaise,
           currency: order.currency || "INR",
-          name: "Social Studio",
+          name: "Social Studio by RivaanshPrep",
+          image: `${window.location.origin}/logo-192.png`,
           description: `${order.packName} (${order.creditsToGrant.toLocaleString()} Studio Credits)`,
           order_id: order.orderId,
           prefill: {

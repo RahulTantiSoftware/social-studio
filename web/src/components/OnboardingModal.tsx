@@ -4,7 +4,6 @@ import { useState } from "react";
 import { authApi, saveAuth, UserDto } from "@/lib/api";
 import { trackMetaEvent } from "@/lib/metaPixel";
 import {
-  Sparkles,
   Tv,
   Phone,
   AtSign,
@@ -93,9 +92,11 @@ export function OnboardingModal({
                 className="h-11 w-11 shrink-0 rounded-2xl border border-indigo-500/40 object-cover"
               />
             ) : (
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-300">
-                <Sparkles className="h-5 w-5" />
-              </div>
+              <img
+                src="/logo-192.png"
+                alt="Social Studio"
+                className="h-11 w-11 shrink-0 rounded-full object-cover ring-1 ring-indigo-500/40"
+              />
             )}
             <div className="min-w-0">
               <h2 className="truncate text-sm font-bold text-white">

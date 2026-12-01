@@ -5,8 +5,9 @@ export default function DataDeletionPage() {
     <main className="min-h-screen bg-zinc-950 px-5 py-10 text-zinc-200">
       <div className="mx-auto max-w-2xl space-y-6 rounded-3xl border border-zinc-800 bg-zinc-900/70 p-6 sm:p-8">
         <div className="space-y-1 border-b border-zinc-800 pb-4">
-          <div className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
-            RivaanshPrep • Social Studio
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
+            <img src="/logo-64.png" alt="RivaanshPrep" className="h-6 w-6 rounded-full object-cover ring-1 ring-white/15" />
+            <span>RivaanshPrep • Social Studio</span>
           </div>
           <h1 className="text-2xl font-bold text-white">
             User Data Deletion Instructions

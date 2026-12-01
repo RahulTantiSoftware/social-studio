@@ -29,7 +29,6 @@ import {
   LogOut,
   Wifi,
   WifiOff,
-  Sparkles,
   RefreshCw,
   Zap,
 } from "lucide-react";
@@ -311,8 +310,13 @@ export default function HomePage() {
 
   if (loading || !user) {
     return (
-      <main className="flex min-h-dvh items-center justify-center text-sm text-zinc-400">
-        Loading Social Studio...
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-3 text-sm text-zinc-400">
+        <img
+          src="/logo-192.png"
+          alt="Social Studio"
+          className="h-12 w-12 animate-pulse rounded-full object-cover ring-2 ring-indigo-500/40"
+        />
+        <span>Loading Social Studio...</span>
       </main>
     );
   }
@@ -334,9 +338,11 @@ export default function HomePage() {
           title="Open Profile & Account Settings"
           className="flex min-w-0 items-center gap-2 rounded-xl pr-2 text-left transition hover:bg-zinc-900/80"
         >
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-500/20 text-indigo-400">
-            <Sparkles className="h-4 w-4" />
-          </div>
+          <img
+            src="/logo-192.png"
+            alt="Social Studio"
+            className="h-7 w-7 shrink-0 rounded-full object-cover ring-1 ring-white/20"
+          />
           <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-1.5">
               <span className="truncate text-xs font-semibold text-white">
