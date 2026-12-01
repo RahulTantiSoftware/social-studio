@@ -1116,7 +1116,7 @@ export function ChatsPanel({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 56), 200)}px`;
   }, [promptInput]);
 
   useEffect(() => {
@@ -1459,7 +1459,7 @@ export function ChatsPanel({
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
         {/* Reels-Style Right-Side Floating Overlay Rail (0px reserved width -> 100% full-width chat!) */}
         {((videoConv && analyzeConv) || (isAdmin && adminUsers.length > 1)) && (
-          <div className="pointer-events-none fixed bottom-[108px] right-1.5 z-20 flex flex-col items-center gap-1.5 opacity-80 transition-opacity hover:opacity-100">
+          <div className="pointer-events-none fixed bottom-[148px] right-1.5 z-20 flex flex-col items-center gap-1.5 opacity-80 transition-opacity hover:opacity-100">
             {videoConv && (
               <button
                 type="button"
@@ -1917,54 +1917,18 @@ export function ChatsPanel({
               </div>
             )}
 
-          {/* Visible ElevenLabs Voice & Config Strip right inside Video Studio chat */}
-          {!isAnalyzeTab && !isPromptEngTab && (
-            <button
-              type="button"
-              onClick={() => setVoiceModalOpen(true)}
-              className="mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl border border-cyan-500/25 bg-zinc-900/85 px-2.5 py-1.5 text-left transition hover:border-cyan-500/50 hover:bg-zinc-900"
-            >
-              <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-zinc-200">
-                <AudioLines className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                <span className="truncate">
-                  <span className="text-zinc-400">Voice:</span>{" "}
-                  <strong className="font-semibold text-white">
-                    {(() => {
-                      const vid =
-                        activeVoiceCfg?.voiceId ||
-                        user?.elevenLabsVoiceId ||
-                        "FZkK3TvQ0pjyDmT8fzIW";
-                      const match = voiceCatalog.find((v) => v.voiceId === vid);
-                      return match
-                        ? match.name
-                        : vid.length > 14
-                        ? `${vid.slice(0, 12)}…`
-                        : vid;
-                    })()}
-                  </strong>
-                  <span className="ml-1.5 text-[10px] text-zinc-400">
-                    • {getShortModelLabel(activeVoiceCfg?.modelId || user?.elevenLabsModelId)}
-                  </span>
-                </span>
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
-                <SlidersHorizontal className="h-2.5 w-2.5" />
-                <span>Voice / Config</span>
-              </span>
-            </button>
-          )}
-
+          {/* Spacious Modern 2-Row ChatGPT/Claude-Style Composer */}
           <form
             onSubmit={handleSend}
-            className="rounded-2xl border border-zinc-800 bg-zinc-900/95 px-1.5 py-1 shadow-inner transition focus-within:border-indigo-500/70"
+            className="overflow-hidden rounded-2xl border border-zinc-700/80 bg-zinc-900/95 shadow-lg shadow-black/40 transition focus-within:border-indigo-500/80 focus-within:ring-1 focus-within:ring-indigo-500/30"
           >
             {/* Attached File Preview Chips */}
             {pendingFiles.length > 0 && (
-              <div className="mb-1.5 flex flex-wrap gap-1.5 border-b border-zinc-800/80 px-1 pb-1.5">
+              <div className="flex flex-wrap gap-1.5 border-b border-zinc-800/80 px-3 py-2">
                 {pendingFiles.map((item) => (
                   <div
                     key={item.id}
-                    className="flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-950 px-2 py-0.5 text-[10px] text-zinc-200"
+                    className="flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
                   >
                     {item.previewUrl ? (
                       <img
@@ -1975,7 +1939,7 @@ export function ChatsPanel({
                     ) : (
                       <FileText className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
                     )}
-                    <span className="max-w-[120px] truncate font-medium">
+                    <span className="max-w-[140px] truncate font-medium">
                       {item.file.name}
                     </span>
                     <button
@@ -1990,66 +1954,91 @@ export function ChatsPanel({
               </div>
             )}
 
-            <div className="flex items-end gap-1">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept="image/*,.pdf,.txt,.md,.csv,.json,.doc,.docx"
-                onChange={handleFilePicked}
-                className="hidden"
-              />
-              <button
-                type="button"
-                disabled={!pcOnline || sending}
-                onClick={() => fileInputRef.current?.click()}
-                title="Attach photo, PDF, or script"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300 disabled:opacity-40"
-              >
-                <Paperclip className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowQuickPrompts((v) => !v)}
-                title="Quick prompts"
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition ${
-                  showQuickPrompts
-                    ? "bg-indigo-500/20 text-indigo-300"
-                    : "text-zinc-400 hover:bg-zinc-800 hover:text-indigo-300"
-                }`}
-              >
-                <Sparkles className="h-4 w-4" />
-              </button>
-              {!isPromptEngTab && (
+            {/* Row 1: Full-Width Spacious Auto-Growing Input */}
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              disabled={!pcOnline || sending}
+              value={promptInput}
+              onChange={(e) => setPromptInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                !pcOnline
+                  ? "Studio offline..."
+                  : isStreamingHere
+                  ? "Add a follow-up prompt while AI is working..."
+                  : isAnalyzeTab
+                  ? "Paste an Instagram Reel / YouTube Short URL or topic to analyze..."
+                  : isPromptEngTab
+                  ? "Train or test Prompt Engineer..."
+                  : "Describe your Reel topic, paste a script, or ask to edit visuals..."
+              }
+              className="max-h-[200px] min-h-[56px] w-full resize-none bg-transparent px-3.5 pb-1.5 pt-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
+            />
+
+            {/* Row 2: Integrated Action Bar (Attach, Quick Prompts, Visible ElevenLabs Voice Pill, Send) */}
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-800/70 bg-zinc-950/40 px-2 py-1.5">
+              <div className="flex min-w-0 items-center gap-1">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*,.pdf,.txt,.md,.csv,.json,.doc,.docx"
+                  onChange={handleFilePicked}
+                  className="hidden"
+                />
                 <button
                   type="button"
-                  onClick={() => setVoiceModalOpen(true)}
-                  title="ElevenLabs Voice ID & Config"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-cyan-400 transition hover:bg-cyan-500/15 hover:text-cyan-300"
+                  disabled={!pcOnline || sending}
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Attach photo, PDF, or script"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300 disabled:opacity-40"
                 >
-                  <AudioLines className="h-4 w-4" />
+                  <Paperclip className="h-4 w-4" />
                 </button>
-              )}
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                disabled={!pcOnline || sending}
-                value={promptInput}
-                onChange={(e) => setPromptInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder={
-                  !pcOnline
-                    ? "Studio offline..."
-                    : isStreamingHere
-                    ? "Add follow-up prompt while AI is working..."
-                    : isAnalyzeTab
-                    ? "Paste Reel/Short URL or topic..."
-                    : isPromptEngTab
-                    ? "Train or test Prompt Engineer..."
-                    : "Message Video Studio..."
-                }
-                className="max-h-28 min-h-[32px] w-full resize-none bg-transparent px-1 py-1.5 text-xs leading-snug text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
-              />
+                <button
+                  type="button"
+                  onClick={() => setShowQuickPrompts((v) => !v)}
+                  title="Quick prompts"
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2 text-[11px] font-medium transition ${
+                    showQuickPrompts
+                      ? "bg-indigo-500/20 text-indigo-300"
+                      : "text-zinc-400 hover:bg-zinc-800 hover:text-indigo-300"
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Prompts</span>
+                </button>
+                {!isPromptEngTab && (
+                  <button
+                    type="button"
+                    onClick={() => setVoiceModalOpen(true)}
+                    title="Change ElevenLabs Voice ID & TTS Config"
+                    className="inline-flex h-8 max-w-[190px] items-center gap-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 text-[11px] font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 sm:max-w-[260px]"
+                  >
+                    <AudioLines className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                    <span className="truncate">
+                      {(() => {
+                        const vid =
+                          activeVoiceCfg?.voiceId ||
+                          user?.elevenLabsVoiceId ||
+                          "FZkK3TvQ0pjyDmT8fzIW";
+                        const match = voiceCatalog.find((v) => v.voiceId === vid);
+                        const label = match
+                          ? match.name
+                          : vid.length > 10
+                          ? `${vid.slice(0, 9)}…`
+                          : vid;
+                        return `${label} • ${getShortModelLabel(
+                          activeVoiceCfg?.modelId || user?.elevenLabsModelId
+                        )}`;
+                      })()}
+                    </span>
+                    <SlidersHorizontal className="h-3 w-3 shrink-0 text-cyan-300/80" />
+                  </button>
+                )}
+              </div>
+
               <button
                 type="submit"
                 disabled={
@@ -2060,23 +2049,26 @@ export function ChatsPanel({
                 title={
                   isStreamingHere
                     ? "Queue follow-up prompt (runs right after current step)"
-                    : "Send"
+                    : "Send message"
                 }
-                className={`flex h-8 shrink-0 items-center justify-center gap-1 rounded-xl text-white shadow-sm transition disabled:opacity-40 ${
+                className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-white shadow-sm transition disabled:opacity-40 ${
                   isStreamingHere && (promptInput.trim() || pendingFiles.length > 0)
-                    ? "bg-amber-600 px-2.5 text-[10px] font-semibold hover:bg-amber-500"
-                    : "w-8 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500"
+                    ? "bg-amber-600 hover:bg-amber-500"
+                    : "bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500"
                 }`}
               >
                 {sending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : isStreamingHere && (promptInput.trim() || pendingFiles.length > 0) ? (
                   <>
-                    <Send className="h-3 w-3" />
+                    <Send className="h-3.5 w-3.5" />
                     <span>Add</span>
                   </>
                 ) : (
-                  <Send className="h-3.5 w-3.5" />
+                  <>
+                    <Send className="h-3.5 w-3.5" />
+                    <span>Send</span>
+                  </>
                 )}
               </button>
             </div>
