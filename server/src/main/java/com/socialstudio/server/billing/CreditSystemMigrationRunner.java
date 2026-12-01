@@ -57,6 +57,14 @@ public class CreditSystemMigrationRunner implements ApplicationRunner {
 
     private void seedDefaultPacks() {
         if (creditPackRepository.count() > 0) {
+            // Ensure ₹99 1st-Reel Trial Pack exists on already-seeded production DBs too
+            if (creditPackRepository.findByCodeIgnoreCase("TRIAL_1200").isEmpty()) {
+                creditPackRepository.save(buildPack(
+                        "TRIAL_1200", "1st Reel Trial", "1 complete 1-min HD Reel • Free visual re-edits",
+                        1200L, 99, 79, "Try 1st Reel", false, 0
+                ));
+                log.info("Added ₹99 1st Reel Trial Pack (TRIAL_1200 • 1,200 credits)");
+            }
             // Keep default taglines aligned with ElevenLabs-only 1:1 billing (0 visual-edit fee)
             Map<String, String> upgradedTaglines = Map.of(
                     "STARTER_5K", "~4–5 Shorts (1-min) • Free visual re-edits",
@@ -84,6 +92,8 @@ public class CreditSystemMigrationRunner implements ApplicationRunner {
         }
 
         List<CreditPack> defaults = List.of(
+                buildPack("TRIAL_1200", "1st Reel Trial", "1 complete 1-min HD Reel • Free visual re-edits",
+                        1200L, 99, 79, "Try 1st Reel", false, 0),
                 buildPack("STARTER_5K", "Starter Pack", "~4–5 Shorts (1-min) • Free visual re-edits",
                         5000L, 449, 299, "Launch Offer • 33% OFF", false, 1),
                 buildPack("CREATOR_11K", "Creator Pack", "~10 Shorts (1-min) • Free visual re-edits",

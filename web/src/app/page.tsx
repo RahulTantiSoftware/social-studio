@@ -20,6 +20,7 @@ import { SocialPanel } from "@/components/SocialPanel";
 import { ProfileModal } from "@/components/ProfileModal";
 import { OnboardingModal } from "@/components/OnboardingModal";
 import { BuyCreditsModal } from "@/components/BuyCreditsModal";
+import { initMetaPixel } from "@/lib/metaPixel";
 import {
   MessageSquare,
   Film,
@@ -102,6 +103,11 @@ export default function HomePage() {
       router.replace("/login");
       return;
     }
+
+    authApi
+      .capacity()
+      .then((c) => initMetaPixel(c.metaPixelId))
+      .catch(() => {});
 
     authApi
       .me()

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   X,
   Zap,
@@ -17,6 +17,7 @@ import {
   type PackQuoteDto,
   type UserDto,
 } from "@/lib/api";
+import { trackMetaEvent } from "@/lib/metaPixel";
 
 declare global {
   interface Window {
@@ -73,6 +74,7 @@ export function BuyCreditsModal({
 
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const initialPurchasedRef = useRef(user.totalCreditsPurchased ?? 0);
 
   useEffect(() => {
     let active = true;
@@ -85,8 +87,11 @@ export function BuyCreditsModal({
         setPacks(res.packs || []);
         setRazorpayEnabled(res.enabled);
         setTestMode(Boolean(res.testMode));
+        const isFirstTimeBuyer = initialPurchasedRef.current === 0;
+        const trialPack = res.packs.find((p) => p.code === "TRIAL_1200");
         const popular = res.packs.find((p) => p.popular) || res.packs[0];
-        if (popular) setSelectedCode(popular.code);
+        const initialPack = isFirstTimeBuyer && trialPack ? trialPack : popular;
+        if (initialPack) setSelectedCode(initialPack.code);
       } catch (err) {
         if (active) {
           setError(
@@ -139,6 +144,14 @@ export function BuyCreditsModal({
       const appliedCode = quote?.appliedCouponCode || undefined;
       const order = await creditsApi.createOrder(selectedPack.code, appliedCode);
 
+      trackMetaEvent("InitiateCheckout", {
+        value: order.amountInr,
+        currency: order.currency || "INR",
+        content_name: order.packName,
+        content_ids: [order.packCode],
+        content_type: "product",
+      });
+
       await new Promise<void>((resolve, reject) => {
         const rzp = new window.Razorpay!({
           key: order.keyId,
@@ -172,6 +185,13 @@ export function BuyCreditsModal({
               setSuccessMsg(
                 `Added +${(verified.creditsGranted || order.creditsToGrant).toLocaleString()} Studio Credits!`
               );
+              trackMetaEvent("Purchase", {
+                value: order.amountInr,
+                currency: order.currency || "INR",
+                content_name: order.packName,
+                content_ids: [order.packCode],
+                content_type: "product",
+              });
               onPurchased(verified.user, verified.creditsGranted || order.creditsToGrant);
               resolve();
             } catch (verErr) {
@@ -282,14 +302,21 @@ export function BuyCreditsModal({
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {packs.map((pack) => {
               const isSelected = selectedPack?.code === pack.code;
+              const isHeroTrial = pack.code === "TRIAL_1200" && packs.length % 2 === 1;
               return (
                 <button
                   key={pack.id}
                   type="button"
                   onClick={() => handleSelectPack(pack.code)}
                   className={`relative flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
+                    isHeroTrial ? "sm:col-span-2" : ""
+                  } ${
                     isSelected
-                      ? "border-indigo-500 bg-indigo-500/15 ring-1 ring-indigo-500/50"
+                      ? isHeroTrial
+                        ? "border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/50"
+                        : "border-indigo-500 bg-indigo-500/15 ring-1 ring-indigo-500/50"
+                      : isHeroTrial
+                      ? "border-emerald-500/35 bg-emerald-950/20 hover:border-emerald-500/60"
                       : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-700"
                   }`}
                 >
@@ -301,6 +328,10 @@ export function BuyCreditsModal({
                       {pack.offerActive && pack.offerBadge ? (
                         <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
                           {pack.offerBadge}
+                        </span>
+                      ) : pack.code === "TRIAL_1200" ? (
+                        <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+                          Try 1st Reel
                         </span>
                       ) : pack.popular ? (
                         <span className="rounded-full bg-indigo-500/25 px-2 py-0.5 text-[9px] font-bold text-indigo-200">

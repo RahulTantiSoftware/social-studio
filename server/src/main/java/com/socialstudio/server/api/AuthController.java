@@ -48,6 +48,7 @@ public class AuthController {
     private final int maxUsers;
     private final int defaultDailyVideos;
     private final int monthlyPriceInr;
+    private final String metaPixelId;
 
     public AuthController(
             UserRepository userRepository,
@@ -56,7 +57,8 @@ public class AuthController {
             LoginRateLimiterService rateLimiter,
             @Value("${app.studio.max-users:50}") int maxUsers,
             @Value("${app.studio.default-daily-videos:4}") int defaultDailyVideos,
-            @Value("${app.studio.monthly-price-inr:2999}") int monthlyPriceInr
+            @Value("${app.studio.monthly-price-inr:2999}") int monthlyPriceInr,
+            @Value("${app.meta.pixel-id:}") String metaPixelId
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
@@ -65,6 +67,8 @@ public class AuthController {
         this.maxUsers = Math.max(1, maxUsers);
         this.defaultDailyVideos = Math.max(1, defaultDailyVideos);
         this.monthlyPriceInr = Math.max(0, monthlyPriceInr);
+        String cleanPix = metaPixelId == null ? "" : metaPixelId.replaceAll("[^0-9]", "");
+        this.metaPixelId = (cleanPix.length() >= 5 && cleanPix.length() <= 25) ? cleanPix : "";
     }
 
     @GetMapping("/capacity")
@@ -77,7 +81,8 @@ public class AuthController {
                 "spotsRemaining", remaining,
                 "waitlistOpen", remaining == 0,
                 "monthlyPriceInr", monthlyPriceInr,
-                "defaultDailyVideos", defaultDailyVideos
+                "defaultDailyVideos", defaultDailyVideos,
+                "metaPixelId", metaPixelId
         );
     }
 

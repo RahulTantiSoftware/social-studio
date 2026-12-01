@@ -29,6 +29,8 @@ app:
     max-users: ${STUDIO_MAX_USERS:50}
     default-daily-videos: ${STUDIO_DEFAULT_DAILY_VIDEOS:4}
     monthly-price-inr: ${STUDIO_MONTHLY_PRICE_INR:2999}
+  meta:
+    pixel-id: ${META_PIXEL_ID:}
   razorpay:
     key-id: ${RAZORPAY_KEY_ID:}
     key-secret: ${RAZORPAY_KEY_SECRET:}

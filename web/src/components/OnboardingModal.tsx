@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { authApi, saveAuth, UserDto } from "@/lib/api";
+import { trackMetaEvent } from "@/lib/metaPixel";
 import {
   Sparkles,
   Tv,
@@ -66,6 +67,10 @@ export function OnboardingModal({
         contentNiche: contentNiche || undefined,
       });
       saveAuth(res.token, res.user);
+      trackMetaEvent("CompleteRegistration", {
+        content_name: contentNiche || "Creator",
+        status: true,
+      });
       onCompleted(res.user);
     } catch (err) {
       setError(

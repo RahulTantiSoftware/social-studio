@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authApi, clearAuth, saveAuth, StudioCapacityDto } from "@/lib/api";
+import { initMetaPixel, trackMetaEvent } from "@/lib/metaPixel";
 import {
   Sparkles,
   Lock,
@@ -11,7 +12,29 @@ import {
   ChevronDown,
   ChevronUp,
   ShieldCheck,
+  Play,
+  Zap,
+  Mic,
+  RefreshCw,
 } from "lucide-react";
+
+const PROOF_REELS = [
+  {
+    src: "/proof/proof_2_2m.jpg",
+    views: "2.2M",
+    label: "3D Classroom",
+  },
+  {
+    src: "/proof/proof_665k.jpg",
+    views: "665K",
+    label: "Super Hexagon",
+  },
+  {
+    src: "/proof/proof_91k.jpg",
+    views: "91K",
+    label: "3D Solids",
+  },
+] as const;
 
 export default function LoginPage() {
   const router = useRouter();
@@ -68,7 +91,15 @@ export default function LoginPage() {
 
     authApi
       .capacity()
-      .then((c) => setCapacity(c))
+      .then((c) => {
+        setCapacity(c);
+        if (c.metaPixelId) {
+          initMetaPixel(c.metaPixelId);
+          trackMetaEvent("ViewContent", {
+            content_name: "Social Studio Landing",
+          });
+        }
+      })
       .catch(() => {});
   }, [router]);
 
@@ -105,47 +136,129 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center px-5 py-10">
-      <div className="w-full max-w-sm rounded-3xl border border-zinc-800 bg-zinc-900/85 p-6 shadow-2xl">
-        <div className="mb-5 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/25 to-violet-500/25 text-indigo-300 ring-1 ring-indigo-500/30">
-            <Sparkles className="h-6 w-6" />
-          </div>
-          <h1 className="text-xl font-bold tracking-tight text-white">
-            Social Studio
-          </h1>
-          <p className="mt-1 text-xs text-zinc-400">
-            Create Viral AI Reels &amp; Auto-Publish to YouTube, FB &amp; Instagram
-          </p>
-          {capacity && (
-            <div
-              className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium ${
-                capacity.waitlistOpen
-                  ? "border border-amber-500/30 bg-amber-500/10 text-amber-300"
-                  : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-              }`}
-            >
-              {capacity.waitlistOpen
-                ? `Waitlist Open (${capacity.maxUsers}/${capacity.maxUsers} spots filled)`
-                : `${capacity.spotsRemaining} of ${capacity.maxUsers} Creator Spots Open • Pay-as-you-go Credits`}
+    <main className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden px-4 py-6">
+      {/* Ambient luxury glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-28 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full bg-indigo-600/20 blur-3xl"
+      />
+
+      <div className="relative w-full max-w-md rounded-3xl border border-zinc-800/90 bg-zinc-900/90 p-5 shadow-2xl backdrop-blur-md sm:p-6">
+        {/* Compact Brand + Hero Headline */}
+        <div className="flex flex-col items-center text-center">
+          <div className="mb-2.5 flex items-center gap-2">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/30 to-violet-500/30 text-indigo-300 ring-1 ring-indigo-500/40">
+              <Sparkles className="h-4 w-4" />
             </div>
-          )}
+            <span className="text-base font-extrabold tracking-tight text-white">
+              Social Studio
+            </span>
+          </div>
+
+          <h1 className="text-lg font-extrabold leading-snug tracking-tight text-white sm:text-xl">
+            Make Viral 3D Hindi Reels in Minutes —{" "}
+            <span className="bg-gradient-to-r from-indigo-300 via-sky-300 to-emerald-300 bg-clip-text text-transparent">
+              No Camera or Editor
+            </span>
+          </h1>
+
+          {/* Live Offer / Capacity Pill */}
+          <div
+            className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold ${
+              capacity?.waitlistOpen
+                ? "border border-amber-500/30 bg-amber-500/10 text-amber-300"
+                : "border border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+            }`}
+          >
+            <Zap className="h-3 w-3 shrink-0" />
+            <span>
+              {capacity?.waitlistOpen
+                ? `Waitlist Open (${capacity.maxUsers}/${capacity.maxUsers} spots filled)`
+                : "Try 1st Complete Reel for ₹99 • No Monthly Subscription"}
+            </span>
+          </div>
+        </div>
+
+        {/* Real Viral Reels Proof Strip */}
+        <div className="mt-4">
+          <div className="grid grid-cols-3 gap-2">
+            {PROOF_REELS.map((reel) => (
+              <div
+                key={reel.views}
+                className="group relative aspect-[9/14] overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-md"
+              >
+                <img
+                  src={reel.src}
+                  alt={`${reel.views} views Reel — ${reel.label}`}
+                  loading="eager"
+                  className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-105"
+                />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/90 via-black/45 to-transparent" />
+                <div className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-extrabold text-white ring-1 ring-white/15 backdrop-blur-sm">
+                  <Play className="h-2.5 w-2.5 fill-emerald-400 text-emerald-400" />
+                  <span>{reel.views}</span>
+                </div>
+                <div className="absolute inset-x-1.5 bottom-1.5 truncate text-center text-[10px] font-semibold text-zinc-200">
+                  {reel.label}
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="mt-1.5 text-center text-[10px] text-zinc-400">
+            Real viral Reels created 100% by{" "}
+            <span className="font-semibold text-zinc-200">@rivaanshprep</span>{" "}
+            using Social Studio AI
+          </p>
+        </div>
+
+        {/* 3 Crisp Creator Benefits */}
+        <div className="mt-3.5 grid grid-cols-3 gap-1.5 text-center">
+          <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/70 px-2 py-2">
+            <Mic className="mx-auto mb-1 h-3.5 w-3.5 text-indigo-400" />
+            <div className="text-[10px] font-bold text-zinc-100">
+              Studio Hindi VO
+            </div>
+            <div className="text-[9px] text-zinc-500">AI Script + 3D</div>
+          </div>
+          <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/70 px-2 py-2">
+            <RefreshCw className="mx-auto mb-1 h-3.5 w-3.5 text-emerald-400" />
+            <div className="text-[10px] font-bold text-zinc-100">
+              Free Re-Edits
+            </div>
+            <div className="text-[9px] text-zinc-500">0 cr visual tweaks</div>
+          </div>
+          <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/70 px-2 py-2">
+            <Zap className="mx-auto mb-1 h-3.5 w-3.5 text-amber-400" />
+            <div className="text-[10px] font-bold text-zinc-100">
+              Starts ₹99
+            </div>
+            <div className="text-[9px] text-zinc-500">UPI • Never expires</div>
+          </div>
         </div>
 
         {/* Pure Google-Only Sign In & Sign Up */}
-        <div className="space-y-3.5">
+        <div className="mt-4 space-y-3">
           {error && (
             <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
               {error}
             </div>
           )}
 
-          {/* Primary Google-Only Sign In & Sign Up CTA */}
+          {isInAppBrowser && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
+              <strong>Opened inside Instagram / Facebook?</strong> Google blocks
+              sign-in inside in-app browsers — tap the top-right menu (
+              <strong>⋮</strong> or <strong>•••</strong>) and choose{" "}
+              <strong>Open in Chrome / Safari</strong>.
+            </div>
+          )}
+
+          {/* Primary Google Sign In & Sign Up CTA */}
           <button
             type="button"
             disabled={googleLoading}
             onClick={handleGoogleContinue}
-            className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-zinc-900 shadow-lg shadow-black/30 transition hover:bg-zinc-100 active:scale-[0.99] disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-white px-4 py-3 text-sm font-bold text-zinc-900 shadow-lg shadow-indigo-950/40 transition hover:bg-zinc-100 active:scale-[0.99] disabled:opacity-60"
           >
             {googleLoading ? (
               <>
@@ -154,7 +267,11 @@ export default function LoginPage() {
               </>
             ) : (
               <>
-                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <svg
+                  className="h-4 w-4 shrink-0"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
                   <path
                     fill="#4285F4"
                     d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
@@ -181,20 +298,19 @@ export default function LoginPage() {
             )}
           </button>
 
-          <div className="flex items-center justify-center gap-1.5 text-[10px] text-zinc-500">
-            <ShieldCheck className="h-3 w-3 text-emerald-500/80" />
-            <span>1-Tap Secure Google Sign-In &amp; Sign-Up</span>
+          <div className="flex items-center justify-center gap-1.5 text-[10px] text-zinc-400">
+            <ShieldCheck className="h-3 w-3 text-emerald-400" />
+            <span>
+              1-Tap Google Sign-In • Instant UPI Credits •{" "}
+              {capacity && !capacity.waitlistOpen
+                ? `${capacity.spotsRemaining} Spots Left`
+                : "Pay As You Go"}
+            </span>
           </div>
-
-          {isInAppBrowser && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-              Opened inside an in-app browser? If Google blocks sign-in, tap the menu (⋮) and choose <strong>Open in Chrome / Safari</strong>.
-            </div>
-          )}
         </div>
 
         {/* Collapsible Team / Admin Password Sign-In */}
-        <div className="mt-5 border-t border-zinc-800/80 pt-3.5">
+        <div className="mt-4 border-t border-zinc-800/80 pt-3">
           <button
             type="button"
             onClick={() => {
@@ -212,7 +328,10 @@ export default function LoginPage() {
           </button>
 
           {showAdminLogin && (
-            <form onSubmit={handleAdminPasswordLogin} className="mt-3 space-y-2.5">
+            <form
+              onSubmit={handleAdminPasswordLogin}
+              className="mt-3 space-y-2.5"
+            >
               <div className="relative">
                 <UserIcon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
                 <input

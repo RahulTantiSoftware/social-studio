@@ -436,7 +436,7 @@ export function ProfileModal({
                     className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2 text-xs font-bold text-white transition hover:bg-indigo-500"
                   >
                     <Zap className="h-3.5 w-3.5" />
-                    <span>Buy More Credits (Starts ₹449)</span>
+                    <span>Buy More Credits (Starts ₹99)</span>
                   </button>
                 )}
               </div>

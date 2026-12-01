@@ -45,6 +45,7 @@ export interface StudioCapacityDto {
   waitlistOpen: boolean;
   monthlyPriceInr: number;
   defaultDailyVideos: number;
+  metaPixelId?: string;
 }
 
 export interface LoginResponse {

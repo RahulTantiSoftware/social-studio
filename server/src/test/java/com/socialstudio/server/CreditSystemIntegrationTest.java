@@ -68,28 +68,32 @@ class CreditSystemIntegrationTest {
     void regularMrpPacksSeededWithOffersOffAndAdminCanToggleOffersAndCoupons() throws Exception {
         String adminToken = loginAsAdmin();
 
-        // 1. Default Regular MRP packs are active with offers OFF
+        // 1. Default Regular MRP packs are active with offers OFF (including ₹99 1st Reel Trial)
         mockMvc.perform(get("/api/credits/packs")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.packs.length()").value(4))
-                .andExpect(jsonPath("$.packs[0].code").value("STARTER_5K"))
-                .andExpect(jsonPath("$.packs[0].regularPriceInr").value(449))
-                .andExpect(jsonPath("$.packs[0].effectivePriceInr").value(449))
-                .andExpect(jsonPath("$.packs[0].offerActive").value(false))
-                .andExpect(jsonPath("$.packs[1].code").value("CREATOR_11K"))
-                .andExpect(jsonPath("$.packs[1].regularPriceInr").value(899))
-                .andExpect(jsonPath("$.packs[1].effectivePriceInr").value(899));
+                .andExpect(jsonPath("$.packs.length()").value(5))
+                .andExpect(jsonPath("$.packs[0].code").value("TRIAL_1200"))
+                .andExpect(jsonPath("$.packs[0].regularPriceInr").value(99))
+                .andExpect(jsonPath("$.packs[0].effectivePriceInr").value(99))
+                .andExpect(jsonPath("$.packs[1].code").value("STARTER_5K"))
+                .andExpect(jsonPath("$.packs[1].regularPriceInr").value(449))
+                .andExpect(jsonPath("$.packs[1].effectivePriceInr").value(449))
+                .andExpect(jsonPath("$.packs[1].offerActive").value(false))
+                .andExpect(jsonPath("$.packs[2].code").value("CREATOR_11K"))
+                .andExpect(jsonPath("$.packs[2].regularPriceInr").value(899))
+                .andExpect(jsonPath("$.packs[2].effectivePriceInr").value(899));
 
-        // 2. Admin flips global offers ON -> effective prices switch to offer prices (₹299 / ₹599 / ...)
+        // 2. Admin flips global offers ON -> effective prices switch to offer prices (₹79 / ₹299 / ₹599 / ...)
         mockMvc.perform(post("/api/admin/credits/offers/toggle-all")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"offerEnabled\":true,\"offerBadge\":\"Diwali Sale\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].effectivePriceInr").value(299))
-                .andExpect(jsonPath("$[0].offerActive").value(true))
-                .andExpect(jsonPath("$[1].effectivePriceInr").value(599));
+                .andExpect(jsonPath("$[0].effectivePriceInr").value(79))
+                .andExpect(jsonPath("$[1].effectivePriceInr").value(299))
+                .andExpect(jsonPath("$[1].offerActive").value(true))
+                .andExpect(jsonPath("$[2].effectivePriceInr").value(599));
 
         // 3. Admin flips offers back OFF -> Regular MRP restored cleanly
         mockMvc.perform(post("/api/admin/credits/offers/toggle-all")
@@ -97,8 +101,9 @@ class CreditSystemIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"offerEnabled\":false}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].effectivePriceInr").value(449))
-                .andExpect(jsonPath("$[0].offerActive").value(false));
+                .andExpect(jsonPath("$[0].effectivePriceInr").value(99))
+                .andExpect(jsonPath("$[1].effectivePriceInr").value(449))
+                .andExpect(jsonPath("$[1].offerActive").value(false));
 
         // 4. Admin creates a 20% promo coupon and creator previews exact server-computed quote
         mockMvc.perform(post("/api/admin/credits/coupons")
