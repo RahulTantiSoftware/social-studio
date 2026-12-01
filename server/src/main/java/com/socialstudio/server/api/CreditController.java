@@ -97,6 +97,13 @@ public class CreditController {
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
         this.keyId = keyId == null ? "" : keyId.trim();
         this.keySecret = keySecret == null ? "" : keySecret.trim();
+        if (isRazorpayConfigured()) {
+            String mode = this.keyId.startsWith("rzp_live_") ? "LIVE MODE" : (this.keyId.startsWith("rzp_test_") ? "TEST MODE" : "CUSTOM MODE");
+            String maskedKey = this.keyId.length() > 14 ? this.keyId.substring(0, 14) + "..." : this.keyId;
+            log.info("Razorpay Credit Checkout initialized in {} (key={})", mode, maskedKey);
+        } else {
+            log.warn("Razorpay Credit Checkout NOT configured (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET missing)");
+        }
     }
 
     private boolean isRazorpayConfigured() {
