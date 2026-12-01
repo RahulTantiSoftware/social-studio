@@ -553,6 +553,113 @@ function stripImageMarkdownLines(content: string): string {
     .trim();
 }
 
+interface PromptRewriteInfo {
+  route: "VIDEO" | "ANALYZE" | "AUTO";
+  rawChars: number;
+  upgradedChars: number;
+  upgradedText: string;
+  createdAt: string;
+}
+
+function normalizePromptCompare(text: string): string {
+  return stripImageMarkdownLines(text || "")
+    .replace(/^📎[^\n]*\n?/gm, "")
+    .replace(/^\[Auto-Rewrite for [^\]]+\]\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function matchPromptRewrites(
+  mainMessages: ChatMessageDto[],
+  peMessages: ChatMessageDto[]
+): Record<string, PromptRewriteInfo> {
+  if (!peMessages || peMessages.length === 0) return {};
+
+  interface PePair {
+    normUser: string;
+    rawLen: number;
+    upgradedText: string;
+    route: "VIDEO" | "ANALYZE" | "AUTO";
+    createdAt: string;
+    ts: number;
+    used: boolean;
+  }
+
+  const pairs: PePair[] = [];
+  for (let i = 0; i < peMessages.length - 1; i++) {
+    const u = peMessages[i];
+    const a = peMessages[i + 1];
+    if (u.role !== "USER" || a.role !== "ASSISTANT") continue;
+    const rawBody = u.content.replace(/^\[Auto-Rewrite for ([^\]]+)\]\s*/i, "").trim();
+    const targetHintMatch = u.content.match(/^\[Auto-Rewrite for ([^\]]+)\]/i);
+    const targetHint = (targetHintMatch?.[1] || "").toUpperCase();
+
+    let route: "VIDEO" | "ANALYZE" | "AUTO" = targetHint.includes("ANALYZE")
+      ? "ANALYZE"
+      : targetHint.includes("VIDEO")
+      ? "VIDEO"
+      : "AUTO";
+
+    let upgradedText = (a.content || "").trim();
+    const routeLine = upgradedText.match(/^\[?ROUTE\s*:\s*(ANALYZE|VIDEO)\]?\s*[\r\n]+([\s\S]+)$/i);
+    if (routeLine) {
+      route = routeLine[1].toUpperCase() as "VIDEO" | "ANALYZE";
+      upgradedText = routeLine[2].trim();
+    }
+
+    const normUser = normalizePromptCompare(rawBody);
+    if (!normUser || !upgradedText) continue;
+    pairs.push({
+      normUser,
+      rawLen: rawBody.length,
+      upgradedText,
+      route,
+      createdAt: a.createdAt || u.createdAt,
+      ts: Date.parse(u.createdAt || a.createdAt) || 0,
+      used: false,
+    });
+  }
+
+  const out: Record<string, PromptRewriteInfo> = {};
+  for (const m of mainMessages) {
+    if (m.role !== "USER") continue;
+    const normMain = normalizePromptCompare(m.content);
+    if (!normMain) continue;
+    const mainTs = Date.parse(m.createdAt) || 0;
+
+    let bestIdx = -1;
+    let bestDelta = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < pairs.length; i++) {
+      const p = pairs[i];
+      if (p.used) continue;
+      const textMatch =
+        p.normUser === normMain ||
+        (normMain.length >= 25 && p.normUser.startsWith(normMain.slice(0, 60))) ||
+        (p.normUser.length >= 25 && normMain.startsWith(p.normUser.slice(0, 60))) ||
+        (normMain.length >= 25 && p.normUser.includes(normMain.slice(0, 48)));
+      if (!textMatch) continue;
+      const delta = mainTs && p.ts ? Math.abs(p.ts - mainTs) : 0;
+      if (delta <= 15 * 60 * 1000 && delta < bestDelta) {
+        bestDelta = delta;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      const p = pairs[bestIdx];
+      p.used = true;
+      out[m.id] = {
+        route: p.route,
+        rawChars: p.rawLen,
+        upgradedChars: p.upgradedText.length,
+        upgradedText: p.upgradedText,
+        createdAt: p.createdAt,
+      };
+    }
+  }
+  return out;
+}
+
 async function triggerImageDownload(url: string, fileName: string) {
   try {
     const res = await fetch(url);
@@ -754,6 +861,8 @@ export function ChatsPanel({
   const [selected, setSelected] = useState<ConversationDto | null>(null);
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
+  const [promptEngMessages, setPromptEngMessages] = useState<ChatMessageDto[]>([]);
+  const [expandedRewriteIds, setExpandedRewriteIds] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
 
@@ -821,12 +930,14 @@ export function ChatsPanel({
         return;
       }
       setConversations(list);
+      setPromptEngMessages([]);
+      setExpandedRewriteIds({});
       if (list.length > 0) {
         const target =
           (preferType && list.find((c) => (c.chatType || "VIDEO") === preferType)) ||
           list.find((c) => (c.chatType || "VIDEO") === "VIDEO") ||
           list[0];
-        await openConversation(target, uid, true);
+        await openConversation(target, uid, true, list);
       } else {
         activeConvIdRef.current = null;
         setSelected(null);
@@ -873,7 +984,8 @@ export function ChatsPanel({
   async function openConversation(
     conv: ConversationDto,
     explicitUserId?: string,
-    skipListRefresh = false
+    skipListRefresh = false,
+    knownList?: ConversationDto[]
   ) {
     const ownerUid =
       explicitUserId || conv.userId || viewingUserIdRef.current || user?.id || "";
@@ -901,15 +1013,43 @@ export function ChatsPanel({
         : isAdmin && ownerUid && ownerUid !== user?.id
         ? conversationsApi.listForUserAdmin(ownerUid)
         : conversationsApi.list();
-      const [fetched, freshList] = await Promise.all([
+      const candidateList = knownList || conversations;
+      const isMainConv = (conv.chatType || "VIDEO") === "VIDEO";
+      const knownPeConv =
+        isAdmin && isMainConv
+          ? candidateList.find(
+              (c) => c.chatType === "PROMPT_ENGINEER" && c.userId === conv.userId
+            ) || null
+          : null;
+      const pePromise = knownPeConv
+        ? conversationsApi.messages(knownPeConv.id).catch(() => null)
+        : Promise.resolve(null);
+
+      const [fetched, freshList, peFetched] = await Promise.all([
         conversationsApi.messages(conv.id),
         listPromise.catch(() => null),
+        pePromise,
       ]);
       // Guard against stale async response if user already switched tabs or channels
       const sameChannel =
         !viewingUserIdRef.current || !ownerUid || viewingUserIdRef.current === ownerUid;
       if (activeConvIdRef.current === conv.id && sameChannel) {
         setMessages(fetched);
+        if (peFetched) {
+          setPromptEngMessages(peFetched);
+        } else if (isAdmin && isMainConv && freshList) {
+          const freshPe = freshList.find(
+            (c) => c.chatType === "PROMPT_ENGINEER" && c.userId === conv.userId
+          );
+          if (freshPe) {
+            conversationsApi
+              .messages(freshPe.id)
+              .then((msgs) => {
+                if (activeConvIdRef.current === conv.id) setPromptEngMessages(msgs);
+              })
+              .catch(() => {});
+          }
+        }
         if (freshList) {
           setConversations(freshList);
           const freshConv = freshList.find((c) => c.id === conv.id);
@@ -961,6 +1101,18 @@ export function ChatsPanel({
       );
     }
     if (!selected) return;
+    if (isAdmin) {
+      const peConv = conversations.find(
+        (c) => c.chatType === "PROMPT_ENGINEER" && c.userId === selected.userId
+      );
+      if (peConv && lastSseMessage.conversationId === peConv.id) {
+        setPromptEngMessages((prev) =>
+          prev.some((m) => m.id === lastSseMessage.message.id)
+            ? prev
+            : [...prev, lastSseMessage.message]
+        );
+      }
+    }
     if (lastSseMessage.conversationId === selected.id) {
       setMessages((prev) =>
         prev.some((m) => m.id === lastSseMessage.message.id)
@@ -972,7 +1124,7 @@ export function ChatsPanel({
         setWaitStartedAt(null);
       }
     }
-  }, [lastSseMessage, selected]);
+  }, [lastSseMessage, selected, isAdmin, conversations]);
 
   // Keep conversations[] runState in sync with per-conversation live SSE updates so switching tabs never shows stale "working" state!
   useEffect(() => {
@@ -1085,7 +1237,7 @@ export function ChatsPanel({
       setConversations(list);
       const fresh = list.find((c) => c.id === selected.id) || list[0];
       if (fresh) {
-        await openConversation(fresh, uid, true);
+        await openConversation(fresh, uid, true, list);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to refresh chat");
@@ -1490,7 +1642,11 @@ export function ChatsPanel({
       ? "Prompt Engineer"
       : isAnalyzeTab
       ? "Script & Analyze"
-      : "Video Studio";
+      : "Main Chat";
+    const promptRewritesByMsgId =
+      isAdmin && !isAnalyzeTab && !isPromptEngTab
+        ? matchPromptRewrites(messages, promptEngMessages)
+        : {};
 
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
@@ -1526,19 +1682,31 @@ export function ChatsPanel({
                 {activeChatModeLabel}
               </span>
             </div>
-            {isViewingOtherChannel && user?.id && (
-              <button
-                type="button"
-                onClick={() => {
-                  viewingUserIdRef.current = user.id;
-                  setViewingUserId(user.id);
-                  loadUserChat("VIDEO", user.id);
-                }}
-                className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-zinc-700 hover:text-white"
-              >
-                My Chat
-              </button>
-            )}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!isPromptEngTab && promptEngConv && (
+                <button
+                  type="button"
+                  onClick={() => openConversation(promptEngConv, promptEngConv.userId)}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 transition hover:bg-amber-500/20"
+                >
+                  <Wand2 className="h-2.5 w-2.5" />
+                  <span>Prompt Tab</span>
+                </button>
+              )}
+              {isViewingOtherChannel && user?.id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    viewingUserIdRef.current = user.id;
+                    setViewingUserId(user.id);
+                    loadUserChat("VIDEO", user.id);
+                  }}
+                  className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-zinc-700 hover:text-white"
+                >
+                  My Chat
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -1549,7 +1717,7 @@ export function ChatsPanel({
               <button
                 type="button"
                 onClick={() => openConversation(videoConv, videoConv.userId)}
-                title="Video Studio Chat"
+                title="Main Unified Chat (Prompt Engineer → Video / Analyze)"
                 className="pointer-events-auto flex flex-col items-center gap-0.5"
               >
                 <span
@@ -1559,13 +1727,13 @@ export function ChatsPanel({
                       : "border-zinc-700/70 bg-zinc-900/65 text-zinc-200 hover:bg-zinc-800/90"
                   }`}
                 >
-                  <Film className="h-3.5 w-3.5" />
+                  <MessageSquare className="h-3.5 w-3.5" />
                   {isConversationRunning(videoConv) && (
                     <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full border border-zinc-950 bg-emerald-400" />
                   )}
                 </span>
                 <span className="rounded bg-black/55 px-1 text-[8px] font-semibold text-zinc-200">
-                  Video
+                  Main
                 </span>
               </button>
             )}
@@ -1716,11 +1884,13 @@ export function ChatsPanel({
           ) : (
             messages.map((m) => {
               const isUser = m.role === "USER";
+              const rewriteInfo = isUser ? promptRewritesByMsgId[m.id] : undefined;
+              const isRewriteOpen = Boolean(expandedRewriteIds[m.id]);
               return (
                 <div
                   key={m.id}
-                  className={`flex min-w-0 ${
-                    isUser ? "justify-end" : "justify-start"
+                  className={`flex min-w-0 flex-col ${
+                    isUser ? "items-end" : "items-start"
                   }`}
                 >
                   <div
@@ -1785,6 +1955,9 @@ export function ChatsPanel({
                           {!isAnalyzeTab &&
                             !isPromptEngTab &&
                             !m.mediaAssetId &&
+                            !/(production summary|video ready|google drive|final\s+video\s+is\s+ready|render(?:ed)?\s+(?:successfully|complete))/i.test(
+                              m.content
+                            ) &&
                             /(scene\s*0?1|hook\s*#?1|blueprint|voiceover|script)/i.test(
                               m.content
                             ) && (
@@ -1832,6 +2005,90 @@ export function ChatsPanel({
                       )}
                     </div>
                   </div>
+
+                  {/* Admin-Only Inline Prompt Engineer Rewrite & Route Trace */}
+                  {isAdmin && isUser && rewriteInfo && (
+                    <div className="mt-1.5 w-full max-w-[92%] overflow-hidden rounded-xl border border-amber-500/30 bg-amber-500/[0.07] text-[11px] text-amber-100">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <Wand2 className="h-3 w-3 shrink-0 text-amber-300" />
+                          <span className="whitespace-nowrap font-semibold text-amber-200">
+                            Prompt Engineer
+                          </span>
+                          <span
+                            className={`whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              rewriteInfo.route === "ANALYZE"
+                                ? "bg-violet-500/25 text-violet-200"
+                                : "bg-indigo-500/25 text-indigo-200"
+                            }`}
+                          >
+                            → {rewriteInfo.route}
+                          </span>
+                          <span className="whitespace-nowrap font-mono text-[10px] text-amber-200/75">
+                            {rewriteInfo.rawChars.toLocaleString()} →{" "}
+                            {rewriteInfo.upgradedChars.toLocaleString()} chars
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedRewriteIds((prev) => ({
+                                ...prev,
+                                [m.id]: !prev[m.id],
+                              }))
+                            }
+                            className="whitespace-nowrap rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-100 transition hover:bg-amber-500/25"
+                          >
+                            {isRewriteOpen ? "Hide Rewrite" : "Show Rewrite"}
+                          </button>
+                          {promptEngConv && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openConversation(promptEngConv, promptEngConv.userId)
+                              }
+                              className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-md border border-zinc-700/80 bg-zinc-900/80 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-zinc-800 hover:text-white"
+                            >
+                              <span>Prompt Tab</span>
+                              <ArrowRight className="h-2.5 w-2.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {isRewriteOpen && (
+                        <div className="border-t border-amber-500/20 bg-zinc-950/85 px-3 py-2">
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/80">
+                              Rewritten Prompt Sent to {rewriteInfo.route === "ANALYZE" ? "Script & Analyze" : "Video Studio"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                copyText(`pe-${m.id}`, rewriteInfo.upgradedText)
+                              }
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 hover:bg-amber-600 hover:text-white"
+                            >
+                              {copiedId === `pe-${m.id}` ? (
+                                <>
+                                  <Check className="h-3 w-3 text-emerald-300" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                          <div className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-[11px] leading-relaxed text-zinc-200">
+                            {rewriteInfo.upgradedText}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })
