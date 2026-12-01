@@ -382,7 +382,7 @@ export default function LoginPage() {
                 </span>
               </div>
               <div className="truncate text-[10px] text-zinc-400">
-                Built &amp; proven by @rivaanshprep (40.4K+ Creator)
+                By @rivaanshprep • 40.4K+
               </div>
             </div>
           </div>
@@ -417,17 +417,17 @@ export default function LoginPage() {
           {/* Left Column: Value Prop + Instant Sign-In Box */}
           <div className="space-y-4 lg:col-span-6">
             <div
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold ${
+              className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-semibold ${
                 capacity?.waitlistOpen
                   ? "border border-amber-500/35 bg-amber-500/10 text-amber-300"
                   : "border border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
               }`}
             >
               <Zap className="h-3.5 w-3.5 shrink-0" />
-              <span>
+              <span className="truncate">
                 {capacity?.waitlistOpen
-                  ? `Waitlist Open (${capacity.maxUsers}/${capacity.maxUsers} spots filled)`
-                  : "Try 1st Complete 3D Reel for ₹99 • No Monthly Subscription"}
+                  ? `Waitlist Open (${capacity.maxUsers}/${capacity.maxUsers} filled)`
+                  : "Try 1st 3D Reel for ₹99 • No Subscription"}
               </span>
             </div>
 
@@ -518,17 +518,17 @@ export default function LoginPage() {
           {/* Right Column: Real Verified Viral Proof Showcase */}
           <div className="rounded-3xl border border-zinc-800/90 bg-zinc-900/70 p-4 shadow-2xl lg:col-span-6 sm:p-5">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <BadgeCheck className="h-4 w-4 text-emerald-400" />
-                <span className="text-xs font-bold text-white">
-                  Real Viral Reels Made 100% by Social Studio AI
+              <div className="flex min-w-0 items-center gap-1.5">
+                <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                <span className="truncate text-xs font-bold text-white">
+                  Real Reels Made 100% by AI
                 </span>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 py-0.5 pl-1 pr-2.5 text-[10px] font-bold text-indigo-200 ring-1 ring-indigo-500/25">
+              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-indigo-500/15 py-0.5 pl-1 pr-2.5 text-[10px] font-bold text-indigo-200 ring-1 ring-indigo-500/25">
                 <img
                   src="/logo-64.png"
                   alt="RivaanshPrep"
-                  className="h-4 w-4 rounded-full object-cover"
+                  className="h-4 w-4 shrink-0 rounded-full object-cover"
                 />
                 <span>@rivaanshprep</span>
               </span>
@@ -710,8 +710,10 @@ export default function LoginPage() {
               </h2>
             </div>
             <div className="text-xs text-zinc-400">
-              1 credit = 1 ElevenLabs voice char •{" "}
-              <strong className="text-emerald-300">Visual edits = FREE</strong>
+              1 cr = 1 voice char •{" "}
+              <strong className="whitespace-nowrap text-emerald-300">
+                Visual edits FREE
+              </strong>
             </div>
           </div>
 

@@ -527,6 +527,11 @@ function connect() {
         remainingCredits = 0,
         unlimitedCredits = false,
         elevenLabsConfig = null,
+        autoRoute = false,
+        analyzeConversationId = null,
+        analyzeModel = "gemini-4-neon-medium",
+        analyzePromptPrefix = "",
+        recentAssistantContext = "",
       } = msg;
       // Default: always reuse the single persistent CLI conversation (never creates a new chat per prompt).
       // Set USE_DESKTOP_NEW_CHAT=true in .env only if you want a new Desktop App chat per prompt.
@@ -572,6 +577,11 @@ function connect() {
           remainingCredits: Number(remainingCredits || 0),
           unlimitedCredits: Boolean(unlimitedCredits),
           elevenLabsConfig: elevenLabsConfig && typeof elevenLabsConfig === "object" ? elevenLabsConfig : null,
+          autoRoute: Boolean(autoRoute),
+          analyzeConversationId: analyzeConversationId || null,
+          analyzeModel: analyzeModel || "gemini-4-neon-medium",
+          analyzePromptPrefix: analyzePromptPrefix || "",
+          recentAssistantContext: recentAssistantContext || "",
           requestId,
           onStatus: (status) => {
             sendJson({
@@ -612,18 +622,21 @@ function connect() {
             });
           },
           onDone: (finalText, meta = {}) => {
-            // Advance CLI offset past this web-originated turn so CLI tailer doesn't duplicate it
+            // Advance CLI offset past this web-originated turn (including auto-routed Analyze sessions!)
             const cliSession = getMappedCliSession(conversationId);
-            if (cliSession?.cliConversationId) {
+            const cliIdsToAdvance = new Set(
+              [cliSession?.cliConversationId, meta?.executedCliId].filter(Boolean)
+            );
+            for (const cid of cliIdsToAdvance) {
               const p = path.join(
                 CLI_BRAIN_DIR,
-                cliSession.cliConversationId,
+                cid,
                 ".system_generated",
                 "logs",
                 "transcript.jsonl"
               );
               if (fs.existsSync(p)) {
-                cliOffsets.set(cliSession.cliConversationId, fs.statSync(p).size);
+                cliOffsets.set(cid, fs.statSync(p).size);
               }
             }
             sendReliable({

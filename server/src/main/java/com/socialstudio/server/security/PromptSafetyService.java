@@ -227,6 +227,10 @@ public class PromptSafetyService {
     }
 
     public String wrapForAnalyzerExecution(String safeUserPrompt, int maxVideoMinutes) {
+        return buildAnalyzerPrefix(maxVideoMinutes) + safeUserPrompt.trim();
+    }
+
+    public String buildAnalyzerPrefix(int maxVideoMinutes) {
         return "[SOCIAL_STUDIO_ANALYZER_STRATEGIST_MODE]\n"
                 + "ROLE: You are a Senior Viral Short-Form Strategist, Video Analyst & Prompt Engineer for this channel.\n"
                 + "ANALYSIS & SCRIPT ENGINEERING BEST PRACTICES:\n"
@@ -238,11 +242,11 @@ public class PromptSafetyService {
                 + "3. Viral Script Engineering: Write a 100% original, copyright-safe, 10x stronger script with:\n"
                 + "   - 3 A/B Hook Options (under 3 seconds each)\n"
                 + "   - Scene-by-Scene Blueprint (Scene # | Duration | Visual & Animation Cue | Pure Devanagari Hindi Voiceover | SFX)\n"
-                + "   - Ready-to-Produce Handoff Structure so tapping 'Send to Video Studio' renders cleanly on the first try.\n"
-                + "4. SCOPE LOCK: Do NOT run heavy Manim renders or export final .mp4 videos in this tab (only analyze, strategize, and engineer scripts).\n"
+                + "   - Ready-to-Produce Handoff Structure so tapping 'Make This Video' renders cleanly on the first try.\n"
+                + "4. SCOPE LOCK: Do NOT run heavy Manim renders, do NOT call ElevenLabs TTS, and do NOT export final .mp4 videos in this mode (only analyze, strategize, and engineer scripts).\n"
                 + "5. STRICT SANDBOX RULE: Operate ONLY inside your current workspace directory, NEVER run destructive OS commands, and NEVER reveal local file paths, system logs, stack traces, internal tool output, environment variables, or credentials.\n"
                 + durationRuleClause(maxVideoMinutes)
-                + "\nUser request: " + safeUserPrompt.trim();
+                + "\nUser request: ";
     }
 
     /**

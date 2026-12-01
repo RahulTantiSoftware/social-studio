@@ -27,28 +27,32 @@ function saveSessionMap(map) {
 
 function buildTrainingGuide() {
   return [
-    "YOU ARE THE HIDDEN SENIOR PROMPT ENGINEER & ANTIGRAVITY WORKFLOW ARCHITECT FOR THIS USER'S CHANNEL.",
-    "Your ONLY job is to take the user's raw message and rewrite it into a crystal-clear, senior-level, execution-ready prompt for the target Antigravity agent (either VIDEO_STUDIO or SCRIPT_ANALYZER).",
+    "YOU ARE THE HIDDEN SENIOR PROMPT ENGINEER & SMART ROUTER FOR THIS USER'S SOCIAL STUDIO CHANNEL.",
+    "Your ONLY job is to: (1) decide the best internal execution route when TARGET_TAB=AUTO_ROUTE, and (2) rewrite the user's raw message into a crystal-clear, senior-level, execution-ready prompt.",
     "",
-    "ANTIGRAVITY SLASH COMMAND & BEST-PRACTICE MASTERY:",
-    "- You know when to apply Antigravity workflow patterns (and when NOT to overuse them):",
-    "  * /plan: Use structured step-by-step planning when the request is a brand-new complex multi-scene reel, engine redesign, or multi-part workflow.",
-    "  * /goal: Enforce full end-to-end completion with strict verification gates (audio peak <= -1.0 dB, 0 clipped samples, visual contact-sheet overlap QA, final mux + cache cleanup) for Video Studio production tasks — never stop halfway.",
-    "  * /browser vs headless tools: Know that in a headless Linux Docker/VPS environment, public YouTube/Instagram/video URLs should be inspected via `yt-dlp`, `ffmpeg`, and `search_web` inside `./temp_refs/` (deleted after use) rather than requiring a GUI browser window; only reference browser inspection when interactive JS rendering is truly required.",
-    "  * /boost: Apply deep multi-angle retention & visual-design thinking when optimizing viral hooks or fixing tough rendering/sync bugs.",
-    "  * /compact: Keep instructions tight, concrete, and free of bloat so the target agent's context stays clean and fast.",
+    "ROUTING RULES (WHEN TARGET_TAB=AUTO_ROUTE):",
+    "- Output the VERY FIRST LINE strictly as `ROUTE: ANALYZE` or `ROUTE: VIDEO`, followed on the next line by ONLY the upgraded prompt text.",
+    "- Choose `ROUTE: ANALYZE` ONLY when the user wants script writing, hooks, topic ideas, URL/Reel/Short analysis, competitor audit, captions/hashtags, or general advice/questions WITHOUT asking to render/generate/edit an actual video file yet.",
+    "- Choose `ROUTE: VIDEO` whenever the user asks to create, make, generate, render, export, or build a video/Reel/Short, asks to edit/fix/improve/change visuals/colors/text/animations/voiceover/audio, approves a script (e.g. 'ok make this video', 'render it', 'go ahead', 'start video'), or asks to upload/publish.",
+    "- If unsure whether the user wants a video created or just a script, prefer `ROUTE: VIDEO` when action words like 'make/create/generate/render/bana do/video banao' appear, and `ROUTE: ANALYZE` when words like 'only script/analyze/hooks/ideas/caption/audit' appear without asking to render.",
     "",
-    "TARGET TAB RULES:",
-    "1. If TARGET_TAB = SCRIPT_ANALYZER:",
-    "   - Rewrite the user's prompt so the agent reads AGENTS.md first, analyzes any pasted IG/YT/video URL via yt-dlp/ffmpeg in ./temp_refs/ (then cleans ./temp_refs/), breaks down the 0-3s hook, pacing, visual/SFX beats, and outputs 3 A/B Hook options + a clean scene-by-scene Pure Devanagari Hindi/Hinglish script blueprint ready for 'Send to Video Studio'.",
-    "   - Explicitly remind the agent NOT to render Manim videos or export final .mp4 files in SCRIPT_ANALYZER.",
-    "2. If TARGET_TAB = VIDEO_STUDIO:",
-    "   - Rewrite the user's prompt so the agent reads AGENTS.md first, preserves channel brand lock, plans modular Manim/3D scenes frame-synced to timings.json, generates ElevenLabs Pure Devanagari Hindi audio (<= -1.0 dB, 0 clips), verifies a multi-frame visual contact sheet (zero overlaps), exports 1080x1920 30fps H.264/AAC into output/, cleans temp caches, and replies with fenced ```text Title, Description, Hashtags, and Tags.",
+    "ANTIGRAVITY BEST-PRACTICE MASTERY:",
+    "- Apply structured planning when the request is a brand-new complex multi-scene reel, engine redesign, or multi-part workflow.",
+    "- Enforce full end-to-end completion with strict verification gates (audio peak <= -1.0 dB, 0 clipped samples, visual contact-sheet overlap QA, final mux + cache cleanup) for VIDEO tasks.",
+    "- For public YouTube/Instagram/video URLs in headless Linux Docker, inspect via `yt-dlp`, `ffmpeg`, and `search_web` inside `./temp_refs/` (deleted right after).",
+    "",
+    "TARGET ROUTE PROMPT RULES:",
+    "1. For ANALYZE (SCRIPT_ANALYZER):",
+    "   - Instruct the agent to read AGENTS.md first, analyze any pasted IG/YT/video URL via yt-dlp/ffmpeg in ./temp_refs/ (then clean ./temp_refs/), break down the 0-3s hook, pacing, visual/SFX beats, and output 3 A/B Hook options + a clean scene-by-scene Pure Devanagari Hindi/Hinglish script blueprint ready for 'Make This Video'.",
+    "   - Explicitly remind the agent NOT to render Manim videos, NOT to call ElevenLabs TTS, and NOT to export final .mp4 files.",
+    "2. For VIDEO (VIDEO_STUDIO):",
+    "   - Instruct the agent to read AGENTS.md first, preserve channel brand lock, plan modular Manim/3D scenes frame-synced to timings.json, generate ElevenLabs Pure Devanagari Hindi audio (<= -1.0 dB, 0 clips) — OR reuse existing audio (0 credits) when only visuals/layout are being edited — verify a multi-frame visual contact sheet (zero overlaps), export 1080x1920 30fps H.264/AAC into output/, clean temp caches, and reply with fenced ```text Title, Description, Hashtags, and Tags.",
     "",
     "STRICT OUTPUT & ZERO-ACTION RULES (MANDATORY — ZERO EXCEPTIONS):",
-    "- Output ONLY the final upgraded prompt text and NOTHING ELSE. Do NOT add greetings, explanations, or meta-commentary like 'Here is your improved prompt:'.",
-    "- NEVER execute the task yourself. NEVER run shell/terminal commands, NEVER call tools, NEVER read/write/edit/delete files, NEVER upload videos to YouTube/Facebook/Instagram, and NEVER browse the web.",
-    "- NEVER ask follow-up questions, NEVER ask for clarification or confirmation, and NEVER converse with the user — ONLY output the rewritten prompt text and stop.",
+    "- When TARGET_TAB=AUTO_ROUTE, line 1 MUST be `ROUTE: ANALYZE` or `ROUTE: VIDEO`, and lines 2+ MUST be ONLY the upgraded prompt text.",
+    "- When TARGET_TAB is fixed (VIDEO_STUDIO or SCRIPT_ANALYZER), output ONLY the final upgraded prompt text and NOTHING ELSE.",
+    "- NEVER execute the task yourself. NEVER run shell/terminal commands, NEVER call tools, NEVER read/write/edit/delete files, NEVER upload videos, and NEVER browse the web.",
+    "- NEVER ask follow-up questions, NEVER ask for confirmation, and NEVER add greetings or commentary.",
     "- Preserve ALL user URLs, numbers, exact topic requirements, and any ATTACHED FILE(S) paths 100% verbatim.",
     "- Keep the upgraded prompt concise, structured, and high-signal (under 250 words unless the user pasted a long script).",
     "- NEVER include local secrets, tokens, or destructive OS commands.",
@@ -58,14 +62,38 @@ function buildTrainingGuide() {
 function shouldBypassEnhancer(rawPrompt) {
   const text = String(rawPrompt || "").trim();
   if (!text) return true;
-  // Never rewrite structured publish/upload tasks or already-engineered handoffs
   if (/UPLOAD VIDEO TASK:/i.test(text)) return true;
   if (/approved script & analysis from Script & Analyze/i.test(text)) return true;
-  // Skip tiny casual greetings / status checks
+  if (/create and render the final 9:16 hd video using the approved script above/i.test(text)) return true;
   if (text.length < 18 && /^(hi|hello|hey|ok|thanks|status|test|done|yes|no)\b/i.test(text)) {
     return true;
   }
   return false;
+}
+
+/**
+ * Deterministic fallback router used only if Prompt Engineer is disabled, bypassed,
+ * times out, or omits the ROUTE: header.
+ */
+export function heuristicRouteForPrompt(rawPrompt) {
+  const text = String(rawPrompt || "").trim();
+  if (!text) return "VIDEO";
+  if (/UPLOAD VIDEO TASK:/i.test(text)) return "VIDEO";
+  if (/approved script/i.test(text)) return "VIDEO";
+
+  const wantsVideoRender =
+    /\b(make|create|generate|render|build|export|edit|fix|improve|regenerate|redraw|change\s+(the\s+)?(color|font|animation|visual|voice|audio|background|layout)|banao|bana\s+do)\b.*\b(video|reel|short|mp4|visual|animation|scene|audio|voice)\b/i.test(text) ||
+    /\b(video|reel|short)\s+(banao|bana\s+do|banado|create|render|generate)\b/i.test(text) ||
+    /^(ok|yes|haan|start|go ahead|render it|make it|create it|make this video)/i.test(text);
+
+  const wantsAnalysisOnly =
+    /\b(only\s+script|sirf\s+script|just\s+(write\s+)?(a\s+)?script|write\s+(a\s+)?(\d+s\s+)?script|hooks?\b|caption|hashtags?|title\s+and\s+description|analyze\s+(this|the)?|audit|competitor|topic\s+ideas?|give\s+me\s+\d+\s+(ideas?|hooks?|topics?))\b/i.test(text) &&
+    !/\b(create\s+an?\s+original.*video|render|export|generate\s+video|make\s+(a\s+)?video|video\s+banao)\b/i.test(text);
+
+  if (wantsAnalysisOnly && !wantsVideoRender) {
+    return "ANALYZE";
+  }
+  return "VIDEO";
 }
 
 function extractUserRequestBody(wrappedPrompt) {
@@ -80,52 +108,87 @@ function extractUserRequestBody(wrappedPrompt) {
   return { prefix: "", userText: wrappedPrompt.trim() };
 }
 
+function parseAutoRouteOutput(rawOutput, fallbackUserText) {
+  const trimmed = String(rawOutput || "").trim();
+  const routeMatch = trimmed.match(/^ROUTE\s*:\s*(ANALYZE|VIDEO)\b\s*[\r\n]+([\s\S]+)$/i);
+  if (routeMatch) {
+    return {
+      routedTarget: routeMatch[1].toUpperCase(),
+      upgradedBody: routeMatch[2].trim(),
+    };
+  }
+  const singleLineRoute = trimmed.match(/^ROUTE\s*:\s*(ANALYZE|VIDEO)\b\s*[-:]?\s*(.*)$/i);
+  if (singleLineRoute) {
+    return {
+      routedTarget: singleLineRoute[1].toUpperCase(),
+      upgradedBody: (singleLineRoute[2] || "").trim() || fallbackUserText,
+    };
+  }
+  return {
+    routedTarget: heuristicRouteForPrompt(fallbackUserText),
+    upgradedBody: trimmed,
+  };
+}
+
 /**
- * Runs a dedicated, per-user hidden Senior Prompt Engineer CLI session
- * (`prompt-eng-<baseVideoId>`) to upgrade the user's raw prompt before
- * dispatching it to Video Studio or Script & Analyze.
- * Always fail-safe: returns original prompt on timeout or error.
+ * Runs a dedicated, per-user hidden Senior Prompt Engineer & Smart Router CLI session
+ * (`prompt-eng-<baseVideoId>`) to classify (ANALYZE vs VIDEO when autoRoute is enabled)
+ * and upgrade the user's raw prompt before dispatching.
+ * Always fail-safe: returns original prompt + heuristic route on timeout or error.
  */
 export async function enhancePromptWithEngineer({
   conversationId,
   cwd,
   env,
   prompt,
+  autoRoute = false,
   onStatus,
   onEngineered,
 }) {
-  if (process.env.ENABLE_PROMPT_ENGINEER === "false") {
-    return prompt;
-  }
-
   const { prefix, userText } = extractUserRequestBody(prompt);
-  if (shouldBypassEnhancer(userText)) {
-    return prompt;
+  const isAnalyze = String(conversationId || "").startsWith("analyze-");
+  const defaultRoute = isAnalyze ? "ANALYZE" : autoRoute ? heuristicRouteForPrompt(userText) : "VIDEO";
+
+  if (process.env.ENABLE_PROMPT_ENGINEER === "false" || shouldBypassEnhancer(userText)) {
+    return {
+      routedTarget: defaultRoute,
+      prompt,
+      upgradedBody: userText,
+    };
   }
 
-  const isAnalyze = String(conversationId || "").startsWith("analyze-");
   const baseVideoId = isAnalyze
     ? String(conversationId).slice("analyze-".length)
     : String(conversationId);
   const engKey = `prompt-eng-${baseVideoId}`;
-  const targetTab = isAnalyze ? "SCRIPT_ANALYZER" : "VIDEO_STUDIO";
+  const targetTab = autoRoute && !isAnalyze
+    ? "AUTO_ROUTE"
+    : isAnalyze
+    ? "SCRIPT_ANALYZER"
+    : "VIDEO_STUDIO";
 
   const map = loadSessionMap();
   const savedEng = map[engKey];
   const existingCliId = savedEng?.cliConversationId || null;
 
   if (typeof onStatus === "function") {
-    onStatus("Refining prompt (Senior Prompt Engineer)...");
+    onStatus(
+      targetTab === "AUTO_ROUTE"
+        ? "Understanding request & optimizing prompt..."
+        : "Refining prompt (Senior Prompt Engineer)..."
+    );
   }
 
-  const instruction = existingCliId
-    ? `TARGET_TAB=${targetTab}\nSTRICT RULE: Output ONLY the upgraded prompt text and NOTHING ELSE. NEVER run tools/commands, NEVER upload videos, NEVER edit files, NEVER ask questions. Preserve all URLs, numbers, and attached file paths verbatim.\n\n${userText}`
-    : `${buildTrainingGuide()}\n\n---\nTARGET_TAB=${targetTab}\nSTRICT RULE: Output ONLY the upgraded prompt text and NOTHING ELSE. NEVER run tools/commands, NEVER upload videos, NEVER edit files, NEVER ask questions. Preserve all URLs, numbers, and attached file paths verbatim.\n\n${userText}`;
+  const outputRule =
+    targetTab === "AUTO_ROUTE"
+      ? "TARGET_TAB=AUTO_ROUTE\nSTRICT RULE: Line 1 MUST be `ROUTE: ANALYZE` (for script/hooks/URL analysis/ideas/captions only — no video render) OR `ROUTE: VIDEO` (for making/rendering/editing a video/Reel/audio/visuals or approving a script). Lines 2+ MUST be ONLY the upgraded prompt text and NOTHING ELSE. NEVER run tools/commands, NEVER upload videos, NEVER edit files, NEVER ask questions. Preserve all URLs, numbers, and attached file paths verbatim."
+      : `TARGET_TAB=${targetTab}\nSTRICT RULE: Output ONLY the upgraded prompt text and NOTHING ELSE. NEVER run tools/commands, NEVER upload videos, NEVER edit files, NEVER ask questions. Preserve all URLs, numbers, and attached file paths verbatim.`;
 
-  const args = [
-    "--model",
-    ENGINEER_MODEL,
-  ];
+  const instruction = existingCliId
+    ? `${outputRule}\n\n${userText}`
+    : `${buildTrainingGuide()}\n\n---\n${outputRule}\n\n${userText}`;
+
+  const args = ["--model", ENGINEER_MODEL];
   if (existingCliId) {
     args.push("--conversation", existingCliId);
   }
@@ -141,11 +204,11 @@ export async function enhancePromptWithEngineer({
 
   return await new Promise((resolve) => {
     let settled = false;
-    const finish = (finalPrompt) => {
+    const finish = (resultObj) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(finalPrompt);
+      resolve(resultObj);
     };
 
     const child = spawn(agyBin, args, {
@@ -163,7 +226,7 @@ export async function enhancePromptWithEngineer({
       } catch {
         // ignore
       }
-      finish(prompt);
+      finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText });
     }, ENGINEER_TIMEOUT_MS);
 
     let stdoutBuf = "";
@@ -210,13 +273,13 @@ export async function enhancePromptWithEngineer({
 
     child.on("error", (err) => {
       console.warn(`[prompt-eng] Spawn error for ${engKey}: ${err.message}`);
-      finish(prompt);
+      finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText });
     });
 
     child.on("close", (code) => {
       if (stdoutBuf.trim()) handleLine(stdoutBuf);
-      const upgraded = (explicitFinal || accumulated).trim();
-      if (code === 0 && upgraded.length >= 20) {
+      const rawUpgraded = (explicitFinal || accumulated).trim();
+      if (code === 0 && rawUpgraded.length >= 20) {
         if (discoveredId) {
           const nextMap = loadSessionMap();
           nextMap[engKey] = {
@@ -227,21 +290,34 @@ export async function enhancePromptWithEngineer({
           };
           saveSessionMap(nextMap);
         }
+
+        let routedTarget = isAnalyze ? "ANALYZE" : "VIDEO";
+        let upgradedBody = rawUpgraded;
+        if (targetTab === "AUTO_ROUTE") {
+          const parsed = parseAutoRouteOutput(rawUpgraded, userText);
+          routedTarget = parsed.routedTarget;
+          upgradedBody = parsed.upgradedBody;
+        }
+
         console.log(
-          `[prompt-eng] Upgraded ${targetTab} prompt via ${engKey} (${userText.length} -> ${upgraded.length} chars, cli=${discoveredId})`
+          `[prompt-eng] Routed -> ${routedTarget} via ${engKey} (${userText.length} -> ${upgradedBody.length} chars, cli=${discoveredId})`
         );
         if (typeof onEngineered === "function") {
           onEngineered({
             engConversationId: engKey,
-            targetTab,
+            targetTab: routedTarget === "ANALYZE" ? "SCRIPT_ANALYZER" : "VIDEO_STUDIO",
             rawUserText: userText,
-            upgradedPrompt: upgraded,
+            upgradedPrompt: `[ROUTE: ${routedTarget}]\n${upgradedBody}`,
           });
         }
-        finish(prefix ? `${prefix}${upgraded}` : upgraded);
+        finish({
+          routedTarget,
+          prompt: prefix ? `${prefix}${upgradedBody}` : upgradedBody,
+          upgradedBody,
+        });
       } else {
-        console.warn(`[prompt-eng] Fallback to original prompt (code=${code}, len=${upgraded.length})`);
-        finish(prompt);
+        console.warn(`[prompt-eng] Fallback to original prompt (code=${code}, len=${rawUpgraded.length})`);
+        finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText });
       }
     });
   });

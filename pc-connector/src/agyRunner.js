@@ -940,7 +940,10 @@ function spawnAgyProcess({
       console.log(
         `[agy] Turn ${requestId} finished cleanly (${finalReply.length} chars, cli=${discoveredCliId})`
       );
-      onDone(finalReply, { creditBlockedZeroSpend: zeroSpendCreditBlock });
+      onDone(finalReply, {
+        creditBlockedZeroSpend: zeroSpendCreditBlock,
+        executedCliId: discoveredCliId || cliConversationId || "",
+      });
     } else if (ttsStatus?.creditBlocked && ttsStatus.creditBlockMessage) {
       console.warn(`[agy] Turn ${requestId} stopped by Studio Credit balance gate`);
       onDone(ttsStatus.creditBlockMessage, { creditBlockedZeroSpend: (ttsStatus?.calls || 0) === 0 });
@@ -999,6 +1002,11 @@ export async function runAgyTurn({
   remainingCredits = 0,
   unlimitedCredits = false,
   elevenLabsConfig = null,
+  autoRoute = false,
+  analyzeConversationId = null,
+  analyzeModel = "gemini-4-neon-medium",
+  analyzePromptPrefix = "",
+  recentAssistantContext = "",
   requestId,
   onStatus,
   onPromptEngineered,
@@ -1020,6 +1028,11 @@ export async function runAgyTurn({
       remainingCredits,
       unlimitedCredits,
       elevenLabsConfig,
+      autoRoute,
+      analyzeConversationId,
+      analyzeModel,
+      analyzePromptPrefix,
+      recentAssistantContext,
       requestId,
       onStatus,
       onPromptEngineered,
@@ -1096,17 +1109,74 @@ export async function runAgyTurn({
     }
   }
 
-  // Run the per-user hidden Senior Prompt Engineer 3rd chat before dispatching (skip if chatting directly with Prompt Engineer)
+  // Run the per-user hidden Senior Prompt Engineer & Smart Auto-Router 3rd chat before dispatching
+  let effectiveSessionKey = sessionKey;
+  let effectiveTargetCliId = targetCliId;
+  let effectiveTargetModel = targetModel;
+  let effectiveRemainingCredits = remainingCredits;
+  let effectiveUnlimitedCredits = unlimitedCredits;
+
   if (!isPromptEng) {
     try {
-      effectivePrompt = await enhancePromptWithEngineer({
+      const engResult = await enhancePromptWithEngineer({
         conversationId,
         cwd,
         env: buildChildEnv(),
         prompt: effectivePrompt,
+        autoRoute: Boolean(autoRoute && !isAnalyze),
         onStatus,
         onEngineered: onPromptEngineered,
       });
+
+      if (engResult && typeof engResult === "object") {
+        effectivePrompt = engResult.prompt || effectivePrompt;
+        const routedTarget = engResult.routedTarget || (isAnalyze ? "ANALYZE" : "VIDEO");
+
+        if (autoRoute && !isAnalyze && routedTarget === "ANALYZE") {
+          // Route internally to the dedicated lightweight Analyze CLI session (0 ElevenLabs spend!)
+          // while streaming replies seamlessly into the creator's unified single chat!
+          const analyzeKey = analyzeConversationId || `analyze-${conversationId}`;
+          const analyzeSaved = map[analyzeKey];
+          effectiveSessionKey = isRemote ? `${analyzeKey}:REMOTE` : analyzeKey;
+          effectiveTargetCliId = analyzeSaved?.cliConversationId || null;
+          effectiveTargetModel =
+            (analyzeModel && String(analyzeModel).trim()) ||
+            analyzeSaved?.model ||
+            "gemini-4-neon-medium";
+          effectiveRemainingCredits = 0;
+          effectiveUnlimitedCredits = false;
+          if (analyzePromptPrefix && engResult.upgradedBody) {
+            effectivePrompt = `${analyzePromptPrefix}${engResult.upgradedBody}`;
+          }
+          if (typeof onStatus === "function") {
+            onStatus("Analyzing & crafting script (Free • Fast mode)...");
+          }
+          console.log(
+            `[router] Auto-routed unified chat ${conversationId} -> ANALYZE session (${analyzeKey}, model=${effectiveTargetModel})`
+          );
+        } else if (autoRoute && !isAnalyze && routedTarget === "VIDEO") {
+          // Bridge the latest approved script/analysis reply from the single chat into VIDEO seamlessly
+          if (recentAssistantContext && String(recentAssistantContext).trim().length >= 80) {
+            const marker = "\nUser request: ";
+            const idx = effectivePrompt.lastIndexOf(marker);
+            const ctxBlock =
+              "PREVIOUS SCRIPT / ANALYSIS IN THIS CHAT (use if the user is approving or referring to it):\n" +
+              String(recentAssistantContext).trim() +
+              "\n\n";
+            if (idx !== -1) {
+              effectivePrompt =
+                effectivePrompt.slice(0, idx + marker.length) +
+                ctxBlock +
+                effectivePrompt.slice(idx + marker.length);
+            } else {
+              effectivePrompt = ctxBlock + effectivePrompt;
+            }
+          }
+          if (typeof onStatus === "function") {
+            onStatus("Producing video in Video Studio...");
+          }
+        }
+      }
     } catch (err) {
       console.warn(`[prompt-eng] Unexpected error, falling back to original prompt: ${err.message}`);
     }
@@ -1115,15 +1185,15 @@ export async function runAgyTurn({
   const startTurn = () =>
     spawnAgyProcess({
       linkedConversationId: conversationId,
-      sessionKey,
-      cliConversationId: targetCliId,
+      sessionKey: effectiveSessionKey,
+      cliConversationId: effectiveTargetCliId,
       cwd,
-      model: targetModel,
+      model: effectiveTargetModel,
       prompt: effectivePrompt,
       executionMode,
       maxVideoMinutes,
-      remainingCredits,
-      unlimitedCredits,
+      remainingCredits: effectiveRemainingCredits,
+      unlimitedCredits: effectiveUnlimitedCredits,
       elevenLabsConfig,
       requestId,
       allowFallback: true,

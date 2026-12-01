@@ -63,22 +63,22 @@ const QUICK_PROMPTS = [
   {
     label: "New 9:16 Reel",
     icon: Film,
-    template: "Create a new 9:16 viral Short/Reel on this topic/script:\n\nScene 01 [5s]: ",
+    template: "Create a new 9:16 viral Short/Reel on this topic/script:\n\nTopic: ",
   },
   {
-    label: "From Ref URL",
+    label: "Analyze URL (Free)",
     icon: Globe,
-    template: "Analyze this reference reel/short and create an original copyright-safe 9:16 video in our locked visual style:\n",
+    template: "Analyze this Instagram Reel / YouTube Short URL (0-3s hook, pacing, visuals) and write a 100% original better Hindi/Hinglish script only (do not render video yet):\n",
   },
   {
-    label: "YT / IG Captions",
+    label: "Write Script (Free)",
     icon: FileText,
-    template: "Write a high-retention Title, Description/Caption, and Hashtags for YouTube Shorts, Instagram Reels, and Facebook Reels for: ",
+    template: "Write a high-retention 60-second scene-by-scene Hindi/Hinglish script with 3 hooks only (do not render video yet) on the topic: ",
   },
   {
-    label: "Improve Visuals",
+    label: "Edit Visuals (Free)",
     icon: Wand2,
-    template: "Regenerate the latest video with sharper Manim visuals, cleaner animations, and tighter audio sync.",
+    template: "Improve the latest video visuals with sharper animations and cleaner text while reusing the same voiceover (0 credits).",
   },
 ];
 
@@ -1457,9 +1457,9 @@ export function ChatsPanel({
 
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
-        {/* Reels-Style Right-Side Floating Overlay Rail (0px reserved width -> 100% full-width chat!) */}
-        {((videoConv && analyzeConv) || (isAdmin && adminUsers.length > 1)) && (
-          <div className="pointer-events-none fixed bottom-[148px] right-1.5 z-20 flex flex-col items-center gap-1.5 opacity-80 transition-opacity hover:opacity-100">
+        {/* Admin-Only Floating Overlay Rail (Creators get a clean 1-chat experience with automatic Smart Routing!) */}
+        {isAdmin && ((videoConv && analyzeConv) || adminUsers.length > 1) && (
+          <div className="pointer-events-none fixed bottom-[184px] right-1.5 z-20 flex flex-col items-center gap-1.5 opacity-85 transition-opacity hover:opacity-100">
             {videoConv && (
               <button
                 type="button"
@@ -1689,6 +1689,27 @@ export function ChatsPanel({
                               <ArrowRight className="h-3 w-3" />
                             </button>
                           )}
+                          {!isAnalyzeTab &&
+                            !isPromptEngTab &&
+                            !m.mediaAssetId &&
+                            /(scene\s*0?1|hook\s*#?1|blueprint|voiceover|script)/i.test(
+                              m.content
+                            ) && (
+                              <button
+                                type="button"
+                                disabled={!pcOnline || sending}
+                                onClick={() => {
+                                  setPromptInput(
+                                    "Create and render the final 9:16 HD video using the approved script above!"
+                                  );
+                                  setTimeout(() => textareaRef.current?.focus(), 60);
+                                }}
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-gradient-to-r from-emerald-600 to-teal-600 px-2 py-0.5 font-semibold text-white shadow-sm transition hover:brightness-110 disabled:opacity-40"
+                              >
+                                <Film className="h-3 w-3" />
+                                <span>Make This Video</span>
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => setFullViewMessage(m)}
@@ -1977,8 +1998,8 @@ export function ChatsPanel({
             />
 
             {/* Row 2: Integrated Action Bar (Attach, Quick Prompts, Visible ElevenLabs Voice Pill, Send) */}
-            <div className="flex items-center justify-between gap-2 border-t border-zinc-800/70 bg-zinc-950/40 px-2 py-1.5">
-              <div className="flex min-w-0 items-center gap-1">
+            <div className="flex items-center justify-between gap-1.5 border-t border-zinc-800/70 bg-zinc-950/40 px-2 py-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -2000,13 +2021,13 @@ export function ChatsPanel({
                   type="button"
                   onClick={() => setShowQuickPrompts((v) => !v)}
                   title="Quick prompts"
-                  className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2 text-[11px] font-medium transition ${
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2 text-[11px] font-medium transition ${
                     showQuickPrompts
                       ? "bg-indigo-500/20 text-indigo-300"
                       : "text-zinc-400 hover:bg-zinc-800 hover:text-indigo-300"
                   }`}
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">Prompts</span>
                 </button>
                 {!isPromptEngTab && (
@@ -2014,10 +2035,10 @@ export function ChatsPanel({
                     type="button"
                     onClick={() => setVoiceModalOpen(true)}
                     title="Change ElevenLabs Voice ID & TTS Config"
-                    className="inline-flex h-8 max-w-[190px] items-center gap-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 text-[11px] font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 sm:max-w-[260px]"
+                    className="inline-flex h-8 min-w-0 flex-1 max-w-[230px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2 text-[11px] font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 sm:max-w-[260px]"
                   >
                     <AudioLines className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                    <span className="truncate">
+                    <span className="min-w-0 flex-1 truncate text-left">
                       {(() => {
                         const vid =
                           activeVoiceCfg?.voiceId ||
@@ -2051,7 +2072,7 @@ export function ChatsPanel({
                     ? "Queue follow-up prompt (runs right after current step)"
                     : "Send message"
                 }
-                className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-white shadow-sm transition disabled:opacity-40 ${
+                className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-semibold text-white shadow-sm transition disabled:opacity-40 ${
                   isStreamingHere && (promptInput.trim() || pendingFiles.length > 0)
                     ? "bg-amber-600 hover:bg-amber-500"
                     : "bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500"

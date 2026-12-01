@@ -633,6 +633,30 @@ public class ConversationController {
                 ? "LOW"
                 : "NORMAL";
 
+        boolean isUnifiedVideoChat = "VIDEO".equalsIgnoreCase(conv.getChatType());
+        String analyzeModel = "gemini-4-neon-medium";
+        String recentAssistantContext = "";
+        if (isUnifiedVideoChat) {
+            String analyzeAgyId = "analyze-" + conv.getAgyConversationId();
+            analyzeModel = conversationRepository.findByAgyConversationId(analyzeAgyId)
+                    .map(UserConversation::getModel)
+                    .filter(m -> m != null && !m.isBlank())
+                    .orElse("gemini-4-neon-medium");
+
+            List<ChatMessage> recentMsgs = chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(conv.getId());
+            for (int i = recentMsgs.size() - 1; i >= 0; i--) {
+                ChatMessage prev = recentMsgs.get(i);
+                if (prev.getRole() == ChatMessage.Role.ASSISTANT
+                        && prev.getMediaAssetId() == null
+                        && prev.getContent() != null
+                        && prev.getContent().trim().length() >= 80) {
+                    String txt = prev.getContent().trim();
+                    recentAssistantContext = txt.length() > 3500 ? txt.substring(0, 3500) : txt;
+                    break;
+                }
+            }
+        }
+
         Map<String, Object> chatPayload = new LinkedHashMap<>();
         chatPayload.put("type", "chat.send");
         chatPayload.put("requestId", requestId);
@@ -646,6 +670,15 @@ public class ConversationController {
         chatPayload.put("remainingCredits", creditCharge.remainingCredits());
         chatPayload.put("unlimitedCredits", creditCharge.unlimited());
         chatPayload.put("elevenLabsConfig", resolvedElevenLabs);
+        chatPayload.put("autoRoute", isUnifiedVideoChat);
+        if (isUnifiedVideoChat) {
+            chatPayload.put("analyzeConversationId", "analyze-" + conv.getAgyConversationId());
+            chatPayload.put("analyzeModel", analyzeModel);
+            chatPayload.put("analyzePromptPrefix", promptSafetyService.buildAnalyzerPrefix(maxVideoMinutes));
+            if (!recentAssistantContext.isBlank()) {
+                chatPayload.put("recentAssistantContext", recentAssistantContext);
+            }
+        }
 
         boolean dispatched = connectorHubService.sendToConnector(chatPayload);
 

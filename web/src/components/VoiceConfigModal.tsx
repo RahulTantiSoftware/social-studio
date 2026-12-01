@@ -32,22 +32,22 @@ const MODEL_OPTIONS = [
   {
     id: "eleven_multilingual_v2",
     label: "Multilingual v2 (Recommended)",
-    desc: "Best natural Hindi / Hinglish pronunciation • 1x credits",
+    desc: "Best Hindi / Hinglish • 1x credits",
   },
   {
     id: "eleven_flash_v2_5",
     label: "Flash v2.5 (Fast • 0.5x Credits)",
-    desc: "2x faster & uses HALF credits per Reel",
+    desc: "2x faster • HALF credits per Reel",
   },
   {
     id: "eleven_turbo_v2_5",
     label: "Turbo v2.5 (Balanced • 0.5x Credits)",
-    desc: "Smooth speed + HALF credits per Reel",
+    desc: "Smooth speed • HALF credits per Reel",
   },
   {
     id: "eleven_v3",
     label: "Eleven v3 (Most Expressive)",
-    desc: "Highest dramatic emotion • 1x credits",
+    desc: "Highest emotion • 1x credits",
   },
 ] as const;
 
@@ -335,8 +335,8 @@ export function VoiceConfigModal({
               </h2>
               <p className="truncate text-[11px] text-zinc-400">
                 {isAdminMode
-                  ? "Studio-wide default voice, model & encrypted API key"
-                  : "Choose any ElevenLabs Voice ID & tune narration quality"}
+                  ? "Default studio voice & encrypted API key"
+                  : "Pick a Voice ID or tune TTS settings"}
               </p>
             </div>
           </div>
@@ -378,18 +378,16 @@ export function VoiceConfigModal({
             {/* 1. Voice ID Input + Active Voice Indicator */}
             <div className="space-y-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3.5">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-bold text-white">
+                <label className="whitespace-nowrap text-xs font-bold text-white">
                   ElevenLabs Voice ID *
                 </label>
                 <button
                   type="button"
                   onClick={() => setShowVoiceGuide((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-cyan-300 transition hover:bg-cyan-500/20"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1 text-[10px] font-semibold text-cyan-300 transition hover:bg-cyan-500/20"
                 >
-                  <HelpCircle className="h-3 w-3" />
-                  <span>
-                    {showVoiceGuide ? "Hide Guide" : "How to get Voice ID?"}
-                  </span>
+                  <HelpCircle className="h-3 w-3 shrink-0" />
+                  <span>{showVoiceGuide ? "Hide Guide" : "How to get ID?"}</span>
                 </button>
               </div>
 
@@ -475,19 +473,19 @@ export function VoiceConfigModal({
             {/* 2. Live ElevenLabs Voice Picker (with Preview Audio!) */}
             <div className="space-y-2 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-3.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-white">
-                  Quick Pick Available Voices ({voices.length})
+                <span className="whitespace-nowrap text-xs font-bold text-white">
+                  Available Voices ({voices.length})
                 </span>
                 <button
                   type="button"
                   disabled={refreshingVoices || !workerOnline}
                   onClick={handleRefreshVoices}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-45"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-45"
                 >
                   <RefreshCw
-                    className={`h-3 w-3 ${refreshingVoices ? "animate-spin" : ""}`}
+                    className={`h-3 w-3 shrink-0 ${refreshingVoices ? "animate-spin" : ""}`}
                   />
-                  <span>Sync Voices</span>
+                  <span>Sync</span>
                 </button>
               </div>
 
@@ -499,7 +497,7 @@ export function VoiceConfigModal({
                       type="text"
                       value={voiceSearch}
                       onChange={(e) => setVoiceSearch(e.target.value)}
-                      placeholder="Search voice name, Hindi, Indian, male/female..."
+                      placeholder="Search voice, Hindi, male/female..."
                       className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-3 text-[11px] text-white placeholder-zinc-500 focus:border-cyan-500 focus:outline-none"
                     />
                   </div>
@@ -618,20 +616,23 @@ export function VoiceConfigModal({
               <button
                 type="button"
                 onClick={() => setShowAdvanced((v) => !v)}
-                className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-bold text-zinc-200 hover:text-white"
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-bold text-zinc-200 hover:text-white"
               >
-                <span className="inline-flex items-center gap-2">
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
-                  <span>
-                    Voice Tuning &amp; Quality (Stab {stability.toFixed(2)} • Sim{" "}
-                    {similarityBoost.toFixed(2)} • Style {style.toFixed(2)})
-                  </span>
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                  <span className="truncate">Voice Tuning &amp; Quality</span>
                 </span>
-                {showAdvanced ? (
-                  <ChevronUp className="h-4 w-4 text-zinc-400" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 text-zinc-400" />
-                )}
+                <span className="inline-flex shrink-0 items-center gap-1.5">
+                  <span className="whitespace-nowrap rounded-md bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-medium text-cyan-300">
+                    {stability.toFixed(2)} / {similarityBoost.toFixed(2)} /{" "}
+                    {style.toFixed(2)}
+                  </span>
+                  {showAdvanced ? (
+                    <ChevronUp className="h-4 w-4 text-zinc-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-zinc-400" />
+                  )}
+                </span>
               </button>
 
               {showAdvanced && (
@@ -781,27 +782,27 @@ export function VoiceConfigModal({
             )}
 
             {/* Footer Action Buttons */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex items-center justify-between gap-2 pt-1">
               {!isAdminMode && hasUserOverride ? (
                 <button
                   type="button"
                   disabled={saving}
                   onClick={handleResetToDefault}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-xs font-semibold text-zinc-300 transition hover:bg-zinc-800 hover:text-white disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-xs font-semibold text-zinc-300 transition hover:bg-zinc-800 hover:text-white disabled:opacity-50"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset Default</span>
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                  <span>Reset</span>
                 </button>
               ) : (
-                <span className="text-[10px] text-zinc-500">
-                  Applies automatically to your next video
+                <span className="min-w-0 truncate text-[10px] text-zinc-500">
+                  Applies to your next video
                 </span>
               )}
 
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-cyan-950/40 transition hover:brightness-110 disabled:opacity-50 sm:flex-none"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-cyan-950/40 transition hover:brightness-110 disabled:opacity-50"
               >
                 {saving ? (
                   <>
@@ -810,7 +811,7 @@ export function VoiceConfigModal({
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                     <span>
                       {isAdminMode
                         ? "Save Studio Config"
