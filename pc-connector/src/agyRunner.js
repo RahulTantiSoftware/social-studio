@@ -2,7 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { enhancePromptWithEngineer } from "./promptEngineer.js";
+import {
+  buildTrainingGuide,
+  enhancePromptWithEngineer,
+  PROMPT_ENGINEER_VERSION,
+} from "./promptEngineer.js";
 import {
   clearTtsTurnBudget,
   getTtsTurnStatus,
@@ -286,6 +290,9 @@ function runBackgroundTrainingTurn({ linkedKey, existingCliId, cwd, model, promp
           cwd,
           model,
           ...(role ? { role } : {}),
+          ...(role === "HIDDEN_PROMPT_ENGINEER"
+            ? { promptVersion: PROMPT_ENGINEER_VERSION, turnCount: 0 }
+            : {}),
           trainedAt: new Date().toISOString(),
         };
         saveSessionMap(map);
@@ -365,11 +372,12 @@ export async function trainAllThreeStudioChats({
       model: process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-low",
       role: "HIDDEN_PROMPT_ENGINEER",
       prompt: [
-        `SYSTEM TRAINING - ${brand} PROMPT ENGINEER:`,
-        `YOU ARE THE HIDDEN SENIOR PROMPT ENGINEER & ANTIGRAVITY WORKFLOW ARCHITECT FOR ${brand}${nicheNote}.`,
-        "Read AGENTS.md and GEMINI.md in your current workspace right now and permanently lock in this channel's brand, ElevenLabs Pure Devanagari Hindi TTS, 1.0x speed lock, ./build vs ./output isolation, contact-sheet QA, Studio Credit / video duration validation, and monetization guardrails.",
-        "STRICT OUTPUT & ZERO-ACTION RULES (MANDATORY): For all future prompts, output ONLY the upgraded execution-ready prompt text for VIDEO_STUDIO or SCRIPT_ANALYZER. NEVER execute commands, NEVER edit files, NEVER upload videos, NEVER ask questions.",
-        "Reply ONLY with: PROMPT_ENGINEER_READY.",
+        `SYSTEM TRAINING - ${brand} PROMPT ENGINEER (${PROMPT_ENGINEER_VERSION}):`,
+        `Channel: ${brand}${nicheNote}. Read AGENTS.md and GEMINI.md in your current workspace right now (no preamble text) and permanently lock in ALL channel rules plus the Senior Prompt Engineer v2 routing & meta-prompting contract below:`,
+        "",
+        buildTrainingGuide(),
+        "",
+        "Confirm you have read AGENTS.md/GEMINI.md and locked in the v2 Senior Prompt Engineer contract by replying ONLY with: PROMPT_ENGINEER_READY.",
       ].join("\n"),
     },
     {

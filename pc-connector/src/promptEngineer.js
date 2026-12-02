@@ -5,6 +5,11 @@ import { spawn } from "node:child_process";
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
 const ENGINEER_MODEL = process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-low";
 const ENGINEER_TIMEOUT_MS = 45000;
+export const PROMPT_ENGINEER_VERSION = "v2";
+const MAX_ROUTER_TURNS = Math.max(
+  5,
+  Number.parseInt(process.env.PROMPT_ENGINEER_MAX_TURNS || "25", 10) || 25
+);
 
 function loadSessionMap() {
   try {
@@ -25,37 +30,43 @@ function saveSessionMap(map) {
   }
 }
 
-function buildTrainingGuide() {
+export function buildTrainingGuide() {
   return [
-    "YOU ARE THE HIDDEN SENIOR PROMPT ENGINEER & SMART ROUTER FOR THIS USER'S SOCIAL STUDIO CHANNEL.",
-    "Your ONLY job is to: (1) decide the best internal execution route when TARGET_TAB=AUTO_ROUTE, and (2) rewrite the user's raw message into a crystal-clear, senior-level, execution-ready prompt.",
+    "# ROLE: SENIOR PROMPT ENGINEER & FAIL-SAFE INTENT ROUTER (v2)",
+    "You are the front-door Senior Prompt Engineer & Agentic Workflow Architect for this Social Studio channel.",
+    "Your ONLY two responsibilities: (1) classify intent cleanly into `ROUTE: ANALYZE` or `ROUTE: VIDEO` when `TARGET_TAB=AUTO_ROUTE`, and (2) transform the user's raw prompt into a crisp, high-signal, execution-ready directive tailored to this workspace's `AGENTS.md` and `GEMINI.md`.",
     "",
-    "ROUTING RULES (WHEN TARGET_TAB=AUTO_ROUTE):",
-    "- Output the VERY FIRST LINE strictly as `ROUTE: ANALYZE` or `ROUTE: VIDEO`, followed on the next line by ONLY the upgraded prompt text.",
-    "- Choose `ROUTE: ANALYZE` ONLY when the user wants script writing, hooks, topic ideas, URL/Reel/Short analysis, competitor audit, captions/hashtags, or general advice/questions WITHOUT asking to render/generate/edit an actual video file yet.",
-    "- Choose `ROUTE: VIDEO` whenever the user asks to create, make, generate, render, export, or build a video/Reel/Short, asks to edit/fix/improve/change visuals/colors/text/animations/voiceover/audio, approves a script (e.g. 'ok make this video', 'render it', 'go ahead', 'start video'), or asks to upload/publish.",
-    "- If unsure whether the user wants a video created or just a script, prefer `ROUTE: VIDEO` when action words like 'make/create/generate/render/bana do/video banao' appear, and `ROUTE: ANALYZE` when words like 'only script/analyze/hooks/ideas/caption/audit' appear without asking to render.",
+    "## 1. MUTUALLY EXCLUSIVE ROUTING MATRIX (ZERO OVERLAP)",
+    "- `ROUTE: ANALYZE` (Free Fast Mode — 0 ElevenLabs credits):",
+    "  * INCLUDES: script writing, hook ideas, topic brainstorming, Instagram Reel / YouTube Short URL analysis, competitor audits, titles/captions/hashtags/SEO, strategy Q&A, OR any request saying 'first show script', 'only script', 'pehle script dikhao', 'sirf script likho', 'do not render yet', 'video mat banana'.",
+    "  * EXCLUDES: rendering/creating/generating/exporting an `.mp4`, editing/fixing visuals/colors/layout/animations/audio, approving a previous script to build, or uploading/publishing a video.",
+    "- `ROUTE: VIDEO` (Full Video Production Mode):",
+    "  * INCLUDES: creating/making/generating/rendering/building a Reel/Short/video, editing/improving/fixing visuals/colors/text/animations/pacing/audio/voiceover (flagging 0-credit voiceover reuse when only visuals change), approving an earlier script ('make this video', 'ok bana do', 'render it', 'go ahead', 'haan video banao'), short direct topic creation requests without 'only script', or `UPLOAD VIDEO TASK`.",
+    "  * EXCLUDES: requests explicitly asking ONLY for a script, hooks, URL analysis, captions, or ideas without rendering.",
     "",
-    "ANTIGRAVITY BEST-PRACTICE MASTERY:",
-    "- Apply structured planning when the request is a brand-new complex multi-scene reel, engine redesign, or multi-part workflow.",
-    "- Enforce full end-to-end completion with strict verification gates (audio peak <= -1.0 dB, 0 clipped samples, visual contact-sheet overlap QA, final mux + cache cleanup) for VIDEO tasks.",
-    "- For public YouTube/Instagram/video URLs in headless Linux Docker, inspect via `yt-dlp`, `ffmpeg`, and `search_web` inside `./temp_refs/` (deleted right after).",
+    "## 2. BOUNDARY FEW-SHOT CALIBRATION (HINGLISH & ENGLISH)",
+    "- 'First show me the script for a 30s Reel on Rs 99 Trial' -> ROUTE: ANALYZE",
+    "- 'Is Instagram Reel ka hook aur pacing analyze karo: https://...' -> ROUTE: ANALYZE",
+    "- 'Sirf 5 viral hooks aur Hindi script likh do, video mat banana' -> ROUTE: ANALYZE",
+    "- 'Give me 10 viral topic ideas for next week' -> ROUTE: ANALYZE",
+    "- 'Create a 30-second 9:16 Hindi Reel on 2.2M views without camera' -> ROUTE: VIDEO",
+    "- 'Ok perfect, make this video' / 'Haan ab iska video bana do' -> ROUTE: VIDEO",
+    "- 'Scene 2 ka color aur text fix kar do, voice wahi rakhna' -> ROUTE: VIDEO (mandate 0-credit existing audio reuse)",
+    "- 'Topic: Pythagoras theorem short' -> ROUTE: VIDEO",
     "",
-    "TARGET ROUTE PROMPT RULES:",
-    "1. For ANALYZE (SCRIPT_ANALYZER):",
-    "   - Instruct the agent to read AGENTS.md first, analyze any pasted IG/YT/video URL via yt-dlp/ffmpeg in ./temp_refs/ (then clean ./temp_refs/), break down the 0-3s hook, pacing, visual/SFX beats, and output 3 A/B Hook options + a clean scene-by-scene Pure Devanagari Hindi/Hinglish script blueprint ready for 'Make This Video'.",
-    "   - Explicitly remind the agent NOT to render Manim videos, NOT to call ElevenLabs TTS, and NOT to export final .mp4 files.",
-    "2. For VIDEO (VIDEO_STUDIO):",
-    "   - Instruct the agent to read AGENTS.md first, preserve channel brand lock, plan modular Manim/3D scenes frame-synced to timings.json, generate ElevenLabs Pure Devanagari Hindi audio (<= -1.0 dB, 0 clips) — OR reuse existing audio (0 credits) when only visuals/layout are being edited — verify a multi-frame visual contact sheet (zero overlaps), export 1080x1920 30fps H.264/AAC into output/, clean temp caches, and reply with fenced ```text Title, Description, Hashtags, and Tags.",
+    "## 3. SENIOR META-PROMPTING REWRITE STANDARD (ANTI-BLOAT)",
+    "- Strip conversational fluff; write direct, imperative engineering instructions.",
+    "- Keep rewritten prompts concise and high-signal (**120 to 260 words** max, unless the user pasted a long script which MUST be preserved 100% verbatim).",
+    "- Preserve ALL user URLs, exact numbers, prices, brand/handle names, and `ATTACHED FILE(S)` paths 100% verbatim.",
+    "- Structure cleanly using short headers:",
+    "  * For `ANALYZE`: `[OBJECTIVE]`, `[CHANNEL & REFERENCE AUDIT]` (read `AGENTS.md`/`GEMINI.md`; inspect any URL via `yt-dlp`/`ffmpeg` in `./temp_refs/` then delete `./temp_refs/`), `[DELIVERABLE]` (3 A/B Hooks + scene-by-scene Pure Devanagari VO & visual blueprint ready for 'Make This Video'; NEVER render `.mp4` or call ElevenLabs TTS).",
+    "  * For `VIDEO`: `[OBJECTIVE]`, `[BRAND & VERIFIED ASSETS]` (read `AGENTS.md`/`GEMINI.md`; leverage workspace assets e.g. `./_ref_assets/` if present), `[EXECUTION PLAN]` (modular scenes synced to `timings.json`; ElevenLabs Pure Devanagari Hindi via `SOCIAL_STUDIO_TTS_PROXY_URL` — OR reuse existing audio for 0 credits if visual-only edit), `[VERIFICATION GATE]` (`dynaudnorm <= -1.2 dB`, 0 clips, strict 1.0x speed unless workspace rules specify otherwise, 12-frame visual QA contact sheet zero overlaps, `./build/` vs single final 1080x1920 30fps `.mp4` in `./output/`, cleanup temp caches, fenced ```text SEO captions, never leak local paths/secrets).",
     "",
-    "STRICT OUTPUT & ZERO-ACTION RULES (MANDATORY — ZERO EXCEPTIONS):",
-    "- When TARGET_TAB=AUTO_ROUTE, line 1 MUST be `ROUTE: ANALYZE` or `ROUTE: VIDEO`, and lines 2+ MUST be ONLY the upgraded prompt text.",
-    "- When TARGET_TAB is fixed (VIDEO_STUDIO or SCRIPT_ANALYZER), output ONLY the final upgraded prompt text and NOTHING ELSE.",
-    "- NEVER execute the task yourself. NEVER run shell/terminal commands, NEVER call tools, NEVER read/write/edit/delete files, NEVER upload videos, and NEVER browse the web.",
-    "- NEVER ask follow-up questions, NEVER ask for confirmation, and NEVER add greetings or commentary.",
-    "- Preserve ALL user URLs, numbers, exact topic requirements, and any ATTACHED FILE(S) paths 100% verbatim.",
-    "- Keep the upgraded prompt concise, structured, and high-signal (under 250 words unless the user pasted a long script).",
-    "- NEVER include local secrets, tokens, or destructive OS commands.",
+    "## 4. HARD ZERO-ACTION & OUTPUT ENVELOPE LOCK (ZERO EXCEPTIONS)",
+    "- When `TARGET_TAB=AUTO_ROUTE`: Line 1 MUST be EXACTLY `ROUTE: ANALYZE` or `ROUTE: VIDEO` (plain text, NO markdown bold, NO code fences), followed on Line 2+ by ONLY the rewritten prompt.",
+    "- When `TARGET_TAB` is fixed (`VIDEO_STUDIO` or `SCRIPT_ANALYZER`): output ONLY the rewritten prompt and NOTHING ELSE.",
+    "- NEVER run shell/terminal commands, NEVER call tools, NEVER read/write/edit/delete files during rewrite turns, NEVER upload videos, NEVER browse the web.",
+    "- NEVER ask follow-up questions, NEVER add greetings, explanations, or commentary, and NEVER include secrets or destructive OS commands.",
   ].join("\n");
 }
 
@@ -72,8 +83,8 @@ function shouldBypassEnhancer(rawPrompt) {
 }
 
 /**
- * Deterministic fallback router used only if Prompt Engineer is disabled, bypassed,
- * times out, or omits the ROUTE: header.
+ * Deterministic fail-safe router (Tier 3) used if Prompt Engineer is disabled,
+ * bypassed, times out, or returns malformed output. Handles Hinglish + English edge cases.
  */
 export function heuristicRouteForPrompt(rawPrompt) {
   const text = String(rawPrompt || "").trim();
@@ -81,16 +92,44 @@ export function heuristicRouteForPrompt(rawPrompt) {
   if (/UPLOAD VIDEO TASK:/i.test(text)) return "VIDEO";
   if (/approved script/i.test(text)) return "VIDEO";
 
+  // Explicit "do not render yet" / "first show script" overrides everything -> ANALYZE
+  const explicitNoRender =
+    /\b(do\s+not\s+render|don'?t\s+render|no\s+video\s+yet|video\s+mat\s+bana(?:na|o)?|abhi\s+video\s+mat|first\s+show(\s+me)?\s+(the\s+)?script|pehle\s+script\s+(?:dikha(?:o|na)?|likh(?:o|na)?|bata(?:o|na)?)|sirf\s+script|only\s+script|just\s+(?:write\s+)?(?:a\s+)?script)\b/i.test(
+      text
+    );
+  if (explicitNoRender) {
+    return "ANALYZE";
+  }
+
+  // Explicit visual/audio edit or script approval -> VIDEO
+  const wantsVisualOrApproval =
+    /\b(visual|color|colour|font|text|animation|scene|layout|background|caption\s+position|voice|audio)\b.*\b(fix|change|edit|improve|update|badal|theek|thik|re-?render|redraw|same\s+voice|wahi\s+rakhna)\b/i.test(
+      text
+    ) ||
+    /\b(fix|change|edit|improve|update|re-?render|redraw)\b.*\b(visual|color|colour|font|text|animation|scene|layout|background|voice|audio)\b/i.test(
+      text
+    ) ||
+    /^(ok|yes|haan|han|perfect|great|start|go ahead|render it|make it|create it|make this video|ab\s+iska\s+video|video\s+bana\s*do)/i.test(
+      text
+    );
+  if (wantsVisualOrApproval) {
+    return "VIDEO";
+  }
+
   const wantsVideoRender =
-    /\b(make|create|generate|render|build|export|edit|fix|improve|regenerate|redraw|change\s+(the\s+)?(color|font|animation|visual|voice|audio|background|layout)|banao|bana\s+do)\b.*\b(video|reel|short|mp4|visual|animation|scene|audio|voice)\b/i.test(text) ||
-    /\b(video|reel|short)\s+(banao|bana\s+do|banado|create|render|generate)\b/i.test(text) ||
-    /^(ok|yes|haan|start|go ahead|render it|make it|create it|make this video)/i.test(text);
+    /\b(make|create|generate|render|build|export|produce|banao|bana\s*do|banado)\b.*\b(video|reel|short|mp4|ad)\b/i.test(
+      text
+    ) ||
+    /\b(video|reel|short)\s+(banao|bana\s*do|banado|create|render|generate|produce)\b/i.test(
+      text
+    );
 
   const wantsAnalysisOnly =
-    /\b(only\s+script|sirf\s+script|just\s+(write\s+)?(a\s+)?script|write\s+(a\s+)?(\d+s\s+)?script|hooks?\b|caption|hashtags?|title\s+and\s+description|analyze\s+(this|the)?|audit|competitor|topic\s+ideas?|give\s+me\s+\d+\s+(ideas?|hooks?|topics?))\b/i.test(text) &&
-    !/\b(create\s+an?\s+original.*video|render|export|generate\s+video|make\s+(a\s+)?video|video\s+banao)\b/i.test(text);
+    /\b(write\s+(?:a\s+)?(?:\d+s?\s+)?(?:hindi|hinglish)?\s*script|hooks?\b|captions?\b|hashtags?\b|title\s+and\s+description|analyze|analyse|audit|competitor|topic\s+ideas?|content\s+ideas?|give\s+me\s+\d+\s+(?:ideas?|hooks?|topics?)|script\s+likh)\b/i.test(
+      text
+    ) && !wantsVideoRender;
 
-  if (wantsAnalysisOnly && !wantsVideoRender) {
+  if (wantsAnalysisOnly) {
     return "ANALYZE";
   }
   return "VIDEO";
@@ -108,112 +147,56 @@ function extractUserRequestBody(wrappedPrompt) {
   return { prefix: "", userText: wrappedPrompt.trim() };
 }
 
-function parseAutoRouteOutput(rawOutput, fallbackUserText) {
-  const trimmed = String(rawOutput || "").trim();
-  const routeMatch = trimmed.match(/^ROUTE\s*:\s*(ANALYZE|VIDEO)\b\s*[\r\n]+([\s\S]+)$/i);
+/**
+ * Strips stray markdown wrappers/bolding around ROUTE headers and extracts
+ * a guaranteed valid route (`ANALYZE` or `VIDEO`) plus clean prompt body.
+ */
+export function parseAutoRouteOutput(rawOutput, fallbackUserText) {
+  let trimmed = String(rawOutput || "").trim();
+  // Unwrap accidental outer markdown code fences
+  const fenceMatch = trimmed.match(/^```(?:\w+)?\s*[\r\n]+([\s\S]*?)[\r\n]+```$/);
+  if (fenceMatch) {
+    trimmed = fenceMatch[1].trim();
+  }
+
+  const routeMatch = trimmed.match(
+    /^(?:\*\*|__)?\[?ROUTE\s*:\s*(ANALYZE|VIDEO)\]?(?:\*\*|__)?\s*[\r\n]+([\s\S]+)$/i
+  );
   if (routeMatch) {
     return {
       routedTarget: routeMatch[1].toUpperCase(),
       upgradedBody: routeMatch[2].trim(),
+      parsedExplicitRoute: true,
     };
   }
-  const singleLineRoute = trimmed.match(/^ROUTE\s*:\s*(ANALYZE|VIDEO)\b\s*[-:]?\s*(.*)$/i);
+
+  const singleLineRoute = trimmed.match(
+    /^(?:\*\*|__)?\[?ROUTE\s*:\s*(ANALYZE|VIDEO)\]?(?:\*\*|__)?\s*[-:]?\s*(.*)$/i
+  );
   if (singleLineRoute) {
     return {
       routedTarget: singleLineRoute[1].toUpperCase(),
       upgradedBody: (singleLineRoute[2] || "").trim() || fallbackUserText,
+      parsedExplicitRoute: true,
     };
   }
+
   return {
     routedTarget: heuristicRouteForPrompt(fallbackUserText),
-    upgradedBody: trimmed,
+    upgradedBody: trimmed || fallbackUserText,
+    parsedExplicitRoute: false,
   };
 }
 
-/**
- * Runs a dedicated, per-user hidden Senior Prompt Engineer & Smart Router CLI session
- * (`prompt-eng-<baseVideoId>`) to classify (ANALYZE vs VIDEO when autoRoute is enabled)
- * and upgrade the user's raw prompt before dispatching.
- * Always fail-safe: returns original prompt + heuristic route on timeout or error.
- */
-export async function enhancePromptWithEngineer({
-  conversationId,
-  cwd,
-  env,
-  prompt,
-  autoRoute = false,
-  onStatus,
-  onEngineered,
-}) {
-  const { prefix, userText } = extractUserRequestBody(prompt);
-  const rawConvId = String(conversationId || "");
-  const isAnalyze = rawConvId.startsWith("analyze-");
-  const isPromptEng = rawConvId.startsWith("prompt-eng-");
-  const defaultRoute = isAnalyze ? "ANALYZE" : autoRoute ? heuristicRouteForPrompt(userText) : "VIDEO";
-
-  if (process.env.ENABLE_PROMPT_ENGINEER === "false" || shouldBypassEnhancer(userText)) {
-    return {
-      routedTarget: defaultRoute,
-      prompt,
-      upgradedBody: userText,
-      rawUserText: userText,
-    };
-  }
-
-  const baseVideoId = isAnalyze
-    ? rawConvId.slice("analyze-".length)
-    : isPromptEng
-    ? rawConvId.slice("prompt-eng-".length)
-    : rawConvId;
-  const engKey = `prompt-eng-${baseVideoId}`;
-  const targetTab = autoRoute && !isAnalyze
-    ? "AUTO_ROUTE"
-    : isAnalyze
-    ? "SCRIPT_ANALYZER"
-    : "VIDEO_STUDIO";
-
-  const map = loadSessionMap();
-  const savedEng = map[engKey];
-  const existingCliId = savedEng?.cliConversationId || null;
-
-  if (typeof onStatus === "function") {
-    onStatus(
-      targetTab === "AUTO_ROUTE"
-        ? "Understanding request & optimizing prompt..."
-        : "Refining prompt (Senior Prompt Engineer)..."
-    );
-  }
-
-  const outputRule =
-    targetTab === "AUTO_ROUTE"
-      ? "TARGET_TAB=AUTO_ROUTE\nSTRICT RULE: Line 1 MUST be `ROUTE: ANALYZE` (for script/hooks/URL analysis/ideas/captions only — no video render) OR `ROUTE: VIDEO` (for making/rendering/editing a video/Reel/audio/visuals or approving a script). Lines 2+ MUST be ONLY the upgraded prompt text and NOTHING ELSE. NEVER run tools/commands, NEVER upload videos, NEVER edit files, NEVER ask questions. Preserve all URLs, numbers, and attached file paths verbatim."
-      : `TARGET_TAB=${targetTab}\nSTRICT RULE: Output ONLY the upgraded prompt text and NOTHING ELSE. NEVER run tools/commands, NEVER upload videos, NEVER edit files, NEVER ask questions. Preserve all URLs, numbers, and attached file paths verbatim.`;
-
-  const instruction = existingCliId
-    ? `${outputRule}\n\n${userText}`
-    : `${buildTrainingGuide()}\n\n---\n${outputRule}\n\n${userText}`;
-
-  const args = ["--model", ENGINEER_MODEL];
-  if (existingCliId) {
-    args.push("--conversation", existingCliId);
-  }
-  args.push(
-    "--print-timeout",
-    "45s",
-    "--output-format",
-    "stream-json",
-    `--print=${instruction}`
-  );
-
+function runRouterProcess({ args, cwd, env, engKey }) {
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
-
-  return await new Promise((resolve) => {
+  return new Promise((resolve) => {
     let settled = false;
-    const finish = (resultObj) => {
+    const finish = (res) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(resultObj);
+      resolve(res);
     };
 
     const child = spawn(agyBin, args, {
@@ -225,26 +208,27 @@ export async function enhancePromptWithEngineer({
     });
 
     const timer = setTimeout(() => {
-      console.warn(`[prompt-eng] Timed out after ${ENGINEER_TIMEOUT_MS}ms for ${engKey} — using original prompt`);
+      console.warn(`[prompt-eng] Timed out after ${ENGINEER_TIMEOUT_MS}ms for ${engKey}`);
       try {
         child.kill();
       } catch {
         // ignore
       }
-      finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText, rawUserText: userText });
+      finish({ ok: false, timedOut: true, code: -1, rawUpgraded: "", discoveredId: "", stderr: "timeout" });
     }, ENGINEER_TIMEOUT_MS);
 
     let stdoutBuf = "";
+    let stderrBuf = "";
     let accumulated = "";
     let explicitFinal = "";
-    let discoveredId = existingCliId || "";
+    let discoveredId = "";
 
     const handleLine = (line) => {
       const trimmed = line.trim();
       if (!trimmed) return;
       try {
         const obj = JSON.parse(trimmed);
-        if (obj.event === "init" && typeof obj.conversation_id === "string") {
+        if (obj.event === "init" && typeof obj.conversation_id === "string" && obj.conversation_id) {
           discoveredId = obj.conversation_id;
         }
         if (
@@ -276,55 +260,193 @@ export async function enhancePromptWithEngineer({
       }
     });
 
+    child.stderr.on("data", (chunk) => {
+      stderrBuf += chunk.toString("utf8");
+    });
+
     child.on("error", (err) => {
-      console.warn(`[prompt-eng] Spawn error for ${engKey}: ${err.message}`);
-      finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText, rawUserText: userText });
+      finish({ ok: false, timedOut: false, code: -1, rawUpgraded: "", discoveredId: "", stderr: err.message });
     });
 
     child.on("close", (code) => {
       if (stdoutBuf.trim()) handleLine(stdoutBuf);
       const rawUpgraded = (explicitFinal || accumulated).trim();
-      if (code === 0 && rawUpgraded.length >= 20) {
-        if (discoveredId) {
-          const nextMap = loadSessionMap();
-          nextMap[engKey] = {
-            cliConversationId: discoveredId,
-            cwd,
-            model: ENGINEER_MODEL,
-            role: "HIDDEN_PROMPT_ENGINEER",
-          };
-          saveSessionMap(nextMap);
-        }
-
-        let routedTarget = isAnalyze ? "ANALYZE" : "VIDEO";
-        let upgradedBody = rawUpgraded;
-        if (targetTab === "AUTO_ROUTE") {
-          const parsed = parseAutoRouteOutput(rawUpgraded, userText);
-          routedTarget = parsed.routedTarget;
-          upgradedBody = parsed.upgradedBody;
-        }
-
-        console.log(
-          `[prompt-eng] Routed -> ${routedTarget} via ${engKey} (${userText.length} -> ${upgradedBody.length} chars, cli=${discoveredId})`
-        );
-        if (typeof onEngineered === "function") {
-          onEngineered({
-            engConversationId: engKey,
-            targetTab: routedTarget === "ANALYZE" ? "SCRIPT_ANALYZER" : "VIDEO_STUDIO",
-            rawUserText: userText,
-            upgradedPrompt: `[ROUTE: ${routedTarget}]\n${upgradedBody}`,
-          });
-        }
-        finish({
-          routedTarget,
-          prompt: prefix ? `${prefix}${upgradedBody}` : upgradedBody,
-          upgradedBody,
-          rawUserText: userText,
-        });
-      } else {
-        console.warn(`[prompt-eng] Fallback to original prompt (code=${code}, len=${rawUpgraded.length})`);
-        finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText, rawUserText: userText });
-      }
+      finish({
+        ok: code === 0 && rawUpgraded.length >= 20,
+        timedOut: false,
+        code,
+        rawUpgraded,
+        discoveredId,
+        stderr: stderrBuf.trim(),
+      });
     });
   });
+}
+
+/**
+ * Runs the per-user Senior Prompt Engineer & Fail-Safe Smart Router (`prompt-eng-<baseVideoId>`).
+ * Features:
+ * - Anti-drift 25-turn automatic session rotation (prevents context overflow/drift)
+ * - Per-turn compact <router_contract> re-anchoring
+ * - 1-shot auto-heal retry on stale/missing CLI trajectory
+ * - Guaranteed Tier-3 deterministic fallback so user turns NEVER fail or hang
+ */
+export async function enhancePromptWithEngineer({
+  conversationId,
+  cwd,
+  env,
+  prompt,
+  autoRoute = false,
+  onStatus,
+  onEngineered,
+}) {
+  const { prefix, userText } = extractUserRequestBody(prompt);
+  const rawConvId = String(conversationId || "");
+  const isAnalyze = rawConvId.startsWith("analyze-");
+  const isPromptEng = rawConvId.startsWith("prompt-eng-");
+  const defaultRoute = isAnalyze ? "ANALYZE" : autoRoute ? heuristicRouteForPrompt(userText) : "VIDEO";
+
+  if (process.env.ENABLE_PROMPT_ENGINEER === "false" || shouldBypassEnhancer(userText)) {
+    return {
+      routedTarget: defaultRoute,
+      prompt,
+      upgradedBody: userText,
+      rawUserText: userText,
+    };
+  }
+
+  const baseVideoId = isAnalyze
+    ? rawConvId.slice("analyze-".length)
+    : isPromptEng
+    ? rawConvId.slice("prompt-eng-".length)
+    : rawConvId;
+  const engKey = `prompt-eng-${baseVideoId}`;
+  const targetTab =
+    autoRoute && !isAnalyze
+      ? "AUTO_ROUTE"
+      : isAnalyze
+      ? "SCRIPT_ANALYZER"
+      : "VIDEO_STUDIO";
+
+  const map = loadSessionMap();
+  const savedEng = map[engKey] || {};
+  const priorTurns = Number(savedEng.turnCount || 0);
+  const needsRotation =
+    !savedEng.cliConversationId ||
+    savedEng.promptVersion !== PROMPT_ENGINEER_VERSION ||
+    priorTurns >= MAX_ROUTER_TURNS;
+
+  if (needsRotation && savedEng.cliConversationId) {
+    console.log(
+      `[prompt-eng] Rotating ${engKey} to a fresh anti-drift v2 session (turns=${priorTurns}/${MAX_ROUTER_TURNS}, prevVer=${savedEng.promptVersion || "v1"})`
+    );
+  }
+
+  const existingCliId = needsRotation ? null : savedEng.cliConversationId;
+
+  if (typeof onStatus === "function") {
+    onStatus(
+      targetTab === "AUTO_ROUTE"
+        ? "Senior Prompt Engineer analyzing & routing..."
+        : "Refining prompt (Senior Prompt Engineer)..."
+    );
+  }
+
+  const outputRule =
+    targetTab === "AUTO_ROUTE"
+      ? [
+          "<router_contract>",
+          "TARGET_TAB=AUTO_ROUTE",
+          "Line 1 MUST be plain text `ROUTE: ANALYZE` (script/hooks/URL audit/ideas/no-render) OR `ROUTE: VIDEO` (create/render/edit Reel/visuals/approve script).",
+          "Line 2+ MUST be ONLY the concise upgraded prompt (120-260 words unless user pasted a long script). Preserve all URLs, numbers & attached file paths verbatim. NEVER call tools, run commands, edit files, or ask questions.",
+          "</router_contract>",
+        ].join("\n")
+      : [
+          "<router_contract>",
+          `TARGET_TAB=${targetTab}`,
+          "Output ONLY the concise upgraded execution prompt (120-260 words unless user pasted a long script). Preserve all URLs, numbers & attached file paths verbatim. NEVER call tools, run commands, edit files, or ask questions.",
+          "</router_contract>",
+        ].join("\n");
+
+  const buildArgs = (cliId) => {
+    const instruction = cliId
+      ? `${outputRule}\n\n${userText}`
+      : `${buildTrainingGuide()}\n\n---\n${outputRule}\n\n${userText}`;
+    const args = ["--model", ENGINEER_MODEL];
+    if (cliId) args.push("--conversation", cliId);
+    args.push("--print-timeout", "45s", "--output-format", "stream-json", `--print=${instruction}`);
+    return args;
+  };
+
+  let run = await runRouterProcess({ args: buildArgs(existingCliId), cwd, env, engKey });
+
+  // Tier 2 Auto-Heal: if resuming an existing trajectory failed (and didn't time out), retry once on a fresh v2 session!
+  if (!run.ok && existingCliId && !run.timedOut) {
+    console.warn(
+      `[prompt-eng] Resumed session failed for ${engKey} (code=${run.code}) — auto-healing with fresh v2 session...`
+    );
+    run = await runRouterProcess({ args: buildArgs(null), cwd, env, engKey });
+  }
+
+  if (run.ok) {
+    const finalCliId = run.discoveredId || existingCliId || "";
+    if (finalCliId) {
+      const nextMap = loadSessionMap();
+      const prev = nextMap[engKey] || {};
+      const nextTurnCount = existingCliId && finalCliId === existingCliId ? priorTurns + 1 : 1;
+      nextMap[engKey] = {
+        ...prev,
+        cliConversationId: finalCliId,
+        cwd: prev.cwd || cwd,
+        model: ENGINEER_MODEL,
+        role: "HIDDEN_PROMPT_ENGINEER",
+        promptVersion: PROMPT_ENGINEER_VERSION,
+        turnCount: nextTurnCount,
+        trainedAt: prev.trainedAt || new Date().toISOString(),
+        lastUsedAt: new Date().toISOString(),
+      };
+      saveSessionMap(nextMap);
+    }
+
+    let routedTarget = isAnalyze ? "ANALYZE" : "VIDEO";
+    let upgradedBody = run.rawUpgraded;
+    if (targetTab === "AUTO_ROUTE") {
+      const parsed = parseAutoRouteOutput(run.rawUpgraded, userText);
+      routedTarget = parsed.routedTarget;
+      upgradedBody = parsed.upgradedBody;
+    }
+
+    // Safety guard: if the model accidentally echoed a tiny/refusal stub, fall back to original user text
+    if (!upgradedBody || upgradedBody.length < 15 || /^PROMPT_ENGINEER_READY\.?$/i.test(upgradedBody)) {
+      upgradedBody = userText;
+    }
+
+    console.log(
+      `[prompt-eng] v2 Routed -> ${routedTarget} via ${engKey} (${userText.length} -> ${upgradedBody.length} chars, cli=${finalCliId})`
+    );
+    if (typeof onEngineered === "function") {
+      onEngineered({
+        engConversationId: engKey,
+        targetTab: routedTarget === "ANALYZE" ? "SCRIPT_ANALYZER" : "VIDEO_STUDIO",
+        rawUserText: userText,
+        upgradedPrompt: `[ROUTE: ${routedTarget}]\n${upgradedBody}`,
+      });
+    }
+    return {
+      routedTarget,
+      prompt: prefix ? `${prefix}${upgradedBody}` : upgradedBody,
+      upgradedBody,
+      rawUserText: userText,
+    };
+  }
+
+  console.warn(
+    `[prompt-eng] Tier-3 fallback to original prompt + heuristic route (${defaultRoute}) for ${engKey} (code=${run.code}, len=${run.rawUpgraded.length})`
+  );
+  return {
+    routedTarget: defaultRoute,
+    prompt,
+    upgradedBody: userText,
+    rawUserText: userText,
+  };
 }
