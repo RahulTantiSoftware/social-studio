@@ -146,7 +146,9 @@ export async function enhancePromptWithEngineer({
   onEngineered,
 }) {
   const { prefix, userText } = extractUserRequestBody(prompt);
-  const isAnalyze = String(conversationId || "").startsWith("analyze-");
+  const rawConvId = String(conversationId || "");
+  const isAnalyze = rawConvId.startsWith("analyze-");
+  const isPromptEng = rawConvId.startsWith("prompt-eng-");
   const defaultRoute = isAnalyze ? "ANALYZE" : autoRoute ? heuristicRouteForPrompt(userText) : "VIDEO";
 
   if (process.env.ENABLE_PROMPT_ENGINEER === "false" || shouldBypassEnhancer(userText)) {
@@ -154,12 +156,15 @@ export async function enhancePromptWithEngineer({
       routedTarget: defaultRoute,
       prompt,
       upgradedBody: userText,
+      rawUserText: userText,
     };
   }
 
   const baseVideoId = isAnalyze
-    ? String(conversationId).slice("analyze-".length)
-    : String(conversationId);
+    ? rawConvId.slice("analyze-".length)
+    : isPromptEng
+    ? rawConvId.slice("prompt-eng-".length)
+    : rawConvId;
   const engKey = `prompt-eng-${baseVideoId}`;
   const targetTab = autoRoute && !isAnalyze
     ? "AUTO_ROUTE"
@@ -226,7 +231,7 @@ export async function enhancePromptWithEngineer({
       } catch {
         // ignore
       }
-      finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText });
+      finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText, rawUserText: userText });
     }, ENGINEER_TIMEOUT_MS);
 
     let stdoutBuf = "";
@@ -273,7 +278,7 @@ export async function enhancePromptWithEngineer({
 
     child.on("error", (err) => {
       console.warn(`[prompt-eng] Spawn error for ${engKey}: ${err.message}`);
-      finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText });
+      finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText, rawUserText: userText });
     });
 
     child.on("close", (code) => {
@@ -314,10 +319,11 @@ export async function enhancePromptWithEngineer({
           routedTarget,
           prompt: prefix ? `${prefix}${upgradedBody}` : upgradedBody,
           upgradedBody,
+          rawUserText: userText,
         });
       } else {
         console.warn(`[prompt-eng] Fallback to original prompt (code=${code}, len=${rawUpgraded.length})`);
-        finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText });
+        finish({ routedTarget: defaultRoute, prompt, upgradedBody: userText, rawUserText: userText });
       }
     });
   });

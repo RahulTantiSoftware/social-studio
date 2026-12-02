@@ -166,11 +166,6 @@ public class CreditService {
         if (owner == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found");
         }
-        String normalizedType = chatType != null ? chatType.trim().toUpperCase() : "VIDEO";
-        if ("PROMPT_ENGINEER".equals(normalizedType)) {
-            return new ChargeResult(owner.getCreditBalance(), owner.isUnlimitedCredits(), 0L);
-        }
-
         if (owner.isUnlimitedCredits()) {
             return new ChargeResult(Long.MAX_VALUE, true, 0L);
         }

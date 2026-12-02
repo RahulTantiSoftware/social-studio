@@ -660,6 +660,92 @@ function matchPromptRewrites(
   return out;
 }
 
+function isLegacyPromptDebugMessage(m: ChatMessageDto): boolean {
+  const txt = (m.content || "").trim();
+  if (m.role === "USER") {
+    return /^\[Auto-Rewrite for /i.test(txt);
+  }
+  return (
+    /^\[?ROUTE\s*:\s*(VIDEO|ANALYZE)\]?/i.test(txt) ||
+    /^PROMPT_ENGINEER_READY\.?$/i.test(txt)
+  );
+}
+
+/**
+ * Matches user messages in the Prompt Hub (`PROMPT_ENGINEER`) to the exact
+ * `[Routed from Prompt Engineer → ANALYZE/VIDEO]` turn logged in Analyze or Video chats
+ * so Admin sees which worker chat was chosen and can inspect/jump straight to it!
+ */
+function matchHubRoutedTraces(
+  hubMessages: ChatMessageDto[],
+  analyzeMessages: ChatMessageDto[],
+  videoMessages: ChatMessageDto[]
+): Record<string, PromptRewriteInfo> {
+  interface RoutedEntry {
+    route: "ANALYZE" | "VIDEO";
+    upgradedText: string;
+    createdAt: string;
+    ts: number;
+    used: boolean;
+  }
+
+  const entries: RoutedEntry[] = [];
+  const collect = (list: ChatMessageDto[], fallbackRoute: "ANALYZE" | "VIDEO") => {
+    for (const msg of list || []) {
+      if (msg.role !== "USER") continue;
+      const match = (msg.content || "").match(
+        /^\[Routed from Prompt Engineer(?:\s*(?:→|->)\s*(ANALYZE|VIDEO))?\]\s*([\s\S]+)$/i
+      );
+      if (!match) continue;
+      const route = (match[1]?.toUpperCase() as "ANALYZE" | "VIDEO") || fallbackRoute;
+      const upgradedText = (match[2] || "").trim();
+      if (!upgradedText) continue;
+      entries.push({
+        route,
+        upgradedText,
+        createdAt: msg.createdAt,
+        ts: Date.parse(msg.createdAt) || 0,
+        used: false,
+      });
+    }
+  };
+
+  collect(analyzeMessages, "ANALYZE");
+  collect(videoMessages, "VIDEO");
+  if (entries.length === 0) return {};
+
+  const out: Record<string, PromptRewriteInfo> = {};
+  for (const m of hubMessages) {
+    if (m.role !== "USER" || isLegacyPromptDebugMessage(m)) continue;
+    const rawLen = stripImageMarkdownLines(m.content || "").length;
+    const mainTs = Date.parse(m.createdAt) || 0;
+    let bestIdx = -1;
+    let bestDelta = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (e.used) continue;
+      // Routed message is logged right after the user sends their prompt (within -5s to +90s)
+      const delta = mainTs && e.ts ? e.ts - mainTs : 0;
+      if (delta >= -5000 && delta <= 120_000 && Math.abs(delta) < bestDelta) {
+        bestDelta = Math.abs(delta);
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      const e = entries[bestIdx];
+      e.used = true;
+      out[m.id] = {
+        route: e.route,
+        rawChars: rawLen,
+        upgradedChars: e.upgradedText.length,
+        upgradedText: e.upgradedText,
+        createdAt: e.createdAt,
+      };
+    }
+  }
+  return out;
+}
+
 async function triggerImageDownload(url: string, fileName: string) {
   try {
     const res = await fetch(url);
@@ -862,6 +948,8 @@ export function ChatsPanel({
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
   const [promptEngMessages, setPromptEngMessages] = useState<ChatMessageDto[]>([]);
+  const [analyzeTraceMessages, setAnalyzeTraceMessages] = useState<ChatMessageDto[]>([]);
+  const [videoTraceMessages, setVideoTraceMessages] = useState<ChatMessageDto[]>([]);
   const [expandedRewriteIds, setExpandedRewriteIds] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
@@ -931,10 +1019,13 @@ export function ChatsPanel({
       }
       setConversations(list);
       setPromptEngMessages([]);
+      setAnalyzeTraceMessages([]);
+      setVideoTraceMessages([]);
       setExpandedRewriteIds({});
       if (list.length > 0) {
         const target =
           (preferType && list.find((c) => (c.chatType || "VIDEO") === preferType)) ||
+          list.find((c) => c.chatType === "PROMPT_ENGINEER") ||
           list.find((c) => (c.chatType || "VIDEO") === "VIDEO") ||
           list[0];
         await openConversation(target, uid, true, list);
@@ -1015,20 +1106,42 @@ export function ChatsPanel({
         : conversationsApi.list();
       const candidateList = knownList || conversations;
       const isMainConv = (conv.chatType || "VIDEO") === "VIDEO";
+      const isHubConv = conv.chatType === "PROMPT_ENGINEER";
       const knownPeConv =
         isAdmin && isMainConv
           ? candidateList.find(
               (c) => c.chatType === "PROMPT_ENGINEER" && c.userId === conv.userId
             ) || null
           : null;
+      const knownAnalyzeConv =
+        isAdmin && isHubConv
+          ? candidateList.find(
+              (c) => c.chatType === "ANALYZE" && c.userId === conv.userId
+            ) || null
+          : null;
+      const knownVideoConv =
+        isAdmin && isHubConv
+          ? candidateList.find(
+              (c) => (c.chatType || "VIDEO") === "VIDEO" && c.userId === conv.userId
+            ) || null
+          : null;
+
       const pePromise = knownPeConv
         ? conversationsApi.messages(knownPeConv.id).catch(() => null)
         : Promise.resolve(null);
+      const analyzeTracePromise = knownAnalyzeConv
+        ? conversationsApi.messages(knownAnalyzeConv.id).catch(() => null)
+        : Promise.resolve(null);
+      const videoTracePromise = knownVideoConv
+        ? conversationsApi.messages(knownVideoConv.id).catch(() => null)
+        : Promise.resolve(null);
 
-      const [fetched, freshList, peFetched] = await Promise.all([
+      const [fetched, freshList, peFetched, analyzeTraceFetched, videoTraceFetched] = await Promise.all([
         conversationsApi.messages(conv.id),
         listPromise.catch(() => null),
         pePromise,
+        analyzeTracePromise,
+        videoTracePromise,
       ]);
       // Guard against stale async response if user already switched tabs or channels
       const sameChannel =
@@ -1049,6 +1162,12 @@ export function ChatsPanel({
               })
               .catch(() => {});
           }
+        }
+        if (analyzeTraceFetched) {
+          setAnalyzeTraceMessages(analyzeTraceFetched);
+        }
+        if (videoTraceFetched) {
+          setVideoTraceMessages(videoTraceFetched);
         }
         if (freshList) {
           setConversations(freshList);
@@ -1107,6 +1226,26 @@ export function ChatsPanel({
       );
       if (peConv && lastSseMessage.conversationId === peConv.id) {
         setPromptEngMessages((prev) =>
+          prev.some((m) => m.id === lastSseMessage.message.id)
+            ? prev
+            : [...prev, lastSseMessage.message]
+        );
+      }
+      const anConv = conversations.find(
+        (c) => c.chatType === "ANALYZE" && c.userId === selected.userId
+      );
+      if (anConv && lastSseMessage.conversationId === anConv.id) {
+        setAnalyzeTraceMessages((prev) =>
+          prev.some((m) => m.id === lastSseMessage.message.id)
+            ? prev
+            : [...prev, lastSseMessage.message]
+        );
+      }
+      const vidConv = conversations.find(
+        (c) => (c.chatType || "VIDEO") === "VIDEO" && c.userId === selected.userId
+      );
+      if (vidConv && lastSseMessage.conversationId === vidConv.id) {
+        setVideoTraceMessages((prev) =>
           prev.some((m) => m.id === lastSseMessage.message.id)
             ? prev
             : [...prev, lastSseMessage.message]
@@ -1639,14 +1778,20 @@ export function ChatsPanel({
       isAdmin && selected.userId && user?.id && selected.userId !== user.id
     );
     const activeChatModeLabel = isPromptEngTab
-      ? "Prompt Engineer"
+      ? "Prompt Hub"
       : isAnalyzeTab
       ? "Script & Analyze"
       : "Video Studio";
-    const promptRewritesByMsgId =
-      isAdmin && !isAnalyzeTab && !isPromptEngTab
+    const visibleMessages = isAdmin
+      ? messages
+      : messages.filter((m) => !isLegacyPromptDebugMessage(m));
+    const promptRewritesByMsgId = isAdmin
+      ? isPromptEngTab
+        ? matchHubRoutedTraces(messages, analyzeTraceMessages, videoTraceMessages)
+        : !isAnalyzeTab
         ? matchPromptRewrites(messages, promptEngMessages)
-        : {};
+        : {}
+      : {};
 
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
@@ -1708,7 +1853,7 @@ export function ChatsPanel({
                   onClick={() => {
                     viewingUserIdRef.current = user.id;
                     setViewingUserId(user.id);
-                    loadUserChat("VIDEO", user.id);
+                    loadUserChat("PROMPT_ENGINEER", user.id);
                   }}
                   className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-zinc-700 hover:text-white"
                 >
@@ -1830,10 +1975,7 @@ export function ChatsPanel({
                             setChannelMenuOpen(false);
                             viewingUserIdRef.current = u.id;
                             setViewingUserId(u.id);
-                            loadUserChat(
-                              u.id !== user?.id ? "PROMPT_ENGINEER" : "VIDEO",
-                              u.id
-                            );
+                            loadUserChat("PROMPT_ENGINEER", u.id);
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11px] transition ${
                             active
@@ -1875,26 +2017,26 @@ export function ChatsPanel({
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 text-center text-xs text-zinc-400">
               Loading synced conversation...
             </div>
-          ) : messages.length === 0 && !isStreamingHere ? (
+          ) : visibleMessages.length === 0 && !isStreamingHere ? (
             <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 text-center">
               <Sparkles className="mx-auto mb-2.5 h-7 w-7 text-indigo-400" />
               <div className="text-sm font-semibold text-white">
-                {isPromptEngTab
-                  ? `${activeChannelUser?.channelName || selected.username} — Prompt Engineer Ready`
-                  : isAnalyzeTab
+                {isAdmin && isPromptEngTab
+                  ? `${activeChannelUser?.channelName || selected.username} — Prompt Hub Ready`
+                  : isAdmin && isAnalyzeTab
                   ? `${activeChannelUser?.channelName || selected.username} — Script & Analyze Ready`
                   : "Ready to create & publish"}
               </div>
               <p className="mt-1 text-xs text-zinc-400">
-                {isPromptEngTab
-                  ? "Trained & standing by. Prompt rewrites appear here automatically whenever this channel sends a message."
-                  : isAnalyzeTab
-                  ? "Trained & ready (0 messages yet). Paste a Reel/Short URL or ask for a script to start analyzing."
+                {isAdmin && isPromptEngTab
+                  ? "Type any topic, Reel URL, or script — Prompt Engineer automatically routes to Analyze (Free) or Video Studio."
+                  : isAdmin && isAnalyzeTab
+                  ? "Trained & ready (0 messages yet). Routed Analyze turns and direct script audits appear here."
                   : "Attach a photo/PDF, paste a full script or Reel URL, or tap a quick prompt below."}
               </p>
             </div>
           ) : (
-            messages.map((m) => {
+            visibleMessages.map((m) => {
               const isUser = m.role === "USER";
               const rewriteInfo = isUser ? promptRewritesByMsgId[m.id] : undefined;
               const isRewriteOpen = Boolean(expandedRewriteIds[m.id]);
@@ -1965,8 +2107,8 @@ export function ChatsPanel({
                             </button>
                           )}
                           {!isAnalyzeTab &&
-                            !isPromptEngTab &&
                             !m.mediaAssetId &&
+                            !isLegacyPromptDebugMessage(m) &&
                             !/(production summary|video ready|google drive|final\s+video\s+is\s+ready|render(?:ed)?\s+(?:successfully|complete))/i.test(
                               m.content
                             ) &&
@@ -2054,7 +2196,31 @@ export function ChatsPanel({
                           >
                             {isRewriteOpen ? "Hide Rewrite" : "Show Rewrite"}
                           </button>
-                          {promptEngConv && (
+                          {isPromptEngTab ? (
+                            rewriteInfo.route === "ANALYZE" && analyzeConv ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openConversation(analyzeConv, analyzeConv.userId)
+                                }
+                                className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-md border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium text-violet-200 transition hover:bg-violet-500/25"
+                              >
+                                <span>Open Analyze</span>
+                                <ArrowRight className="h-2.5 w-2.5" />
+                              </button>
+                            ) : videoConv ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openConversation(videoConv, videoConv.userId)
+                                }
+                                className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+                              >
+                                <span>Open Video</span>
+                                <ArrowRight className="h-2.5 w-2.5" />
+                              </button>
+                            ) : null
+                          ) : promptEngConv ? (
                             <button
                               type="button"
                               onClick={() =>
@@ -2065,7 +2231,7 @@ export function ChatsPanel({
                               <span>Prompt Tab</span>
                               <ArrowRight className="h-2.5 w-2.5" />
                             </button>
-                          )}
+                          ) : null}
                         </div>
                       </div>
                       {isRewriteOpen && (
@@ -2277,7 +2443,6 @@ export function ChatsPanel({
 
           {!isAdmin &&
             user &&
-            !isPromptEngTab &&
             (user.creditBalance ?? 0) < (isAnalyzeTab ? 100 : 1000) && (
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
                 <span className="inline-flex items-center gap-1.5">
@@ -2352,9 +2517,7 @@ export function ChatsPanel({
                   ? "Add a follow-up prompt while AI is working..."
                   : isAnalyzeTab
                   ? "Paste an Instagram Reel / YouTube Short URL or topic to analyze..."
-                  : isPromptEngTab
-                  ? "Train or test Prompt Engineer..."
-                  : "Describe your Reel topic, paste a script, or ask to edit visuals..."
+                  : "Describe your Reel topic, paste a script or URL, or ask to edit visuals..."
               }
               className="max-h-[200px] min-h-[56px] w-full resize-none bg-transparent px-3.5 pb-1.5 pt-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
             />

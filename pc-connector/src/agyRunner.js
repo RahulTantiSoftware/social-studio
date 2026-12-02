@@ -762,6 +762,7 @@ function extractStreamEvent(line) {
 
 function spawnAgyProcess({
   linkedConversationId,
+  ttsConversationId = null,
   sessionKey,
   cliConversationId,
   cwd,
@@ -806,7 +807,7 @@ function spawnAgyProcess({
     maxVideoMinutes: safeMaxMins,
     remainingCredits: safeRemainingCredits,
     unlimitedCredits: Boolean(unlimitedCredits),
-    conversationId: linkedConversationId,
+    conversationId: ttsConversationId || linkedConversationId,
     requestId,
     elevenLabsConfig,
   });
@@ -898,6 +899,7 @@ function spawnAgyProcess({
       );
       spawnAgyProcess({
         linkedConversationId,
+        ttsConversationId,
         sessionKey,
         cliConversationId: null,
         cwd,
@@ -1002,7 +1004,10 @@ export async function runAgyTurn({
   remainingCredits = 0,
   unlimitedCredits = false,
   elevenLabsConfig = null,
+  promptHubMode = false,
   autoRoute = false,
+  baseVideoConversationId = null,
+  videoModel = "gemini-4-neon-xhigh",
   analyzeConversationId = null,
   analyzeModel = "gemini-4-neon-medium",
   analyzePromptPrefix = "",
@@ -1010,6 +1015,8 @@ export async function runAgyTurn({
   requestId,
   onStatus,
   onPromptEngineered,
+  onRoutedTurnStart,
+  onRoutedTurnDone,
   onChunk,
   onDone,
   onError,
@@ -1028,7 +1035,10 @@ export async function runAgyTurn({
       remainingCredits,
       unlimitedCredits,
       elevenLabsConfig,
+      promptHubMode,
       autoRoute,
+      baseVideoConversationId,
+      videoModel,
       analyzeConversationId,
       analyzeModel,
       analyzePromptPrefix,
@@ -1036,6 +1046,8 @@ export async function runAgyTurn({
       requestId,
       onStatus,
       onPromptEngineered,
+      onRoutedTurnStart,
+      onRoutedTurnDone,
       onChunk,
       onDone,
       onError,
@@ -1055,12 +1067,14 @@ export async function runAgyTurn({
   const isRemote = executionMode === "REMOTE";
   const isAnalyze = String(conversationId || "").startsWith("analyze-");
   const isPromptEng = String(conversationId || "").startsWith("prompt-eng-");
-  const baseVideoId = isAnalyze
+  const isHub = Boolean(promptHubMode || (isPromptEng && autoRoute));
+  const derivedBaseVideoId = isAnalyze
     ? String(conversationId).slice("analyze-".length)
     : isPromptEng
     ? String(conversationId).slice("prompt-eng-".length)
     : null;
-  const trainingKey = baseVideoId || conversationId;
+  const resolvedBaseVideoId = baseVideoConversationId || derivedBaseVideoId || conversationId;
+  const trainingKey = resolvedBaseVideoId;
   if (trainingInFlight.has(trainingKey)) {
     if (typeof onStatus === "function") {
       onStatus("Finishing initial 3-chat AI Studio training...");
@@ -1075,14 +1089,14 @@ export async function runAgyTurn({
   const map = loadSessionMap();
   const saved = map[sessionKey];
   const localSaved = map[conversationId];
-  const pairedVideoSaved = baseVideoId ? map[baseVideoId] : null;
+  const pairedVideoSaved = resolvedBaseVideoId ? map[resolvedBaseVideoId] : null;
   const cwd = (saved?.cwd && fs.existsSync(saved.cwd))
     ? saved.cwd
     : (localSaved?.cwd && fs.existsSync(localSaved.cwd))
     ? localSaved.cwd
     : (pairedVideoSaved?.cwd && fs.existsSync(pairedVideoSaved.cwd))
     ? pairedVideoSaved.cwd
-    : inferWorkspaceCwd(brainDir, baseVideoId || conversationId);
+    : inferWorkspaceCwd(brainDir, resolvedBaseVideoId);
 
   const cwdError = validateWorkspaceCwd(cwd);
   if (cwdError) {
@@ -1109,34 +1123,39 @@ export async function runAgyTurn({
     }
   }
 
-  // Run the per-user hidden Senior Prompt Engineer & Smart Auto-Router 3rd chat before dispatching
+  // Run the per-user Senior Prompt Engineer & Smart Router before dispatching
   let effectiveSessionKey = sessionKey;
   let effectiveTargetCliId = targetCliId;
   let effectiveTargetModel = targetModel;
   let effectiveRemainingCredits = remainingCredits;
   let effectiveUnlimitedCredits = unlimitedCredits;
+  let effectiveTtsConvId = isHub ? resolvedBaseVideoId : conversationId;
+  let routedConvId = null;
+  let routedTargetChoice = isAnalyze ? "ANALYZE" : "VIDEO";
 
-  if (!isPromptEng) {
+  if (isHub || !isPromptEng) {
     try {
       const engResult = await enhancePromptWithEngineer({
-        conversationId,
+        conversationId: isHub ? resolvedBaseVideoId : conversationId,
         cwd,
         env: buildChildEnv(),
         prompt: effectivePrompt,
-        autoRoute: Boolean(autoRoute && !isAnalyze),
+        autoRoute: Boolean((isHub || autoRoute) && !isAnalyze),
         onStatus,
-        onEngineered: onPromptEngineered,
+        // Never pollute the user-facing Prompt Hub chat with legacy [Auto-Rewrite] debug bubbles
+        onEngineered: isHub ? undefined : onPromptEngineered,
       });
 
       if (engResult && typeof engResult === "object") {
         effectivePrompt = engResult.prompt || effectivePrompt;
         const routedTarget = engResult.routedTarget || (isAnalyze ? "ANALYZE" : "VIDEO");
+        routedTargetChoice = routedTarget;
 
-        if (autoRoute && !isAnalyze && routedTarget === "ANALYZE") {
+        if ((isHub || autoRoute) && !isAnalyze && routedTarget === "ANALYZE") {
           // Route internally to the dedicated lightweight Analyze CLI session (0 ElevenLabs spend!)
-          // while streaming replies seamlessly into the creator's unified single chat!
-          const analyzeKey = analyzeConversationId || `analyze-${conversationId}`;
+          const analyzeKey = analyzeConversationId || `analyze-${resolvedBaseVideoId}`;
           const analyzeSaved = map[analyzeKey];
+          routedConvId = analyzeKey;
           effectiveSessionKey = isRemote ? `${analyzeKey}:REMOTE` : analyzeKey;
           effectiveTargetCliId = analyzeSaved?.cliConversationId || null;
           effectiveTargetModel =
@@ -1149,13 +1168,34 @@ export async function runAgyTurn({
             effectivePrompt = `${analyzePromptPrefix}${engResult.upgradedBody}`;
           }
           if (typeof onStatus === "function") {
-            onStatus("Analyzing & crafting script (Free • Fast mode)...");
+            onStatus("Prompt Engineer → Script & Analyze (Free)...");
           }
           console.log(
-            `[router] Auto-routed unified chat ${conversationId} -> ANALYZE session (${analyzeKey}, model=${effectiveTargetModel})`
+            `[router] Prompt Hub routed ${conversationId} -> ANALYZE (${analyzeKey}, model=${effectiveTargetModel})`
           );
-        } else if (autoRoute && !isAnalyze && routedTarget === "VIDEO") {
-          // Bridge the latest approved script/analysis reply from the single chat into VIDEO seamlessly
+          if (isHub && typeof onRoutedTurnStart === "function") {
+            onRoutedTurnStart({
+              targetConvId: analyzeKey,
+              routedTarget: "ANALYZE",
+              rawUserText: engResult.rawUserText || "",
+              upgradedBody: engResult.upgradedBody || "",
+            });
+          }
+        } else if ((isHub || autoRoute) && !isAnalyze && routedTarget === "VIDEO") {
+          // Route to Video Studio session (with approved script context bridged if present!)
+          const videoKey = resolvedBaseVideoId;
+          const videoSaved = map[videoKey];
+          routedConvId = isHub ? videoKey : null;
+          if (isHub) {
+            effectiveSessionKey = isRemote ? `${videoKey}:REMOTE` : videoKey;
+            effectiveTargetCliId = videoSaved?.cliConversationId || (isRemote ? null : videoKey);
+            effectiveTargetModel =
+              (videoModel && String(videoModel).trim()) ||
+              videoSaved?.model ||
+              "gemini-4-neon-xhigh";
+            effectiveRemainingCredits = remainingCredits;
+            effectiveUnlimitedCredits = unlimitedCredits;
+          }
           if (recentAssistantContext && String(recentAssistantContext).trim().length >= 80) {
             const marker = "\nUser request: ";
             const idx = effectivePrompt.lastIndexOf(marker);
@@ -1173,18 +1213,54 @@ export async function runAgyTurn({
             }
           }
           if (typeof onStatus === "function") {
-            onStatus("Producing video in Video Studio...");
+            onStatus("Prompt Engineer → Video Studio...");
+          }
+          console.log(
+            `[router] Prompt Hub routed ${conversationId} -> VIDEO (${videoKey}, model=${effectiveTargetModel})`
+          );
+          if (isHub && typeof onRoutedTurnStart === "function") {
+            onRoutedTurnStart({
+              targetConvId: videoKey,
+              routedTarget: "VIDEO",
+              rawUserText: engResult.rawUserText || "",
+              upgradedBody: engResult.upgradedBody || "",
+            });
           }
         }
       }
     } catch (err) {
       console.warn(`[prompt-eng] Unexpected error, falling back to original prompt: ${err.message}`);
+      if (isHub) {
+        const videoKey = resolvedBaseVideoId;
+        const videoSaved = map[videoKey];
+        routedConvId = videoKey;
+        effectiveSessionKey = isRemote ? `${videoKey}:REMOTE` : videoKey;
+        effectiveTargetCliId = videoSaved?.cliConversationId || (isRemote ? null : videoKey);
+        effectiveTargetModel = (videoModel && String(videoModel).trim()) || videoSaved?.model || "gemini-4-neon-xhigh";
+      }
     }
   }
+
+  const wrappedOnDone = (finalText, meta = {}) => {
+    if (isHub && routedConvId && typeof onRoutedTurnDone === "function") {
+      try {
+        onRoutedTurnDone({
+          targetConvId: routedConvId,
+          routedTarget: routedTargetChoice,
+          finalText,
+          executedCliId: meta?.executedCliId || "",
+        });
+      } catch (err) {
+        console.warn(`[router] onRoutedTurnDone error: ${err.message}`);
+      }
+    }
+    onDone(finalText, meta);
+  };
 
   const startTurn = () =>
     spawnAgyProcess({
       linkedConversationId: conversationId,
+      ttsConversationId: effectiveTtsConvId,
       sessionKey: effectiveSessionKey,
       cliConversationId: effectiveTargetCliId,
       cwd,
@@ -1199,7 +1275,7 @@ export async function runAgyTurn({
       allowFallback: true,
       onStatus,
       onChunk,
-      onDone,
+      onDone: wrappedOnDone,
       onError,
     });
 

@@ -217,7 +217,7 @@ public class ConversationController {
         return getOrProvisionUserConversations(target, true);
     }
 
-    private List<ConversationDto> getOrProvisionUserConversations(User targetUser, boolean includePromptEngineer) {
+    private List<ConversationDto> getOrProvisionUserConversations(User targetUser, boolean isAdminView) {
         List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(targetUser.getId());
         UserConversation videoConv = existing.stream()
                 .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()))
@@ -255,14 +255,14 @@ public class ConversationController {
             }
         }
 
-        // Auto-provision visible Prompt Engineer 3rd chat strictly for ADMIN views
-        if (includePromptEngineer && videoConv != null && promptEngConv == null) {
+        // Always auto-provision Prompt Engineer hub chat (primary entry chat that decides Analyze vs Video)
+        if (videoConv != null && promptEngConv == null) {
             String engAgyId = "prompt-eng-" + videoConv.getAgyConversationId();
             if (!conversationRepository.existsByAgyConversationId(engAgyId)) {
                 UserConversation created = new UserConversation();
                 created.setUser(videoConv.getUser());
                 created.setAgyConversationId(engAgyId);
-                created.setTitle(brand + " — Prompt Engineer");
+                created.setTitle(brand + " — Prompt Studio");
                 created.setChatType("PROMPT_ENGINEER");
                 created.setExecutionMode("LOCAL");
                 created.setModel("gemini-4-neon-low");
@@ -277,10 +277,18 @@ public class ConversationController {
             connectorHubService.sendSyncConfig();
         }
 
+        // Order: Prompt (front-door router hub) -> Analyze -> Video
+        // Creators connect directly to Prompt; Admin sees all 3 tabs in Prompt -> Analyze -> Video order.
         List<UserConversation> result = new ArrayList<>();
-        if (videoConv != null) result.add(videoConv);
-        if (analyzeConv != null) result.add(analyzeConv);
-        if (includePromptEngineer && promptEngConv != null) result.add(promptEngConv);
+        if (promptEngConv != null) {
+            result.add(promptEngConv);
+        }
+        if (isAdminView) {
+            if (analyzeConv != null) result.add(analyzeConv);
+            if (videoConv != null) result.add(videoConv);
+        } else if (result.isEmpty() && videoConv != null) {
+            result.add(videoConv);
+        }
         return result.stream()
                 .map(c -> ConversationDto.from(c, connectorHubService.getLiveTurn(c.getAgyConversationId())))
                 .toList();
@@ -512,7 +520,7 @@ public class ConversationController {
 
         // Enforce Admin-configured max video duration (default 0-3 min for creators; 0 = unlimited / long video allowed)
         int maxVideoMinutes = conv.getUser().getMaxVideoMinutes();
-        if (!"PROMPT_ENGINEER".equalsIgnoreCase(conv.getChatType()) && maxVideoMinutes > 0) {
+        if (maxVideoMinutes > 0) {
             PromptSafetyService.SafetyResult durationCheck = promptSafetyService.checkVideoDurationRequest(prompt, maxVideoMinutes);
             if (!durationCheck.safe()) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, durationCheck.reason());
@@ -606,12 +614,15 @@ public class ConversationController {
         // Resolve active ElevenLabs voice & synthesis config (user custom override ?? studio default)
         Map<String, Object> resolvedElevenLabs = elevenLabsConfigService.resolveForUser(convOwner).toMap();
 
+        boolean isPromptHub = "PROMPT_ENGINEER".equalsIgnoreCase(conv.getChatType());
+        boolean isAnalyzeDirect = "ANALYZE".equalsIgnoreCase(conv.getChatType());
+
         String wrappedPrompt;
-        if ("PROMPT_ENGINEER".equalsIgnoreCase(conv.getChatType())) {
-            wrappedPrompt = promptSafetyService.wrapForPromptEngineerOnly(prompt);
-        } else if ("ANALYZE".equalsIgnoreCase(conv.getChatType())) {
+        if (isAnalyzeDirect) {
             wrappedPrompt = promptSafetyService.wrapForAnalyzerExecution(prompt, maxVideoMinutes);
         } else {
+            // Both PROMPT_ENGINEER (front-door hub) and VIDEO carry full Video execution guardrails;
+            // if Prompt Engineer decides ROUTE: ANALYZE, worker swaps in analyzePromptPrefix automatically.
             wrappedPrompt = promptSafetyService.wrapForSafeExecution(
                     prompt,
                     maxVideoMinutes,
@@ -633,11 +644,22 @@ public class ConversationController {
                 ? "LOW"
                 : "NORMAL";
 
-        boolean isUnifiedVideoChat = "VIDEO".equalsIgnoreCase(conv.getChatType());
+        String baseVideoAgyId = conv.getAgyConversationId();
+        if (baseVideoAgyId.startsWith("prompt-eng-")) {
+            baseVideoAgyId = baseVideoAgyId.substring("prompt-eng-".length());
+        } else if (baseVideoAgyId.startsWith("analyze-")) {
+            baseVideoAgyId = baseVideoAgyId.substring("analyze-".length());
+        }
+
+        String videoModel = "gemini-4-neon-xhigh";
         String analyzeModel = "gemini-4-neon-medium";
         String recentAssistantContext = "";
-        if (isUnifiedVideoChat) {
-            String analyzeAgyId = "analyze-" + conv.getAgyConversationId();
+        if (isPromptHub) {
+            String analyzeAgyId = "analyze-" + baseVideoAgyId;
+            videoModel = conversationRepository.findByAgyConversationId(baseVideoAgyId)
+                    .map(UserConversation::getModel)
+                    .filter(m -> m != null && !m.isBlank())
+                    .orElse("gemini-4-neon-xhigh");
             analyzeModel = conversationRepository.findByAgyConversationId(analyzeAgyId)
                     .map(UserConversation::getModel)
                     .filter(m -> m != null && !m.isBlank())
@@ -649,6 +671,7 @@ public class ConversationController {
                 if (prev.getRole() == ChatMessage.Role.ASSISTANT
                         && prev.getMediaAssetId() == null
                         && prev.getContent() != null
+                        && !prev.getContent().trim().startsWith("[ROUTE:")
                         && prev.getContent().trim().length() >= 80) {
                     String txt = prev.getContent().trim();
                     recentAssistantContext = txt.length() > 3500 ? txt.substring(0, 3500) : txt;
@@ -670,9 +693,12 @@ public class ConversationController {
         chatPayload.put("remainingCredits", creditCharge.remainingCredits());
         chatPayload.put("unlimitedCredits", creditCharge.unlimited());
         chatPayload.put("elevenLabsConfig", resolvedElevenLabs);
-        chatPayload.put("autoRoute", isUnifiedVideoChat);
-        if (isUnifiedVideoChat) {
-            chatPayload.put("analyzeConversationId", "analyze-" + conv.getAgyConversationId());
+        chatPayload.put("promptHubMode", isPromptHub);
+        chatPayload.put("autoRoute", isPromptHub);
+        if (isPromptHub) {
+            chatPayload.put("baseVideoConversationId", baseVideoAgyId);
+            chatPayload.put("videoModel", videoModel);
+            chatPayload.put("analyzeConversationId", "analyze-" + baseVideoAgyId);
             chatPayload.put("analyzeModel", analyzeModel);
             chatPayload.put("analyzePromptPrefix", promptSafetyService.buildAnalyzerPrefix(maxVideoMinutes));
             if (!recentAssistantContext.isBlank()) {

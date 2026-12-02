@@ -871,29 +871,41 @@ public class ConnectorHubService {
                         ? GoogleDriveStorageService.viewUrl(GoogleDriveStorageService.extractFileId(saved.getR2VideoKey()))
                         : null;
 
-                // Attach clean video card message (with Google Drive review link) into chat
+                // Attach clean video card message (with Google Drive review link) into both Video chat AND Prompt Hub chat
                 if (saved.getConversation() != null) {
                     String turnId = "media-" + saved.getId() + "-" + (driveVideoId != null ? driveVideoId : "r2");
-                    if (!chatMessageRepository.existsByConversationIdAndSourceTurnId(saved.getConversation().getId(), turnId)) {
-                        ChatMessage msg = new ChatMessage();
-                        msg.setConversation(saved.getConversation());
-                        msg.setRole(ChatMessage.Role.ASSISTANT);
-                        msg.setContent(driveUrl != null
-                                ? "🎬 Video ready on Google Drive: **" + fileName + "**\nReview link: " + driveUrl
-                                : "Video ready: " + fileName);
-                        msg.setMediaAssetId(saved.getId());
-                        msg.setSourceTurnId(turnId);
-                        ChatMessage savedMsg = chatMessageRepository.save(msg);
+                    String cardContent = driveUrl != null
+                            ? "🎬 Video ready on Google Drive: **" + fileName + "**\nReview link: " + driveUrl
+                            : "Video ready: " + fileName;
 
-                        sseHubService.sendToUserOrAdmin(saved.getUser().getId(), "chat.message", Map.of(
-                                "conversationId", saved.getConversation().getId(),
-                                "agyConversationId", saved.getConversation().getAgyConversationId(),
-                                "id", savedMsg.getId(),
-                                "role", savedMsg.getRole().name(),
-                                "content", savedMsg.getContent(),
-                                "mediaAssetId", saved.getId(),
-                                "createdAt", savedMsg.getCreatedAt().toString()
-                        ));
+                    List<UserConversation> targets = new ArrayList<>();
+                    targets.add(saved.getConversation());
+                    String baseAgy = saved.getConversation().getAgyConversationId();
+                    if (baseAgy != null && !baseAgy.startsWith("prompt-eng-") && !baseAgy.startsWith("analyze-")) {
+                        conversationRepository.findByAgyConversationId("prompt-eng-" + baseAgy)
+                                .ifPresent(targets::add);
+                    }
+
+                    for (UserConversation targetConv : targets) {
+                        if (!chatMessageRepository.existsByConversationIdAndSourceTurnId(targetConv.getId(), turnId)) {
+                            ChatMessage msg = new ChatMessage();
+                            msg.setConversation(targetConv);
+                            msg.setRole(ChatMessage.Role.ASSISTANT);
+                            msg.setContent(cardContent);
+                            msg.setMediaAssetId(saved.getId());
+                            msg.setSourceTurnId(turnId);
+                            ChatMessage savedMsg = chatMessageRepository.save(msg);
+
+                            sseHubService.sendToUserOrAdmin(saved.getUser().getId(), "chat.message", Map.of(
+                                    "conversationId", targetConv.getId(),
+                                    "agyConversationId", targetConv.getAgyConversationId(),
+                                    "id", savedMsg.getId(),
+                                    "role", savedMsg.getRole().name(),
+                                    "content", savedMsg.getContent(),
+                                    "mediaAssetId", saved.getId(),
+                                    "createdAt", savedMsg.getCreatedAt().toString()
+                            ));
+                        }
                     }
                 }
 

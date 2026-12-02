@@ -53,6 +53,10 @@ const autoReplayedThisSession = new Set();
 function replayConversationTranscript(convId) {
   if (!convId) return 0;
   const isPromptEngineer = String(convId).startsWith("prompt-eng-");
+  // Prompt Engineer CLI transcript stores internal TARGET_TAB/ROUTE rewrites; never dump those raw into user-facing Prompt Hub chat
+  if (isPromptEngineer) {
+    return 0;
+  }
   const cliSession = getMappedCliSession(convId);
   const cliId = cliSession?.cliConversationId || convId;
 
@@ -250,8 +254,19 @@ function syncAllLinkedTranscripts() {
       console.warn(`[sync] Error reading ${convId}:`, err.message);
     }
 
-    // Also sync 2-way from the mapped PC `agy` CLI transcript (skip while web turn is running to avoid duplicates)
+    // Also sync 2-way from the mapped PC `agy` CLI transcript (skip while web turn is running to avoid duplicates,
+    // and NEVER dump internal Prompt Engineer CLI rewrites into user-facing prompt-eng-* hub chats!)
     try {
+      if (String(convId).startsWith("prompt-eng-")) {
+        const peCli = getMappedCliSession(convId)?.cliConversationId;
+        if (peCli) {
+          const pePath = path.join(CLI_BRAIN_DIR, peCli, ".system_generated", "logs", "transcript.jsonl");
+          if (fs.existsSync(pePath)) {
+            cliOffsets.set(peCli, fs.statSync(pePath).size);
+          }
+        }
+        continue;
+      }
       const cliSession = getMappedCliSession(convId);
       const cliId = cliSession?.cliConversationId;
       if (cliId && !isTurnActive(convId) && !isTrainingActive(convId)) {
@@ -527,7 +542,10 @@ function connect() {
         remainingCredits = 0,
         unlimitedCredits = false,
         elevenLabsConfig = null,
+        promptHubMode = false,
         autoRoute = false,
+        baseVideoConversationId = null,
+        videoModel = "gemini-4-neon-xhigh",
         analyzeConversationId = null,
         analyzeModel = "gemini-4-neon-medium",
         analyzePromptPrefix = "",
@@ -577,7 +595,10 @@ function connect() {
           remainingCredits: Number(remainingCredits || 0),
           unlimitedCredits: Boolean(unlimitedCredits),
           elevenLabsConfig: elevenLabsConfig && typeof elevenLabsConfig === "object" ? elevenLabsConfig : null,
+          promptHubMode: Boolean(promptHubMode),
           autoRoute: Boolean(autoRoute),
+          baseVideoConversationId: baseVideoConversationId || null,
+          videoModel: videoModel || "gemini-4-neon-xhigh",
           analyzeConversationId: analyzeConversationId || null,
           analyzeModel: analyzeModel || "gemini-4-neon-medium",
           analyzePromptPrefix: analyzePromptPrefix || "",
@@ -591,7 +612,49 @@ function connect() {
               status,
             });
           },
+          onRoutedTurnStart: ({ targetConvId, routedTarget, upgradedBody }) => {
+            if (!targetConvId || !upgradedBody) return;
+            const ts = new Date().toISOString();
+            sendReliable({
+              type: "transcript.delta",
+              conversationId: targetConvId,
+              offset: linkedOffsets.get(targetConvId) || 0,
+              messages: [
+                {
+                  role: "USER",
+                  content: `[Routed from Prompt Engineer → ${routedTarget}]\n${upgradedBody}`,
+                  sourceTurnId: `hub-in-${requestId}`,
+                  createdAt: ts,
+                },
+              ],
+            });
+          },
+          onRoutedTurnDone: ({ targetConvId, finalText, executedCliId }) => {
+            if (executedCliId) {
+              const ep = path.join(CLI_BRAIN_DIR, executedCliId, ".system_generated", "logs", "transcript.jsonl");
+              if (fs.existsSync(ep)) {
+                cliOffsets.set(executedCliId, fs.statSync(ep).size);
+              }
+            }
+            if (!targetConvId || !finalText) return;
+            const ts = new Date().toISOString();
+            sendReliable({
+              type: "transcript.delta",
+              conversationId: targetConvId,
+              offset: linkedOffsets.get(targetConvId) || 0,
+              messages: [
+                {
+                  role: "ASSISTANT",
+                  content: finalText,
+                  sourceTurnId: `hub-out-${requestId}`,
+                  createdAt: ts,
+                },
+              ],
+            });
+          },
           onPromptEngineered: ({ engConversationId, targetTab, rawUserText, upgradedPrompt }) => {
+            // Only log legacy [Auto-Rewrite] when Admin talks directly inside Video/Analyze (never in Prompt Hub mode)
+            if (promptHubMode) return;
             const ts = new Date().toISOString();
             sendReliable({
               type: "transcript.delta",
