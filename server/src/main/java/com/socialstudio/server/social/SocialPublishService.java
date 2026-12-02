@@ -10,6 +10,7 @@ import com.socialstudio.server.media.R2StorageService;
 import com.socialstudio.server.realtime.SseHubService;
 import com.socialstudio.server.repository.ChatMessageRepository;
 import com.socialstudio.server.repository.PublishJobRepository;
+import com.socialstudio.server.repository.UserConversationRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Async;
@@ -44,6 +45,7 @@ public class SocialPublishService {
 
     private final PublishJobRepository publishJobRepository;
     private final ChatMessageRepository chatMessageRepository;
+    private final UserConversationRepository conversationRepository;
     private final SocialOAuthService oauthService;
     private final R2StorageService r2StorageService;
     private final GoogleDriveStorageService googleDriveStorageService;
@@ -54,6 +56,7 @@ public class SocialPublishService {
     public SocialPublishService(
             PublishJobRepository publishJobRepository,
             ChatMessageRepository chatMessageRepository,
+            UserConversationRepository conversationRepository,
             SocialOAuthService oauthService,
             R2StorageService r2StorageService,
             GoogleDriveStorageService googleDriveStorageService,
@@ -62,6 +65,7 @@ public class SocialPublishService {
     ) {
         this.publishJobRepository = publishJobRepository;
         this.chatMessageRepository = chatMessageRepository;
+        this.conversationRepository = conversationRepository;
         this.oauthService = oauthService;
         this.r2StorageService = r2StorageService;
         this.googleDriveStorageService = googleDriveStorageService;
@@ -83,7 +87,7 @@ public class SocialPublishService {
 
             switch (account.getPlatform()) {
                 case YOUTUBE -> publishToYouTube(job, media, accessToken);
-                case INSTAGRAM -> publishToInstagram(job, media, account.getPlatformAccountId(), accessToken);
+                case INSTAGRAM -> publishToInstagram(job, media, account, accessToken);
                 case FACEBOOK -> publishToFacebook(job, media, account.getPlatformAccountId(), accessToken);
                 case GOOGLE_DRIVE -> throw new IllegalStateException("Google Drive is cloud storage, not a social publishing target");
             }
@@ -300,28 +304,59 @@ public class SocialPublishService {
                 .trim();
     }
 
-    private void publishToInstagram(PublishJob job, MediaAsset media, String igUserId, String accessToken) throws Exception {
-        String graphBase = oauthService.isDirectInstagramLoginConfigured()
+    private void publishToInstagram(PublishJob job, MediaAsset media, SocialAccount account, String accessToken) throws Exception {
+        String igUserId = account.getPlatformAccountId();
+        // Match exact Meta Graph host to the token type (IG* = Instagram Login API; EAA* = Facebook Login Graph API)
+        boolean isDirectIgToken = accessToken != null && accessToken.startsWith("IG");
+        String graphBase = (isDirectIgToken || (oauthService.isDirectInstagramLoginConfigured() && !isFacebookToken(accessToken)))
                 ? "https://graph.instagram.com/v21.0/"
                 : "https://graph.facebook.com/v21.0/";
 
-        String caption = buildCaption(job);
-        String creationId;
+        String caption = buildInstagramCaption(job);
+        int thumbOffsetMs = (media.getDurationSec() != null && media.getDurationSec() > 0 && media.getDurationSec() <= 2)
+                ? 500
+                : 2000;
+        String audioName = buildInstagramAudioName(account);
+        String creationId = null;
 
+        // Tier 1 (Primary in Production): Async HTTPS video_url pull (avoids Meta rupload.facebook.com 400 ProcessingFailedError on 40s+ Reels!)
+        String publicVideoUrl = null;
         if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
-            // Direct resumable binary upload from Google Drive bytes (no public URL needed!)
+            publicVideoUrl = oauthService.buildSignedMetaMediaUrl(media.getId(), "video", 1800);
+        } else if (r2StorageService.isConfigured() && media.getR2VideoKey() != null) {
+            publicVideoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(1));
+        }
+
+        if (publicVideoUrl != null && !publicVideoUrl.isBlank()) {
+            JsonNode container = createInstagramUrlContainer(
+                    graphBase, igUserId, publicVideoUrl, caption, thumbOffsetMs, audioName, accessToken
+            );
+            creationId = container.path("id").asString("");
+            if (creationId.isBlank()) {
+                log.warn("Instagram async video_url container failed for job {}: {} — checking resumable fallback",
+                        job.getId(), container);
+                if (!GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
+                    throw new IllegalStateException("Instagram container creation failed: " + extractMetaError(container));
+                }
+            } else {
+                log.info("Instagram Reels async video_url container created for job {} (id={})", job.getId(), creationId);
+            }
+        }
+
+        // Tier 2 (Fallback for localhost dev or if async URL fetch couldn't initialize): Direct Resumable Binary Upload (HTTP/1.1)
+        if (creationId == null || creationId.isBlank()) {
             byte[] videoBytes = loadVideoBytes(media);
-            String createForm = "media_type=REELS"
-                    + "&upload_type=resumable"
-                    + "&caption=" + enc(caption)
-                    + "&access_token=" + enc(accessToken);
-            JsonNode container = postForm(graphBase + igUserId + "/media", createForm);
+            JsonNode container = createInstagramResumableContainer(
+                    graphBase, igUserId, caption, thumbOffsetMs, audioName, accessToken
+            );
             creationId = container.path("id").asString("");
             String uploadUri = container.path("uri").asString("https://rupload.facebook.com/ig-api-upload/v21.0/" + creationId);
             if (creationId.isBlank()) {
-                throw new IllegalStateException("Instagram resumable container creation failed: " + container);
+                throw new IllegalStateException("Instagram resumable container creation failed: " + extractMetaError(container));
             }
             HttpRequest uploadReq = HttpRequest.newBuilder(URI.create(uploadUri))
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .timeout(Duration.ofMinutes(5))
                     .header("Authorization", "OAuth " + accessToken)
                     .header("offset", "0")
                     .header("file_size", String.valueOf(videoBytes.length))
@@ -332,43 +367,197 @@ public class SocialPublishService {
             if (uploadRes.statusCode() >= 300) {
                 throw new IllegalStateException("Instagram video upload failed (" + uploadRes.statusCode() + "): " + uploadRes.body());
             }
-        } else {
-            String signedVideoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(1));
-            if (signedVideoUrl == null) {
-                throw new IllegalStateException("Could not generate video URL for Instagram");
-            }
-            String createForm = "media_type=REELS"
-                    + "&video_url=" + enc(signedVideoUrl)
-                    + "&caption=" + enc(caption)
-                    + "&access_token=" + enc(accessToken);
-            JsonNode container = postForm(graphBase + igUserId + "/media", createForm);
-            creationId = container.path("id").asString("");
-            if (creationId.isBlank()) {
-                throw new IllegalStateException("Instagram container creation failed: " + container);
-            }
         }
 
         updateStatus(job, PublishJob.Status.PROCESSING, null, null, null);
 
-        // Poll container status up to 2 minutes
-        for (int attempt = 0; attempt < 24; attempt++) {
+        // Poll container status up to 4 minutes (48 x 5s) and NEVER call media_publish until FINISHED
+        String lastStatusCode = "IN_PROGRESS";
+        String lastStatusDetail = "";
+        boolean readyToPublish = false;
+        boolean alreadyPublished = false;
+        for (int attempt = 0; attempt < 48; attempt++) {
             Thread.sleep(5000);
             JsonNode statusNode = getJson(graphBase + creationId
-                    + "?fields=status_code&access_token=" + enc(accessToken));
-            String code = statusNode.path("status_code").asString("");
-            if ("FINISHED".equalsIgnoreCase(code)) break;
-            if ("ERROR".equalsIgnoreCase(code)) {
-                throw new IllegalStateException("Instagram media processing failed: " + statusNode);
+                    + "?fields=status_code,status&access_token=" + enc(accessToken));
+            lastStatusCode = statusNode.path("status_code").asString("");
+            lastStatusDetail = statusNode.path("status").asString("");
+            if ("FINISHED".equalsIgnoreCase(lastStatusCode)) {
+                readyToPublish = true;
+                break;
+            }
+            if ("PUBLISHED".equalsIgnoreCase(lastStatusCode)) {
+                alreadyPublished = true;
+                break;
+            }
+            if ("ERROR".equalsIgnoreCase(lastStatusCode) || "EXPIRED".equalsIgnoreCase(lastStatusCode)) {
+                throw new IllegalStateException("Instagram media processing failed (" + lastStatusCode + "): "
+                        + (!lastStatusDetail.isBlank() ? lastStatusDetail : statusNode.toString()));
             }
         }
 
-        String publishForm = "creation_id=" + enc(creationId) + "&access_token=" + enc(accessToken);
-        JsonNode pubRes = postForm(graphBase + igUserId + "/media_publish", publishForm);
-        String mediaId = pubRes.path("id").asString("");
-        if (mediaId.isBlank()) {
-            throw new IllegalStateException("Instagram publish failed: " + pubRes);
+        if (!readyToPublish && !alreadyPublished) {
+            throw new IllegalStateException(
+                    "Instagram is still processing this Reel after 4 minutes (status=" + lastStatusCode + "). Please retry."
+            );
         }
-        updateStatus(job, PublishJob.Status.PUBLISHED, mediaId, "https://www.instagram.com/", null);
+
+        String mediaId = creationId;
+        if (!alreadyPublished) {
+            String publishForm = "creation_id=" + enc(creationId) + "&access_token=" + enc(accessToken);
+            JsonNode pubRes = postForm(graphBase + igUserId + "/media_publish", publishForm);
+            mediaId = pubRes.path("id").asString("");
+            if (mediaId.isBlank()) {
+                throw new IllegalStateException("Instagram publish failed: " + extractMetaError(pubRes));
+            }
+        }
+
+        String permalink = fetchInstagramPermalink(graphBase, mediaId, accessToken, account.getAccountName());
+        updateStatus(job, PublishJob.Status.PUBLISHED, mediaId, permalink, null);
+    }
+
+    private JsonNode createInstagramUrlContainer(
+            String graphBase,
+            String igUserId,
+            String videoUrl,
+            String caption,
+            int thumbOffsetMs,
+            String audioName,
+            String accessToken
+    ) throws Exception {
+        String baseForm = "media_type=REELS"
+                + "&video_url=" + enc(videoUrl)
+                + "&share_to_feed=true"
+                + "&thumb_offset=" + thumbOffsetMs
+                + "&caption=" + enc(caption)
+                + "&access_token=" + enc(accessToken);
+        if (audioName != null && !audioName.isBlank()) {
+            JsonNode withAudio = postForm(graphBase + igUserId + "/media", baseForm + "&audio_name=" + enc(audioName));
+            if (!withAudio.path("id").asString("").isBlank()) {
+                return withAudio;
+            }
+            // Retry once cleanly without audio_name if Meta rejects audio_name for this account type
+            log.debug("Retrying Instagram URL container without audio_name: {}", withAudio);
+        }
+        return postForm(graphBase + igUserId + "/media", baseForm);
+    }
+
+    private JsonNode createInstagramResumableContainer(
+            String graphBase,
+            String igUserId,
+            String caption,
+            int thumbOffsetMs,
+            String audioName,
+            String accessToken
+    ) throws Exception {
+        String baseForm = "media_type=REELS"
+                + "&upload_type=resumable"
+                + "&share_to_feed=true"
+                + "&thumb_offset=" + thumbOffsetMs
+                + "&caption=" + enc(caption)
+                + "&access_token=" + enc(accessToken);
+        if (audioName != null && !audioName.isBlank()) {
+            JsonNode withAudio = postForm(graphBase + igUserId + "/media", baseForm + "&audio_name=" + enc(audioName));
+            if (!withAudio.path("id").asString("").isBlank()) {
+                return withAudio;
+            }
+        }
+        return postForm(graphBase + igUserId + "/media", baseForm);
+    }
+
+    private String fetchInstagramPermalink(String graphBase, String mediaId, String accessToken, String accountName) {
+        try {
+            JsonNode info = getJson(graphBase + mediaId + "?fields=permalink,shortcode&access_token=" + enc(accessToken));
+            String permalink = info.path("permalink").asString("");
+            if (!permalink.isBlank()) return permalink;
+            String shortcode = info.path("shortcode").asString("");
+            if (!shortcode.isBlank()) return "https://www.instagram.com/reel/" + shortcode + "/";
+        } catch (Exception e) {
+            log.debug("Could not fetch Instagram permalink for {}: {}", mediaId, e.getMessage());
+        }
+        String handle = accountName != null ? accountName.replaceFirst("^@", "").trim() : "";
+        return !handle.isBlank() ? "https://www.instagram.com/" + handle + "/reels/" : "https://www.instagram.com/";
+    }
+
+    private static boolean isFacebookToken(String token) {
+        return token != null && token.startsWith("EAA");
+    }
+
+    private static String buildInstagramAudioName(SocialAccount account) {
+        if (account == null || account.getAccountName() == null) return "";
+        String clean = account.getAccountName().replaceFirst("^@", "").replaceAll("[^a-zA-Z0-9._ -]", "").trim();
+        if (clean.isBlank()) return "";
+        String label = clean + " - Original Audio";
+        return label.length() > 60 ? label.substring(0, 60).trim() : label;
+    }
+
+    private static String extractMetaError(JsonNode node) {
+        if (node == null) return "Unknown Meta API error";
+        JsonNode err = node.path("error");
+        if (!err.isMissingNode() && !err.isNull()) {
+            String msg = err.path("error_user_msg").asString("");
+            if (msg.isBlank()) msg = err.path("message").asString("");
+            int code = err.path("code").asInt(0);
+            int sub = err.path("error_subcode").asInt(0);
+            if (!msg.isBlank()) {
+                return msg + (code > 0 ? " (code=" + code + (sub > 0 ? ", subcode=" + sub : "") + ")" : "");
+            }
+        }
+        return node.toString();
+    }
+
+    /**
+     * Formats an Instagram-native Reels caption following Meta best practices:
+     * - Strips YouTube-only tags (#shorts, #ytshorts, #youtubeshorts)
+     * - Avoids duplicate title if caption already begins with it
+     * - Caps hashtags at 30 (Instagram hard API limit) and caption length at 2,200 chars
+     */
+    public static String buildInstagramCaption(PublishJob job) {
+        String raw = buildCaptionStatic(job != null ? job.getTitle() : null, job != null ? job.getCaption() : null);
+        // Strip YouTube-only tags that hurt Instagram Reels quality
+        String cleaned = raw.replaceAll("(?i)(?:^|\\s)#(?:shorts|ytshorts|youtubeshorts)\\b", " ")
+                .replaceAll("[ \\t]{2,}", " ")
+                .replaceAll(" *\\n *", "\n")
+                .trim();
+
+        // Enforce Instagram's hard limit of 30 hashtags (deduplicated)
+        Matcher m = HASHTAG_PATTERN.matcher(cleaned);
+        StringBuffer sb = new StringBuffer();
+        Set<String> seenTags = new LinkedHashSet<>();
+        while (m.find()) {
+            String lower = m.group(1).toLowerCase();
+            if (seenTags.size() < 30 && seenTags.add(lower)) {
+                m.appendReplacement(sb, Matcher.quoteReplacement(m.group(0)));
+            } else {
+                m.appendReplacement(sb, "");
+            }
+        }
+        m.appendTail(sb);
+        cleaned = sb.toString()
+                .replaceAll("[ \\t]{2,}", " ")
+                .replaceAll("\\n{3,}", "\n\n")
+                .trim();
+
+        // Enforce Instagram's hard 2,200-character caption limit cleanly
+        if (cleaned.length() > 2180) {
+            int cut = cleaned.lastIndexOf('\n', 2180);
+            if (cut < 1800) cut = cleaned.lastIndexOf(' ', 2180);
+            if (cut < 1800) cut = 2180;
+            cleaned = cleaned.substring(0, cut).trim();
+        }
+        return cleaned;
+    }
+
+    private static String buildCaptionStatic(String title, String caption) {
+        String t = title != null ? title.trim() : "";
+        String c = caption != null ? caption.trim() : "";
+        if (t.isEmpty()) return c;
+        if (c.isEmpty()) return t;
+        String tClean = t.replaceAll("(?i)#shorts\\b", "").trim();
+        if (!tClean.isEmpty() && c.toLowerCase().startsWith(tClean.toLowerCase())) {
+            return c;
+        }
+        return tClean.isEmpty() ? c : tClean + "\n\n" + c;
     }
 
     private void publishToFacebook(PublishJob job, MediaAsset media, String pageId, String accessToken) throws Exception {
@@ -460,36 +649,49 @@ public class SocialPublishService {
                 "errorMessage", saved.getErrorMessage() != null ? saved.getErrorMessage() : ""
         ));
 
-        // Post final PUBLISHED / FAILED update straight into the linked Chat!
+        // Post final PUBLISHED / FAILED update straight into BOTH the Video chat AND main Prompt Hub chat!
         UserConversation conv = saved.getMediaAsset().getConversation();
         if (conv != null && (status == PublishJob.Status.PUBLISHED || status == PublishJob.Status.FAILED)) {
-            ChatMessage updateMsg = new ChatMessage();
-            updateMsg.setConversation(conv);
-            updateMsg.setRole(ChatMessage.Role.ASSISTANT);
-            updateMsg.setMediaAssetId(saved.getMediaAsset().getId());
+            String statusText;
             if (status == PublishJob.Status.PUBLISHED) {
                 if (saved.getScheduledAt() != null && saved.getScheduledAt().isAfter(Instant.now())) {
-                    updateMsg.setContent("🗓️ Scheduled on " + saved.getSocialAccount().getPlatform().name()
+                    statusText = "🗓️ Scheduled on " + saved.getSocialAccount().getPlatform().name()
                             + " (" + saved.getSocialAccount().getAccountName() + ") for " + saved.getScheduledAt()
-                            + ": " + saved.getPlatformPostUrl());
+                            + ": " + saved.getPlatformPostUrl();
                 } else {
-                    updateMsg.setContent("✅ Published to " + saved.getSocialAccount().getPlatform().name()
-                            + " (" + saved.getSocialAccount().getAccountName() + "): " + saved.getPlatformPostUrl());
+                    statusText = "✅ Published to " + saved.getSocialAccount().getPlatform().name()
+                            + " (" + saved.getSocialAccount().getAccountName() + "): " + saved.getPlatformPostUrl();
                 }
             } else {
-                updateMsg.setContent("❌ Upload to " + saved.getSocialAccount().getPlatform().name()
-                        + " failed: " + (saved.getErrorMessage() != null ? saved.getErrorMessage() : "Unknown error"));
+                statusText = "❌ Upload to " + saved.getSocialAccount().getPlatform().name()
+                        + " failed: " + (saved.getErrorMessage() != null ? saved.getErrorMessage() : "Unknown error");
             }
-            ChatMessage savedMsg = chatMessageRepository.save(updateMsg);
-            sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.message", Map.of(
-                    "conversationId", conv.getId(),
-                    "agyConversationId", conv.getAgyConversationId(),
-                    "id", savedMsg.getId(),
-                    "role", savedMsg.getRole().name(),
-                    "content", savedMsg.getContent(),
-                    "mediaAssetId", saved.getMediaAsset().getId(),
-                    "createdAt", savedMsg.getCreatedAt().toString()
-            ));
+
+            List<UserConversation> targets = new ArrayList<>();
+            targets.add(conv);
+            String agyId = conv.getAgyConversationId();
+            if (agyId != null && !agyId.startsWith("prompt-eng-") && !agyId.startsWith("analyze-")) {
+                conversationRepository.findByAgyConversationId("prompt-eng-" + agyId)
+                        .ifPresent(targets::add);
+            }
+
+            for (UserConversation targetConv : targets) {
+                ChatMessage updateMsg = new ChatMessage();
+                updateMsg.setConversation(targetConv);
+                updateMsg.setRole(ChatMessage.Role.ASSISTANT);
+                updateMsg.setMediaAssetId(saved.getMediaAsset().getId());
+                updateMsg.setContent(statusText);
+                ChatMessage savedMsg = chatMessageRepository.save(updateMsg);
+                sseHubService.sendToUserOrAdmin(targetConv.getUser().getId(), "chat.message", Map.of(
+                        "conversationId", targetConv.getId(),
+                        "agyConversationId", targetConv.getAgyConversationId(),
+                        "id", savedMsg.getId(),
+                        "role", savedMsg.getRole().name(),
+                        "content", savedMsg.getContent(),
+                        "mediaAssetId", saved.getMediaAsset().getId(),
+                        "createdAt", savedMsg.getCreatedAt().toString()
+                ));
+            }
         }
     }
 

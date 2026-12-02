@@ -121,10 +121,10 @@ function buildUploadPromptTemplate(
       ].join("\n");
     }
     return [
-      `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to Instagram Reels.`,
-      `- Create a viral Instagram Reels Caption with a hook, save/share/comment CTA, and 15+ niche Hashtags (#reels + topic tags).`,
+      `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to Instagram Reels (mobile-grade best practices):`,
+      `- Create a scroll-stopping Hindi/Hinglish Instagram Reels Caption (<=1,800 chars, NO #shorts, NO "Subscribe"): 2-line curiosity hook, key takeaways, Save + Share + Comment + Follow CTA, and 5-8 laser-targeted niche hashtags.`,
       ...(scheduleLine ? [scheduleLine] : []),
-      `- Upload to Instagram now and reply with the final Caption and live Instagram link.`,
+      `- Upload to Instagram Reels now (published to Reels + Main Grid automatically) and reply with the final Caption and live Instagram Reel link.`,
     ].join("\n");
   }
 
@@ -140,7 +140,7 @@ function buildUploadPromptTemplate(
     lines.push(`- Facebook: Viral Reels Caption with hook, CTA & trending hashtags.`);
   }
   if (hasIG) {
-    lines.push(`- Instagram: Viral Reels Caption with save/share CTA & #reels niche hashtags.`);
+    lines.push(`- Instagram: Mobile-grade Reels Caption (<=1,800 chars, Save/Share/Follow CTA, 5-8 focused niche hashtags — #shorts auto-stripped).`);
   }
   if (scheduleLine) {
     lines.push(scheduleLine);
@@ -468,8 +468,8 @@ export function VideosPanel({
         .join(", ");
       setChatNotice(
         scheduledIso
-          ? `Sent scheduled upload (${formatDateTime(scheduledIso)}) for ${chosenNames} to your Video Chat.`
-          : `Sent upload request for ${chosenNames} to your Video Chat.`
+          ? `Sent scheduled upload (${formatDateTime(scheduledIso)}) for ${chosenNames} to your Prompt Chat.`
+          : `Sent upload request for ${chosenNames} to your Prompt Chat.`
       );
       setPublishingVideo(null);
       await loadAll(true);

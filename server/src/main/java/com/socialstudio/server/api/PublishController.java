@@ -156,34 +156,47 @@ public class PublishController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied to video");
         }
         if (media.getSyncStatus() != MediaAsset.SyncStatus.READY) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Video is not synced to Cloudflare R2 yet");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Video is not synced to Google Drive yet");
         }
 
-        // Resolve target linked VIDEO conversation (never route uploads to ANALYZE or PROMPT_ENGINEER chats)
-        UserConversation conv = null;
+        // Resolve base VIDEO conversation (for workspace & Video CLI) AND front-door PROMPT_ENGINEER hub chat
+        UserConversation videoConv = null;
         if (req.conversationId() != null && !req.conversationId().isBlank()) {
             UserConversation candidate = conversationRepository.findById(req.conversationId()).orElse(null);
             if (isVideoConversation(candidate)) {
-                conv = candidate;
+                videoConv = candidate;
             }
         }
-        if (conv == null && isVideoConversation(media.getConversation())) {
-            conv = media.getConversation();
+        if (videoConv == null && isVideoConversation(media.getConversation())) {
+            videoConv = media.getConversation();
         }
-        if (conv == null && media.getUser() != null) {
-            conv = findVideoConversationForUser(media.getUser().getId());
+        if (videoConv == null && media.getUser() != null) {
+            videoConv = findVideoConversationForUser(media.getUser().getId());
         }
-        if (conv == null) {
-            conv = findVideoConversationForUser(user.getId());
+        if (videoConv == null) {
+            videoConv = findVideoConversationForUser(user.getId());
         }
-        if (conv == null) {
+        if (videoConv == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "No Video Studio conversation linked yet. Link a Video chat in the Chats tab first.");
         }
         if (media.getConversation() == null || !isVideoConversation(media.getConversation())) {
-            media.setConversation(conv);
+            media.setConversation(videoConv);
             mediaAssetRepository.save(media);
         }
+
+        // Route Upload Now into the main Prompt Hub chat (`prompt-eng-<baseId>`) so Creators & Admin see
+        // the upload request, progress, SEO package, and live links in the main Prompt chat (while executing in Video CLI).
+        String baseVideoAgyId = videoConv.getAgyConversationId();
+        final String ownerId = videoConv.getUser().getId();
+        UserConversation promptHubConv = conversationRepository.findByAgyConversationId("prompt-eng-" + baseVideoAgyId)
+                .orElseGet(() -> conversationRepository.findByUserIdOrderByLinkedAtDesc(ownerId).stream()
+                        .filter(c -> "PROMPT_ENGINEER".equalsIgnoreCase(c.getChatType())
+                                || (c.getAgyConversationId() != null && c.getAgyConversationId().startsWith("prompt-eng-")))
+                        .findFirst()
+                        .orElse(null));
+        boolean usePromptHub = promptHubConv != null;
+        UserConversation conv = usePromptHub ? promptHubConv : videoConv;
 
         List<String> targetLabels = new ArrayList<>();
         List<String> targetPlatforms = new ArrayList<>();
@@ -252,21 +265,29 @@ public class PublishController {
         emitChatMessage(conv, savedUserMsg);
 
         // 2. Dispatch structured upload task to the linked Antigravity Chat over WebSocket
+        boolean onlyInstagram = targetPlatforms.size() == 1 && targetPlatforms.contains("INSTAGRAM");
+        boolean includesInstagram = targetPlatforms.contains("INSTAGRAM");
         String scheduleField = scheduledIso != null ? ", scheduledAt:\"" + scheduledIso + "\"" : "";
-        String publishAction = validAccountIds.isEmpty()
-                ? "Prepare a FULL viral SEO package (High-CTR Hook Title <=70 chars with no < or >, engaging Description with hook + Comment CTA + Subscribe CTA + 10-15 hashtags, 15-20 Hindi+English search tags, categoryId, defaultLanguage, madeForKids=false) for "
-                  + String.join(", ", targetPlatforms) + " and proceed with uploading using your configured channel tools."
-                : "Create a FULL viral SEO package for " + String.join(", ", targetPlatforms)
-                  + ":\n"
-                  + "1) High-CTR curiosity/hook Title (<=70 chars, NO '<' or '>', include #shorts if 9:16)\n"
-                  + "2) Viral SEO Description (strong 2-line hook, key points, Comment/Homework CTA, Subscribe CTA, and 10-15 niche #hashtags)\n"
+        String seoChecklist = onlyInstagram
+                ? "1) Punchy Instagram Reels Hook Line (<=70 chars, curiosity/value, NO #shorts, NO < or >)\n"
+                  + "2) Mobile-Style Instagram Reels Caption (<=1,800 chars: 2-line scroll-stopping hook, bulleted key insight, Save + Share + Comment + Follow CTA — never 'Subscribe' — and 5-8 laser-targeted niche hashtags)\n"
+                  + "3) Keep language clean Hindi/Hinglish matching the voiceover (Social Studio publishes to BOTH Reels tab + Main Grid with share_to_feed=true & hero cover frame automatically)\n"
+                : "1) High-CTR curiosity/hook Title (<=70 chars, NO '<' or '>', include #shorts if 9:16 for YouTube — Instagram auto-strips #shorts)\n"
+                  + "2) Viral SEO Description/Caption (strong 2-line hook, key points, Comment/Save/Share CTA"
+                  + (includesInstagram ? ", <=1,900 chars total so it fits Instagram Reels cleanly, and 5-8 high-signal niche #hashtags" : ", Subscribe CTA, and 10-15 niche #hashtags") + ")\n"
                   + "3) 15-20 high-search YouTube SEO `tags` (mix of Hindi, Hinglish, and English keywords without '#')\n"
-                  + "4) Best YouTube `categoryId` ('27' Education, '28' Science & Tech, '24' Entertainment), `defaultLanguage` ('hi' or 'en'), and `madeForKids`: false\n"
+                  + "4) Best YouTube `categoryId` ('27' Education, '28' Science & Tech, '24' Entertainment), `defaultLanguage` ('hi' or 'en'), and `madeForKids`: false\n";
+        String publishAction = validAccountIds.isEmpty()
+                ? "Prepare a FULL viral SEO package for " + String.join(", ", targetPlatforms) + ":\n"
+                  + seoChecklist
+                  + "and proceed with uploading using your configured channel tools."
+                : "Create a FULL viral SEO package for " + String.join(", ", targetPlatforms) + ":\n"
+                  + seoChecklist
                   + "Then trigger the upload via POST https://studio.rivaanshprep.com/api/media/" + media.getId()
                   + "/publish with header 'Authorization: Bearer $CONNECTOR_TOKEN' and JSON body "
                   + "{socialAccountIds:" + validAccountIds + ", title, caption, tags, categoryId, defaultLanguage, madeForKids:false"
                   + scheduleField + ", visibility:\"" + visibility
-                  + "\"}. Reply ONLY with the final Title, Description, Tags, Category, and live post link.";
+                  + "\"}. Reply ONLY with the final Title, Description/Caption, Tags, Category, and live post link(s).";
 
         String chatPrompt = promptSafetyService.wrapForSafeExecution(
                 "UPLOAD VIDEO TASK:\n"
@@ -285,14 +306,25 @@ public class PublishController {
         if (connectorHubService.getStatus().online() && conv.getRunState() != UserConversation.RunState.RUNNING) {
             conv.setRunState(UserConversation.RunState.RUNNING);
             conversationRepository.save(conv);
-            dispatched = connectorHubService.sendToConnector(Map.of(
-                    "type", "chat.send",
-                    "requestId", requestId,
-                    "conversationId", conv.getAgyConversationId(),
-                    "prompt", chatPrompt,
-                    "executionMode", conv.getExecutionMode(),
-                    "model", conv.getModel() != null ? conv.getModel() : ""
-            ));
+            connectorHubService.markTurnStarted(conv.getAgyConversationId(), "Preparing upload...");
+            String videoModel = videoConv.getModel() != null && !videoConv.getModel().isBlank()
+                    ? videoConv.getModel()
+                    : "gemini-4-neon-xhigh";
+            java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+            payload.put("type", "chat.send");
+            payload.put("requestId", requestId);
+            payload.put("conversationId", conv.getAgyConversationId());
+            payload.put("prompt", chatPrompt);
+            payload.put("executionMode", videoConv.getExecutionMode() != null ? videoConv.getExecutionMode() : conv.getExecutionMode());
+            payload.put("model", conv.getModel() != null ? conv.getModel() : "");
+            payload.put("promptHubMode", usePromptHub);
+            payload.put("autoRoute", usePromptHub);
+            if (usePromptHub) {
+                payload.put("baseVideoConversationId", baseVideoAgyId);
+                payload.put("videoModel", videoModel);
+                payload.put("analyzeConversationId", "analyze-" + baseVideoAgyId);
+            }
+            dispatched = connectorHubService.sendToConnector(payload);
             if (!dispatched) {
                 conv.setRunState(UserConversation.RunState.IDLE);
                 conversationRepository.save(conv);
@@ -332,7 +364,7 @@ public class PublishController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied to video");
         }
         if (media.getSyncStatus() != MediaAsset.SyncStatus.READY) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Video is not synced to Cloudflare R2 yet");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Video is not synced to Google Drive yet");
         }
 
         List<PublishJobDto> created = new ArrayList<>();

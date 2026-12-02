@@ -112,6 +112,41 @@ public class SocialOAuthService {
         return frontendUrl;
     }
 
+    public String getPublicBaseUrl() {
+        return publicBaseUrl;
+    }
+
+    /**
+     * Builds a short-lived HMAC-SHA256 signed HTTPS URL that Meta's Instagram Reels crawler
+     * can fetch asynchronously (supports HEAD + Range GET) directly from the user's Google Drive.
+     * Returns null when publicBaseUrl is not HTTPS (e.g. localhost dev).
+     */
+    public String buildSignedMetaMediaUrl(String mediaId, String kind, long ttlSeconds) {
+        if (mediaId == null || mediaId.isBlank() || publicBaseUrl == null || !publicBaseUrl.startsWith("https://")) {
+            return null;
+        }
+        String normalizedKind = "thumb".equalsIgnoreCase(kind) ? "thumb" : "video";
+        long exp = Instant.now().getEpochSecond() + Math.max(60L, ttlSeconds);
+        String sig = sign("meta-media|" + mediaId + "|" + normalizedKind + "|" + exp);
+        String suffix = "thumb".equals(normalizedKind) ? "thumb.jpg" : "video.mp4";
+        return publicBaseUrl + "/api/media/meta-fetch/" + enc(mediaId) + "/" + exp + "/" + enc(sig) + "/" + suffix;
+    }
+
+    public boolean verifyMetaMediaSignature(String mediaId, String kind, long exp, String sig) {
+        if (mediaId == null || mediaId.isBlank() || sig == null || sig.isBlank()) {
+            return false;
+        }
+        if (Instant.now().getEpochSecond() > exp) {
+            return false;
+        }
+        String normalizedKind = "thumb".equalsIgnoreCase(kind) ? "thumb" : "video";
+        String expected = sign("meta-media|" + mediaId + "|" + normalizedKind + "|" + exp);
+        return MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                sig.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
     public String callbackUri(SocialAccount.Platform platform) {
         return publicBaseUrl + "/api/oauth/" + platform.name().toLowerCase() + "/callback";
     }

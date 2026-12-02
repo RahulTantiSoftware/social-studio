@@ -9,6 +9,8 @@ import com.socialstudio.server.media.R2StorageService;
 import com.socialstudio.server.realtime.SseHubService;
 import com.socialstudio.server.repository.MediaAssetRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
+import com.socialstudio.server.social.SocialOAuthService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -132,6 +134,7 @@ public class MediaController {
     private final UserConversationRepository conversationRepository;
     private final R2StorageService r2StorageService;
     private final GoogleDriveStorageService googleDriveStorageService;
+    private final SocialOAuthService oauthService;
     private final SseHubService sseHubService;
     private final Map<String, Instant> lastAutoDriveSync = new ConcurrentHashMap<>();
 
@@ -140,12 +143,14 @@ public class MediaController {
             UserConversationRepository conversationRepository,
             R2StorageService r2StorageService,
             GoogleDriveStorageService googleDriveStorageService,
+            SocialOAuthService oauthService,
             SseHubService sseHubService
     ) {
         this.mediaAssetRepository = mediaAssetRepository;
         this.conversationRepository = conversationRepository;
         this.r2StorageService = r2StorageService;
         this.googleDriveStorageService = googleDriveStorageService;
+        this.oauthService = oauthService;
         this.sseHubService = sseHubService;
     }
 
@@ -255,6 +260,55 @@ public class MediaController {
         out.put("remainingVideos", Math.min(keepLatest, all.size()));
         out.put("storage", storageStatus(user));
         return out;
+    }
+
+    /**
+     * Short-lived HMAC-SHA256 signed media stream endpoint used exclusively by Meta's
+     * Instagram Reels async ingestion crawler (`video_url` / `cover_url`).
+     * Supports both HEAD (probe) and Range GET directly from the user's Google Drive.
+     */
+    @RequestMapping(
+            value = "/meta-fetch/{id}/{exp}/{sig}/{fileName}",
+            method = {RequestMethod.GET, RequestMethod.HEAD}
+    )
+    public void metaSignedFetch(
+            @PathVariable String id,
+            @PathVariable long exp,
+            @PathVariable String sig,
+            @PathVariable String fileName,
+            @RequestHeader(value = "Range", required = false) String rangeHeader,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) throws Exception {
+        String kind = fileName != null && fileName.toLowerCase().endsWith(".jpg") ? "thumb" : "video";
+        if (!oauthService.verifyMetaMediaSignature(id, kind, exp, sig)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid or expired media signature");
+        }
+        MediaAsset asset = mediaAssetRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Media not found"));
+        if (asset.getSyncStatus() != MediaAsset.SyncStatus.READY) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Media not ready");
+        }
+
+        String key = "thumb".equals(kind) ? asset.getR2ThumbKey() : asset.getR2VideoKey();
+        String defaultContentType = "thumb".equals(kind) ? "image/jpeg" : "video/mp4";
+        boolean headOnly = "HEAD".equalsIgnoreCase(request.getMethod());
+
+        if (GoogleDriveStorageService.isDriveKey(key)) {
+            String fileId = GoogleDriveStorageService.extractFileId(key);
+            SocialAccount driveAcc = googleDriveStorageService.findDriveAccount(asset.getUser().getId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Google Drive not connected"));
+            response.setHeader("Content-Disposition", "inline; filename=\"" + ("thumb".equals(kind) ? "cover.jpg" : "reel.mp4") + "\"");
+            googleDriveStorageService.streamToResponse(driveAcc, fileId, rangeHeader, defaultContentType, response, headOnly);
+            return;
+        }
+
+        String presigned = r2StorageService.presignGetUrl(key, Duration.ofMinutes(15));
+        if (presigned != null) {
+            response.sendRedirect(presigned);
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Media file unavailable");
     }
 
     @GetMapping("/{id}/stream")

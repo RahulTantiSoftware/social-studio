@@ -296,10 +296,13 @@ export async function enhancePromptWithEngineer({
   cwd,
   env,
   prompt,
+  model = null,
   autoRoute = false,
   onStatus,
   onEngineered,
 }) {
+  const rawRouterModel = (model && String(model).trim()) || ENGINEER_MODEL;
+  const routerModel = /^gemini-3\.8-flash/i.test(rawRouterModel) ? "gemini-4-neon-low" : rawRouterModel;
   const { prefix, userText } = extractUserRequestBody(prompt);
   const rawConvId = String(conversationId || "");
   const isAnalyze = rawConvId.startsWith("analyze-");
@@ -372,7 +375,7 @@ export async function enhancePromptWithEngineer({
     const instruction = cliId
       ? `${outputRule}\n\n${userText}`
       : `${buildTrainingGuide()}\n\n---\n${outputRule}\n\n${userText}`;
-    const args = ["--model", ENGINEER_MODEL];
+    const args = ["--model", routerModel];
     if (cliId) args.push("--conversation", cliId);
     args.push("--print-timeout", "45s", "--output-format", "stream-json", `--print=${instruction}`);
     return args;
@@ -398,7 +401,7 @@ export async function enhancePromptWithEngineer({
         ...prev,
         cliConversationId: finalCliId,
         cwd: prev.cwd || cwd,
-        model: ENGINEER_MODEL,
+        model: routerModel,
         role: "HIDDEN_PROMPT_ENGINEER",
         promptVersion: PROMPT_ENGINEER_VERSION,
         turnCount: nextTurnCount,

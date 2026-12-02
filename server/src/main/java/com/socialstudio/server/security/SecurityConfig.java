@@ -62,7 +62,7 @@ public class SecurityConfig {
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers("/api/health", "/api/auth/login", "/api/auth/register", "/api/auth/capacity", "/api/auth/google/start", "/api/auth/google/callback", "/api/oauth/*/callback", "/api/payments/razorpay/webhook", "/ws/connector").permitAll()
+                        .requestMatchers("/api/health", "/api/auth/login", "/api/auth/register", "/api/auth/capacity", "/api/auth/google/start", "/api/auth/google/callback", "/api/oauth/*/callback", "/api/media/meta-fetch/**", "/api/payments/razorpay/webhook", "/ws/connector").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().permitAll()

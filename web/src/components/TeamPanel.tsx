@@ -383,7 +383,7 @@ export function TeamPanel({
     }
   }
 
-  async function handleSetModel(convId: string, model: string) {
+  async function handleSetModel(convId: string, model: string, chatLabel?: string) {
     setError(null);
     try {
       const updated = await conversationsApi.setModel(convId, model);
@@ -391,7 +391,7 @@ export function TeamPanel({
         prev.map((c) => (c.id === updated.id ? updated : c))
       );
       setNotice(
-        `Model updated to ${
+        `${chatLabel ? `${chatLabel} model` : "Model"} updated to ${
           MODEL_OPTIONS.find((m) => m.value === model)?.label || model || "Auto"
         }`
       );
@@ -631,10 +631,24 @@ export function TeamPanel({
               return true;
             })
             .map((u) => {
-            const linked =
-              allConvs.find(
-                (c) => c.userId === u.id && (c.chatType || "VIDEO") === "VIDEO"
-              ) || allConvs.find((c) => c.userId === u.id);
+            const userConvs = allConvs.filter((c) => c.userId === u.id);
+            const promptConv = userConvs.find(
+              (c) =>
+                c.chatType === "PROMPT_ENGINEER" ||
+                c.agyConversationId.startsWith("prompt-eng-")
+            );
+            const analyzeConv = userConvs.find(
+              (c) =>
+                c.chatType === "ANALYZE" ||
+                c.agyConversationId.startsWith("analyze-")
+            );
+            const videoConv = userConvs.find(
+              (c) =>
+                (c.chatType || "VIDEO") === "VIDEO" &&
+                !c.agyConversationId.startsWith("analyze-") &&
+                !c.agyConversationId.startsWith("prompt-eng-")
+            );
+            const linked = videoConv || userConvs[0];
             const isEditingConv = assigningUserId === u.id;
             const isSub = u.subscribed !== false;
             const isPendingSub = u.subscriptionStatus === "PENDING";
@@ -1096,19 +1110,72 @@ export function TeamPanel({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-zinc-400">AI Model (Per-Chat)</span>
-                      <select
-                        value={linked.model || ""}
-                        onChange={(e) => handleSetModel(linked.id, e.target.value)}
-                        className="rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-indigo-200 focus:border-indigo-500 focus:outline-none"
-                      >
-                        {MODEL_OPTIONS.map((opt) => (
-                          <option key={opt.value || "auto"} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="space-y-1.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                          AI Models (3 Chats)
+                        </span>
+                        <span className="whitespace-nowrap text-[10px] text-zinc-500">
+                          Prompt → Analyze → Video
+                        </span>
+                      </div>
+                      {[
+                        {
+                          key: "PROMPT",
+                          label: "Prompt",
+                          conv: promptConv,
+                          defaultModel: "gemini-4-neon-low",
+                          badgeCls:
+                            "border-violet-500/35 bg-violet-500/15 text-violet-300",
+                        },
+                        {
+                          key: "ANALYZE",
+                          label: "Analyze",
+                          conv: analyzeConv,
+                          defaultModel: "gemini-4-neon-medium",
+                          badgeCls:
+                            "border-sky-500/35 bg-sky-500/15 text-sky-300",
+                        },
+                        {
+                          key: "VIDEO",
+                          label: "Video",
+                          conv: videoConv || linked,
+                          defaultModel: "gemini-4-neon-xhigh",
+                          badgeCls:
+                            "border-indigo-500/35 bg-indigo-500/15 text-indigo-300",
+                        },
+                      ].map((row) =>
+                        row.conv ? (
+                          <div
+                            key={row.key}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <span
+                              className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${row.badgeCls}`}
+                            >
+                              {row.label}
+                            </span>
+                            <select
+                              aria-label={`@${u.username} ${row.label} chat AI model`}
+                              value={row.conv.model || row.defaultModel}
+                              onChange={(e) =>
+                                handleSetModel(
+                                  row.conv!.id,
+                                  e.target.value,
+                                  `@${u.username} ${row.label}`
+                                )
+                              }
+                              className="min-w-0 flex-1 max-w-[215px] rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-indigo-200 focus:border-indigo-500 focus:outline-none"
+                            >
+                              {MODEL_OPTIONS.map((opt) => (
+                                <option key={opt.value || "auto"} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : null
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <span className="inline-flex items-center gap-1.5 text-zinc-400">

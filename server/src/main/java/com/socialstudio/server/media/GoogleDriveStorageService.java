@@ -165,7 +165,42 @@ public class GoogleDriveStorageService {
             String defaultContentType,
             HttpServletResponse response
     ) throws Exception {
+        streamToResponse(driveAcc, fileId, rangeHeader, defaultContentType, response, false);
+    }
+
+    public void streamToResponse(
+            SocialAccount driveAcc,
+            String fileId,
+            String rangeHeader,
+            String defaultContentType,
+            HttpServletResponse response,
+            boolean headOnly
+    ) throws Exception {
         String accessToken = oauthService.getValidAccessToken(driveAcc);
+        if (headOnly) {
+            HttpRequest metaReq = HttpRequest.newBuilder(
+                            URI.create("https://www.googleapis.com/drive/v3/files/" + fileId + "?fields=size,mimeType"))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            HttpResponse<String> metaRes = httpClient.send(metaReq, HttpResponse.BodyHandlers.ofString());
+            if (metaRes.statusCode() >= 300) {
+                response.setStatus(metaRes.statusCode());
+                return;
+            }
+            JsonNode meta = objectMapper.readTree(metaRes.body());
+            String mime = meta.path("mimeType").asString("");
+            long size = parseLong(meta.path("size").asString("0"));
+            response.setStatus(HttpServletResponse.SC_OK);
+            response.setHeader("Accept-Ranges", "bytes");
+            response.setHeader("Cache-Control", "private, max-age=1800");
+            response.setContentType(!mime.isBlank() ? mime : defaultContentType);
+            if (size > 0) {
+                response.setHeader("Content-Length", String.valueOf(size));
+            }
+            return;
+        }
+
         var builder = HttpRequest.newBuilder(
                         URI.create("https://www.googleapis.com/drive/v3/files/" + fileId + "?alt=media"))
                 .header("Authorization", "Bearer " + accessToken)

@@ -1007,6 +1007,7 @@ export async function runAgyTurn({
   attachments = [],
   executionMode = "LOCAL",
   model = null,
+  promptEngineerModel = null,
   priority = "NORMAL",
   maxVideoMinutes = 0,
   remainingCredits = 0,
@@ -1038,6 +1039,7 @@ export async function runAgyTurn({
       attachments,
       executionMode,
       model,
+      promptEngineerModel,
       priority,
       maxVideoMinutes,
       remainingCredits,
@@ -1148,6 +1150,7 @@ export async function runAgyTurn({
         cwd,
         env: buildChildEnv(),
         prompt: effectivePrompt,
+        model: (promptEngineerModel && String(promptEngineerModel).trim()) || (isPromptEng ? targetModel : null),
         autoRoute: Boolean((isHub || autoRoute) && !isAnalyze),
         onStatus,
         // Never pollute the user-facing Prompt Hub chat with legacy [Auto-Rewrite] debug bubbles

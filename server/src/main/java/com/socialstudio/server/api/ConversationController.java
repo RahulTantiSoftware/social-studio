@@ -157,7 +157,55 @@ public class ConversationController {
     public record ModelRequest(String model) {}
 
     @GetMapping("/admin/conversations")
+    @Transactional
     public List<ConversationDto> listAllConversationsAdmin() {
+        // Ensure every user with a VIDEO chat also has their paired ANALYZE and PROMPT_ENGINEER rows
+        // so Admin can inspect & configure models for all 3 chats per user from Team Settings.
+        boolean syncNeeded = false;
+        List<UserConversation> existing = conversationRepository.findAll();
+        for (UserConversation conv : existing) {
+            String ct = conv.getChatType();
+            if (ct != null && !ct.isBlank() && !"VIDEO".equalsIgnoreCase(ct)) {
+                continue;
+            }
+            String baseId = conv.getAgyConversationId();
+            if (baseId == null || baseId.isBlank() || baseId.startsWith("analyze-") || baseId.startsWith("prompt-eng-")) {
+                continue;
+            }
+            String brand = (conv.getUser().getChannelName() != null && !conv.getUser().getChannelName().isBlank())
+                    ? conv.getUser().getChannelName()
+                    : conv.getUser().getUsername();
+            String analyzeId = "analyze-" + baseId;
+            if (!conversationRepository.existsByAgyConversationId(analyzeId)) {
+                UserConversation a = new UserConversation();
+                a.setUser(conv.getUser());
+                a.setAgyConversationId(analyzeId);
+                a.setTitle(brand + " — Script & Analyze");
+                a.setChatType("ANALYZE");
+                a.setExecutionMode(conv.getExecutionMode() != null ? conv.getExecutionMode() : "LOCAL");
+                a.setModel("gemini-4-neon-medium");
+                a.setWatchedVideoDir(conv.getWatchedVideoDir());
+                conversationRepository.save(a);
+                syncNeeded = true;
+            }
+            String promptId = "prompt-eng-" + baseId;
+            if (!conversationRepository.existsByAgyConversationId(promptId)) {
+                UserConversation p = new UserConversation();
+                p.setUser(conv.getUser());
+                p.setAgyConversationId(promptId);
+                p.setTitle(brand + " — Prompt Studio");
+                p.setChatType("PROMPT_ENGINEER");
+                p.setExecutionMode(conv.getExecutionMode() != null ? conv.getExecutionMode() : "LOCAL");
+                p.setModel("gemini-4-neon-low");
+                p.setWatchedVideoDir(conv.getWatchedVideoDir());
+                conversationRepository.save(p);
+                syncNeeded = true;
+            }
+        }
+        if (syncNeeded) {
+            conversationRepository.flush();
+            connectorHubService.sendSyncConfig();
+        }
         return conversationRepository.findAll().stream()
                 .map(ConversationDto::from)
                 .toList();
@@ -653,8 +701,15 @@ public class ConversationController {
 
         String videoModel = "gemini-4-neon-xhigh";
         String analyzeModel = "gemini-4-neon-medium";
+        String promptEngineerModel = conversationRepository.findByAgyConversationId("prompt-eng-" + baseVideoAgyId)
+                .map(UserConversation::getModel)
+                .filter(m -> m != null && !m.isBlank())
+                .orElse("gemini-4-neon-low");
         String recentAssistantContext = "";
         if (isPromptHub) {
+            if (conv.getModel() != null && !conv.getModel().isBlank()) {
+                promptEngineerModel = conv.getModel();
+            }
             String analyzeAgyId = "analyze-" + baseVideoAgyId;
             videoModel = conversationRepository.findByAgyConversationId(baseVideoAgyId)
                     .map(UserConversation::getModel)
@@ -688,6 +743,7 @@ public class ConversationController {
         chatPayload.put("attachments", attachmentPayloads);
         chatPayload.put("executionMode", execMode);
         chatPayload.put("model", conv.getModel() != null ? conv.getModel() : "");
+        chatPayload.put("promptEngineerModel", promptEngineerModel);
         chatPayload.put("priority", priority);
         chatPayload.put("maxVideoMinutes", maxVideoMinutes);
         chatPayload.put("remainingCredits", creditCharge.remainingCredits());
