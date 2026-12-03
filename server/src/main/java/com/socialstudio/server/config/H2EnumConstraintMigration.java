@@ -32,6 +32,18 @@ public class H2EnumConstraintMigration implements ApplicationRunner {
             log.debug("Skipping SOCIAL_ACCOUNTS.PLATFORM migration: {}", e.getMessage());
         }
         try {
+            jdbcTemplate.execute("ALTER TABLE USER_CONVERSATIONS ALTER COLUMN CHAT_TYPE VARCHAR(24)");
+            log.info("Ensured USER_CONVERSATIONS.CHAT_TYPE is VARCHAR(24) (supports FLOW_* chats)");
+        } catch (Exception e) {
+            log.debug("Skipping USER_CONVERSATIONS.CHAT_TYPE migration: {}", e.getMessage());
+        }
+        try {
+            jdbcTemplate.execute("ALTER TABLE CREDIT_TRANSACTIONS ALTER COLUMN TYPE VARCHAR(32) NOT NULL");
+            log.info("Ensured CREDIT_TRANSACTIONS.TYPE is VARCHAR(32) (supports FLOW_VIDEO_USAGE)");
+        } catch (Exception e) {
+            log.debug("Skipping CREDIT_TRANSACTIONS.TYPE migration: {}", e.getMessage());
+        }
+        try {
             int repaired = jdbcTemplate.update(
                     "UPDATE MEDIA_ASSETS SET SYNC_STATUS = 'READY' WHERE SYNC_STATUS <> 'READY' AND DRIVE_FILE_ID IS NOT NULL AND DRIVE_FILE_ID <> ''"
             );

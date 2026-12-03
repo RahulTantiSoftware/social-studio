@@ -37,6 +37,12 @@ export interface UserDto {
   studioTrainedAt?: string | null;
   acquisitionSource?: string | null;
   referralCount?: number;
+  flowStudioEnabled?: boolean;
+  flowModel?: "VEO_3_1_LITE" | "OMNI_1_1" | "OMNI_1_2" | string;
+  flowAudioMode?: "ELEVENLABS_VO" | "NATIVE_LIPSYNC" | string;
+  flowGenerationMode?: "IMAGE_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
+  flowScenesGenerated?: number;
+  flowCreditsUsed?: number;
   deletedAt?: string | null;
   purgeAt?: string | null;
   createdAt: string;
@@ -232,7 +238,55 @@ export const authApi = {
     apiFetch<UserElevenLabsConfigDto>("/api/auth/elevenlabs/voices/refresh", {
       method: "POST",
     }),
+  getFlowConfig: () => apiFetch<UserFlowConfigDto>("/api/auth/flow/config"),
+  updateFlowConfig: (payload: UpdateUserFlowConfigPayload) =>
+    apiFetch<UserFlowConfigDto>("/api/auth/flow/config", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
 };
+
+export interface FlowModelOptionDto {
+  id: "VEO_3_1_LITE" | "OMNI_1_1" | "OMNI_1_2" | string;
+  label: string;
+  flowUiLabel: string;
+  creditsPerScene: number;
+  badge: string;
+  description: string;
+}
+
+export interface FlowPricingConfigDto {
+  veo31LiteCredits: number;
+  omni11Credits: number;
+  omni12Credits: number;
+  imageCredits: number;
+}
+
+export interface UserFlowConfigDto {
+  enabled: boolean;
+  model: "VEO_3_1_LITE" | "OMNI_1_1" | "OMNI_1_2" | string;
+  modelLabel: string;
+  audioMode: "ELEVENLABS_VO" | "NATIVE_LIPSYNC" | string;
+  generationMode: "IMAGE_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
+  creditsPerScene: number;
+  imageCredits: number;
+  flowScenesGenerated: number;
+  flowCreditsUsed: number;
+  pricing: FlowPricingConfigDto;
+  models: FlowModelOptionDto[];
+}
+
+export interface UpdateUserFlowConfigPayload {
+  model?: "VEO_3_1_LITE" | "OMNI_1_1" | "OMNI_1_2" | string;
+  audioMode?: "ELEVENLABS_VO" | "NATIVE_LIPSYNC" | string;
+  generationMode?: "IMAGE_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
+}
+
+export interface AdminFlowPricingResponseDto {
+  pricing: FlowPricingConfigDto;
+  models: FlowModelOptionDto[];
+  imageCredits: number;
+}
 
 export interface ElevenLabsVoiceConfigDto {
   voiceId: string;
@@ -371,7 +425,7 @@ export interface ConversationDto {
   runState: "IDLE" | "RUNNING";
   executionMode?: "LOCAL" | "REMOTE";
   model?: string | null;
-  chatType?: "VIDEO" | "ANALYZE" | "PROMPT_ENGINEER";
+  chatType?: "VIDEO" | "ANALYZE" | "PROMPT_ENGINEER" | "FLOW_PROMPT" | "FLOW_ANALYZE" | "FLOW_VIDEO";
   lastSyncedOffset: number;
   linkedAt: string;
   liveStatus?: string | null;
@@ -412,6 +466,7 @@ export const adminUsersApi = {
       dailyVideoLimit?: number;
       maxVideoMinutes?: number;
       resetElevenLabsCredits?: boolean;
+      flowStudioEnabled?: boolean;
     }
   ) =>
     apiFetch<UserDto>(`/api/admin/users/${id}`, {
@@ -1041,4 +1096,15 @@ export const adminCreditsApi = {
     }),
   deleteCoupon: (id: string) =>
     apiFetch<void>(`/api/admin/credits/coupons/${id}`, { method: "DELETE" }),
+  getFlowPricing: () =>
+    apiFetch<AdminFlowPricingResponseDto>("/api/admin/credits/flow-pricing"),
+  updateFlowPricing: (payload: {
+    veo31LiteCredits?: number;
+    omni11Credits?: number;
+    omni12Credits?: number;
+  }) =>
+    apiFetch<AdminFlowPricingResponseDto>("/api/admin/credits/flow-pricing", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
 };

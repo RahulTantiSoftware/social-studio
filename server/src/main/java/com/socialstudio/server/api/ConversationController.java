@@ -3,6 +3,7 @@ package com.socialstudio.server.api;
 import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
 import com.socialstudio.server.billing.ElevenLabsConfigService;
+import com.socialstudio.server.billing.FlowConfigService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.User;
@@ -121,6 +122,7 @@ public class ConversationController {
     private final CreditService creditService;
     private final CreditCheckoutService creditCheckoutService;
     private final ElevenLabsConfigService elevenLabsConfigService;
+    private final FlowConfigService flowConfigService;
 
     public ConversationController(
             UserConversationRepository conversationRepository,
@@ -133,7 +135,8 @@ public class ConversationController {
             R2StorageService r2StorageService,
             CreditService creditService,
             CreditCheckoutService creditCheckoutService,
-            ElevenLabsConfigService elevenLabsConfigService
+            ElevenLabsConfigService elevenLabsConfigService,
+            FlowConfigService flowConfigService
     ) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
@@ -146,6 +149,7 @@ public class ConversationController {
         this.creditService = creditService;
         this.creditCheckoutService = creditCheckoutService;
         this.elevenLabsConfigService = elevenLabsConfigService;
+        this.flowConfigService = flowConfigService;
     }
 
     @GetMapping("/connector/status")
@@ -169,7 +173,9 @@ public class ConversationController {
                 continue;
             }
             String baseId = conv.getAgyConversationId();
-            if (baseId == null || baseId.isBlank() || baseId.startsWith("analyze-") || baseId.startsWith("prompt-eng-")) {
+            if (baseId == null || baseId.isBlank()
+                    || baseId.startsWith("analyze-") || baseId.startsWith("prompt-eng-")
+                    || baseId.startsWith("flow-prompt-") || baseId.startsWith("flow-analyze-") || baseId.startsWith("flow-video-")) {
                 continue;
             }
             String brand = (conv.getUser().getChannelName() != null && !conv.getUser().getChannelName().isBlank())
@@ -200,6 +206,10 @@ public class ConversationController {
                 p.setWatchedVideoDir(conv.getWatchedVideoDir());
                 conversationRepository.save(p);
                 syncNeeded = true;
+            }
+            // Provision separate 3 Google Flow chats ONLY when user has flowStudioEnabled == true
+            if (conv.getUser().isFlowStudioEnabled()) {
+                syncNeeded |= ensureFlowConversationsForBase(conv, brand);
             }
         }
         if (syncNeeded) {
@@ -279,6 +289,18 @@ public class ConversationController {
                 .filter(c -> "PROMPT_ENGINEER".equalsIgnoreCase(c.getChatType()))
                 .findFirst()
                 .orElse(null);
+        UserConversation flowPromptConv = existing.stream()
+                .filter(c -> "FLOW_PROMPT".equalsIgnoreCase(c.getChatType()))
+                .findFirst()
+                .orElse(null);
+        UserConversation flowAnalyzeConv = existing.stream()
+                .filter(c -> "FLOW_ANALYZE".equalsIgnoreCase(c.getChatType()))
+                .findFirst()
+                .orElse(null);
+        UserConversation flowVideoConv = existing.stream()
+                .filter(c -> "FLOW_VIDEO".equalsIgnoreCase(c.getChatType()))
+                .findFirst()
+                .orElse(null);
 
         boolean syncNeeded = false;
         String brand = (videoConv != null && videoConv.getUser().getChannelName() != null && !videoConv.getUser().getChannelName().isBlank())
@@ -321,12 +343,27 @@ public class ConversationController {
             }
         }
 
+        // Provision 3 separate Google Flow Studio chats ONLY when flowStudioEnabled == true!
+        boolean flowEnabled = targetUser.isFlowStudioEnabled();
+        if (videoConv != null && flowEnabled) {
+            if (flowPromptConv == null || flowAnalyzeConv == null || flowVideoConv == null) {
+                if (ensureFlowConversationsForBase(videoConv, brand)) {
+                    syncNeeded = true;
+                }
+                String baseId = videoConv.getAgyConversationId();
+                if (flowPromptConv == null) flowPromptConv = conversationRepository.findByAgyConversationId("flow-prompt-" + baseId).orElse(null);
+                if (flowAnalyzeConv == null) flowAnalyzeConv = conversationRepository.findByAgyConversationId("flow-analyze-" + baseId).orElse(null);
+                if (flowVideoConv == null) flowVideoConv = conversationRepository.findByAgyConversationId("flow-video-" + baseId).orElse(null);
+            }
+        }
+
         if (syncNeeded) {
             connectorHubService.sendSyncConfig();
         }
 
-        // Order: Prompt (front-door router hub) -> Analyze -> Video
-        // Creators connect directly to Prompt; Admin sees all 3 tabs in Prompt -> Analyze -> Video order.
+        // Order:
+        // 1. Motion Studio: Prompt -> Analyze -> Video
+        // 2. Google Flow Studio (ONLY if enabled): Flow Prompt -> Flow Analyze -> Flow Video
         List<UserConversation> result = new ArrayList<>();
         if (promptEngConv != null) {
             result.add(promptEngConv);
@@ -337,9 +374,64 @@ public class ConversationController {
         } else if (result.isEmpty() && videoConv != null) {
             result.add(videoConv);
         }
+        if (flowEnabled) {
+            if (flowPromptConv != null) result.add(flowPromptConv);
+            if (isAdminView) {
+                if (flowAnalyzeConv != null) result.add(flowAnalyzeConv);
+                if (flowVideoConv != null) result.add(flowVideoConv);
+            }
+        }
         return result.stream()
                 .map(c -> ConversationDto.from(c, connectorHubService.getLiveTurn(c.getAgyConversationId())))
                 .toList();
+    }
+
+    private boolean ensureFlowConversationsForBase(UserConversation videoConv, String brand) {
+        if (videoConv == null || videoConv.getAgyConversationId() == null) return false;
+        String baseId = videoConv.getAgyConversationId();
+        boolean createdAny = false;
+        String execMode = videoConv.getExecutionMode() != null ? videoConv.getExecutionMode() : "LOCAL";
+
+        String flowPromptId = "flow-prompt-" + baseId;
+        if (!conversationRepository.existsByAgyConversationId(flowPromptId)) {
+            UserConversation fp = new UserConversation();
+            fp.setUser(videoConv.getUser());
+            fp.setAgyConversationId(flowPromptId);
+            fp.setTitle(brand + " — Flow Prompt Studio");
+            fp.setChatType("FLOW_PROMPT");
+            fp.setExecutionMode(execMode);
+            fp.setModel("gemini-4-neon-low");
+            fp.setWatchedVideoDir(videoConv.getWatchedVideoDir());
+            conversationRepository.save(fp);
+            createdAny = true;
+        }
+        String flowAnalyzeId = "flow-analyze-" + baseId;
+        if (!conversationRepository.existsByAgyConversationId(flowAnalyzeId)) {
+            UserConversation fa = new UserConversation();
+            fa.setUser(videoConv.getUser());
+            fa.setAgyConversationId(flowAnalyzeId);
+            fa.setTitle(brand + " — Flow Script (6-8s)");
+            fa.setChatType("FLOW_ANALYZE");
+            fa.setExecutionMode(execMode);
+            fa.setModel("gemini-4-neon-medium");
+            fa.setWatchedVideoDir(videoConv.getWatchedVideoDir());
+            conversationRepository.save(fa);
+            createdAny = true;
+        }
+        String flowVideoId = "flow-video-" + baseId;
+        if (!conversationRepository.existsByAgyConversationId(flowVideoId)) {
+            UserConversation fv = new UserConversation();
+            fv.setUser(videoConv.getUser());
+            fv.setAgyConversationId(flowVideoId);
+            fv.setTitle(brand + " — Flow Video Director");
+            fv.setChatType("FLOW_VIDEO");
+            fv.setExecutionMode(execMode);
+            fv.setModel("gemini-4-neon-xhigh");
+            fv.setWatchedVideoDir(videoConv.getWatchedVideoDir());
+            conversationRepository.save(fv);
+            createdAny = true;
+        }
+        return createdAny;
     }
 
     @PostMapping("/conversations/link")
@@ -595,13 +687,32 @@ public class ConversationController {
 
         String requestId = UUID.randomUUID().toString();
 
-        // Atomic credit wallet check & base turn fee deduction (Admin is always unlimited;
-        // runs only AFTER prompt safety, duration check, worker online check, and 3-chat training check pass!)
-        CreditService.ChargeResult creditCharge = creditService.checkAndChargeTurnStart(
-                convOwner,
-                conv.getChatType(),
-                requestId
-        );
+        boolean isFlowChat = conv.isFlowChat();
+        boolean isFlowPromptHub = "FLOW_PROMPT".equalsIgnoreCase(conv.getChatType());
+        boolean isFlowAnalyzeDirect = "FLOW_ANALYZE".equalsIgnoreCase(conv.getChatType());
+        Map<String, Object> resolvedFlowConfig = null;
+
+        // Hard Gate 1 & Gate 2:
+        // - Flow chats require flowStudioEnabled == true AND sufficient high-credit balance for the chosen model!
+        // - Standard Motion chats keep existing 1:1 ElevenLabs credit verification.
+        CreditService.ChargeResult creditCharge;
+        if (isFlowChat) {
+            flowConfigService.assertFlowEnabled(convOwner);
+            String activeFlowModel = FlowConfigService.normalizeModel(convOwner.getFlowModel());
+            long sceneCost = flowConfigService.getPricingConfig().creditsForModel(activeFlowModel);
+            creditCharge = creditService.checkFlowTurnStart(convOwner, conv.getChatType(), activeFlowModel, sceneCost);
+            resolvedFlowConfig = flowConfigService.buildWorkerFlowConfig(
+                    convOwner,
+                    creditCharge.remainingCredits(),
+                    creditCharge.unlimited()
+            );
+        } else {
+            creditCharge = creditService.checkAndChargeTurnStart(
+                    convOwner,
+                    conv.getChatType(),
+                    requestId
+            );
+        }
 
         boolean alreadyRunning = conv.getRunState() == UserConversation.RunState.RUNNING;
         String visibleContent = prompt;
@@ -664,9 +775,21 @@ public class ConversationController {
 
         boolean isPromptHub = "PROMPT_ENGINEER".equalsIgnoreCase(conv.getChatType());
         boolean isAnalyzeDirect = "ANALYZE".equalsIgnoreCase(conv.getChatType());
+        boolean isAnyPromptHub = isPromptHub || isFlowPromptHub;
 
         String wrappedPrompt;
-        if (isAnalyzeDirect) {
+        if (isFlowAnalyzeDirect) {
+            wrappedPrompt = promptSafetyService.wrapForFlowAnalyzerExecution(prompt, maxVideoMinutes);
+        } else if (isFlowChat) {
+            wrappedPrompt = promptSafetyService.wrapForFlowVideoExecution(
+                    prompt,
+                    maxVideoMinutes,
+                    creditCharge.remainingCredits(),
+                    creditCharge.unlimited(),
+                    resolvedElevenLabs,
+                    resolvedFlowConfig
+            );
+        } else if (isAnalyzeDirect) {
             wrappedPrompt = promptSafetyService.wrapForAnalyzerExecution(prompt, maxVideoMinutes);
         } else {
             // Both PROMPT_ENGINEER (front-door hub) and VIDEO carry full Video execution guardrails;
@@ -693,29 +816,33 @@ public class ConversationController {
                 : "NORMAL";
 
         String baseVideoAgyId = conv.getAgyConversationId();
-        if (baseVideoAgyId.startsWith("prompt-eng-")) {
-            baseVideoAgyId = baseVideoAgyId.substring("prompt-eng-".length());
-        } else if (baseVideoAgyId.startsWith("analyze-")) {
-            baseVideoAgyId = baseVideoAgyId.substring("analyze-".length());
+        for (String prefix : List.of("prompt-eng-", "analyze-", "flow-prompt-", "flow-analyze-", "flow-video-")) {
+            if (baseVideoAgyId.startsWith(prefix)) {
+                baseVideoAgyId = baseVideoAgyId.substring(prefix.length());
+                break;
+            }
         }
+
+        String videoTargetAgyId = isFlowChat ? ("flow-video-" + baseVideoAgyId) : baseVideoAgyId;
+        String analyzeTargetAgyId = isFlowChat ? ("flow-analyze-" + baseVideoAgyId) : ("analyze-" + baseVideoAgyId);
+        String promptRouterAgyId = isFlowChat ? ("flow-prompt-" + baseVideoAgyId) : ("prompt-eng-" + baseVideoAgyId);
 
         String videoModel = "gemini-4-neon-xhigh";
         String analyzeModel = "gemini-4-neon-medium";
-        String promptEngineerModel = conversationRepository.findByAgyConversationId("prompt-eng-" + baseVideoAgyId)
+        String promptEngineerModel = conversationRepository.findByAgyConversationId(promptRouterAgyId)
                 .map(UserConversation::getModel)
                 .filter(m -> m != null && !m.isBlank())
                 .orElse("gemini-4-neon-low");
         String recentAssistantContext = "";
-        if (isPromptHub) {
+        if (isAnyPromptHub) {
             if (conv.getModel() != null && !conv.getModel().isBlank()) {
                 promptEngineerModel = conv.getModel();
             }
-            String analyzeAgyId = "analyze-" + baseVideoAgyId;
-            videoModel = conversationRepository.findByAgyConversationId(baseVideoAgyId)
+            videoModel = conversationRepository.findByAgyConversationId(videoTargetAgyId)
                     .map(UserConversation::getModel)
                     .filter(m -> m != null && !m.isBlank())
                     .orElse("gemini-4-neon-xhigh");
-            analyzeModel = conversationRepository.findByAgyConversationId(analyzeAgyId)
+            analyzeModel = conversationRepository.findByAgyConversationId(analyzeTargetAgyId)
                     .map(UserConversation::getModel)
                     .filter(m -> m != null && !m.isBlank())
                     .orElse("gemini-4-neon-medium");
@@ -749,14 +876,21 @@ public class ConversationController {
         chatPayload.put("remainingCredits", creditCharge.remainingCredits());
         chatPayload.put("unlimitedCredits", creditCharge.unlimited());
         chatPayload.put("elevenLabsConfig", resolvedElevenLabs);
-        chatPayload.put("promptHubMode", isPromptHub);
-        chatPayload.put("autoRoute", isPromptHub);
-        if (isPromptHub) {
-            chatPayload.put("baseVideoConversationId", baseVideoAgyId);
+        chatPayload.put("flowMode", isFlowChat);
+        if (resolvedFlowConfig != null) {
+            chatPayload.put("flowConfig", resolvedFlowConfig);
+        }
+        chatPayload.put("promptHubMode", isAnyPromptHub);
+        chatPayload.put("autoRoute", isAnyPromptHub);
+        if (isAnyPromptHub) {
+            chatPayload.put("baseVideoConversationId", videoTargetAgyId);
+            chatPayload.put("workspaceBaseId", baseVideoAgyId);
             chatPayload.put("videoModel", videoModel);
-            chatPayload.put("analyzeConversationId", "analyze-" + baseVideoAgyId);
+            chatPayload.put("analyzeConversationId", analyzeTargetAgyId);
             chatPayload.put("analyzeModel", analyzeModel);
-            chatPayload.put("analyzePromptPrefix", promptSafetyService.buildAnalyzerPrefix(maxVideoMinutes));
+            chatPayload.put("analyzePromptPrefix", isFlowChat
+                    ? promptSafetyService.buildFlowAnalyzerPrefix(maxVideoMinutes)
+                    : promptSafetyService.buildAnalyzerPrefix(maxVideoMinutes));
             if (!recentAssistantContext.isBlank()) {
                 chatPayload.put("recentAssistantContext", recentAssistantContext);
             }
@@ -787,6 +921,12 @@ public class ConversationController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found"));
         if (user.getRole() != User.Role.ADMIN && !conv.getUser().getId().equals(user.getId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+        if (conv.isFlowChat() && user.getRole() != User.Role.ADMIN && !conv.getUser().isFlowStudioEnabled()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Google Flow Studio is locked for your account. Ask Admin to enable Google Flow Studio access."
+            );
         }
         return conv;
     }

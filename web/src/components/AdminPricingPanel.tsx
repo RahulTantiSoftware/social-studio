@@ -114,6 +114,12 @@ export function AdminPricingPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Admin-configurable Google Flow model credit rates (per 6-8s scene; images = 0 FREE)
+  const [flowVeoLiteInput, setFlowVeoLiteInput] = useState("500");
+  const [flowOmni11Input, setFlowOmni11Input] = useState("900");
+  const [flowOmni12Input, setFlowOmni12Input] = useState("1200");
+  const [savingFlowPricing, setSavingFlowPricing] = useState(false);
+
   function applyKeysPayload(res: AdminElevenLabsKeysResponseDto) {
     setApiKeys(res.keys || []);
     setActiveKeyLabel(res.activeKeyLabel || "Worker Default (.env)");
@@ -127,16 +133,22 @@ export function AdminPricingPanel({
   async function loadAll() {
     setLoading(true);
     try {
-      const [s, p, c, elCfg, elKeys] = await Promise.all([
+      const [s, p, c, elCfg, elKeys, flowP] = await Promise.all([
         adminCreditsApi.summary(),
         adminCreditsApi.listPacks(),
         adminCreditsApi.listCoupons(),
         adminCreditsApi.getElevenLabsConfig().catch(() => null),
         adminCreditsApi.listElevenLabsKeys().catch(() => null),
+        adminCreditsApi.getFlowPricing().catch(() => null),
       ]);
       setSummary(s);
       setPacks(p);
       setCoupons(c);
+      if (flowP?.pricing) {
+        setFlowVeoLiteInput(String(flowP.pricing.veo31LiteCredits ?? 500));
+        setFlowOmni11Input(String(flowP.pricing.omni11Credits ?? 900));
+        setFlowOmni12Input(String(flowP.pricing.omni12Credits ?? 1200));
+      }
       if (elCfg?.studioDefault?.voiceId) {
         setStudioVoiceId(elCfg.studioDefault.voiceId);
       }
@@ -1370,6 +1382,93 @@ export function AdminPricingPanel({
                 ))}
               </div>
             )}
+          </div>
+
+          {/* Google Flow Video Model Credit Deduction Rates (Images = 0 cr FREE) */}
+          <div className="space-y-2.5 rounded-2xl border border-fuchsia-500/30 bg-fuchsia-950/15 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="flex items-center gap-1.5 text-xs font-bold text-white">
+                  <Sparkles className="h-3.5 w-3.5 text-fuchsia-400" />
+                  <span>Google Flow Studio Credit Rates (per 6–8s scene)</span>
+                </h4>
+                <p className="text-[10px] text-zinc-400">
+                  Character &amp; start-frame images are always <strong className="text-emerald-300">0 cr (FREE)</strong>. Video credits deduct scene-by-scene.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingFlowPricing}
+                onClick={async () => {
+                  setSavingFlowPricing(true);
+                  setError(null);
+                  setNotice(null);
+                  try {
+                    const updated = await adminCreditsApi.updateFlowPricing({
+                      veo31LiteCredits: Math.max(50, Number(flowVeoLiteInput) || 500),
+                      omni11Credits: Math.max(50, Number(flowOmni11Input) || 900),
+                      omni12Credits: Math.max(50, Number(flowOmni12Input) || 1200),
+                    });
+                    setFlowVeoLiteInput(String(updated.pricing.veo31LiteCredits));
+                    setFlowOmni11Input(String(updated.pricing.omni11Credits));
+                    setFlowOmni12Input(String(updated.pricing.omni12Credits));
+                    setNotice("Saved Google Flow credit rates (images remain FREE).");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Failed to save Flow pricing");
+                  } finally {
+                    setSavingFlowPricing(false);
+                  }
+                }}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-fuchsia-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+              >
+                {savingFlowPricing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                <span>Save Rates</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <label className="space-y-1 rounded-xl border border-zinc-800 bg-zinc-950/70 p-2">
+                <span className="block text-[10px] font-semibold text-emerald-300">
+                  Veo 3.1-Lite (Default)
+                </span>
+                <input
+                  type="number"
+                  min={50}
+                  max={50000}
+                  value={flowVeoLiteInput}
+                  onChange={(e) => setFlowVeoLiteInput(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs font-bold text-white"
+                />
+                <span className="block text-[9px] text-zinc-500">cr / 6–8s scene</span>
+              </label>
+              <label className="space-y-1 rounded-xl border border-zinc-800 bg-zinc-950/70 p-2">
+                <span className="block text-[10px] font-semibold text-fuchsia-300">
+                  Omni 1.1
+                </span>
+                <input
+                  type="number"
+                  min={50}
+                  max={50000}
+                  value={flowOmni11Input}
+                  onChange={(e) => setFlowOmni11Input(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs font-bold text-white"
+                />
+                <span className="block text-[9px] text-zinc-500">cr / 6–8s scene</span>
+              </label>
+              <label className="space-y-1 rounded-xl border border-zinc-800 bg-zinc-950/70 p-2">
+                <span className="block text-[10px] font-semibold text-amber-300">
+                  Omni 1.2 (Flagship)
+                </span>
+                <input
+                  type="number"
+                  min={50}
+                  max={50000}
+                  value={flowOmni12Input}
+                  onChange={(e) => setFlowOmni12Input(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs font-bold text-white"
+                />
+                <span className="block text-[9px] text-zinc-500">cr / 6–8s scene</span>
+              </label>
+            </div>
           </div>
         </div>
       )}

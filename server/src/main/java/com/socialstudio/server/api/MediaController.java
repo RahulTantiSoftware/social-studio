@@ -592,7 +592,12 @@ public class MediaController {
         List<UserConversation> targets = new ArrayList<>();
         targets.add(primaryConv);
         String baseAgy = primaryConv.getAgyConversationId();
-        if (baseAgy != null && !baseAgy.startsWith("prompt-eng-") && !baseAgy.startsWith("analyze-")) {
+        if (baseAgy != null && baseAgy.startsWith("flow-video-")) {
+            String rawBase = baseAgy.substring("flow-video-".length());
+            conversationRepository.findByAgyConversationId("flow-prompt-" + rawBase)
+                    .ifPresent(targets::add);
+        } else if (baseAgy != null && !baseAgy.startsWith("prompt-eng-") && !baseAgy.startsWith("analyze-")
+                && !baseAgy.startsWith("flow-prompt-") && !baseAgy.startsWith("flow-analyze-")) {
             conversationRepository.findByAgyConversationId("prompt-eng-" + baseAgy)
                     .ifPresent(targets::add);
         }

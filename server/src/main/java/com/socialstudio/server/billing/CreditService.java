@@ -187,6 +187,95 @@ public class CreditService {
     }
 
     /**
+     * Hard 2-layer pre-flight gate for Google Flow Studio turns:
+     * 1. Requires user.isFlowStudioEnabled() == true (403 Forbidden otherwise).
+     * 2. For FLOW_PROMPT / FLOW_VIDEO non-Admin accounts, requires balance >= creditsPerScene
+     *    for at least 1 full 6-8s scene of the selected Flow model (402 Payment Required otherwise).
+     *    FLOW_ANALYZE (script-only) and Character/Start-Frame Images remain 0 credits (FREE).
+     */
+    @Transactional
+    public ChargeResult checkFlowTurnStart(User owner, String chatType, String flowModel, long creditsPerScene) {
+        if (owner == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found");
+        }
+        User fresh = userRepository.findById(owner.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (!fresh.isFlowStudioEnabled()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Google Flow Studio is locked for your account. Ask Admin to enable Google Flow Studio access."
+            );
+        }
+        if (fresh.isUnlimitedCredits()) {
+            return new ChargeResult(Long.MAX_VALUE, true, 0L);
+        }
+
+        long currentBalance = fresh.getCreditBalance();
+        boolean neverPurchased = fresh.getTotalCreditsPurchased() <= 0L && currentBalance <= 0L;
+        if (neverPurchased || !fresh.isSubscribed()) {
+            throw new ResponseStatusException(
+                    HttpStatus.PAYMENT_REQUIRED,
+                    "Insufficient Studio Credits. Please purchase a Studio Credit pack to use Google Flow Studio."
+            );
+        }
+
+        boolean isAnalyze = "FLOW_ANALYZE".equalsIgnoreCase(chatType);
+        if (!isAnalyze && creditsPerScene > 0 && currentBalance < creditsPerScene) {
+            throw new ResponseStatusException(
+                    HttpStatus.PAYMENT_REQUIRED,
+                    "Insufficient Studio Credits for Google Flow (" + FlowConfigService.labelForModel(flowModel)
+                            + " requires " + creditsPerScene + " credits per 6-8s scene; your balance is "
+                            + currentBalance + " credits). Images are FREE, but video generation requires top-up."
+            );
+        }
+        return new ChargeResult(currentBalance, false, 0L);
+    }
+
+    /**
+     * Atomically deducts Studio Credits for a single generated 6-8s Google Flow video scene.
+     * Strictly idempotent per callRefId so WebSocket retries never double-charge.
+     * Character/start-frame image generation is FREE (0 credits) and never calls this method.
+     */
+    @Transactional
+    public long recordAndDeductFlowSceneUsage(
+            User owner,
+            String flowModel,
+            long creditsPerScene,
+            int sceneIndex,
+            int durationSec,
+            String callRefId
+    ) {
+        if (owner == null || creditsPerScene <= 0) return owner != null ? owner.getCreditBalance() : 0L;
+
+        if (callRefId != null && !callRefId.isBlank()
+                && creditTransactionRepository.existsByReferenceIdAndType(callRefId, CreditTransaction.TxType.FLOW_VIDEO_USAGE)) {
+            log.debug("Skipping duplicate Google Flow scene charge for ref={}", callRefId);
+            return userRepository.findById(owner.getId()).map(User::getCreditBalance).orElse(0L);
+        }
+
+        String modelLabel = FlowConfigService.labelForModel(flowModel);
+        String desc = "Google Flow " + modelLabel + " Scene #" + Math.max(1, sceneIndex)
+                + " (" + Math.max(4, durationSec) + "s Image-to-Video)";
+
+        userRepository.atomicRecordFlowUsage(owner.getId(), creditsPerScene, 1L);
+
+        long afterBalance;
+        if (owner.isUnlimitedCredits()) {
+            userRepository.atomicAddUsageOnly(owner.getId(), creditsPerScene);
+            afterBalance = Long.MAX_VALUE;
+            appendLedger(owner.getId(), -creditsPerScene, 0L, CreditTransaction.TxType.FLOW_VIDEO_USAGE,
+                    callRefId, desc + " (Admin)");
+        } else {
+            userRepository.atomicDeductCreditsClamped(owner.getId(), creditsPerScene);
+            afterBalance = userRepository.findById(owner.getId()).map(User::getCreditBalance).orElse(0L);
+            appendLedger(owner.getId(), -creditsPerScene, afterBalance, CreditTransaction.TxType.FLOW_VIDEO_USAGE,
+                    callRefId, desc);
+        }
+        broadcastCreditUpdate(owner.getId());
+        return afterBalance;
+    }
+
+    /**
      * Records exact ElevenLabs TTS usage and deducts 1 Studio Credit per ElevenLabs character.
      * Idempotent via callRefId so WebSocket reconnect retries never double-charge.
      */

@@ -4,6 +4,7 @@ import com.socialstudio.server.api.dto.UserDto;
 import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
 import com.socialstudio.server.billing.ElevenLabsConfigService;
+import com.socialstudio.server.billing.FlowConfigService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.CreditPack;
 import com.socialstudio.server.domain.CreditTransaction;
@@ -95,6 +96,7 @@ public class AdminCreditController {
     private final ConnectorHubService connectorHubService;
     private final UserRepository userRepository;
     private final ElevenLabsConfigService elevenLabsConfigService;
+    private final FlowConfigService flowConfigService;
 
     public AdminCreditController(
             CreditService creditService,
@@ -103,7 +105,8 @@ public class AdminCreditController {
             PromoCouponRepository promoCouponRepository,
             ConnectorHubService connectorHubService,
             UserRepository userRepository,
-            ElevenLabsConfigService elevenLabsConfigService
+            ElevenLabsConfigService elevenLabsConfigService,
+            FlowConfigService flowConfigService
     ) {
         this.creditService = creditService;
         this.creditCheckoutService = creditCheckoutService;
@@ -112,6 +115,7 @@ public class AdminCreditController {
         this.connectorHubService = connectorHubService;
         this.userRepository = userRepository;
         this.elevenLabsConfigService = elevenLabsConfigService;
+        this.flowConfigService = flowConfigService;
     }
 
     @GetMapping("/summary")
@@ -628,5 +632,24 @@ public class AdminCreditController {
         m.put("usableNow", c.isUsableNow());
         m.put("createdAt", c.getCreatedAt().toString());
         return m;
+    }
+
+    @GetMapping("/flow-pricing")
+    public Map<String, Object> getFlowPricing() {
+        return Map.of(
+                "pricing", flowConfigService.getPricingConfig(),
+                "models", flowConfigService.getModelsCatalog(),
+                "imageCredits", FlowConfigService.IMAGE_CREDITS_COST
+        );
+    }
+
+    @PatchMapping("/flow-pricing")
+    public Map<String, Object> updateFlowPricing(@RequestBody FlowConfigService.UpdateFlowPricingInput req) {
+        FlowConfigService.FlowPricingConfig updated = flowConfigService.updatePricingConfig(req);
+        return Map.of(
+                "pricing", updated,
+                "models", flowConfigService.getModelsCatalog(),
+                "imageCredits", FlowConfigService.IMAGE_CREDITS_COST
+        );
     }
 }

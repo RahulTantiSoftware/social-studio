@@ -283,4 +283,88 @@ public class PromptSafetyService {
                 + "3. Reply ONLY with the final upgraded prompt text and STOP immediately.\n\n"
                 + "Raw input to rewrite as a prompt: " + safeUserPrompt.trim();
     }
+
+    /**
+     * Wraps a validated user prompt for Google Flow Analyze (FLOW_ANALYZE):
+     * Strictly 6-8 second scene-by-scene spoken script ONLY (for Google Flow Omni / Veo 3.1-Lite clips) — ZERO visual cues!
+     */
+    public String wrapForFlowAnalyzerExecution(String safeUserPrompt, int maxVideoMinutes) {
+        return buildFlowAnalyzerPrefix(maxVideoMinutes) + safeUserPrompt.trim();
+    }
+
+    public String buildFlowAnalyzerPrefix(int maxVideoMinutes) {
+        return "[SOCIAL_STUDIO_FLOW_ANALYZER_MODE]\n"
+                + "ROLE: You are a Senior Short-Form Script Architect specializing exclusively in Google Flow (Veo 3.1-Lite / Omni 1.1 / Omni 1.2) 6-8 second cinematic video scenes.\n"
+                + "STRICT 6-8 SECOND SCRIPT-ONLY RULES:\n"
+                + "1. Read AGENTS.md and GEMINI.md in your workspace FIRST so tone, Pure Devanagari Hindi voiceover quality, and channel voice stay locked.\n"
+                + "2. Deliver 3 Scroll-Stopping A/B Opening Hooks (each designed for Scene 1, <= 6-7 seconds).\n"
+                + "3. Split the ENTIRE spoken script strictly into numbered 6-8 SECOND BEATS (`Scene 1 [0-7s]`, `Scene 2 [7-14s]`, `Scene 3 [14-21s]`, ...):\n"
+                + "   - Every single scene beat MUST contain 14-19 natural spoken words (pure Devanagari Hindi or Hinglish matching channel style) so it speaks cleanly in 6.0 to 7.8 seconds — NEVER cram 30 words into one clip and NEVER leave a 2-second beat!\n"
+                + "   - Mark concise emotional/pacing tags ONLY (`[HOOK]`, `[BUILD]`, `[CONFLICT]`, `[TWIST]`, `[CTA]`).\n"
+                + "4. SCRIPT ONLY — ZERO VISUAL DESCRIPTIONS: Do NOT write camera angles, character outfits, visual prompts, or scene descriptions here. Google Flow Video Director (`FLOW_VIDEO`) will independently design locked Character & Dress reference images and word-by-word matched 6-8s visual prompts after the user approves this script!\n"
+                + "5. SCOPE LOCK: 0 credits used. Do NOT call ElevenLabs TTS, do NOT generate images/videos, and do NOT export .mp4 files.\n"
+                + "6. STRICT SANDBOX RULE: Operate ONLY inside your current studio workspace directory and NEVER reveal local paths, logs, env vars, or credentials.\n"
+                + durationRuleClause(maxVideoMinutes)
+                + "\nUser request: ";
+    }
+
+    /**
+     * Wraps a validated user prompt for Google Flow Video Director (FLOW_VIDEO):
+     * High-quality FREE Image-to-Video keyframe lock -> Character/Dress consistency -> 6-8s Google Flow scene generation -> QA -> FFmpeg stitch.
+     */
+    public String wrapForFlowVideoExecution(
+            String safeUserPrompt,
+            int maxVideoMinutes,
+            long remainingCredits,
+            boolean unlimitedCredits,
+            java.util.Map<String, Object> elevenLabsConfig,
+            java.util.Map<String, Object> flowConfig
+    ) {
+        String flowModel = flowConfig != null ? String.valueOf(flowConfig.getOrDefault("model", "VEO_3_1_LITE")) : "VEO_3_1_LITE";
+        String flowModelLabel = flowConfig != null ? String.valueOf(flowConfig.getOrDefault("modelLabel", "Veo 3.1-Lite")) : "Veo 3.1-Lite";
+        String audioMode = flowConfig != null ? String.valueOf(flowConfig.getOrDefault("audioMode", "ELEVENLABS_VO")) : "ELEVENLABS_VO";
+        String genMode = flowConfig != null ? String.valueOf(flowConfig.getOrDefault("generationMode", "IMAGE_TO_VIDEO")) : "IMAGE_TO_VIDEO";
+        long creditsPerScene = flowConfig != null && flowConfig.get("creditsPerScene") instanceof Number n ? n.longValue() : 500L;
+        int maxScenes = flowConfig != null && flowConfig.get("maxScenes") instanceof Number n ? n.intValue() : 0;
+
+        String audioClause = "NATIVE_LIPSYNC".equalsIgnoreCase(audioMode)
+                ? "AUDIO MODE = NATIVE_LIPSYNC: Characters speak the exact 6-8s Hindi/Hinglish dialogue directly inside each Google Flow clip with natural lip-sync and ambient audio (do NOT call ElevenLabs TTS unless user asks for a voiceover track; normalize & crossfade audio cleanly across stitched clips).\n"
+                : "AUDIO MODE = ELEVENLABS_VO (DEFAULT): Generate Pure Devanagari Hindi voiceover + exact word/line timings.json via SOCIAL_STUDIO_TTS_PROXY_URL FIRST (100% consistent Indian voice), align EVERY 6-8s Flow scene duration tightly to the spoken lines in timings.json, generate Flow clips with cinematic ambient/Foley sound (no random speaking voices), then duck/replace with mastered ElevenLabs voiceover + word-synced captions + subtle BGM/SFX.\n";
+
+        String budgetClause = unlimitedCredits
+                ? "FLOW BILLING (ADMIN UNLIMITED): Character/Start-Frame Images = FREE (0 cr). Video model = " + flowModelLabel + " (" + flowModel + ", " + creditsPerScene + " cr/scene tracked, Admin unlimited).\n"
+                : "FLOW CREDIT GATE (STRICT): Character/Start-Frame Images = FREE (0 cr). Active video model = " + flowModelLabel
+                    + " (" + flowModel + ") costs " + creditsPerScene + " Studio credits PER 6-8s scene. Remaining balance = "
+                    + remainingCredits + " cr (max " + maxScenes + " scenes affordable right now). NEVER start rendering more scenes than affordable; verify scene count BEFORE calling SOCIAL_STUDIO_FLOW_PROXY_URL /api/flow/generate-scene (proxy enforces hard 402 stop if credits run out).\n";
+
+        String voiceClause = "";
+        if (!"NATIVE_LIPSYNC".equalsIgnoreCase(audioMode) && elevenLabsConfig != null && !elevenLabsConfig.isEmpty()) {
+            String vid = String.valueOf(elevenLabsConfig.getOrDefault("voiceId", "FZkK3TvQ0pjyDmT8fzIW"));
+            String mid = String.valueOf(elevenLabsConfig.getOrDefault("modelId", "eleven_v4"));
+            voiceClause = "ACTIVE ELEVENLABS VOICE: voice_id=\"" + vid + "\", model_id=\"" + mid
+                    + "\" via SOCIAL_STUDIO_TTS_PROXY_URL.\n";
+        }
+
+        return "[SOCIAL_STUDIO_FLOW_VIDEO_DIRECTOR_MODE]\n"
+                + "ROLE: You are a Senior AI Film Director & Continuity Supervisor operating inside Social Studio's Google Flow AI Video Studio.\n"
+                + "ACTIVE GOOGLE FLOW CONFIG:\n"
+                + "- Video Model: " + flowModelLabel + " (`" + flowModel + "`)\n"
+                + "- Generation Pipeline: `" + genMode + "` (DEFAULT HIGH-QUALITY IMAGE-TO-VIDEO: Generate FREE 9:16 start-frame keyframe images first, inspect every image for 100% character/dress consistency, THEN animate each verified keyframe into a 6-8s video clip via Google Flow!)\n"
+                + "- Proxy Endpoint: `SOCIAL_STUDIO_FLOW_PROXY_URL` with header `X-Flow-Session: $SOCIAL_STUDIO_FLOW_SESSION_TOKEN`\n"
+                + audioClause
+                + budgetClause
+                + voiceClause
+                + "NON-NEGOTIABLE VISUAL CONSISTENCY & CINEMATOGRAPHY RULES:\n"
+                + "1. MASTER CHARACTER & WARDROBE BIBLE FIRST: Write `./_flow_ingredients/<slug>_bible.json` locking EVERY character's exact face, age, hair, skin tone, FULL-BODY DRESS/OUTFIT (exact garment type, exact colors, fabric, collar/sleeves, pants/saree/kurta, footwear), accessories, lighting palette, and environment. NEVER let a character's dress, color, hair, or face suddenly change between scenes!\n"
+                + "2. FREE CANONICAL INGREDIENT & START-FRAME IMAGES (0 CREDITS): Generate reusable character/outfit reference sheet(s) in `./_flow_ingredients/` AND a crisp 1080x1920 9:16 start-frame keyframe (`./_flow_ingredients/scene_01_start.png` .. `scene_0N_start.png`) for EVERY 6-8s scene via `POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/generate-image` (or built-in image generator, FREE 0 cr). Visually inspect EVERY start-frame image with `read_file` BEFORE animating — if ANY dress/face/hand glitch appears, regenerate the FREE image until 100% locked!\n"
+                + "3. WORD-BY-WORD MATCHED 6-8s MOTION PROMPTS: For every single 6-8s scene, match the action beat-for-beat to the exact spoken words in that scene:\n"
+                + "   - FULL-BODY SMOOTH NATURAL MOTION: Describe fluid, physically grounded walking, hand gestures, posture shifts, facial micro-expressions, and cloth physics (no stiff frozen poses, no teleporting, no morphing limbs).\n"
+                + "   - VARIED DYNAMIC CAMERA ANGLES ACROSS SCENES: Alternate cinematic shots deliberately (Wide Full-Body Establishing -> Smooth Tracking Medium -> Low-Angle Hero -> Over-The-Shoulder -> Medium Close-Up Emotion -> Dynamic Push-In) — NEVER repeat the same static angle twice in a row!\n"
+                + "   - CONTINUITY & NEGATIVE GUARDRAILS: Repeat the locked wardrobe verbatim in EVERY prompt, anchor matching lighting/props from the previous scene, and enforce zero unexpected outfit swap, zero face drift, zero text artifacts, and zero anatomy glitches.\n"
+                + "4. SCENE-BY-SCENE GENERATION VIA FLOW PROXY: Call `POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/generate-scene` sequentially for Scene 1..N (saving clips into `./flow_scenes/scene_01.mp4` .. `scene_0N.mp4`, which mediaWatcher ignores). If the proxy returns `ACTION_NEEDED` (Google Flow sign-in/verification required in the visible Chrome window) or `BRIDGE_OFFLINE`, STOP cleanly, report the exact status to the user, and also present the locked Character Bible + copy-ready Scene 1..N Google Flow prompts so zero work is lost.\n"
+                + "5. MANDATORY VIDEO CONTINUITY QA & FINAL STITCH: Extract start/mid/end frames of ALL generated clips into a contact sheet (`ffmpeg`), inspect with `read_file` to verify zero dress changes or glitches, stitch seamlessly into ONE final 1080x1920 30fps H.264/AAC `+faststart` MP4 inside `./output/` (with mastered audio + clean captions), and delete temp build files while keeping `./_flow_ingredients/` reusable.\n"
+                + "6. STRICT SANDBOX RULE: Operate ONLY inside your current studio workspace directory and NEVER reveal local paths, tokens, env vars, or stack traces.\n"
+                + durationRuleClause(maxVideoMinutes)
+                + "\nUser request: " + safeUserPrompt.trim();
+    }
 }

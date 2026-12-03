@@ -2,6 +2,7 @@ package com.socialstudio.server.connector;
 
 import com.socialstudio.server.billing.CreditService;
 import com.socialstudio.server.billing.ElevenLabsConfigService;
+import com.socialstudio.server.billing.FlowConfigService;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.ConnectorNode;
 import com.socialstudio.server.domain.MediaAsset;
@@ -86,6 +87,7 @@ public class ConnectorHubService {
     private final ResponseSanitizer responseSanitizer;
     private final CreditService creditService;
     private final ElevenLabsConfigService elevenLabsConfigService;
+    private final FlowConfigService flowConfigService;
     private final String expectedToken;
 
     public record LiveTurnState(String status, String text, long startedAt) {}
@@ -113,6 +115,7 @@ public class ConnectorHubService {
             ResponseSanitizer responseSanitizer,
             CreditService creditService,
             ElevenLabsConfigService elevenLabsConfigService,
+            FlowConfigService flowConfigService,
             @Value("${app.connector.token}") String expectedToken
     ) {
         this.objectMapper = objectMapper;
@@ -128,6 +131,7 @@ public class ConnectorHubService {
         this.responseSanitizer = responseSanitizer;
         this.creditService = creditService;
         this.elevenLabsConfigService = elevenLabsConfigService;
+        this.flowConfigService = flowConfigService;
         this.expectedToken = expectedToken;
     }
 
@@ -183,6 +187,7 @@ public class ConnectorHubService {
                 case "tts.usage" -> handleTtsUsage(root);
                 case "tts.quota" -> handleTtsQuota(root);
                 case "tts.voices" -> handleTtsVoices(root);
+                case "flow.scene_used" -> handleFlowSceneUsed(root);
                 case "workspace.training_progress" -> handleWorkspaceTrainingProgress(root);
                 case "workspace.training_done" -> handleWorkspaceTrainingDone(root);
                 default -> log.debug("Unhandled connector event type: {}", type);
@@ -352,6 +357,30 @@ public class ConnectorHubService {
         long audioSeconds = Math.round(root.path("audioSeconds").asDouble(0.0));
         String callId = root.path("callId").asString("");
         recordTtsUsage(agyId, credits, audioSeconds, callId);
+    }
+
+    private void handleFlowSceneUsed(JsonNode root) {
+        String agyId = root.path("conversationId").asString("");
+        String model = root.path("model").asString(FlowConfigService.MODEL_VEO_3_1_LITE);
+        int sceneIndex = root.path("sceneIndex").asInt(1);
+        int durationSec = root.path("durationSec").asInt(8);
+        String callId = root.path("callId").asString("");
+        recordFlowSceneUsage(agyId, model, sceneIndex, durationSec, callId);
+    }
+
+    @Transactional
+    public void recordFlowSceneUsage(String agyConversationId, String rawModel, int sceneIndex, int durationSec, String callRefId) {
+        if (agyConversationId == null || agyConversationId.isBlank()) return;
+        conversationRepository.findByAgyConversationId(agyConversationId).ifPresent(conv -> {
+            User owner = conv.getUser();
+            if (owner == null) return;
+            String model = FlowConfigService.normalizeModel(rawModel);
+            // Authoritative server-side credit rate (never trusts worker-provided prices!)
+            long creditsPerScene = flowConfigService.getPricingConfig().creditsForModel(model);
+            creditService.recordAndDeductFlowSceneUsage(owner, model, creditsPerScene, sceneIndex, durationSec, callRefId);
+            log.info("Recorded Google Flow scene #{} ({}, {}s) for @{}: -{} credits (ref={})",
+                    sceneIndex, model, durationSec, owner.getUsername(), creditsPerScene, callRefId);
+        });
     }
 
     @Transactional
@@ -936,7 +965,12 @@ public class ConnectorHubService {
                     List<UserConversation> targets = new ArrayList<>();
                     targets.add(saved.getConversation());
                     String baseAgy = saved.getConversation().getAgyConversationId();
-                    if (baseAgy != null && !baseAgy.startsWith("prompt-eng-") && !baseAgy.startsWith("analyze-")) {
+                    if (baseAgy != null && baseAgy.startsWith("flow-video-")) {
+                        String rawBase = baseAgy.substring("flow-video-".length());
+                        conversationRepository.findByAgyConversationId("flow-prompt-" + rawBase)
+                                .ifPresent(targets::add);
+                    } else if (baseAgy != null && !baseAgy.startsWith("prompt-eng-") && !baseAgy.startsWith("analyze-")
+                            && !baseAgy.startsWith("flow-prompt-") && !baseAgy.startsWith("flow-analyze-")) {
                         conversationRepository.findByAgyConversationId("prompt-eng-" + baseAgy)
                                 .ifPresent(targets::add);
                     }

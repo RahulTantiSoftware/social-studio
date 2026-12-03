@@ -145,6 +145,28 @@ public class User {
     @Column
     private Instant purgeAt;
 
+    /** Hard security gate for Google Flow Studio: strictly OFF for creators unless explicitly enabled by Admin. */
+    @Column
+    private Boolean flowStudioEnabled = false;
+
+    /** Selected Google Flow video model: VEO_3_1_LITE (default), OMNI_1_1, or OMNI_1_2. */
+    @Column(length = 32)
+    private String flowModel = "VEO_3_1_LITE";
+
+    /** Selected Google Flow audio mode: ELEVENLABS_VO (default) or NATIVE_LIPSYNC. */
+    @Column(length = 24)
+    private String flowAudioMode = "ELEVENLABS_VO";
+
+    /** Selected Google Flow generation mode: IMAGE_TO_VIDEO (default high quality) or INGREDIENTS_TO_VIDEO. */
+    @Column(length = 32)
+    private String flowGenerationMode = "IMAGE_TO_VIDEO";
+
+    @Column
+    private Long flowScenesGenerated = 0L;
+
+    @Column
+    private Long flowCreditsUsed = 0L;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -361,4 +383,52 @@ public class User {
 
     public String getElevenLabsVoiceEnergy() { return elevenLabsVoiceEnergy; }
     public void setElevenLabsVoiceEnergy(String elevenLabsVoiceEnergy) { this.elevenLabsVoiceEnergy = elevenLabsVoiceEnergy; }
+
+    /**
+     * Hard access gate for Google Flow AI Video Studio.
+     * ADMIN always has access; OPERATOR accounts ONLY when explicitly enabled by Admin.
+     */
+    public boolean isFlowStudioEnabled() {
+        if (this.role == Role.ADMIN) return true;
+        return Boolean.TRUE.equals(flowStudioEnabled);
+    }
+    public void setFlowStudioEnabled(Boolean flowStudioEnabled) {
+        this.flowStudioEnabled = Boolean.TRUE.equals(flowStudioEnabled);
+    }
+
+    public String getFlowModel() {
+        if (flowModel == null || flowModel.isBlank()) return "VEO_3_1_LITE";
+        return flowModel.trim().toUpperCase();
+    }
+    public void setFlowModel(String flowModel) {
+        this.flowModel = (flowModel != null && !flowModel.isBlank()) ? flowModel.trim().toUpperCase() : "VEO_3_1_LITE";
+    }
+
+    public String getFlowAudioMode() {
+        return "NATIVE_LIPSYNC".equalsIgnoreCase(flowAudioMode) ? "NATIVE_LIPSYNC" : "ELEVENLABS_VO";
+    }
+    public void setFlowAudioMode(String flowAudioMode) {
+        this.flowAudioMode = "NATIVE_LIPSYNC".equalsIgnoreCase(flowAudioMode) ? "NATIVE_LIPSYNC" : "ELEVENLABS_VO";
+    }
+
+    public String getFlowGenerationMode() {
+        return "INGREDIENTS_TO_VIDEO".equalsIgnoreCase(flowGenerationMode) ? "INGREDIENTS_TO_VIDEO" : "IMAGE_TO_VIDEO";
+    }
+    public void setFlowGenerationMode(String flowGenerationMode) {
+        this.flowGenerationMode = "INGREDIENTS_TO_VIDEO".equalsIgnoreCase(flowGenerationMode) ? "INGREDIENTS_TO_VIDEO" : "IMAGE_TO_VIDEO";
+    }
+
+    public long getFlowScenesGenerated() {
+        return flowScenesGenerated != null && flowScenesGenerated > 0 ? flowScenesGenerated : 0L;
+    }
+    public void setFlowScenesGenerated(Long flowScenesGenerated) {
+        this.flowScenesGenerated = (flowScenesGenerated != null && flowScenesGenerated > 0) ? flowScenesGenerated : 0L;
+    }
+
+    public long getFlowCreditsUsed() {
+        return flowCreditsUsed != null && flowCreditsUsed > 0 ? flowCreditsUsed : 0L;
+    }
+    public void setFlowCreditsUsed(Long flowCreditsUsed) {
+        this.flowCreditsUsed = (flowCreditsUsed != null && flowCreditsUsed > 0) ? flowCreditsUsed : 0L;
+    }
 }

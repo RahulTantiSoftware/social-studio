@@ -30,6 +30,7 @@ import {
   setRuntimeElevenLabsApiKey,
   startTtsProxy,
 } from "./ttsProxy.js";
+import { startFlowProxy } from "./flowProxy.js";
 
 const SERVER_WS_URL =
   process.env.SERVER_WS_URL || "ws://localhost:8080/ws/connector";
@@ -57,18 +58,28 @@ const autoReplayedThisSession = new Set();
  */
 function isChannelBusy(baseConvId) {
   if (!baseConvId) return false;
-  const id = String(baseConvId);
+  let root = String(baseConvId);
+  for (const pfx of ["flow-video-", "flow-prompt-", "flow-analyze-", "prompt-eng-", "analyze-"]) {
+    if (root.startsWith(pfx)) {
+      root = root.slice(pfx.length);
+      break;
+    }
+  }
   return (
-    isTurnActive(id) ||
-    isTurnActive(`prompt-eng-${id}`) ||
-    isTurnActive(`analyze-${id}`) ||
-    isTrainingActive(id)
+    isTurnActive(root) ||
+    isTurnActive(`prompt-eng-${root}`) ||
+    isTurnActive(`analyze-${root}`) ||
+    isTurnActive(`flow-video-${root}`) ||
+    isTurnActive(`flow-prompt-${root}`) ||
+    isTurnActive(`flow-analyze-${root}`) ||
+    isTrainingActive(root)
   );
 }
 
 function replayConversationTranscript(convId) {
   if (!convId) return 0;
-  const isPromptEngineer = String(convId).startsWith("prompt-eng-");
+  const isPromptEngineer =
+    String(convId).startsWith("prompt-eng-") || String(convId).startsWith("flow-prompt-");
   // Prompt Engineer CLI transcript stores internal TARGET_TAB/ROUTE rewrites; never dump those raw into user-facing Prompt Hub chat
   if (isPromptEngineer) {
     return 0;
@@ -271,9 +282,9 @@ function syncAllLinkedTranscripts() {
     }
 
     // Also sync 2-way from the mapped PC `agy` CLI transcript (skip while web turn is running to avoid duplicates,
-    // and NEVER dump internal Prompt Engineer CLI rewrites into user-facing prompt-eng-* hub chats!)
+    // and NEVER dump internal Prompt Engineer CLI rewrites into user-facing prompt-eng-* / flow-prompt-* hub chats!)
     try {
-      if (String(convId).startsWith("prompt-eng-")) {
+      if (String(convId).startsWith("prompt-eng-") || String(convId).startsWith("flow-prompt-")) {
         const peCli = getMappedCliSession(convId)?.cliConversationId;
         if (peCli) {
           const pePath = path.join(CLI_BRAIN_DIR, peCli, ".system_generated", "logs", "transcript.jsonl");
@@ -561,6 +572,9 @@ function connect() {
         remainingCredits = 0,
         unlimitedCredits = false,
         elevenLabsConfig = null,
+        flowMode = false,
+        flowConfig = null,
+        workspaceBaseId = null,
         promptHubMode = false,
         autoRoute = false,
         baseVideoConversationId = null,
@@ -615,6 +629,9 @@ function connect() {
           remainingCredits: Number(remainingCredits || 0),
           unlimitedCredits: Boolean(unlimitedCredits),
           elevenLabsConfig: elevenLabsConfig && typeof elevenLabsConfig === "object" ? elevenLabsConfig : null,
+          flowMode: Boolean(flowMode),
+          flowConfig: flowConfig && typeof flowConfig === "object" ? flowConfig : null,
+          workspaceBaseId: workspaceBaseId || null,
           promptHubMode: Boolean(promptHubMode),
           autoRoute: Boolean(autoRoute),
           baseVideoConversationId: baseVideoConversationId || null,
@@ -799,6 +816,26 @@ if (process.env.ENABLE_TTS_PROXY !== "false") {
           audioSeconds: usage.audioSeconds || 0,
         });
         scheduleQuotaRefreshAfterTts();
+      }
+    },
+  });
+}
+
+if (process.env.ENABLE_FLOW_PROXY !== "false") {
+  startFlowProxy({
+    port: Number.parseInt(process.env.FLOW_PROXY_PORT || "4546", 10) || 4546,
+    bridgeUrl: process.env.FLOW_BRIDGE_URL || "http://host.docker.internal:4646",
+    bridgeSecret: process.env.FLOW_BRIDGE_SECRET || "",
+    onFlowSceneUsed: (ev) => {
+      if (ev?.conversationId) {
+        sendReliable({
+          type: "flow.scene_used",
+          conversationId: ev.conversationId,
+          model: ev.model || "VEO_3_1_LITE",
+          sceneIndex: ev.sceneIndex || 1,
+          durationSec: ev.durationSec || 8,
+          callId: ev.callId || "",
+        });
       }
     },
   });

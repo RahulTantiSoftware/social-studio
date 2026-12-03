@@ -2,6 +2,7 @@ package com.socialstudio.server.api;
 
 import com.socialstudio.server.api.dto.UserDto;
 import com.socialstudio.server.billing.ElevenLabsConfigService;
+import com.socialstudio.server.billing.FlowConfigService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.UserRepository;
@@ -49,6 +50,7 @@ public class AuthController {
     private final JwtService jwtService;
     private final LoginRateLimiterService rateLimiter;
     private final ElevenLabsConfigService elevenLabsConfigService;
+    private final FlowConfigService flowConfigService;
     private final ConnectorHubService connectorHubService;
     private final int maxUsers;
     private final int defaultDailyVideos;
@@ -61,6 +63,7 @@ public class AuthController {
             JwtService jwtService,
             LoginRateLimiterService rateLimiter,
             ElevenLabsConfigService elevenLabsConfigService,
+            FlowConfigService flowConfigService,
             ConnectorHubService connectorHubService,
             @Value("${app.studio.max-users:50}") int maxUsers,
             @Value("${app.studio.default-daily-videos:4}") int defaultDailyVideos,
@@ -72,6 +75,7 @@ public class AuthController {
         this.jwtService = jwtService;
         this.rateLimiter = rateLimiter;
         this.elevenLabsConfigService = elevenLabsConfigService;
+        this.flowConfigService = flowConfigService;
         this.connectorHubService = connectorHubService;
         this.maxUsers = Math.max(1, maxUsers);
         this.defaultDailyVideos = Math.max(1, defaultDailyVideos);
@@ -277,6 +281,28 @@ public class AuthController {
         User fresh = userRepository.findById(principal.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         return buildUserElevenLabsPayload(fresh);
+    }
+
+    @GetMapping("/flow/config")
+    public Map<String, Object> getMyFlowConfig(@AuthenticationPrincipal User principal) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        User fresh = userRepository.findById(principal.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        return flowConfigService.buildUserFlowPayload(fresh);
+    }
+
+    @PatchMapping("/flow/config")
+    public Map<String, Object> updateMyFlowConfig(
+            @AuthenticationPrincipal User principal,
+            @RequestBody FlowConfigService.UpdateUserFlowConfigInput req
+    ) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        User updated = flowConfigService.updateUserFlowConfig(principal.getId(), req);
+        return flowConfigService.buildUserFlowPayload(updated);
     }
 
     private Map<String, Object> buildUserElevenLabsPayload(User user) {

@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const VIDEO_EXTS = new Set([".mp4"]);
 const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4|recording_\d+\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|raw_|_subbed|silent|no_audio|unmuxed|concat|draft|test_clip|scene_\d+|part_\d+)|(?:\s*-\s*copy(?:\s*\(\d+\))?|_copy)\.mp4$|\.f\d+\.mp4$/i;
-const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|temp_refs|tmp_refs|build|temp|tmp|cache|frames|renders|staging|scripts|manim_media|videos|\.)/i;
+const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|_flow_ingredients|flow_scenes|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|temp_refs|tmp_refs|build|temp|tmp|cache|frames|renders|staging|scripts|manim_media|videos|\.)/i;
 const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
 const MAX_VIDEOS_PER_CONV = 10;
 const FILE_SETTLE_MS = 5000;
@@ -266,8 +266,14 @@ export async function scanLinkedMedia(
   isConversationBusy = null
 ) {
   for (const convId of linkedConvIds) {
-    // Only scan primary VIDEO chats — never scan analyze-* or prompt-eng-* aliases
-    if (String(convId).startsWith("analyze-") || String(convId).startsWith("prompt-eng-")) {
+    // Only scan primary VIDEO & FLOW_VIDEO chats — never scan analyze-*, prompt-eng-*, flow-analyze-*, or flow-prompt-* aliases
+    const cidStr = String(convId);
+    if (
+      cidStr.startsWith("analyze-") ||
+      cidStr.startsWith("prompt-eng-") ||
+      cidStr.startsWith("flow-analyze-") ||
+      cidStr.startsWith("flow-prompt-")
+    ) {
       continue;
     }
     // CRITICAL: Never upload or delete output/*.mp4 mid-turn while agy is actively rendering/QA-ing!

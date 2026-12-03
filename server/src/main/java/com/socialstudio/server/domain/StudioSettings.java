@@ -50,6 +50,16 @@ public class StudioSettings {
     @Column(length = 32)
     private String elevenLabsApiKeyHint;
 
+    /** Admin-configurable Google Flow Studio credit cost per 6-8s video scene (images are always 0 / FREE). */
+    @Column
+    private Long flowVeo31LiteCredits = 500L;
+
+    @Column
+    private Long flowOmni11Credits = 900L;
+
+    @Column
+    private Long flowOmni12Credits = 1200L;
+
     @Column(nullable = false)
     private Instant updatedAt = Instant.now();
 
@@ -85,6 +95,27 @@ public class StudioSettings {
 
     public String getElevenLabsApiKeyHint() { return elevenLabsApiKeyHint; }
     public void setElevenLabsApiKeyHint(String elevenLabsApiKeyHint) { this.elevenLabsApiKeyHint = elevenLabsApiKeyHint; }
+
+    public long getFlowVeo31LiteCredits() {
+        return flowVeo31LiteCredits != null && flowVeo31LiteCredits > 0 ? flowVeo31LiteCredits : 500L;
+    }
+    public void setFlowVeo31LiteCredits(Long flowVeo31LiteCredits) {
+        this.flowVeo31LiteCredits = (flowVeo31LiteCredits != null && flowVeo31LiteCredits > 0) ? flowVeo31LiteCredits : 500L;
+    }
+
+    public long getFlowOmni11Credits() {
+        return flowOmni11Credits != null && flowOmni11Credits > 0 ? flowOmni11Credits : 900L;
+    }
+    public void setFlowOmni11Credits(Long flowOmni11Credits) {
+        this.flowOmni11Credits = (flowOmni11Credits != null && flowOmni11Credits > 0) ? flowOmni11Credits : 900L;
+    }
+
+    public long getFlowOmni12Credits() {
+        return flowOmni12Credits != null && flowOmni12Credits > 0 ? flowOmni12Credits : 1200L;
+    }
+    public void setFlowOmni12Credits(Long flowOmni12Credits) {
+        this.flowOmni12Credits = (flowOmni12Credits != null && flowOmni12Credits > 0) ? flowOmni12Credits : 1200L;
+    }
 
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }

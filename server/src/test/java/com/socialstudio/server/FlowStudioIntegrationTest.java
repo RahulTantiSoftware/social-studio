@@ -1,0 +1,233 @@
+package com.socialstudio.server;
+
+import com.socialstudio.server.billing.CreditService;
+import com.socialstudio.server.billing.FlowConfigService;
+import com.socialstudio.server.connector.ConnectorHubService;
+import com.socialstudio.server.domain.CreditTransaction;
+import com.socialstudio.server.domain.User;
+import com.socialstudio.server.domain.UserConversation;
+import com.socialstudio.server.repository.ChatMessageRepository;
+import com.socialstudio.server.repository.UserConversationRepository;
+import com.socialstudio.server.repository.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@ActiveProfiles("test")
+class FlowStudioIntegrationTest {
+
+    @Autowired
+    private WebApplicationContext wac;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private UserConversationRepository conversationRepository;
+
+    @Autowired
+    private ChatMessageRepository chatMessageRepository;
+
+    @Autowired
+    private CreditService creditService;
+
+    @Autowired
+    private FlowConfigService flowConfigService;
+
+    @Autowired
+    private ConnectorHubService connectorHubService;
+
+    private MockMvc mockMvc;
+
+    private static final Pattern TOKEN_PATTERN = Pattern.compile("\"token\":\"([^\"]+)\"");
+    private static final Pattern ID_PATTERN = Pattern.compile("\"id\":\"([^\"]+)\"");
+
+    @BeforeEach
+    void setup() {
+        this.mockMvc = MockMvcBuilders.webAppContextSetup(wac)
+                .apply(springSecurity())
+                .build();
+    }
+
+    @Test
+    void hardSecurityGateModelPricingSeparate3FlowChatsAndAtomicDeduction() throws Exception {
+        String adminToken = login("admin", "admin123");
+
+        // 1. Create a standard creator — Google Flow MUST be LOCKED (false) by default
+        MvcResult createdUser = mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"flow_creator_1\",\"password\":\"secret123\",\"channelName\":\"FlowCreator\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.flowStudioEnabled").value(false))
+                .andExpect(jsonPath("$.flowModel").value("VEO_3_1_LITE"))
+                .andExpect(jsonPath("$.flowGenerationMode").value("IMAGE_TO_VIDEO"))
+                .andReturn();
+        String userId = extract(ID_PATTERN, createdUser.getResponse().getContentAsString());
+        String userToken = login("flow_creator_1", "secret123");
+
+        // Link a base Motion Studio chat
+        String baseAgyId = "flow-base-conv-101";
+        mockMvc.perform(post("/api/conversations/link")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agyConversationId\":\"" + baseAgyId + "\",\"title\":\"FlowCreator Video\",\"userId\":\"" + userId + "\"}"))
+                .andExpect(status().isCreated());
+
+        // 2. While Flow is LOCKED:
+        //    - GET /api/conversations returns NO FLOW_* chats
+        //    - PATCH /api/auth/flow/config returns 403 Forbidden
+        //    - GET /api/auth/flow/config reports enabled=false, default VEO_3_1_LITE, IMAGE_TO_VIDEO, imageCredits=0
+        mockMvc.perform(get("/api/conversations")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].chatType").value("PROMPT_ENGINEER"));
+
+        mockMvc.perform(get("/api/auth/flow/config")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.model").value("VEO_3_1_LITE"))
+                .andExpect(jsonPath("$.generationMode").value("IMAGE_TO_VIDEO"))
+                .andExpect(jsonPath("$.imageCredits").value(0));
+
+        mockMvc.perform(patch("/api/auth/flow/config")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"OMNI_1_2\"}"))
+                .andExpect(status().isForbidden());
+
+        // 3. Admin configures model credit rates (images always 0 FREE) and enables Flow for this creator
+        mockMvc.perform(patch("/api/admin/credits/flow-pricing")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"veo31LiteCredits\":550,\"omni11Credits\":950,\"omni12Credits\":1300}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pricing.veo31LiteCredits").value(550))
+                .andExpect(jsonPath("$.pricing.omni11Credits").value(950))
+                .andExpect(jsonPath("$.pricing.omni12Credits").value(1300))
+                .andExpect(jsonPath("$.imageCredits").value(0));
+
+        mockMvc.perform(patch("/api/admin/users/" + userId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"flowStudioEnabled\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.flowStudioEnabled").value(true));
+
+        // 4. Enabled creator now gets separate 3 Flow chats provisioned alongside existing 3 Motion chats (6 total for Admin!)
+        mockMvc.perform(get("/api/admin/conversations/by-user/" + userId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(6));
+
+        // Creator sees 2 front-door Hub chats (Motion Prompt + Flow Prompt)
+        mockMvc.perform(get("/api/conversations")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].chatType").value("PROMPT_ENGINEER"))
+                .andExpect(jsonPath("$[1].chatType").value("FLOW_PROMPT"));
+
+        // 5. Enabled creator switches model to OMNI_1_2 + NATIVE_LIPSYNC
+        mockMvc.perform(patch("/api/auth/flow/config")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"OMNI_1_2\",\"audioMode\":\"NATIVE_LIPSYNC\",\"generationMode\":\"IMAGE_TO_VIDEO\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andExpect(jsonPath("$.model").value("OMNI_1_2"))
+                .andExpect(jsonPath("$.creditsPerScene").value(1300))
+                .andExpect(jsonPath("$.audioMode").value("NATIVE_LIPSYNC"));
+
+        // 6. Grant 1,000 Studio credits (< 1,300 OMNI_1_2 cost, >= 550 VEO_3_1_LITE cost)
+        creditService.adjustCredits(userId, 1000L, CreditTransaction.TxType.PURCHASE, "ord-flow-1", "Test pack", true);
+        User freshUser = userRepository.findById(userId).orElseThrow();
+
+        // Gate 2: OMNI_1_2 (1,300 cr) blocked with 402 Payment Required, while FLOW_ANALYZE (0 cr) is allowed!
+        assertThatThrownBy(() -> creditService.checkFlowTurnStart(freshUser, "FLOW_VIDEO", "OMNI_1_2", 1300L))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.PAYMENT_REQUIRED));
+        assertThat(creditService.checkFlowTurnStart(freshUser, "FLOW_ANALYZE", "OMNI_1_2", 1300L).remainingCredits())
+                .isEqualTo(1000L);
+
+        // Veo 3.1-Lite (550 cr) passes Gate 2!
+        assertThat(creditService.checkFlowTurnStart(freshUser, "FLOW_VIDEO", "VEO_3_1_LITE", 550L).remainingCredits())
+                .isEqualTo(1000L);
+
+        // 7. Atomic per-scene Flow deduction + idempotency
+        String flowVideoAgyId = "flow-video-" + baseAgyId;
+        connectorHubService.recordFlowSceneUsage(flowVideoAgyId, "VEO_3_1_LITE", 1, 8, "flow-call-ref-1");
+        // Duplicate WebSocket retry with same callId must NOT double-charge!
+        connectorHubService.recordFlowSceneUsage(flowVideoAgyId, "VEO_3_1_LITE", 1, 8, "flow-call-ref-1");
+
+        User afterScene1 = userRepository.findById(userId).orElseThrow();
+        assertThat(afterScene1.getCreditBalance()).isEqualTo(450L);
+        assertThat(afterScene1.getFlowScenesGenerated()).isEqualTo(1L);
+        assertThat(afterScene1.getFlowCreditsUsed()).isEqualTo(550L);
+
+        // Next Veo 3.1-Lite scene (needs 550 cr, only 450 left) is hard-blocked with 402!
+        assertThatThrownBy(() -> creditService.checkFlowTurnStart(afterScene1, "FLOW_VIDEO", "VEO_3_1_LITE", 550L))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.PAYMENT_REQUIRED));
+
+        // 8. Flow video completion mirrors card ONLY to FLOW_VIDEO & FLOW_PROMPT (never Motion chats!)
+        Map<String, Object> up = connectorHubService.registerDetectedMedia(
+                flowVideoAgyId, "/workspace/FlowCreator/output/My_Flow_Reel_9x16.mp4",
+                42, "1080x1920", "9:16", 15_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
+        );
+        String mediaId = (String) up.get("mediaId");
+        connectorHubService.markMediaUploadComplete(mediaId, true, "drive-flow-vid-1", null);
+
+        UserConversation flowVideoConv = conversationRepository.findByAgyConversationId(flowVideoAgyId).orElseThrow();
+        UserConversation flowPromptConv = conversationRepository.findByAgyConversationId("flow-prompt-" + baseAgyId).orElseThrow();
+        UserConversation motionPromptConv = conversationRepository.findByAgyConversationId("prompt-eng-" + baseAgyId).orElseThrow();
+
+        assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(flowVideoConv.getId()))
+                .anyMatch(m -> mediaId.equals(m.getMediaAssetId()));
+        assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(flowPromptConv.getId()))
+                .anyMatch(m -> mediaId.equals(m.getMediaAssetId()));
+        assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(motionPromptConv.getId()))
+                .noneMatch(m -> mediaId.equals(m.getMediaAssetId()));
+
+        // Restore default pricing so other tests see clean defaults
+        flowConfigService.updatePricingConfig(new FlowConfigService.UpdateFlowPricingInput(500L, 900L, 1200L));
+    }
+
+    private String login(String username, String password) throws Exception {
+        MvcResult res = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        return extract(TOKEN_PATTERN, res.getResponse().getContentAsString());
+    }
+
+    private String extract(Pattern p, String body) {
+        Matcher m = p.matcher(body);
+        assertThat(m.find()).isTrue();
+        return m.group(1);
+    }
+}

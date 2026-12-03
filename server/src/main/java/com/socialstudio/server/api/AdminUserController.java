@@ -57,7 +57,8 @@ public class AdminUserController {
             Integer subscriptionDays,
             Integer dailyVideoLimit,
             Integer maxVideoMinutes,
-            Boolean resetElevenLabsCredits
+            Boolean resetElevenLabsCredits,
+            Boolean flowStudioEnabled
     ) {}
 
     private final UserRepository userRepository;
@@ -177,6 +178,9 @@ public class AdminUserController {
         if (Boolean.TRUE.equals(request.resetElevenLabsCredits())) {
             user.setElevenLabsCreditsUsed(0L);
             user.setElevenLabsAudioSeconds(0L);
+        }
+        if (request.flowStudioEnabled() != null) {
+            user.setFlowStudioEnabled(request.flowStudioEnabled());
         }
         return UserDto.from(userRepository.save(user));
     }

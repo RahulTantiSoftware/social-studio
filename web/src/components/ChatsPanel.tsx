@@ -14,8 +14,10 @@ import {
   ElevenLabsVoiceDto,
   getToken,
   UserDto,
+  type UserFlowConfigDto,
 } from "@/lib/api";
 import { BuyCreditsModal } from "./BuyCreditsModal";
+import { FlowConfigModal } from "./FlowConfigModal";
 import { getShortModelLabel, VoiceConfigModal } from "./VoiceConfigModal";
 import {
   MessageSquare,
@@ -1133,6 +1135,8 @@ export function ChatsPanel({
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [activeVoiceCfg, setActiveVoiceCfg] = useState<ElevenLabsVoiceConfigDto | null>(null);
   const [voiceCatalog, setVoiceCatalog] = useState<ElevenLabsVoiceDto[]>([]);
+  const [flowModalOpen, setFlowModalOpen] = useState(false);
+  const [flowConfig, setFlowConfig] = useState<UserFlowConfigDto | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1142,6 +1146,10 @@ export function ChatsPanel({
         setActiveVoiceCfg(res.effective);
         setVoiceCatalog(res.voices || []);
       })
+      .catch(() => {});
+    authApi
+      .getFlowConfig()
+      .then((res) => setFlowConfig(res))
       .catch(() => {});
   }, [user?.id]);
 
@@ -1160,7 +1168,13 @@ export function ChatsPanel({
   }
 
   async function loadUserChat(
-    preferType?: "VIDEO" | "ANALYZE" | "PROMPT_ENGINEER",
+    preferType?:
+      | "VIDEO"
+      | "ANALYZE"
+      | "PROMPT_ENGINEER"
+      | "FLOW_PROMPT"
+      | "FLOW_ANALYZE"
+      | "FLOW_VIDEO",
     targetUserId?: string
   ) {
     setLoading(true);
@@ -1218,12 +1232,20 @@ export function ChatsPanel({
   }, [isAdmin, user?.id]);
 
   async function sendScriptToVideoStudio(scriptContent: string) {
-    const videoConv = conversations.find((c) => (c.chatType || "VIDEO") === "VIDEO");
+    const inFlowMode = Boolean(selected?.chatType?.startsWith("FLOW_"));
+    const targetType = inFlowMode ? "FLOW_VIDEO" : "VIDEO";
+    const videoConv = conversations.find((c) => (c.chatType || "VIDEO") === targetType);
     if (!videoConv) return;
     await openConversation(videoConv, videoConv.userId);
-    const handoffPrompt = `Create a new 9:16 viral Short/Reel using this approved script & analysis from Script & Analyze:\n\n${scriptContent.trim()}`;
+    const handoffPrompt = inFlowMode
+      ? `Generate the 6-8s scene-by-scene Google Flow Image-to-Video Reel (locked character & dress consistency, full-body smooth motion, varied camera angles) using this approved 6-8s script:\n\n${scriptContent.trim()}`
+      : `Create a new 9:16 viral Short/Reel using this approved script & analysis from Script & Analyze:\n\n${scriptContent.trim()}`;
     setPromptInput(handoffPrompt);
-    setHandoffNotice("Script loaded into Video Studio — review or tap Send to start rendering!");
+    setHandoffNotice(
+      inFlowMode
+        ? "6–8s script loaded into Google Flow Video Director — review or tap Send!"
+        : "Script loaded into Video Studio — review or tap Send to start rendering!"
+    );
     setTimeout(() => setHandoffNotice(null), 5000);
     setTimeout(() => textareaRef.current?.focus(), 80);
   }
@@ -1265,24 +1287,30 @@ export function ChatsPanel({
         ? conversationsApi.listForUserAdmin(ownerUid)
         : conversationsApi.list();
       const candidateList = knownList || conversations;
-      const isMainConv = (conv.chatType || "VIDEO") === "VIDEO";
-      const isHubConv = conv.chatType === "PROMPT_ENGINEER";
+      const isFlowConv = Boolean(conv.chatType?.startsWith("FLOW_"));
+      const isMainConv =
+        (conv.chatType || "VIDEO") === "VIDEO" || conv.chatType === "FLOW_VIDEO";
+      const isHubConv =
+        conv.chatType === "PROMPT_ENGINEER" || conv.chatType === "FLOW_PROMPT";
+      const peType = isFlowConv ? "FLOW_PROMPT" : "PROMPT_ENGINEER";
+      const anType = isFlowConv ? "FLOW_ANALYZE" : "ANALYZE";
+      const vidType = isFlowConv ? "FLOW_VIDEO" : "VIDEO";
       const knownPeConv =
         isAdmin && isMainConv
           ? candidateList.find(
-              (c) => c.chatType === "PROMPT_ENGINEER" && c.userId === conv.userId
+              (c) => c.chatType === peType && c.userId === conv.userId
             ) || null
           : null;
       const knownAnalyzeConv =
         isAdmin && isHubConv
           ? candidateList.find(
-              (c) => c.chatType === "ANALYZE" && c.userId === conv.userId
+              (c) => c.chatType === anType && c.userId === conv.userId
             ) || null
           : null;
       const knownVideoConv =
         isAdmin && isHubConv
           ? candidateList.find(
-              (c) => (c.chatType || "VIDEO") === "VIDEO" && c.userId === conv.userId
+              (c) => (c.chatType || "VIDEO") === vidType && c.userId === conv.userId
             ) || null
           : null;
 
@@ -1924,20 +1952,40 @@ export function ChatsPanel({
     const elapsedFormatted = `${Math.floor(elapsedSec / 60)}:${String(
       elapsedSec % 60
     ).padStart(2, "0")}`;
-    const videoConv = conversations.find((c) => (c.chatType || "VIDEO") === "VIDEO") || null;
-    const analyzeConv = conversations.find((c) => c.chatType === "ANALYZE") || null;
+    const isFlowMode = Boolean(selected.chatType?.startsWith("FLOW_"));
+    const motionPromptConv = conversations.find((c) => c.chatType === "PROMPT_ENGINEER") || null;
+    const motionVideoConv = conversations.find((c) => (c.chatType || "VIDEO") === "VIDEO") || null;
+    const flowPromptConv = conversations.find((c) => c.chatType === "FLOW_PROMPT") || null;
+    const flowAnalyzeConv = conversations.find((c) => c.chatType === "FLOW_ANALYZE") || null;
+    const flowVideoConv = conversations.find((c) => c.chatType === "FLOW_VIDEO") || null;
+    const hasFlowStudio = Boolean(flowPromptConv || flowVideoConv);
+
+    const videoConv = isFlowMode ? flowVideoConv : motionVideoConv;
+    const analyzeConv = isFlowMode
+      ? flowAnalyzeConv
+      : conversations.find((c) => c.chatType === "ANALYZE") || null;
     const promptEngConv = isAdmin
-      ? conversations.find((c) => c.chatType === "PROMPT_ENGINEER") || null
+      ? isFlowMode
+        ? flowPromptConv
+        : motionPromptConv
       : null;
-    const isAnalyzeTab = selected.chatType === "ANALYZE";
-    const isPromptEngTab = selected.chatType === "PROMPT_ENGINEER";
+    const isAnalyzeTab =
+      selected.chatType === "ANALYZE" || selected.chatType === "FLOW_ANALYZE";
+    const isPromptEngTab =
+      selected.chatType === "PROMPT_ENGINEER" || selected.chatType === "FLOW_PROMPT";
     const activeQuickPrompts = isAnalyzeTab ? ANALYZER_QUICK_PROMPTS : QUICK_PROMPTS;
     const activeChannelUser =
       adminUsers.find((u) => u.id === (selected.userId || viewingUserId || user?.id)) || user;
     const isViewingOtherChannel = Boolean(
       isAdmin && selected.userId && user?.id && selected.userId !== user.id
     );
-    const activeChatModeLabel = isPromptEngTab
+    const activeChatModeLabel = isFlowMode
+      ? isPromptEngTab
+        ? "Flow Prompt Hub"
+        : isAnalyzeTab
+        ? "Flow Script (6–8s)"
+        : "Flow Video Director"
+      : isPromptEngTab
       ? "Prompt Hub"
       : isAnalyzeTab
       ? "Script & Analyze"
@@ -1955,8 +2003,47 @@ export function ChatsPanel({
 
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
+        {/* Top Studio Switcher Pill: Motion Studio (3 chats) vs Google Flow Studio (3 separate chats) */}
+        {hasFlowStudio && (
+          <div className="flex shrink-0 items-center justify-between gap-1.5 rounded-2xl border border-zinc-800/90 bg-zinc-900/90 p-1 text-[11px]">
+            <button
+              type="button"
+              onClick={() => {
+                const target = motionPromptConv || motionVideoConv;
+                if (target) openConversation(target, target.userId);
+              }}
+              className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
+                !isFlowMode
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100"
+              }`}
+            >
+              <Film className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Motion Studio</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const target = flowPromptConv || flowVideoConv;
+                if (target) openConversation(target, target.userId);
+              }}
+              className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
+                isFlowMode
+                  ? "bg-gradient-to-r from-fuchsia-600 to-indigo-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:bg-zinc-800/80 hover:text-fuchsia-200"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Google Flow</span>
+              <span className="shrink-0 rounded-full bg-black/25 px-1.5 py-0.5 text-[9px] font-bold">
+                6–8s
+              </span>
+            </button>
+          </div>
+        )}
+
         {/* Compact Admin-Only Channel & Chat Mode Indicator */}
-        {isAdmin && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab) && (
+        {isAdmin && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab || isFlowMode) && (
           <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-indigo-500/25 bg-zinc-900/90 px-3 py-1.5 text-[11px]">
             <div className="flex min-w-0 items-center gap-1.5">
               <span
@@ -2680,15 +2767,19 @@ export function ChatsPanel({
               value={promptInput}
               onChange={(e) => setPromptInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={
-                !pcOnline
-                  ? "Studio offline..."
-                  : isStreamingHere
-                  ? "Add a follow-up prompt while AI is working..."
-                  : isAnalyzeTab
-                  ? "Paste an Instagram Reel / YouTube Short URL or topic to analyze..."
-                  : "Describe your Reel topic, paste a script or URL, or ask to edit visuals..."
-              }
+                  placeholder={
+                    !pcOnline
+                      ? "Studio offline..."
+                      : isStreamingHere
+                      ? "Add a follow-up prompt while AI is working..."
+                      : isFlowMode && isAnalyzeTab
+                      ? "Ask for a 6–8s scene-by-scene Hindi script for Google Flow (0 credits)..."
+                      : isFlowMode
+                      ? "Describe your character, outfit & story for 6–8s Google Flow Image-to-Video..."
+                      : isAnalyzeTab
+                      ? "Paste an Instagram Reel / YouTube Short URL or topic to analyze..."
+                      : "Describe your Reel topic, paste a script or URL, or ask to edit visuals..."
+                  }
               className="max-h-[200px] min-h-[56px] w-full resize-none bg-transparent px-3.5 pb-1.5 pt-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
             />
 
@@ -2725,32 +2816,57 @@ export function ChatsPanel({
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">Prompts</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setVoiceModalOpen(true)}
-                  title="Change ElevenLabs Voice ID, Model, Stability, Similarity & Energy"
-                  className="inline-flex h-8 min-w-0 flex-1 max-w-[230px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2 text-[11px] font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 sm:max-w-[260px]"
-                >
-                  <AudioLines className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                  <span className="min-w-0 flex-1 truncate text-left">
-                    {(() => {
-                      const vid =
-                        activeVoiceCfg?.voiceId ||
-                        user?.elevenLabsVoiceId ||
-                        "FZkK3TvQ0pjyDmT8fzIW";
-                      const match = voiceCatalog.find((v) => v.voiceId === vid);
-                      const label = match
-                        ? match.name
-                        : vid.length > 10
-                        ? `${vid.slice(0, 9)}…`
-                        : vid;
-                      return `${label} • ${getShortModelLabel(
-                        activeVoiceCfg?.modelId || user?.elevenLabsModelId
-                      )}`;
-                    })()}
-                  </span>
-                  <SlidersHorizontal className="h-3 w-3 shrink-0 text-cyan-300/80" />
-                </button>
+                {isFlowMode && (
+                  <button
+                    type="button"
+                    onClick={() => setFlowModalOpen(true)}
+                    title="Choose Google Flow Video Model (Veo 3.1-Lite / Omni 1.1 / Omni 1.2), Image-to-Video & Audio Mode (Images FREE)"
+                    className="inline-flex h-8 min-w-0 flex-1 max-w-[220px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 text-[11px] font-semibold text-fuchsia-200 transition hover:border-fuchsia-400/70 hover:bg-fuchsia-500/25 sm:max-w-[260px]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
+                    <span className="min-w-0 flex-1 truncate text-left">
+                      {`${flowConfig?.modelLabel || "Veo 3.1-Lite"} • ${(
+                        flowConfig?.creditsPerScene ?? 500
+                      ).toLocaleString()}cr`}
+                    </span>
+                    <span className="hidden shrink-0 rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-bold text-emerald-300 sm:inline">
+                      {flowConfig?.generationMode === "INGREDIENTS_TO_VIDEO" ? "ING" : "I2V"}
+                    </span>
+                    <SlidersHorizontal className="h-3 w-3 shrink-0 text-fuchsia-300/80" />
+                  </button>
+                )}
+                {(!isFlowMode || flowConfig?.audioMode !== "NATIVE_LIPSYNC") && (
+                  <button
+                    type="button"
+                    onClick={() => setVoiceModalOpen(true)}
+                    title="Change ElevenLabs Voice ID, Model, Stability, Similarity & Energy"
+                    className={`inline-flex h-8 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2 text-[11px] font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 ${
+                      isFlowMode ? "max-w-[110px] shrink-0 sm:max-w-[170px]" : "flex-1 max-w-[230px] sm:max-w-[260px]"
+                    }`}
+                  >
+                    <AudioLines className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                    <span className="min-w-0 flex-1 truncate text-left">
+                      {(() => {
+                        const vid =
+                          activeVoiceCfg?.voiceId ||
+                          user?.elevenLabsVoiceId ||
+                          "FZkK3TvQ0pjyDmT8fzIW";
+                        const match = voiceCatalog.find((v) => v.voiceId === vid);
+                        const label = match
+                          ? match.name
+                          : vid.length > 10
+                          ? `${vid.slice(0, 9)}…`
+                          : vid;
+                        return isFlowMode
+                          ? label
+                          : `${label} • ${getShortModelLabel(
+                              activeVoiceCfg?.modelId || user?.elevenLabsModelId
+                            )}`;
+                      })()}
+                    </span>
+                    <SlidersHorizontal className="h-3 w-3 shrink-0 text-cyan-300/80" />
+                  </button>
+                )}
               </div>
 
               <button
@@ -2797,6 +2913,15 @@ export function ChatsPanel({
               setActiveVoiceCfg(effective);
               setVoiceCatalog(voices);
             }}
+          />
+        )}
+
+        {flowModalOpen && (
+          <FlowConfigModal
+            config={flowConfig}
+            isAdmin={isAdmin}
+            onClose={() => setFlowModalOpen(false)}
+            onSaved={(updated) => setFlowConfig(updated)}
           />
         )}
       </div>

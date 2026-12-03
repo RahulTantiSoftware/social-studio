@@ -298,6 +298,7 @@ export async function enhancePromptWithEngineer({
   prompt,
   model = null,
   autoRoute = false,
+  flowMode = false,
   onStatus,
   onEngineered,
 }) {
@@ -305,8 +306,9 @@ export async function enhancePromptWithEngineer({
   const routerModel = /^gemini-3\.8-flash/i.test(rawRouterModel) ? "gemini-4-neon-low" : rawRouterModel;
   const { prefix, userText } = extractUserRequestBody(prompt);
   const rawConvId = String(conversationId || "");
-  const isAnalyze = rawConvId.startsWith("analyze-");
-  const isPromptEng = rawConvId.startsWith("prompt-eng-");
+  const isFlow = Boolean(flowMode || rawConvId.startsWith("flow-"));
+  const isAnalyze = rawConvId.startsWith("analyze-") || rawConvId.startsWith("flow-analyze-");
+  const isPromptEng = rawConvId.startsWith("prompt-eng-") || rawConvId.startsWith("flow-prompt-");
   const defaultRoute = isAnalyze ? "ANALYZE" : autoRoute ? heuristicRouteForPrompt(userText) : "VIDEO";
 
   if (process.env.ENABLE_PROMPT_ENGINEER === "false" || shouldBypassEnhancer(userText)) {
@@ -318,12 +320,14 @@ export async function enhancePromptWithEngineer({
     };
   }
 
-  const baseVideoId = isAnalyze
-    ? rawConvId.slice("analyze-".length)
-    : isPromptEng
-    ? rawConvId.slice("prompt-eng-".length)
-    : rawConvId;
-  const engKey = `prompt-eng-${baseVideoId}`;
+  let baseVideoId = rawConvId;
+  for (const pfx of ["analyze-", "prompt-eng-", "flow-analyze-", "flow-prompt-", "flow-video-"]) {
+    if (baseVideoId.startsWith(pfx)) {
+      baseVideoId = baseVideoId.slice(pfx.length);
+      break;
+    }
+  }
+  const engKey = isFlow ? `flow-prompt-${baseVideoId}` : `prompt-eng-${baseVideoId}`;
   const targetTab =
     autoRoute && !isAnalyze
       ? "AUTO_ROUTE"
@@ -355,6 +359,10 @@ export async function enhancePromptWithEngineer({
     );
   }
 
+  const flowContractNote = isFlow
+    ? "GOOGLE FLOW MODE: For ANALYZE, demand ONLY 3 A/B Hooks + numbered 6-8 second spoken beats (14-19 Hindi/Hinglish words per beat, ZERO visual descriptions). For VIDEO, demand locked Character & Wardrobe Bible (`./_flow_ingredients/`), FREE 9:16 start-frame keyframe images first (verified before animation), and word-by-word matched 6-8s Google Flow Image-to-Video prompts with smooth full-body motion, varied dynamic camera angles, and ZERO unexpected dress/face changes."
+    : "";
+
   const outputRule =
     targetTab === "AUTO_ROUTE"
       ? [
@@ -362,12 +370,14 @@ export async function enhancePromptWithEngineer({
           "TARGET_TAB=AUTO_ROUTE",
           "Line 1 MUST be plain text `ROUTE: ANALYZE` (script/hooks/URL audit/ideas/no-render) OR `ROUTE: VIDEO` (create/render/edit Reel/visuals/approve script).",
           "Line 2+ MUST be ONLY the concise upgraded prompt (120-260 words unless user pasted a long script). Preserve all URLs, numbers & attached file paths verbatim. NEVER call tools, run commands, edit files, or ask questions.",
+          ...(flowContractNote ? [flowContractNote] : []),
           "</router_contract>",
         ].join("\n")
       : [
           "<router_contract>",
           `TARGET_TAB=${targetTab}`,
           "Output ONLY the concise upgraded execution prompt (120-260 words unless user pasted a long script). Preserve all URLs, numbers & attached file paths verbatim. NEVER call tools, run commands, edit files, or ask questions.",
+          ...(flowContractNote ? [flowContractNote] : []),
           "</router_contract>",
         ].join("\n");
 

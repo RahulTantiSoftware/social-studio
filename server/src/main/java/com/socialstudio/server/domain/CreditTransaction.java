@@ -17,6 +17,7 @@ public class CreditTransaction {
     public enum TxType {
         PURCHASE,
         TTS_DEDUCTION,
+        FLOW_VIDEO_USAGE,
         VIDEO_RENDER_FEE,
         ANALYZE_FEE,
         REFUND_CRASH,

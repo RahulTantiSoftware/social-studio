@@ -13,6 +13,11 @@ import {
   getTtsTurnStatus,
   registerTtsTurnBudget,
 } from "./ttsProxy.js";
+import {
+  clearFlowTurnBudget,
+  getFlowTurnStatus,
+  registerFlowTurnBudget,
+} from "./flowProxy.js";
 
 const activeTurns = new Map();
 const pendingQueue = [];
@@ -138,6 +143,8 @@ function validateWorkspaceCwd(cwd) {
 
 function buildChildEnv({
   ttsSessionToken = null,
+  flowSessionToken = null,
+  flowConfig = null,
   maxVideoMinutes = 0,
   remainingCredits = 0,
   unlimitedCredits = false,
@@ -149,6 +156,21 @@ function buildChildEnv({
   env.SOCIAL_STUDIO_TTS_PROXY_URL = ttsSessionToken
     ? `http://127.0.0.1:${proxyPort}/session/${ttsSessionToken}`
     : `http://127.0.0.1:${proxyPort}`;
+  const flowProxyPort = process.env.FLOW_PROXY_PORT || "4546";
+  if (flowSessionToken && flowConfig?.enabled) {
+    env.SOCIAL_STUDIO_FLOW_PROXY_URL = `http://127.0.0.1:${flowProxyPort}`;
+    env.SOCIAL_STUDIO_FLOW_SESSION_TOKEN = flowSessionToken;
+    env.SOCIAL_STUDIO_FLOW_MODEL = String(flowConfig.model || "VEO_3_1_LITE");
+    env.SOCIAL_STUDIO_FLOW_MODEL_LABEL = String(flowConfig.modelLabel || "Veo 3.1-Lite");
+    env.SOCIAL_STUDIO_FLOW_AUDIO_MODE = String(flowConfig.audioMode || "ELEVENLABS_VO");
+    env.SOCIAL_STUDIO_FLOW_GEN_MODE = String(flowConfig.generationMode || "IMAGE_TO_VIDEO");
+    env.SOCIAL_STUDIO_FLOW_CREDITS_PER_SCENE = String(flowConfig.creditsPerScene || 500);
+  } else {
+    delete env.SOCIAL_STUDIO_FLOW_PROXY_URL;
+    delete env.SOCIAL_STUDIO_FLOW_SESSION_TOKEN;
+  }
+  delete env.FLOW_BRIDGE_SECRET;
+  delete env.FLOW_BRIDGE_URL;
   env.SOCIAL_STUDIO_MAX_VIDEO_MINUTES = String(safeMaxMins);
   env.SOCIAL_STUDIO_REMAINING_CREDITS = unlimitedCredits
     ? "UNLIMITED"
@@ -870,6 +892,8 @@ function spawnAgyProcess({
   remainingCredits = 0,
   unlimitedCredits = false,
   elevenLabsConfig = null,
+  flowMode = false,
+  flowConfig = null,
   requestId,
   allowFallback,
   onStatus,
@@ -909,14 +933,26 @@ function spawnAgyProcess({
     elevenLabsConfig,
   });
 
+  const flowSessionToken =
+    flowMode && flowConfig?.enabled ? crypto.randomUUID().replace(/-/g, "") : "";
+  if (flowSessionToken) {
+    registerFlowTurnBudget(flowSessionToken, {
+      ...flowConfig,
+      conversationId: ttsConversationId || linkedConversationId,
+      requestId,
+    });
+  }
+
   console.log(
-    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}]${elevenLabsConfig?.voiceId ? `[voice=${elevenLabsConfig.voiceId}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
+    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${flowMode ? ` [FLOW:${flowConfig?.model || "VEO_3_1_LITE"}]` : ""}${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}]${elevenLabsConfig?.voiceId ? `[voice=${elevenLabsConfig.voiceId}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
   );
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   const child = spawn(agyBin, args, {
     cwd,
     env: buildChildEnv({
       ttsSessionToken,
+      flowSessionToken,
+      flowConfig: flowSessionToken ? flowConfig : null,
       maxVideoMinutes: safeMaxMins,
       remainingCredits: safeRemainingCredits,
       unlimitedCredits: Boolean(unlimitedCredits),
@@ -972,6 +1008,7 @@ function spawnAgyProcess({
     activeTurns.delete(linkedConversationId);
     const ttsStatus = getTtsTurnStatus(ttsSessionToken);
     clearTtsTurnBudget(ttsSessionToken);
+    clearFlowTurnBudget(flowSessionToken);
     onError(`Failed to spawn agy CLI: ${err.message}`, { ttsCalls: ttsStatus?.calls || 0 });
     drainQueue();
     dispatchQueuedFollowUps(linkedConversationId);
@@ -980,7 +1017,9 @@ function spawnAgyProcess({
   child.on("close", (code) => {
     activeTurns.delete(linkedConversationId);
     const ttsStatus = getTtsTurnStatus(ttsSessionToken);
+    const flowStatus = getFlowTurnStatus(flowSessionToken);
     clearTtsTurnBudget(ttsSessionToken);
+    clearFlowTurnBudget(flowSessionToken);
     if (stdoutBuf.trim()) {
       processLine(stdoutBuf);
     }
@@ -1112,6 +1151,9 @@ export async function runAgyTurn({
   remainingCredits = 0,
   unlimitedCredits = false,
   elevenLabsConfig = null,
+  flowMode = false,
+  flowConfig = null,
+  workspaceBaseId = null,
   promptHubMode = false,
   autoRoute = false,
   baseVideoConversationId = null,
@@ -1174,16 +1216,22 @@ export async function runAgyTurn({
   }
 
   const isRemote = executionMode === "REMOTE";
-  const isAnalyze = String(conversationId || "").startsWith("analyze-");
-  const isPromptEng = String(conversationId || "").startsWith("prompt-eng-");
+  const convStr = String(conversationId || "");
+  const isFlow = Boolean(flowMode || convStr.startsWith("flow-"));
+  const isAnalyze = convStr.startsWith("analyze-") || convStr.startsWith("flow-analyze-");
+  const isPromptEng = convStr.startsWith("prompt-eng-") || convStr.startsWith("flow-prompt-");
   const isHub = Boolean(promptHubMode || (isPromptEng && autoRoute));
-  const derivedBaseVideoId = isAnalyze
-    ? String(conversationId).slice("analyze-".length)
-    : isPromptEng
-    ? String(conversationId).slice("prompt-eng-".length)
-    : null;
-  const resolvedBaseVideoId = baseVideoConversationId || derivedBaseVideoId || conversationId;
-  const trainingKey = resolvedBaseVideoId;
+  let strippedRootId = convStr;
+  for (const pfx of ["analyze-", "prompt-eng-", "flow-analyze-", "flow-prompt-", "flow-video-"]) {
+    if (strippedRootId.startsWith(pfx)) {
+      strippedRootId = strippedRootId.slice(pfx.length);
+      break;
+    }
+  }
+  const resolvedWorkspaceBaseId = workspaceBaseId || strippedRootId;
+  const resolvedBaseVideoId =
+    baseVideoConversationId || (isFlow ? `flow-video-${resolvedWorkspaceBaseId}` : resolvedWorkspaceBaseId);
+  const trainingKey = resolvedWorkspaceBaseId;
   if (trainingInFlight.has(trainingKey)) {
     if (typeof onStatus === "function") {
       onStatus("Finishing initial 3-chat AI Studio training...");
@@ -1199,13 +1247,16 @@ export async function runAgyTurn({
   const saved = map[sessionKey];
   const localSaved = map[conversationId];
   const pairedVideoSaved = resolvedBaseVideoId ? map[resolvedBaseVideoId] : null;
+  const rootWorkspaceSaved = resolvedWorkspaceBaseId ? map[resolvedWorkspaceBaseId] : null;
   const cwd = (saved?.cwd && fs.existsSync(saved.cwd))
     ? saved.cwd
     : (localSaved?.cwd && fs.existsSync(localSaved.cwd))
     ? localSaved.cwd
     : (pairedVideoSaved?.cwd && fs.existsSync(pairedVideoSaved.cwd))
     ? pairedVideoSaved.cwd
-    : inferWorkspaceCwd(brainDir, resolvedBaseVideoId);
+    : (rootWorkspaceSaved?.cwd && fs.existsSync(rootWorkspaceSaved.cwd))
+    ? rootWorkspaceSaved.cwd
+    : inferWorkspaceCwd(brainDir, resolvedWorkspaceBaseId);
 
   const cwdError = validateWorkspaceCwd(cwd);
   if (cwdError) {
@@ -1251,6 +1302,7 @@ export async function runAgyTurn({
         prompt: effectivePrompt,
         model: (promptEngineerModel && String(promptEngineerModel).trim()) || (isPromptEng ? targetModel : null),
         autoRoute: Boolean((isHub || autoRoute) && !isAnalyze),
+        flowMode: isFlow,
         onStatus,
         // Never pollute the user-facing Prompt Hub chat with legacy [Auto-Rewrite] debug bubbles
         onEngineered: isHub ? undefined : onPromptEngineered,
@@ -1420,6 +1472,8 @@ export async function runAgyTurn({
       remainingCredits: effectiveRemainingCredits,
       unlimitedCredits: effectiveUnlimitedCredits,
       elevenLabsConfig,
+      flowMode: isFlow && routedTargetChoice !== "ANALYZE" && !isAnalyze,
+      flowConfig: isFlow && routedTargetChoice !== "ANALYZE" && !isAnalyze ? flowConfig : null,
       requestId,
       allowFallback: true,
       onStatus,

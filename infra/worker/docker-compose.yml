@@ -15,6 +15,10 @@ services:
       - AGY_CLI_BRAIN_DIR=/home/studio/.gemini/antigravity-cli/brain
       - SOCIAL_STUDIO_REMOTION_ROOT=/opt/remotion-studio
       - MAX_CONCURRENT_TURNS=${MAX_CONCURRENT_TURNS:-2}
+      - FLOW_BRIDGE_URL=${FLOW_BRIDGE_URL:-http://host.docker.internal:4646}
+      - FLOW_BRIDGE_SECRET=${FLOW_BRIDGE_SECRET:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       # ONLY mount the isolated studio workspaces folder — never host C:\ or /etc
       - ${HOST_WORKSPACES_DIR:-./workspaces}:/workspace

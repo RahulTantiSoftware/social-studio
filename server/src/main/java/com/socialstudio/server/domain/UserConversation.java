@@ -43,7 +43,7 @@ public class UserConversation {
     @Column(length = 80)
     private String model;
 
-    @Column(length = 16)
+    @Column(length = 24)
     private String chatType = "VIDEO";
 
     @Column(nullable = false)
@@ -88,6 +88,9 @@ public class UserConversation {
     public String getChatType() {
         if ("ANALYZE".equalsIgnoreCase(chatType)) return "ANALYZE";
         if ("PROMPT_ENGINEER".equalsIgnoreCase(chatType)) return "PROMPT_ENGINEER";
+        if ("FLOW_PROMPT".equalsIgnoreCase(chatType)) return "FLOW_PROMPT";
+        if ("FLOW_ANALYZE".equalsIgnoreCase(chatType)) return "FLOW_ANALYZE";
+        if ("FLOW_VIDEO".equalsIgnoreCase(chatType)) return "FLOW_VIDEO";
         return "VIDEO";
     }
     public void setChatType(String chatType) {
@@ -95,9 +98,20 @@ public class UserConversation {
             this.chatType = "ANALYZE";
         } else if ("PROMPT_ENGINEER".equalsIgnoreCase(chatType)) {
             this.chatType = "PROMPT_ENGINEER";
+        } else if ("FLOW_PROMPT".equalsIgnoreCase(chatType)) {
+            this.chatType = "FLOW_PROMPT";
+        } else if ("FLOW_ANALYZE".equalsIgnoreCase(chatType)) {
+            this.chatType = "FLOW_ANALYZE";
+        } else if ("FLOW_VIDEO".equalsIgnoreCase(chatType)) {
+            this.chatType = "FLOW_VIDEO";
         } else {
             this.chatType = "VIDEO";
         }
+    }
+
+    public boolean isFlowChat() {
+        String ct = getChatType();
+        return "FLOW_PROMPT".equals(ct) || "FLOW_ANALYZE".equals(ct) || "FLOW_VIDEO".equals(ct);
     }
 
     public long getLastSyncedOffset() { return lastSyncedOffset; }

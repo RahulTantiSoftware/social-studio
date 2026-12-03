@@ -89,6 +89,20 @@ public interface UserRepository extends JpaRepository<User, String> {
     );
 
     /**
+     * Atomic Google Flow scene & credit usage tracking.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE User u SET " +
+           "u.flowCreditsUsed = COALESCE(u.flowCreditsUsed, 0) + :credits, " +
+           "u.flowScenesGenerated = COALESCE(u.flowScenesGenerated, 0) + :scenes " +
+           "WHERE u.id = :userId")
+    int atomicRecordFlowUsage(
+            @Param("userId") String userId,
+            @Param("credits") long credits,
+            @Param("scenes") long scenes
+    );
+
+    /**
      * Atomic increment of verified paid referrals credited to a referrer.
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)

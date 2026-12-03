@@ -157,6 +157,26 @@ export function TeamPanel({
     }
   }
 
+  async function toggleFlowStudio(u: UserDto) {
+    const nextEnabled = !Boolean(u.flowStudioEnabled);
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminUsersApi.update(u.id, { flowStudioEnabled: nextEnabled });
+      setNotice(
+        nextEnabled
+          ? `Enabled Google Flow Studio (3 separate Flow chats + Veo 3.1-Lite / Omni 1.1 / Omni 1.2) for @${u.username}.`
+          : `Locked Google Flow Studio for @${u.username} — Flow chats & generation disabled.`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update Google Flow access");
+    } finally {
+      setUpdatingSubId(null);
+    }
+  }
+
   const [pricingRefresh, setPricingRefresh] = useState(0);
   const [confirmResetBillingId, setConfirmResetBillingId] = useState<string | null>(null);
 
@@ -1033,6 +1053,39 @@ export function TeamPanel({
                     </div>
                   </div>
                 )}
+
+                {/* Hard Security Gate: Per-User Google Flow Studio Enable/Lock + Usage */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-2 text-[11px]">
+                  <span className="text-zinc-400">
+                    Google Flow Studio:{" "}
+                    <strong className={u.flowStudioEnabled || u.role === "ADMIN" ? "text-fuchsia-300" : "text-zinc-500"}>
+                      {u.role === "ADMIN"
+                        ? "Always Enabled (Admin)"
+                        : u.flowStudioEnabled
+                        ? "Enabled (High-Credit Gate)"
+                        : "Locked (Off)"}
+                    </strong>
+                    {(u.flowScenesGenerated ?? 0) > 0 && (
+                      <span className="ml-1.5 text-[10px] text-zinc-500">
+                        ({u.flowScenesGenerated} scenes • {(u.flowCreditsUsed ?? 0).toLocaleString()} cr)
+                      </span>
+                    )}
+                  </span>
+                  {u.role !== "ADMIN" && (
+                    <button
+                      type="button"
+                      disabled={updatingSubId === u.id}
+                      onClick={() => toggleFlowStudio(u)}
+                      className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-[10px] font-semibold transition disabled:opacity-50 ${
+                        u.flowStudioEnabled
+                          ? "border border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200 hover:bg-fuchsia-500/25"
+                          : "bg-fuchsia-600/90 text-white hover:bg-fuchsia-500"
+                      }`}
+                    >
+                      {u.flowStudioEnabled ? "Lock Flow" : "Enable Flow"}
+                    </button>
+                  )}
+                </div>
 
                 {/* Admin Daily Priority Video Limit (soft fair-use quota, default 4/day) */}
                 {u.role !== "ADMIN" && (
