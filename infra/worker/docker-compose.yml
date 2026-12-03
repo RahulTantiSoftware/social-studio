@@ -6,12 +6,14 @@ services:
       dockerfile: infra/worker/Dockerfile
     container_name: social-studio-worker
     restart: unless-stopped
+    shm_size: "2gb"
     env_file:
       - path: ${WORKER_ENV_FILE:-.env}
         required: false
     environment:
       - ALLOWED_WORKSPACE_ROOT=/workspace
       - AGY_CLI_BRAIN_DIR=/home/studio/.gemini/antigravity-cli/brain
+      - SOCIAL_STUDIO_REMOTION_ROOT=/opt/remotion-studio
       - MAX_CONCURRENT_TURNS=${MAX_CONCURRENT_TURNS:-2}
     volumes:
       # ONLY mount the isolated studio workspaces folder — never host C:\ or /etc

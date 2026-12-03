@@ -4,7 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     NODE_ENV=production
 
-# System dependencies for Manim, FFmpeg, Pillow, Hindi Devanagari rendering, and Node.js 22
+# System dependencies for Manim, Remotion (Headless Chromium), FFmpeg, Pillow, Hindi Devanagari rendering, and Node.js 22
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     ca-certificates \
@@ -22,6 +22,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-noto-core \
     fonts-noto-extra \
     fonts-dejavu-core \
+    fonts-liberation \
+    libnss3 \
+    libnspr4 \
+    libatk1.0-0t64 \
+    libatk-bridge2.0-0t64 \
+    libcups2t64 \
+    libdrm2 \
+    libxkbcommon0 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxrandr2 \
+    libgbm1 \
+    libasound2t64 \
+    libatspi2.0-0t64 \
+    libxshmfence1 \
+    libglu1-mesa \
     && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
@@ -41,24 +58,37 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 # Non-root user for strict OS-level sandbox isolation
 RUN useradd -m -s /bin/bash -u 1001 studio \
-    && mkdir -p /app/pc-connector /workspace /home/studio/.gemini/antigravity-cli \
-    && chown -R studio:studio /app /workspace /home/studio
+    && mkdir -p /app/pc-connector /opt/remotion-studio /workspace /home/studio/.gemini/antigravity-cli \
+    && chown -R studio:studio /app /opt/remotion-studio /workspace /home/studio
+
+# Shared pre-installed Remotion Motion-Graphics Studio (React + SVG + spring() + Headless Chromium)
+WORKDIR /opt/remotion-studio
+COPY --chown=studio:studio infra/worker/remotion-studio/package.json ./
+RUN npm install --include=dev --no-audit --no-fund \
+    && chown -R studio:studio /opt/remotion-studio
+COPY --chown=studio:studio infra/worker/remotion-studio/render-studio.mjs infra/worker/remotion-studio/REMOTION_GUIDE.md ./
 
 WORKDIR /app/pc-connector
 COPY --chown=studio:studio pc-connector/package*.json ./
 RUN npm ci --omit=dev
 
 USER studio
-ENV PATH="/home/studio/.local/bin:/opt/venv/bin:$PATH" \
+ENV PATH="/home/studio/.local/bin:/opt/remotion-studio/node_modules/.bin:/opt/venv/bin:$PATH" \
+    NODE_PATH="/opt/remotion-studio/node_modules" \
+    SOCIAL_STUDIO_REMOTION_ROOT="/opt/remotion-studio" \
     ALLOWED_WORKSPACE_ROOT=/workspace \
     MAX_CONCURRENT_TURNS=2 \
     ENABLE_TTS_PROXY=true \
     TTS_PROXY_PORT=4545
+
+# Pre-download Remotion Chrome Headless Shell as studio user (zero download wait during video renders)
+RUN cd /opt/remotion-studio && npx remotion browser ensure
 
 # Install official Linux Antigravity CLI (`agy`) BEFORE copying src so code edits rebuild in <1s
 RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
     && agy --version
 
 COPY --chown=studio:studio pc-connector/src ./src
+COPY --chown=studio:studio pc-connector/train-all-prompt-engineers.mjs pc-connector/test-router.mjs ./
 
 CMD ["node", "src/index.js"]
