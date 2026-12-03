@@ -31,6 +31,7 @@ import {
   WifiOff,
   RefreshCw,
   Zap,
+  Gift,
 } from "lucide-react";
 
 type Tab = "chats" | "videos" | "social" | "team";
@@ -362,6 +363,16 @@ export default function HomePage() {
         </button>
 
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setProfileOpen(true)}
+            title="Share Social Studio & Earn +300 Free Credits"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/20"
+          >
+            <Gift className="h-3 w-3 shrink-0" />
+            <span className="hidden min-[410px]:inline">Share</span>
+            <span>+300</span>
+          </button>
           <button
             type="button"
             onClick={() => setBuyCreditsOpen(true)}

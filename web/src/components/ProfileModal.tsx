@@ -339,6 +339,8 @@ export function ProfileModal({
           {/* TAB 1: PROFILE */}
           {tab === "profile" && (
             <form onSubmit={handleSaveProfile} className="space-y-4">
+              {renderInviteCard()}
+
               {/* Studio Credit Wallet & Duration Tier */}
               <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-900/60 p-3 text-[11px]">
                 <div>
@@ -400,8 +402,6 @@ export function ProfileModal({
                 <AudioLines className="h-3.5 w-3.5 text-cyan-300" />
                 <span>ElevenLabs Voice ID &amp; Config</span>
               </button>
-
-              {renderInviteCard()}
 
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-zinc-300">

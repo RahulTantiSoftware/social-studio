@@ -1015,64 +1015,85 @@ export function VideosPanel({
             {/* Single-row Scrollable Metadata Spec Strip */}
             <div className="mt-2.5">{renderSpecStrip(latestVideo)}</div>
 
-            {/* Single-row Action Bar */}
-            <div className="mt-3 flex items-center gap-2">
-              {latestVideo.videoUrl && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPlayingVideo(latestVideo);
-                  }}
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-800/90 px-3 py-2 text-xs font-semibold text-white transition hover:bg-zinc-700"
-                >
-                  <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
-                  Play
-                </button>
-              )}
-              <button
-                onClick={(e) => openPublishModal(latestVideo, e)}
-                disabled={latestVideo.syncStatus !== "READY"}
-                className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-600/25 transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
+            {/* Primary Action Bar (2-Row Mobile-Safe Layout: Upload Now + Share Front & Center) */}
+            <div className="mt-3 space-y-2">
+              <div
+                className={`grid gap-2 ${
+                  latestVideo.videoUrl ? "grid-cols-2" : "grid-cols-1"
+                }`}
               >
-                <UploadCloud className="h-3.5 w-3.5 shrink-0" />
-                Upload Now
-              </button>
-              {latestVideo.videoUrl && (
                 <button
-                  type="button"
-                  disabled={sharingVideoId === latestVideo.id}
-                  onClick={(e) => handleShareToInstaApp(latestVideo, e)}
-                  title="Share video to Instagram app (supports Drafts & Meta AI Translate) + copy caption"
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-pink-500/40 bg-pink-500/10 px-2.5 py-2 text-xs font-semibold text-pink-200 transition hover:bg-pink-500/20 disabled:opacity-50"
+                  onClick={(e) => openPublishModal(latestVideo, e)}
+                  disabled={latestVideo.syncStatus !== "READY"}
+                  className="inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-600/25 transition hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
                 >
-                  {sharingVideoId === latestVideo.id ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                  ) : (
-                    <Share2 className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  <span>Share</span>
+                  <UploadCloud className="h-3.5 w-3.5 shrink-0" />
+                  <span>Upload Now</span>
                 </button>
-              )}
-              {latestVideo.driveUrl && (
-                <a
-                  href={latestVideo.driveUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  title="Review in Google Drive"
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+                {latestVideo.videoUrl && (
+                  <button
+                    type="button"
+                    disabled={sharingVideoId === latestVideo.id}
+                    onClick={(e) => handleShareToInstaApp(latestVideo, e)}
+                    title="Share video to Instagram app (supports Drafts & Meta AI Translate) + copy caption"
+                    className="inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-pink-500/45 bg-pink-500/15 px-3 py-2.5 text-xs font-semibold text-pink-100 transition hover:bg-pink-500/25 disabled:opacity-50"
+                  >
+                    {sharingVideoId === latestVideo.id ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                    ) : (
+                      <Share2 className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>Share Reel</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {latestVideo.videoUrl && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPlayingVideo(latestVideo);
+                    }}
+                    className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-800/90 px-2.5 py-2 text-xs font-semibold text-white transition hover:bg-zinc-700"
+                  >
+                    <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
+                    <span>Play</span>
+                  </button>
+                )}
+                {latestVideo.videoUrl && (
+                  <a
+                    href={resolveMediaUrl(latestVideo.videoUrl)}
+                    download={latestVideo.fileName}
+                    onClick={(e) => e.stopPropagation()}
+                    title="Download video MP4"
+                    className="inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-sky-500/40 bg-sky-500/10 px-2.5 py-2 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/20"
+                  >
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    <span>Download</span>
+                  </a>
+                )}
+                {latestVideo.driveUrl && (
+                  <a
+                    href={latestVideo.driveUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    title="Review in Google Drive"
+                    className="inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                    <span>Drive</span>
+                  </a>
+                )}
+                <button
+                  onClick={(e) => handleDelete(latestVideo, e)}
+                  title="Delete video"
+                  className="shrink-0 rounded-xl border border-zinc-800 bg-zinc-900/80 p-2 text-zinc-400 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-400"
                 >
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                  Drive
-                </a>
-              )}
-              <button
-                onClick={(e) => handleDelete(latestVideo, e)}
-                title="Delete video"
-                className="shrink-0 rounded-xl border border-zinc-800 bg-zinc-900/80 p-2 text-zinc-400 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-400"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             {renderPublishJobs(latestVideo.id)}
@@ -1139,64 +1160,73 @@ export function VideosPanel({
                     {/* Middle Row: Single-Row Scrollable Metadata Specs */}
                     <div className="mt-2.5">{renderSpecStrip(v)}</div>
 
-                    {/* Bottom Row: Full-Width Action Bar (Zero Wrapping) */}
-                    <div className="mt-2.5 flex items-center gap-2">
-                      <button
-                        onClick={(e) => openPublishModal(v, e)}
-                        disabled={v.syncStatus !== "READY"}
-                        className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                    {/* Bottom Action Bar (2-Row Mobile-Safe: Upload Now + Share Front & Center) */}
+                    <div className="mt-2.5 space-y-2">
+                      <div
+                        className={`grid gap-2 ${
+                          v.videoUrl ? "grid-cols-2" : "grid-cols-1"
+                        }`}
                       >
-                        <UploadCloud className="h-3.5 w-3.5 shrink-0" />
-                        Upload Now
-                      </button>
-                      {v.videoUrl && (
                         <button
-                          type="button"
-                          disabled={sharingVideoId === v.id}
-                          onClick={(e) => handleShareToInstaApp(v, e)}
-                          title="Share to Instagram app (Drafts & Meta AI Translate) + copy caption"
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-pink-500/40 bg-pink-500/10 px-2 py-1.5 text-[11px] font-semibold text-pink-200 hover:bg-pink-500/20 disabled:opacity-50"
+                          onClick={(e) => openPublishModal(v, e)}
+                          disabled={v.syncStatus !== "READY"}
+                          className="inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
                         >
-                          {sharingVideoId === v.id ? (
-                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                          ) : (
-                            <Share2 className="h-3.5 w-3.5 shrink-0" />
-                          )}
-                          <span>Share</span>
+                          <UploadCloud className="h-3.5 w-3.5 shrink-0" />
+                          <span>Upload Now</span>
                         </button>
-                      )}
-                      {v.videoUrl && (
-                        <a
-                          href={resolveMediaUrl(v.videoUrl)}
-                          download={v.fileName}
-                          onClick={(e) => e.stopPropagation()}
-                          title="Download video to upload on Facebook / Instagram"
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20"
+                        {v.videoUrl && (
+                          <button
+                            type="button"
+                            disabled={sharingVideoId === v.id}
+                            onClick={(e) => handleShareToInstaApp(v, e)}
+                            title="Share to Instagram app (Drafts & Meta AI Translate) + copy caption"
+                            className="inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-pink-500/45 bg-pink-500/15 px-3 py-2 text-xs font-semibold text-pink-100 hover:bg-pink-500/25 disabled:opacity-50"
+                          >
+                            {sharingVideoId === v.id ? (
+                              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                            ) : (
+                              <Share2 className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                            <span>Share Reel</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {v.videoUrl && (
+                          <a
+                            href={resolveMediaUrl(v.videoUrl)}
+                            download={v.fileName}
+                            onClick={(e) => e.stopPropagation()}
+                            title="Download video to upload on Facebook / Instagram"
+                            className="inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20"
+                          >
+                            <Download className="h-3.5 w-3.5 shrink-0" />
+                            <span>Download</span>
+                          </a>
+                        )}
+                        {v.driveUrl && (
+                          <a
+                            href={v.driveUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            title="Open in Google Drive"
+                            className="inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                            <span>Drive</span>
+                          </a>
+                        )}
+                        <button
+                          onClick={(e) => handleDelete(v, e)}
+                          title="Delete video"
+                          className="shrink-0 rounded-xl border border-zinc-800 p-1.5 text-zinc-400 hover:border-red-500/40 hover:bg-red-500/20 hover:text-red-400"
                         >
-                          <Download className="h-3.5 w-3.5 shrink-0" />
-                          Download
-                        </a>
-                      )}
-                      {v.driveUrl && (
-                        <a
-                          href={v.driveUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          title="Open in Google Drive"
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                          Drive
-                        </a>
-                      )}
-                      <button
-                        onClick={(e) => handleDelete(v, e)}
-                        title="Delete video"
-                        className="shrink-0 rounded-xl border border-zinc-800 p-1.5 text-zinc-400 hover:border-red-500/40 hover:bg-red-500/20 hover:text-red-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
 
                     {renderPublishJobs(v.id)}
@@ -1251,25 +1281,46 @@ export function VideosPanel({
               {renderSpecStrip(playingVideo)}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-zinc-800 p-3">
+            <div className="space-y-2 border-t border-zinc-800 p-3">
+              <div
+                className={`grid gap-2 ${
+                  playingVideo.videoUrl ? "grid-cols-2" : "grid-cols-1"
+                }`}
+              >
+                <button
+                  onClick={() => openPublishModal(playingVideo)}
+                  className="inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-2 text-xs font-semibold text-white hover:from-indigo-500 hover:to-violet-500"
+                >
+                  <UploadCloud className="h-3.5 w-3.5 shrink-0" />
+                  <span>Upload Now</span>
+                </button>
+                {playingVideo.videoUrl && (
+                  <button
+                    type="button"
+                    disabled={sharingVideoId === playingVideo.id}
+                    onClick={(e) => handleShareToInstaApp(playingVideo, e)}
+                    className="inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-pink-500/45 bg-pink-500/15 px-3 py-2 text-xs font-semibold text-pink-100 hover:bg-pink-500/25 disabled:opacity-50"
+                  >
+                    {sharingVideoId === playingVideo.id ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                    ) : (
+                      <Share2 className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>Share Reel</span>
+                  </button>
+                )}
+              </div>
               {playingVideo.driveUrl && (
                 <a
                   href={playingVideo.driveUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                  className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
                 >
                   <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                  Open in Drive
+                  <span>Open in Drive</span>
                 </a>
               )}
-              <button
-                onClick={() => openPublishModal(playingVideo)}
-                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white hover:from-indigo-500 hover:to-violet-500"
-              >
-                <UploadCloud className="h-3.5 w-3.5 shrink-0" />
-                Upload Now
-              </button>
             </div>
           </div>
         </div>
