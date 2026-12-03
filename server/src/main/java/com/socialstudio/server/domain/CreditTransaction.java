@@ -22,7 +22,8 @@ public class CreditTransaction {
         REFUND_CRASH,
         ADMIN_ADJUSTMENT,
         MIGRATION_BONUS,
-        COUPON_BONUS
+        COUPON_BONUS,
+        REFERRAL_BONUS
     }
 
     @Id

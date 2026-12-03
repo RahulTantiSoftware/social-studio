@@ -35,6 +35,8 @@ export interface UserDto {
   totalCreditsUsed?: number;
   studioTrainingStatus?: "NOT_STARTED" | "TRAINING" | "READY" | "FAILED" | string;
   studioTrainedAt?: string | null;
+  acquisitionSource?: string | null;
+  referralCount?: number;
   deletedAt?: string | null;
   purgeAt?: string | null;
   createdAt: string;
@@ -57,6 +59,50 @@ export interface LoginResponse {
 
 const TOKEN_KEY = "social_studio_token";
 const USER_KEY = "social_studio_user";
+const PENDING_COUPON_KEY = "ss_pending_coupon";
+const REFERRAL_KEY = "ss_referral_code";
+const UTM_SOURCE_KEY = "ss_utm_source";
+
+export interface OrganicAttributionContext {
+  coupon: string;
+  ref: string;
+  utmSource: string;
+}
+
+export function readOrganicContext(): OrganicAttributionContext {
+  if (typeof window === "undefined") {
+    return { coupon: "", ref: "", utmSource: "" };
+  }
+  return {
+    coupon: (localStorage.getItem(PENDING_COUPON_KEY) || "").trim().toUpperCase(),
+    ref: (localStorage.getItem(REFERRAL_KEY) || "").trim().replace(/^@+/, "").toLowerCase(),
+    utmSource: (localStorage.getItem(UTM_SOURCE_KEY) || "").trim(),
+  };
+}
+
+export function saveOrganicContext(partial: Partial<OrganicAttributionContext>): OrganicAttributionContext {
+  if (typeof window !== "undefined") {
+    if (partial.coupon !== undefined) {
+      const cleanCoupon = partial.coupon.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 32);
+      if (cleanCoupon) localStorage.setItem(PENDING_COUPON_KEY, cleanCoupon);
+    }
+    if (partial.ref !== undefined) {
+      const cleanRef = partial.ref.trim().replace(/^@+/, "").toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 64);
+      if (cleanRef) localStorage.setItem(REFERRAL_KEY, cleanRef);
+    }
+    if (partial.utmSource !== undefined) {
+      const cleanUtm = partial.utmSource.trim().replace(/[\r\n\t|]+/g, " ").slice(0, 80);
+      if (cleanUtm) localStorage.setItem(UTM_SOURCE_KEY, cleanUtm);
+    }
+  }
+  return readOrganicContext();
+}
+
+export function clearPendingCoupon(): void {
+  if (typeof window !== "undefined") {
+    localStorage.removeItem(PENDING_COUPON_KEY);
+  }
+}
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -149,10 +195,20 @@ export const authApi = {
     }),
   me: () => apiFetch<UserDto>("/api/auth/me"),
   capacity: () => apiFetch<StudioCapacityDto>("/api/auth/capacity"),
-  googleStart: (channelName?: string) => {
-    const qs = channelName?.trim()
-      ? `?channelName=${encodeURIComponent(channelName.trim())}`
-      : "";
+  googleStart: (
+    opts?:
+      | string
+      | { channelName?: string; ref?: string; utmSource?: string }
+  ) => {
+    const params = new URLSearchParams();
+    if (typeof opts === "string") {
+      if (opts.trim()) params.set("channelName", opts.trim());
+    } else if (opts) {
+      if (opts.channelName?.trim()) params.set("channelName", opts.channelName.trim());
+      if (opts.ref?.trim()) params.set("ref", opts.ref.trim());
+      if (opts.utmSource?.trim()) params.set("utmSource", opts.utmSource.trim());
+    }
+    const qs = params.toString() ? `?${params.toString()}` : "";
     return apiFetch<{ authUrl: string }>(`/api/auth/google/start${qs}`);
   },
   completeOnboarding: (payload: {

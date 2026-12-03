@@ -37,6 +37,8 @@ import {
   Cloud,
   Eraser,
   Download,
+  Share2,
+  Loader2,
 } from "lucide-react";
 
 const PLATFORM_OPTIONS: {
@@ -276,6 +278,71 @@ export function VideosPanel({
   const [cleanModalOpen, setCleanModalOpen] = useState(false);
   const [cleaningDrive, setCleaningDrive] = useState(false);
   const [syncingDrive, setSyncingDrive] = useState(false);
+  const [sharingVideoId, setSharingVideoId] = useState<string | null>(null);
+
+  async function handleShareToInstaApp(v: MediaAssetDto, e: React.MouseEvent) {
+    e.stopPropagation();
+    if (!v.videoUrl) return;
+    setSharingVideoId(v.id);
+    setError(null);
+    setChatNotice(null);
+
+    const title = (v.displayTitle || v.fileName || "3D Reel").replace(/\.mp4$/i, "").trim();
+    const caption = `${title}\n\nSave & share this Reel! Comment below what topic you want next.\n\n#reels #reelsindia #3danimation #hindi #education`;
+
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(caption).catch(() => {});
+      }
+
+      const url = resolveMediaUrl(v.videoUrl);
+      if (!url) return;
+      const canUseNativeFileShare =
+        typeof navigator !== "undefined" &&
+        typeof navigator.share === "function" &&
+        typeof navigator.canShare === "function";
+
+      if (canUseNativeFileShare) {
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error(`Could not load video (${resp.status})`);
+        const blob = await resp.blob();
+        const safeName = (v.fileName || "reel.mp4").endsWith(".mp4")
+          ? v.fileName
+          : `${v.fileName || "reel"}.mp4`;
+        const file = new File([blob], safeName, { type: "video/mp4" });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title,
+            text: caption,
+          });
+          setChatNotice(
+            "Caption copied & native Share Sheet opened — pick Instagram Reels for Drafts or Meta AI Voice Translate!"
+          );
+          return;
+        }
+      }
+
+      // Desktop / unsupported browser fallback: direct download + copied caption
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = v.fileName || "reel.mp4";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setChatNotice(
+        "Video downloaded & Instagram caption copied — open Instagram Reels to upload or save as Draft!"
+      );
+    } catch (err) {
+      // Ignore user-cancelled share sheet silently
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      setError(err instanceof Error ? err.message : "Could not share video");
+    } finally {
+      setSharingVideoId(null);
+    }
+  }
 
   async function handleSyncDrive() {
     setSyncingDrive(true);
@@ -970,6 +1037,22 @@ export function VideosPanel({
                 <UploadCloud className="h-3.5 w-3.5 shrink-0" />
                 Upload Now
               </button>
+              {latestVideo.videoUrl && (
+                <button
+                  type="button"
+                  disabled={sharingVideoId === latestVideo.id}
+                  onClick={(e) => handleShareToInstaApp(latestVideo, e)}
+                  title="Share video to Instagram app (supports Drafts & Meta AI Translate) + copy caption"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-pink-500/40 bg-pink-500/10 px-2.5 py-2 text-xs font-semibold text-pink-200 transition hover:bg-pink-500/20 disabled:opacity-50"
+                >
+                  {sharingVideoId === latestVideo.id ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  ) : (
+                    <Share2 className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>Share</span>
+                </button>
+              )}
               {latestVideo.driveUrl && (
                 <a
                   href={latestVideo.driveUrl}
@@ -1066,6 +1149,22 @@ export function VideosPanel({
                         <UploadCloud className="h-3.5 w-3.5 shrink-0" />
                         Upload Now
                       </button>
+                      {v.videoUrl && (
+                        <button
+                          type="button"
+                          disabled={sharingVideoId === v.id}
+                          onClick={(e) => handleShareToInstaApp(v, e)}
+                          title="Share to Instagram app (Drafts & Meta AI Translate) + copy caption"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-pink-500/40 bg-pink-500/10 px-2 py-1.5 text-[11px] font-semibold text-pink-200 hover:bg-pink-500/20 disabled:opacity-50"
+                        >
+                          {sharingVideoId === v.id ? (
+                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                          ) : (
+                            <Share2 className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span>Share</span>
+                        </button>
+                      )}
                       {v.videoUrl && (
                         <a
                           href={resolveMediaUrl(v.videoUrl)}

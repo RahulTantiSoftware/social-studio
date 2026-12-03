@@ -11,6 +11,7 @@ import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<User, String> {
     Optional<User> findByUsername(String username);
+    Optional<User> findByUsernameIgnoreCase(String username);
     Optional<User> findByGoogleSub(String googleSub);
     Optional<User> findByEmailIgnoreCase(String email);
     List<User> findAllByGoogleSubOrderByCreatedAtAsc(String googleSub);
@@ -86,6 +87,13 @@ public interface UserRepository extends JpaRepository<User, String> {
             @Param("credits") long credits,
             @Param("audioSeconds") long audioSeconds
     );
+
+    /**
+     * Atomic increment of verified paid referrals credited to a referrer.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE User u SET u.referralCount = COALESCE(u.referralCount, 0) + 1 WHERE u.id = :userId")
+    int atomicIncrementReferralCount(@Param("userId") String userId);
 
     @Query("SELECT COALESCE(SUM(COALESCE(u.creditBalance, 0)), 0) FROM User u WHERE u.deletedAt IS NULL AND u.role <> 'ADMIN'")
     long sumAllCreatorCreditBalances();

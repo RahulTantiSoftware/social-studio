@@ -123,6 +123,16 @@ public class User {
     @Column
     private Instant studioTrainedAt;
 
+    /** Organic growth attribution & creator referral tracking (nullable, auto-migrated). */
+    @Column(length = 36)
+    private String referredByUserId;
+
+    @Column(length = 120)
+    private String acquisitionSource;
+
+    @Column
+    private Integer referralCount = 0;
+
     @Column
     private Integer tokenVersion = 1;
 
@@ -279,6 +289,19 @@ public class User {
 
     public Instant getStudioTrainedAt() { return studioTrainedAt; }
     public void setStudioTrainedAt(Instant studioTrainedAt) { this.studioTrainedAt = studioTrainedAt; }
+
+    public String getReferredByUserId() { return referredByUserId; }
+    public void setReferredByUserId(String referredByUserId) { this.referredByUserId = referredByUserId; }
+
+    public String getAcquisitionSource() { return acquisitionSource; }
+    public void setAcquisitionSource(String acquisitionSource) { this.acquisitionSource = acquisitionSource; }
+
+    public int getReferralCount() {
+        return referralCount != null && referralCount > 0 ? referralCount : 0;
+    }
+    public void setReferralCount(Integer referralCount) {
+        this.referralCount = (referralCount != null && referralCount > 0) ? referralCount : 0;
+    }
 
     public boolean isStudioTrained() {
         return "READY".equalsIgnoreCase(getStudioTrainingStatus());

@@ -260,6 +260,92 @@ class CreditSystemIntegrationTest {
                 .andExpect(jsonPath("$.paidOrdersCount").value(0));
     }
 
+    @Test
+    void referralBonusAwardsBothUsersOnceAndPreventsDuplicatesOrSelfReferral() {
+        User referrer = new User();
+        referrer.setUsername("ref_giver_" + UUID.randomUUID().toString().substring(0, 6));
+        referrer.setPasswordHash("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyha");
+        referrer.setRole(User.Role.OPERATOR);
+        referrer.setActive(true);
+        referrer.setCreditBalance(0L);
+        referrer = userRepository.save(referrer);
+
+        User buyer = new User();
+        buyer.setUsername("ref_buyer_" + UUID.randomUUID().toString().substring(0, 6));
+        buyer.setPasswordHash("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyha");
+        buyer.setRole(User.Role.OPERATOR);
+        buyer.setActive(true);
+        buyer.setCreditBalance(0L);
+        buyer.setReferredByUserId(referrer.getId());
+        buyer.setAcquisitionSource("ig_dm • ref:@" + referrer.getUsername());
+        buyer = userRepository.save(buyer);
+
+        // 1. First ₹99 trial purchase awards +300 bonus to BOTH buyer and referrer
+        PaymentOrder firstOrder = new PaymentOrder();
+        firstOrder.setUser(buyer);
+        firstOrder.setPackCode("TRIAL_1200");
+        firstOrder.setPackName("1st Reel Trial");
+        firstOrder.setCreditsToGrant(1200L);
+        firstOrder.setRegularAmountPaise(9900);
+        firstOrder.setFinalAmountPaise(9900);
+        firstOrder.setRazorpayOrderId("order_ref1_" + UUID.randomUUID().toString().substring(0, 8));
+        firstOrder.setStatus(PaymentOrder.Status.CREATED);
+        paymentOrderRepository.save(firstOrder);
+
+        var res1 = creditCheckoutService.fulfillPaidOrder(firstOrder.getRazorpayOrderId(), "pay_ref1_" + UUID.randomUUID().toString().substring(0, 6));
+        assertThat(res1.alreadyFulfilled()).isFalse();
+        assertThat(res1.creditsGranted()).isEqualTo(1200L + CreditCheckoutService.REFERRAL_BONUS_CREDITS);
+
+        User refreshedBuyer = userRepository.findById(buyer.getId()).orElseThrow();
+        User refreshedReferrer = userRepository.findById(referrer.getId()).orElseThrow();
+        assertThat(refreshedBuyer.getCreditBalance()).isEqualTo(1500L);
+        assertThat(refreshedReferrer.getCreditBalance()).isEqualTo(300L);
+        assertThat(refreshedReferrer.getReferralCount()).isEqualTo(1);
+
+        // 2. Second purchase by the same buyer must NOT award referral bonus again
+        PaymentOrder secondOrder = new PaymentOrder();
+        secondOrder.setUser(refreshedBuyer);
+        secondOrder.setPackCode("STARTER_5K");
+        secondOrder.setPackName("Starter Pack");
+        secondOrder.setCreditsToGrant(5000L);
+        secondOrder.setRegularAmountPaise(44900);
+        secondOrder.setFinalAmountPaise(44900);
+        secondOrder.setRazorpayOrderId("order_ref2_" + UUID.randomUUID().toString().substring(0, 8));
+        secondOrder.setStatus(PaymentOrder.Status.CREATED);
+        paymentOrderRepository.save(secondOrder);
+
+        var res2 = creditCheckoutService.fulfillPaidOrder(secondOrder.getRazorpayOrderId(), "pay_ref2_" + UUID.randomUUID().toString().substring(0, 6));
+        assertThat(res2.creditsGranted()).isEqualTo(5000L);
+        assertThat(userRepository.findById(buyer.getId()).orElseThrow().getCreditBalance()).isEqualTo(6500L);
+        assertThat(userRepository.findById(referrer.getId()).orElseThrow().getCreditBalance()).isEqualTo(300L);
+        assertThat(userRepository.findById(referrer.getId()).orElseThrow().getReferralCount()).isEqualTo(1);
+
+        // 3. Self-referral must award 0 bonus
+        User selfRef = new User();
+        selfRef.setUsername("ref_self_" + UUID.randomUUID().toString().substring(0, 6));
+        selfRef.setPasswordHash("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyha");
+        selfRef.setRole(User.Role.OPERATOR);
+        selfRef.setActive(true);
+        selfRef = userRepository.save(selfRef);
+        selfRef.setReferredByUserId(selfRef.getId());
+        selfRef = userRepository.save(selfRef);
+
+        PaymentOrder selfOrder = new PaymentOrder();
+        selfOrder.setUser(selfRef);
+        selfOrder.setPackCode("TRIAL_1200");
+        selfOrder.setPackName("1st Reel Trial");
+        selfOrder.setCreditsToGrant(1200L);
+        selfOrder.setRegularAmountPaise(9900);
+        selfOrder.setFinalAmountPaise(9900);
+        selfOrder.setRazorpayOrderId("order_self_" + UUID.randomUUID().toString().substring(0, 8));
+        selfOrder.setStatus(PaymentOrder.Status.CREATED);
+        paymentOrderRepository.save(selfOrder);
+
+        var selfRes = creditCheckoutService.fulfillPaidOrder(selfOrder.getRazorpayOrderId(), "pay_self_" + UUID.randomUUID().toString().substring(0, 6));
+        assertThat(selfRes.creditsGranted()).isEqualTo(1200L);
+        assertThat(userRepository.findById(selfRef.getId()).orElseThrow().getCreditBalance()).isEqualTo(1200L);
+    }
+
     private String loginAsAdmin() throws Exception {
         MvcResult adminLogin = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

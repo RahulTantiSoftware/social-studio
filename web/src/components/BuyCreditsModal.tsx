@@ -10,9 +10,12 @@ import {
   Loader2,
   ShieldCheck,
   Infinity as InfinityIcon,
+  MessageCircle,
 } from "lucide-react";
 import {
+  clearPendingCoupon,
   creditsApi,
+  readOrganicContext,
   type CreditPackDto,
   type PackQuoteDto,
   type UserDto,
@@ -91,7 +94,23 @@ export function BuyCreditsModal({
         const trialPack = res.packs.find((p) => p.code === "TRIAL_1200");
         const popular = res.packs.find((p) => p.popular) || res.packs[0];
         const initialPack = isFirstTimeBuyer && trialPack ? trialPack : popular;
-        if (initialPack) setSelectedCode(initialPack.code);
+        if (initialPack) {
+          setSelectedCode(initialPack.code);
+          const savedCoupon = readOrganicContext().coupon;
+          if (savedCoupon) {
+            setCouponInput(savedCoupon);
+            setShowCouponBox(true);
+            try {
+              const autoQuote = await creditsApi.previewCoupon(
+                initialPack.code,
+                savedCoupon
+              );
+              if (active) setQuote(autoQuote);
+            } catch {
+              // Ignore expired/ineligible saved URL coupon silently so checkout stays clean
+            }
+          }
+        }
       } catch (err) {
         if (active) {
           setError(
@@ -111,8 +130,19 @@ export function BuyCreditsModal({
 
   function handleSelectPack(code: string) {
     setSelectedCode(code);
-    setQuote(null);
     setError(null);
+    const activeCoupon = quote?.appliedCouponCode || readOrganicContext().coupon;
+    if (activeCoupon) {
+      setQuote(null);
+      setApplyingCoupon(true);
+      creditsApi
+        .previewCoupon(code, activeCoupon)
+        .then((q) => setQuote(q))
+        .catch(() => setQuote(null))
+        .finally(() => setApplyingCoupon(false));
+    } else {
+      setQuote(null);
+    }
   }
 
   async function handleApplyCoupon() {
@@ -183,6 +213,7 @@ export function BuyCreditsModal({
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature,
               });
+              clearPendingCoupon();
               setSuccessMsg(
                 `Added +${(verified.creditsGranted || order.creditsToGrant).toLocaleString()} Studio Credits!`
               );
@@ -456,11 +487,20 @@ export function BuyCreditsModal({
                 </>
               )}
             </button>
-            <div className="flex items-center justify-center gap-1.5 text-[10px] text-zinc-500">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              <span>
-                Instant UPI / Card via Razorpay • Auto-refunds on system crash
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[10px] text-zinc-500">
+              <span className="inline-flex items-center gap-1">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Instant UPI / Card via Razorpay • Auto-refunds on crash</span>
               </span>
+              <a
+                href="https://ig.me/m/rivaansh.studio"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-indigo-300 hover:text-indigo-200"
+              >
+                <MessageCircle className="h-3 w-3" />
+                <span>Need help? DM @rivaansh.studio</span>
+              </a>
             </div>
           </div>
         )}

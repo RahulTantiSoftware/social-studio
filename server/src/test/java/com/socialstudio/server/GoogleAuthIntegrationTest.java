@@ -253,6 +253,48 @@ class GoogleAuthIntegrationTest {
         assertThat(err).contains("expired or code already used");
     }
 
+    @Test
+    void googleRegistrationCapturesReferralAndUtmSourceThroughSignedState() throws Exception {
+        User referrer = new User();
+        referrer.setUsername("ref_hero_501");
+        referrer.setPasswordHash("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyha");
+        referrer.setRole(User.Role.OPERATOR);
+        referrer.setActive(true);
+        referrer = userRepository.save(referrer);
+
+        tokenResponseBody.set("{\"access_token\":\"ya29.ref-token\",\"token_type\":\"Bearer\"}");
+        userInfoResponseBody.set("{\"sub\":\"google-sub-ref-501\",\"email\":\"referred501@gmail.com\",\"name\":\"Referred Creator\"}");
+
+        MvcResult start = mockMvc.perform(get("/api/auth/google/start")
+                        .param("ref", "@ref_hero_501")
+                        .param("utmSource", "ig_dm"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String body = start.getResponse().getContentAsString();
+        String marker = "\"authUrl\":\"";
+        int idx = body.indexOf(marker);
+        int end = body.indexOf('"', idx + marker.length());
+        String authUrl = body.substring(idx + marker.length(), end).replace("\\u0026", "&");
+        String state = parseQueryParams(authUrl).get("state");
+
+        MvcResult cb = mockMvc.perform(get("/api/auth/google/callback")
+                        .param("code", "4/0A-ref-code")
+                        .param("state", state))
+                .andExpect(status().is3xxRedirection())
+                .andReturn();
+
+        String jwt = parseQueryParams(cb.getResponse().getHeader("Location")).get("google_token");
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("referred501@gmail.com"))
+                .andExpect(jsonPath("$.acquisitionSource").value("ig_dm • ref:@ref_hero_501"))
+                .andExpect(jsonPath("$.referralCount").value(0));
+
+        User saved = userRepository.findByEmailIgnoreCase("referred501@gmail.com").orElseThrow();
+        assertThat(saved.getReferredByUserId()).isEqualTo(referrer.getId());
+    }
+
     private String startGoogleFlowAndExtractState() throws Exception {
         MvcResult start = mockMvc.perform(get("/api/auth/google/start"))
                 .andExpect(status().isOk())

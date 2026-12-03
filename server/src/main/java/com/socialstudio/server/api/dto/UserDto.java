@@ -31,6 +31,8 @@ public record UserDto(
         long totalCreditsUsed,
         String studioTrainingStatus,
         Instant studioTrainedAt,
+        String acquisitionSource,
+        int referralCount,
         Instant deletedAt,
         Instant purgeAt,
         Instant createdAt
@@ -64,6 +66,8 @@ public record UserDto(
                 u.getTotalCreditsUsed(),
                 u.getStudioTrainingStatus(),
                 u.getStudioTrainedAt(),
+                u.getAcquisitionSource(),
+                u.getReferralCount(),
                 u.getDeletedAt(),
                 u.getPurgeAt(),
                 u.getCreatedAt()

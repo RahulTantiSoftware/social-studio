@@ -734,6 +734,35 @@ export function TeamPanel({
                             </span>
                           </>
                         )}
+                        {u.acquisitionSource && (
+                          <span className="inline-flex items-center whitespace-nowrap rounded-full border border-violet-500/35 bg-violet-500/15 px-2 py-0.5 text-[9px] font-semibold text-violet-200">
+                            Src: {u.acquisitionSource}
+                          </span>
+                        )}
+                        {(u.referralCount ?? 0) > 0 && (
+                          <span className="inline-flex items-center whitespace-nowrap rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[9px] font-semibold text-emerald-200">
+                            {u.referralCount} referral{u.referralCount === 1 ? "" : "s"}
+                          </span>
+                        )}
+                        {u.role !== "ADMIN" && u.mobileNumber && u.mobileNumber.replace(/[^0-9]/g, "").length >= 10 && (() => {
+                          const rawDigits = u.mobileNumber!.replace(/[^0-9]/g, "");
+                          const waPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
+                          const firstName = (u.fullName || u.channelName || u.username).split(" ")[0];
+                          const msg = (u.totalCreditsPurchased ?? 0) === 0
+                            ? `Hey ${firstName}! Rahul here from Social Studio (@rivaanshprep) 🙌 Aapne Social Studio par sign in kiya — koi bhi help chahiye 1st 3D Reel banane mein? Code VIP300 use karoge toh ₹99 1st Reel trial par +300 FREE bonus credits mil jayenge: https://studio.rivaanshprep.com/login?coupon=VIP300`
+                            : `Hey ${firstName}! Rahul here from Social Studio 🙌 Kaisa lag raha hai 3D Reel Studio? Koi bhi voice ya animation help chahiye toh yahin message kar dena!`;
+                          return (
+                            <a
+                              href={`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Send founder follow-up on WhatsApp"
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[9px] font-semibold text-emerald-300 transition hover:bg-emerald-500/25"
+                            >
+                              WhatsApp
+                            </a>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>

@@ -24,6 +24,9 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   AudioLines,
+  Gift,
+  Copy,
+  Share2,
 } from "lucide-react";
 import { VoiceConfigModal } from "./VoiceConfigModal";
 
@@ -60,9 +63,82 @@ export function ProfileModal({
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
 
   const isAdmin = user.role === "ADMIN";
   const creditBalance = user.creditBalance ?? 0;
+  const referralCount = user.referralCount ?? 0;
+  const referralLink =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/login?ref=${encodeURIComponent(user.username)}`
+      : `https://studio.rivaanshprep.com/login?ref=${encodeURIComponent(user.username)}`;
+
+  async function handleCopyReferralLink() {
+    clearAlerts();
+    try {
+      await navigator.clipboard.writeText(referralLink);
+      setCopiedInvite(true);
+      setSavedMsg("Invite link copied! Share it to earn +300 FREE credits each.");
+      setTimeout(() => setCopiedInvite(false), 2500);
+    } catch {
+      setError("Could not copy link automatically. Please select and copy it.");
+    }
+  }
+
+  function handleShareReferralWhatsApp() {
+    const text = `Main apne 3D AI Reels Social Studio se bana raha hoon (no camera, no editor)! Sirf ₹99 mein 1st Reel trial + mere link se join karne par hum dono ko +300 FREE bonus credits milenge:\n${referralLink}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+  }
+
+  function renderInviteCard() {
+    return (
+      <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/35 via-zinc-900/80 to-indigo-950/35 p-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/30">
+              <Gift className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-xs font-bold text-white">
+                Invite Creators • Earn +300 Credits
+              </div>
+              <div className="text-[10px] leading-snug text-zinc-400">
+                Both you &amp; your friend get <strong className="text-emerald-300">+300 FREE credits</strong> on their 1st ₹99+ pack.
+              </div>
+            </div>
+          </div>
+          {referralCount > 0 && (
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+              {referralCount} joined
+            </span>
+          )}
+        </div>
+
+        <div className="mt-2.5 flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/85 px-2.5 py-1.5">
+          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-indigo-200">
+            {referralLink}
+          </span>
+          <button
+            type="button"
+            onClick={handleCopyReferralLink}
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-zinc-800 px-2 py-1 text-[10px] font-semibold text-white transition hover:bg-zinc-700"
+          >
+            <Copy className="h-3 w-3 shrink-0" />
+            <span>{copiedInvite ? "Copied!" : "Copy"}</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleShareReferralWhatsApp}
+          className="mt-2 inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/15 py-1.5 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+        >
+          <Share2 className="h-3.5 w-3.5 shrink-0" />
+          <span>Share Invite on WhatsApp</span>
+        </button>
+      </div>
+    );
+  }
   const memberSince = user.createdAt
     ? new Date(user.createdAt).toLocaleDateString(undefined, {
         day: "2-digit",
@@ -325,6 +401,8 @@ export function ProfileModal({
                 <span>ElevenLabs Voice ID &amp; Config</span>
               </button>
 
+              {renderInviteCard()}
+
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-zinc-300">
                   Channel / Brand Name
@@ -458,6 +536,8 @@ export function ProfileModal({
                 ElevenLabs voiceover char • Visual re-edits with same voice = FREE
                 (0 cr) • Script &amp; Analyze = FREE
               </div>
+
+              {renderInviteCard()}
 
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">

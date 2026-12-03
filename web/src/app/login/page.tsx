@@ -2,7 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { authApi, clearAuth, saveAuth, StudioCapacityDto } from "@/lib/api";
+import {
+  authApi,
+  clearAuth,
+  readOrganicContext,
+  saveAuth,
+  saveOrganicContext,
+  StudioCapacityDto,
+  type OrganicAttributionContext,
+} from "@/lib/api";
 import { initMetaPixel, trackMetaEvent } from "@/lib/metaPixel";
 import {
   Lock,
@@ -26,27 +34,31 @@ import {
   ArrowRight,
   Smartphone,
   X,
+  Gift,
+  MessageCircle,
 } from "lucide-react";
+
+const INSTAGRAM_DM_URL = "https://ig.me/m/rivaansh.studio";
 
 const PROOF_REELS = [
   {
     src: "/proof/proof_2_2m.jpg",
     videoSrc: "/proof/proof_2_2m.mp4",
-    views: "2.2M",
+    views: "2.3M",
     label: "3D Classroom",
     tag: "Hindi Storytelling",
   },
   {
     src: "/proof/proof_665k.jpg",
     videoSrc: "/proof/proof_665k.mp4",
-    views: "665K",
+    views: "782K",
     label: "Super Hexagon",
     tag: "Animated Diagram",
   },
   {
     src: "/proof/proof_91k.jpg",
     videoSrc: "/proof/proof_91k.mp4",
-    views: "91K",
+    views: "103K",
     label: "3D Solids",
     tag: "Visual Concept",
   },
@@ -202,6 +214,11 @@ export default function LoginPage() {
   const [isInAppBrowser, setIsInAppBrowser] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [activeProofReel, setActiveProofReel] = useState<ProofReel | null>(null);
+  const [organicCtx, setOrganicCtx] = useState<OrganicAttributionContext>({
+    coupon: "",
+    ref: "",
+    utmSource: "",
+  });
 
   // Subtle collapsible password login strictly for Admin / existing team accounts
   const [showAdminLogin, setShowAdminLogin] = useState(false);
@@ -216,8 +233,24 @@ export default function LoginPage() {
         setIsInAppBrowser(true);
       }
 
+      const params = new URLSearchParams(window.location.search);
+      const urlCoupon = params.get("coupon") || params.get("code") || "";
+      const urlRef = params.get("ref") || "";
+      const rawUtmSource = params.get("utm_source") || params.get("src") || "";
+      const rawUtmCampaign = params.get("utm_campaign") || "";
+      const combinedUtm =
+        rawUtmSource && rawUtmCampaign
+          ? `${rawUtmSource}:${rawUtmCampaign}`
+          : rawUtmSource || rawUtmCampaign;
+
+      const updatedCtx = saveOrganicContext({
+        ...(urlCoupon ? { coupon: urlCoupon } : {}),
+        ...(urlRef ? { ref: urlRef } : {}),
+        ...(combinedUtm ? { utmSource: combinedUtm } : {}),
+      });
+      setOrganicCtx(updatedCtx);
+
       if (!callbackHandledRef.current) {
-        const params = new URLSearchParams(window.location.search);
         const googleToken = params.get("google_token");
         const googleError = params.get("google_error");
         if (googleError) {
@@ -267,7 +300,11 @@ export default function LoginPage() {
     setGoogleLoading(true);
     try {
       clearAuth();
-      const { authUrl } = await authApi.googleStart();
+      const ctx = readOrganicContext();
+      const { authUrl } = await authApi.googleStart({
+        ref: ctx.ref || undefined,
+        utmSource: ctx.utmSource || undefined,
+      });
       window.location.href = authUrl;
     } catch (err) {
       setError(
@@ -382,7 +419,7 @@ export default function LoginPage() {
                 </span>
               </div>
               <div className="truncate text-[10px] text-zinc-400">
-                By @rivaanshprep • 40.4K+
+                By @rivaanshprep • 42.2K+
               </div>
             </div>
           </div>
@@ -467,6 +504,39 @@ export default function LoginPage() {
                 </div>
               )}
 
+              {(organicCtx.coupon || organicCtx.ref) && (
+                <div className="mb-3 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+                  <Gift className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <div className="min-w-0 flex-1 leading-snug">
+                    {organicCtx.coupon ? (
+                      <>
+                        Promo{" "}
+                        <strong className="font-mono text-white">
+                          {organicCtx.coupon}
+                        </strong>{" "}
+                        auto-unlocked for checkout
+                      </>
+                    ) : (
+                      <>
+                        Invited by{" "}
+                        <strong className="text-white">@{organicCtx.ref}</strong>{" "}
+                        —{" "}
+                        <strong className="text-emerald-300">
+                          +300 FREE Credits
+                        </strong>{" "}
+                        on 1st ₹99+ pack!
+                      </>
+                    )}
+                    {organicCtx.coupon && organicCtx.ref && (
+                      <span className="text-emerald-300">
+                        {" "}
+                        + @{organicCtx.ref} +300 cr invite bonus!
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <GoogleButton />
 
               <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-zinc-400">
@@ -511,6 +581,18 @@ export default function LoginPage() {
                   </div>
                   <div className="text-[9px] text-zinc-500">Prepaid UPI</div>
                 </div>
+              </div>
+
+              <div className="mt-3 flex items-center justify-center border-t border-zinc-800/70 pt-2.5 text-[11px] text-zinc-400">
+                <a
+                  href={INSTAGRAM_DM_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-medium text-indigo-300 transition hover:text-indigo-200"
+                >
+                  <MessageCircle className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>Questions before trying ₹99? DM @rivaansh.studio</span>
+                </a>
               </div>
             </div>
           </div>
@@ -576,7 +658,7 @@ export default function LoginPage() {
             <div className="mt-3.5 grid grid-cols-3 gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-950/80 p-3 text-center">
               <div>
                 <div className="text-base font-extrabold text-white sm:text-lg">
-                  40.4K+
+                  42.2K+
                 </div>
                 <div className="text-[10px] text-zinc-400">
                   Real IG Followers
@@ -584,7 +666,7 @@ export default function LoginPage() {
               </div>
               <div className="border-x border-zinc-800/80">
                 <div className="text-base font-extrabold text-emerald-300 sm:text-lg">
-                  3M+
+                  3.2M+
                 </div>
                 <div className="text-[10px] text-zinc-400">
                   Organic Reel Views
@@ -592,7 +674,7 @@ export default function LoginPage() {
               </div>
               <div>
                 <div className="text-base font-extrabold text-cyan-300 sm:text-lg">
-                  47 Posts
+                  49 Posts
                 </div>
                 <div className="text-[10px] text-zinc-400">
                   Zero Camera Used

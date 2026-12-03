@@ -62,6 +62,7 @@ public class GoogleAuthController {
     ) {}
 
     private record GoogleProfile(String sub, String email, String fullName, String picture) {}
+    private record OAuthStatePayload(String channelName, String ref, String utmSource) {}
 
     private final UserRepository userRepository;
     private final SocialAccountRepository socialAccountRepository;
@@ -126,20 +127,24 @@ public class GoogleAuthController {
 
     @GetMapping("/google/start")
     public Map<String, Object> startGoogleAuth(
-            @RequestParam(required = false) String channelName
+            @RequestParam(required = false) String channelName,
+            @RequestParam(required = false) String ref,
+            @RequestParam(required = false) String utmSource
     ) {
         if (googleClientId.isEmpty() || googleClientSecret.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Google Sign-In is not configured on the server");
         }
-        String cleanBrand = channelName != null ? channelName.trim() : "";
-        if (cleanBrand.length() > 120) cleanBrand = cleanBrand.substring(0, 120);
+        String cleanBrand = channelName != null ? clamp(channelName.trim(), 120) : "";
+        String cleanRef = sanitizeRef(ref);
+        String cleanUtm = sanitizeUtm(utmSource);
 
         long exp = Instant.now().getEpochSecond() + 1800;
-        String rawPayload = exp + "|" + Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(cleanBrand.getBytes(StandardCharsets.UTF_8))
-                + "|" + UUID.randomUUID();
-        String b64 = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(rawPayload.getBytes(StandardCharsets.UTF_8));
+        String rawPayload = exp
+                + "|" + b64Url(cleanBrand)
+                + "|" + UUID.randomUUID()
+                + "|" + b64Url(cleanRef)
+                + "|" + b64Url(cleanUtm);
+        String b64 = b64Url(rawPayload);
         String state = b64 + "." + sign(b64);
 
         String authUrl = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -172,13 +177,14 @@ public class GoogleAuthController {
             return;
         }
 
-        String prefilledBrand;
+        OAuthStatePayload statePayload;
         try {
-            prefilledBrand = verifyStateAndExtractBrand(state);
+            statePayload = verifyState(state);
         } catch (Exception e) {
             response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Sign-in session expired. Please try again."));
             return;
         }
+        String prefilledBrand = statePayload.channelName();
 
         try {
             // 1. Exchange authorization code for Google access_token + id_token
@@ -268,8 +274,24 @@ public class GoogleAuthController {
                 created.setSubscriptionStatus(isWaitlist ? "WAITLIST" : "INACTIVE");
                 created.setSubscriptionPlan("CREDITS");
                 created.setOnboardingCompleted(false);
+
+                User referrer = null;
+                if (!statePayload.ref().isBlank()) {
+                    referrer = userRepository.findByUsernameIgnoreCase(statePayload.ref())
+                            .filter(r -> !r.isPendingDeletion() && r.isActive())
+                            .orElse(null);
+                    if (referrer != null) {
+                        created.setReferredByUserId(referrer.getId());
+                    }
+                }
+                String source = buildAcquisitionSource(statePayload.utmSource(), referrer);
+                if (!source.isBlank()) {
+                    created.setAcquisitionSource(source);
+                }
+
                 user = userRepository.save(created);
-                log.info("New Google creator registered: username={} email={} waitlist={}", user.getUsername(), email, isWaitlist);
+                log.info("New Google creator registered: username={} email={} waitlist={} source={}",
+                        user.getUsername(), email, isWaitlist, source.isBlank() ? "direct" : source);
             }
 
             String jwt = jwtService.generateToken(user);
@@ -468,7 +490,7 @@ public class GoogleAuthController {
         return candidate;
     }
 
-    private String verifyStateAndExtractBrand(String state) {
+    private OAuthStatePayload verifyState(String state) {
         String[] parts = state.split("\\.", 2);
         if (parts.length != 2) throw new IllegalArgumentException("Malformed state");
         String expected = sign(parts[0]);
@@ -476,11 +498,52 @@ public class GoogleAuthController {
             throw new IllegalArgumentException("Invalid signature");
         }
         String decoded = new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8);
-        String[] fields = decoded.split("\\|", 3);
+        String[] fields = decoded.split("\\|", -1);
         if (fields.length < 2) throw new IllegalArgumentException("Missing fields");
         long exp = Long.parseLong(fields[0]);
         if (Instant.now().getEpochSecond() > exp) throw new IllegalArgumentException("Expired");
-        return new String(Base64.getUrlDecoder().decode(fields[1]), StandardCharsets.UTF_8);
+        String brand = decodeB64Url(fields[1]);
+        String ref = fields.length >= 4 ? sanitizeRef(decodeB64Url(fields[3])) : "";
+        String utm = fields.length >= 5 ? sanitizeUtm(decodeB64Url(fields[4])) : "";
+        return new OAuthStatePayload(brand, ref, utm);
+    }
+
+    private String b64Url(String value) {
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString((value == null ? "" : value).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private String decodeB64Url(String encoded) {
+        if (encoded == null || encoded.isBlank()) return "";
+        return new String(Base64.getUrlDecoder().decode(encoded), StandardCharsets.UTF_8);
+    }
+
+    private String sanitizeRef(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("@")) trimmed = trimmed.substring(1);
+        String cleaned = trimmed.toLowerCase().replaceAll("[^a-z0-9._-]", "");
+        return clamp(cleaned, 64);
+    }
+
+    private String sanitizeUtm(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String cleaned = raw.trim().replaceAll("[\\r\\n\\t|]+", " ").replaceAll("\\s+", " ");
+        return clamp(cleaned, 80);
+    }
+
+    private String buildAcquisitionSource(String utmSource, User referrer) {
+        String utm = utmSource == null ? "" : utmSource.trim();
+        if (referrer != null && !utm.isBlank()) {
+            return clamp(utm + " • ref:@" + referrer.getUsername(), 120);
+        }
+        if (!utm.isBlank()) {
+            return clamp(utm, 120);
+        }
+        if (referrer != null) {
+            return clamp("ref:@" + referrer.getUsername(), 120);
+        }
+        return "";
     }
 
     private String sign(String data) {

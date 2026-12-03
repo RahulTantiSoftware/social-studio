@@ -6,6 +6,7 @@ import com.socialstudio.server.domain.PaymentOrder;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.domain.UserConversation;
 import com.socialstudio.server.realtime.SseHubService;
+import com.socialstudio.server.repository.CreditTransactionRepository;
 import com.socialstudio.server.repository.PaymentOrderRepository;
 import com.socialstudio.server.repository.PromoCouponRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
@@ -30,6 +31,9 @@ public class CreditCheckoutService {
 
     private static final Logger log = LoggerFactory.getLogger(CreditCheckoutService.class);
 
+    public static final long REFERRAL_BONUS_CREDITS = 300L;
+    public static final int REFERRAL_MIN_PAID_INR = 99;
+
     public record FulfillmentResult(
             boolean alreadyFulfilled,
             long creditsGranted,
@@ -39,6 +43,7 @@ public class CreditCheckoutService {
 
     private final PaymentOrderRepository paymentOrderRepository;
     private final PromoCouponRepository promoCouponRepository;
+    private final CreditTransactionRepository creditTransactionRepository;
     private final UserRepository userRepository;
     private final UserConversationRepository conversationRepository;
     private final ConnectorHubService connectorHubService;
@@ -48,6 +53,7 @@ public class CreditCheckoutService {
     public CreditCheckoutService(
             PaymentOrderRepository paymentOrderRepository,
             PromoCouponRepository promoCouponRepository,
+            CreditTransactionRepository creditTransactionRepository,
             UserRepository userRepository,
             UserConversationRepository conversationRepository,
             ConnectorHubService connectorHubService,
@@ -56,6 +62,7 @@ public class CreditCheckoutService {
     ) {
         this.paymentOrderRepository = paymentOrderRepository;
         this.promoCouponRepository = promoCouponRepository;
+        this.creditTransactionRepository = creditTransactionRepository;
         this.userRepository = userRepository;
         this.conversationRepository = conversationRepository;
         this.connectorHubService = connectorHubService;
@@ -102,13 +109,68 @@ public class CreditCheckoutService {
                 true
         );
 
+        long referralBonusForBuyer = grantReferralBonusIfEligible(updatedUser, paidInr);
+        if (referralBonusForBuyer > 0L) {
+            updatedUser = userRepository.findById(updatedUser.getId()).orElse(updatedUser);
+        }
+
         User provisioned = provisionStudioIfNeeded(updatedUser, false);
-        log.info("Fulfilled credit pack {} (+{} credits, ₹{}) for user @{} (order={}, payment={}, training={})",
-                order.getPackCode(), order.getCreditsToGrant(), paidInr,
+        long totalGrantedToBuyer = order.getCreditsToGrant() + referralBonusForBuyer;
+        log.info("Fulfilled credit pack {} (+{} credits, refBonus={}, ₹{}) for user @{} (order={}, payment={}, training={})",
+                order.getPackCode(), order.getCreditsToGrant(), referralBonusForBuyer, paidInr,
                 provisioned.getUsername(), razorpayOrderId, safePaymentId, provisioned.getStudioTrainingStatus());
 
         PaymentOrder freshOrder = paymentOrderRepository.findByRazorpayOrderId(razorpayOrderId).orElse(order);
-        return new FulfillmentResult(false, order.getCreditsToGrant(), provisioned, freshOrder);
+        return new FulfillmentResult(false, totalGrantedToBuyer, provisioned, freshOrder);
+    }
+
+    /**
+     * Awards a one-time +300 Studio Credits referral bonus to BOTH the referred creator and their referrer
+     * when the referred creator completes their first qualifying paid order (>= ₹99).
+     * Strictly idempotent and blocks self-referrals or deleted/disabled referrers.
+     */
+    private long grantReferralBonusIfEligible(User buyer, int paidInr) {
+        if (buyer == null || paidInr < REFERRAL_MIN_PAID_INR) return 0L;
+        String referrerId = buyer.getReferredByUserId();
+        if (referrerId == null || referrerId.isBlank() || referrerId.equals(buyer.getId())) {
+            return 0L;
+        }
+        String buyerRefKey = "ref-welcome-" + buyer.getId();
+        if (creditTransactionRepository.existsByReferenceIdAndType(buyerRefKey, CreditTransaction.TxType.REFERRAL_BONUS)) {
+            return 0L;
+        }
+        User referrer = userRepository.findById(referrerId)
+                .filter(r -> r.isActive() && !r.isPendingDeletion())
+                .orElse(null);
+        if (referrer == null) {
+            return 0L;
+        }
+
+        creditService.adjustCredits(
+                buyer.getId(),
+                REFERRAL_BONUS_CREDITS,
+                CreditTransaction.TxType.REFERRAL_BONUS,
+                buyerRefKey,
+                "Referral Welcome Bonus (invited by @" + referrer.getUsername() + ")",
+                false
+        );
+
+        String referrerRefKey = "ref-from-" + buyer.getId();
+        if (!creditTransactionRepository.existsByReferenceIdAndType(referrerRefKey, CreditTransaction.TxType.REFERRAL_BONUS)) {
+            creditService.adjustCredits(
+                    referrer.getId(),
+                    REFERRAL_BONUS_CREDITS,
+                    CreditTransaction.TxType.REFERRAL_BONUS,
+                    referrerRefKey,
+                    "Referral Reward — @" + buyer.getUsername() + " completed 1st top-up",
+                    false
+            );
+            userRepository.atomicIncrementReferralCount(referrer.getId());
+        }
+
+        log.info("Awarded +{} REFERRAL_BONUS credits each to buyer @{} and referrer @{}",
+                REFERRAL_BONUS_CREDITS, buyer.getUsername(), referrer.getUsername());
+        return REFERRAL_BONUS_CREDITS;
     }
 
     public User provisionStudioIfNeeded(User user) {
