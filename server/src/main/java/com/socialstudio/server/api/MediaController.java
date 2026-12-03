@@ -1,5 +1,6 @@
 package com.socialstudio.server.api;
 
+import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.MediaAsset;
 import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
@@ -7,6 +8,7 @@ import com.socialstudio.server.domain.UserConversation;
 import com.socialstudio.server.media.GoogleDriveStorageService;
 import com.socialstudio.server.media.R2StorageService;
 import com.socialstudio.server.realtime.SseHubService;
+import com.socialstudio.server.repository.ChatMessageRepository;
 import com.socialstudio.server.repository.MediaAssetRepository;
 import com.socialstudio.server.repository.PublishJobRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
@@ -25,6 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -135,6 +138,7 @@ public class MediaController {
     private final MediaAssetRepository mediaAssetRepository;
     private final PublishJobRepository publishJobRepository;
     private final UserConversationRepository conversationRepository;
+    private final ChatMessageRepository chatMessageRepository;
     private final R2StorageService r2StorageService;
     private final GoogleDriveStorageService googleDriveStorageService;
     private final SocialOAuthService oauthService;
@@ -145,6 +149,7 @@ public class MediaController {
             MediaAssetRepository mediaAssetRepository,
             PublishJobRepository publishJobRepository,
             UserConversationRepository conversationRepository,
+            ChatMessageRepository chatMessageRepository,
             R2StorageService r2StorageService,
             GoogleDriveStorageService googleDriveStorageService,
             SocialOAuthService oauthService,
@@ -153,6 +158,7 @@ public class MediaController {
         this.mediaAssetRepository = mediaAssetRepository;
         this.publishJobRepository = publishJobRepository;
         this.conversationRepository = conversationRepository;
+        this.chatMessageRepository = chatMessageRepository;
         this.r2StorageService = r2StorageService;
         this.googleDriveStorageService = googleDriveStorageService;
         this.oauthService = oauthService;
@@ -464,15 +470,15 @@ public class MediaController {
         Set<String> readyFileNames = new HashSet<>();
         Map<String, MediaAsset> stuckByFileName = new LinkedHashMap<>();
         for (MediaAsset m : existing) {
-            if (m.getDriveFileId() != null && !m.getDriveFileId().isBlank()) {
-                existingDriveIds.add(m.getDriveFileId().trim());
-            }
-            String extracted = GoogleDriveStorageService.extractFileId(m.getR2VideoKey());
-            if (extracted != null && !extracted.isBlank()) {
-                existingDriveIds.add(extracted.trim());
-            }
             String baseName = extractFileName(m.getLocalFilePath()).toLowerCase();
             if (m.getSyncStatus() == MediaAsset.SyncStatus.READY) {
+                if (m.getDriveFileId() != null && !m.getDriveFileId().isBlank()) {
+                    existingDriveIds.add(m.getDriveFileId().trim());
+                }
+                String extracted = GoogleDriveStorageService.extractFileId(m.getR2VideoKey());
+                if (extracted != null && !extracted.isBlank()) {
+                    existingDriveIds.add(extracted.trim());
+                }
                 if (!baseName.isBlank()) {
                     readyFileNames.add(baseName);
                 }
@@ -517,7 +523,8 @@ public class MediaController {
                 }
                 stuck.setSyncStatus(MediaAsset.SyncStatus.READY);
                 stuck.setUpdatedAt(Instant.now());
-                mediaAssetRepository.save(stuck);
+                MediaAsset saved = mediaAssetRepository.save(stuck);
+                mirrorVideoReadyCardToChats(saved, videoConv);
                 existingDriveIds.add(item.videoFileId());
                 readyFileNames.add(itemBaseName);
                 healed++;
@@ -562,6 +569,60 @@ public class MediaController {
             log.info("Synced {} Google Drive video(s) ({} healed) into library for user @{}", imported, healed, user.getUsername());
         }
         return imported;
+    }
+
+    private void mirrorVideoReadyCardToChats(MediaAsset saved, UserConversation fallbackVideoConv) {
+        UserConversation primaryConv = saved.getConversation() != null ? saved.getConversation() : fallbackVideoConv;
+        if (primaryConv == null) return;
+
+        String fileName = extractFileName(saved.getLocalFilePath());
+        if (fileName.isBlank()) fileName = "video.mp4";
+        String driveId = saved.getDriveFileId();
+        if (driveId == null || driveId.isBlank()) {
+            driveId = GoogleDriveStorageService.extractFileId(saved.getR2VideoKey());
+        }
+        String driveUrl = (driveId != null && !driveId.isBlank())
+                ? GoogleDriveStorageService.viewUrl(driveId)
+                : null;
+        String turnId = "media-" + saved.getId() + "-" + (driveId != null && !driveId.isBlank() ? driveId : "r2");
+        String cardContent = driveUrl != null
+                ? "🎬 Video ready on Google Drive: **" + fileName + "**\nReview link: " + driveUrl
+                : "Video ready: " + fileName;
+
+        List<UserConversation> targets = new ArrayList<>();
+        targets.add(primaryConv);
+        String baseAgy = primaryConv.getAgyConversationId();
+        if (baseAgy != null && !baseAgy.startsWith("prompt-eng-") && !baseAgy.startsWith("analyze-")) {
+            conversationRepository.findByAgyConversationId("prompt-eng-" + baseAgy)
+                    .ifPresent(targets::add);
+        }
+
+        for (UserConversation targetConv : targets) {
+            if (!chatMessageRepository.existsByConversationIdAndSourceTurnId(targetConv.getId(), turnId)) {
+                ChatMessage msg = new ChatMessage();
+                msg.setConversation(targetConv);
+                msg.setRole(ChatMessage.Role.ASSISTANT);
+                msg.setContent(cardContent);
+                msg.setMediaAssetId(saved.getId());
+                msg.setSourceTurnId(turnId);
+                ChatMessage savedMsg = chatMessageRepository.save(msg);
+
+                sseHubService.sendToUserOrAdmin(saved.getUser().getId(), "chat.message", Map.of(
+                        "conversationId", targetConv.getId(),
+                        "agyConversationId", targetConv.getAgyConversationId(),
+                        "id", savedMsg.getId(),
+                        "role", savedMsg.getRole().name(),
+                        "content", savedMsg.getContent(),
+                        "mediaAssetId", saved.getId(),
+                        "createdAt", savedMsg.getCreatedAt().toString()
+                ));
+            }
+        }
+
+        sseHubService.sendToUserOrAdmin(saved.getUser().getId(), "media.ready", Map.of(
+                "mediaId", saved.getId(),
+                "fileName", fileName
+        ));
     }
 
     private String extractFileName(String filePath) {

@@ -124,8 +124,8 @@ public class GoogleDriveStorageService {
         String folderId = ensureStudioFolder(driveAcc, accessToken);
 
         Map<String, Object> metadata = folderId != null && !folderId.isBlank()
-                ? Map.of("name", fileName, "parents", List.of(folderId))
-                : Map.of("name", fileName);
+                ? Map.of("name", fileName, "mimeType", mimeType, "parents", List.of(folderId))
+                : Map.of("name", fileName, "mimeType", mimeType);
         String metaJson = objectMapper.writeValueAsString(metadata);
 
         HttpRequest initReq = HttpRequest.newBuilder(
@@ -311,13 +311,19 @@ public class GoogleDriveStorageService {
         List<JsonNode> allFiles = new ArrayList<>();
         try {
             String accessToken = oauthService.getValidAccessToken(driveAcc);
-            String q = "trashed=false and (mimeType contains 'video/' or name contains '_thumb.' or mimeType contains 'image/')";
+            // With drive.file scope, Drive already restricts results to Social Studio-created files.
+            // Avoid fragile `mimeType contains 'video/'` filters in `q` so `.mp4` files saved as
+            // application/octet-stream are never silently excluded by Drive before local filtering.
+            String q = "trashed=false and mimeType!='application/vnd.google-apps.folder'";
             String pageToken = null;
-            for (int page = 0; page < 3; page++) {
+            for (int page = 0; page < 5; page++) {
                 String url = "https://www.googleapis.com/drive/v3/files?q="
                         + URLEncoder.encode(q, StandardCharsets.UTF_8)
-                        + "&orderBy=createdTime+desc&pageSize=100"
-                        + "&fields=nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,videoMediaMetadata(width,height,durationMillis))"
+                        + "&orderBy=" + URLEncoder.encode("createdTime desc", StandardCharsets.UTF_8)
+                        + "&pageSize=100"
+                        + "&fields=" + URLEncoder.encode(
+                                "nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,videoMediaMetadata(width,height,durationMillis))",
+                                StandardCharsets.UTF_8)
                         + (pageToken != null && !pageToken.isBlank()
                             ? "&pageToken=" + URLEncoder.encode(pageToken, StandardCharsets.UTF_8)
                             : "");
@@ -400,6 +406,8 @@ public class GoogleDriveStorageService {
             videos.add(new DriveMediaItem(id, thumbId, name, size, durationSec, resolution, aspectRatio, created));
         }
 
+        log.info("Google Drive listStudioVideos for {}: {} non-folder files -> {} videos",
+                driveAcc.getAccountName(), allFiles.size(), videos.size());
         return videos;
     }
 
