@@ -14,6 +14,7 @@ import com.socialstudio.server.realtime.SseHubService;
 import com.socialstudio.server.repository.ChatMessageRepository;
 import com.socialstudio.server.repository.ConnectorNodeRepository;
 import com.socialstudio.server.repository.MediaAssetRepository;
+import com.socialstudio.server.repository.PublishJobRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
 import com.socialstudio.server.repository.UserRepository;
 import com.socialstudio.server.security.ResponseSanitizer;
@@ -78,6 +79,7 @@ public class ConnectorHubService {
     private final UserConversationRepository conversationRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final MediaAssetRepository mediaAssetRepository;
+    private final PublishJobRepository publishJobRepository;
     private final R2StorageService r2StorageService;
     private final GoogleDriveStorageService googleDriveStorageService;
     private final SseHubService sseHubService;
@@ -104,6 +106,7 @@ public class ConnectorHubService {
             UserConversationRepository conversationRepository,
             ChatMessageRepository chatMessageRepository,
             MediaAssetRepository mediaAssetRepository,
+            PublishJobRepository publishJobRepository,
             R2StorageService r2StorageService,
             GoogleDriveStorageService googleDriveStorageService,
             SseHubService sseHubService,
@@ -118,6 +121,7 @@ public class ConnectorHubService {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.mediaAssetRepository = mediaAssetRepository;
+        this.publishJobRepository = publishJobRepository;
         this.r2StorageService = r2StorageService;
         this.googleDriveStorageService = googleDriveStorageService;
         this.sseHubService = sseHubService;
@@ -710,6 +714,16 @@ public class ConnectorHubService {
                 ? Instant.ofEpochMilli(fileModifiedAtMs)
                 : Instant.now();
 
+        // Prevent duplicate concurrent Google Drive upload sessions while an identical file is already uploading
+        if (existing != null
+                && existing.getSyncStatus() == MediaAsset.SyncStatus.UPLOADING
+                && Objects.equals(existing.getFileSizeBytes(), fileSizeBytes)
+                && existing.getUpdatedAt() != null
+                && existing.getUpdatedAt().isAfter(Instant.now().minusSeconds(90))) {
+            log.info("Skipping duplicate in-flight upload init for {} ({})", extractFileName(localFilePath), existing.getId());
+            return Map.of();
+        }
+
         // If user connected Google Drive and this video was previously only in R2, re-upload to Google Drive!
         if (existing != null
                 && existing.getSyncStatus() == MediaAsset.SyncStatus.READY
@@ -745,7 +759,7 @@ public class ConnectorHubService {
         asset.setResolution(resolution);
         asset.setAspectRatio(aspectRatio);
         asset.setCreatedAt(generatedAt);
-        asset.setUpdatedAt(generatedAt);
+        asset.setUpdatedAt(Instant.now());
         asset.setSyncStatus(MediaAsset.SyncStatus.UPLOADING);
 
         if (driveOpt.isPresent()) {
@@ -826,6 +840,12 @@ public class ConnectorHubService {
     @Transactional
     public void markMediaUploadComplete(String mediaId, boolean success, String driveVideoId, String driveThumbId) {
         mediaAssetRepository.findById(mediaId).ifPresent(asset -> {
+            String previousDriveVideoId = asset.getDriveFileId();
+            if (previousDriveVideoId == null || previousDriveVideoId.isBlank()) {
+                previousDriveVideoId = GoogleDriveStorageService.extractFileId(asset.getR2VideoKey());
+            }
+            String previousDriveThumbId = GoogleDriveStorageService.extractFileId(asset.getR2ThumbKey());
+
             if (success && driveVideoId != null && !driveVideoId.isBlank()) {
                 String cleanId = driveVideoId.trim();
                 asset.setR2VideoKey(GoogleDriveStorageService.GDRIVE_PREFIX + cleanId);
@@ -854,14 +874,47 @@ public class ConnectorHubService {
             MediaAsset saved = mediaAssetRepository.save(asset);
 
             if (success) {
-                // Remove older duplicate video(s) from the same reel folder for this user
+                Optional<SocialAccount> driveAccOpt = googleDriveStorageService.findDriveAccount(saved.getUser().getId());
+
+                // Clean up orphaned previous Google Drive copy when the same MediaAsset was re-uploaded
+                if (driveAccOpt.isPresent()) {
+                    SocialAccount driveAcc = driveAccOpt.get();
+                    if (previousDriveVideoId != null && !previousDriveVideoId.isBlank()
+                            && driveVideoId != null && !previousDriveVideoId.equals(driveVideoId.trim())) {
+                        googleDriveStorageService.deleteFile(driveAcc, previousDriveVideoId);
+                    }
+                    if (previousDriveThumbId != null && !previousDriveThumbId.isBlank()
+                            && driveThumbId != null && !previousDriveThumbId.equals(driveThumbId.trim())) {
+                        googleDriveStorageService.deleteFile(driveAcc, previousDriveThumbId);
+                    }
+                }
+
+                // Safely remove older unpublished duplicate versions ONLY inside a dedicated per-topic folder
+                // (NEVER delete unrelated videos sharing a workspace-level ./output folder, and NEVER violate PublishJob FK!)
                 if (saved.getLocalFilePath() != null) {
                     String newDir = parentDirKey(saved.getLocalFilePath());
-                    if (!newDir.isEmpty()) {
+                    if (isDedicatedTopicFolder(newDir)) {
                         for (MediaAsset other : mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(saved.getUser().getId())) {
                             if (!other.getId().equals(saved.getId())
                                     && other.getLocalFilePath() != null
                                     && parentDirKey(other.getLocalFilePath()).equals(newDir)) {
+                                if (publishJobRepository.existsByMediaAssetId(other.getId())) {
+                                    log.info("Keeping previous MediaAsset {} because PublishJob references it", other.getId());
+                                    continue;
+                                }
+                                if (driveAccOpt.isPresent()) {
+                                    String oldVid = other.getDriveFileId();
+                                    if (oldVid == null || oldVid.isBlank()) {
+                                        oldVid = GoogleDriveStorageService.extractFileId(other.getR2VideoKey());
+                                    }
+                                    if (oldVid != null && !oldVid.equals(saved.getDriveFileId())) {
+                                        googleDriveStorageService.deleteFile(driveAccOpt.get(), oldVid);
+                                    }
+                                    String oldThumb = GoogleDriveStorageService.extractFileId(other.getR2ThumbKey());
+                                    if (oldThumb != null && !oldThumb.equals(GoogleDriveStorageService.extractFileId(saved.getR2ThumbKey()))) {
+                                        googleDriveStorageService.deleteFile(driveAccOpt.get(), oldThumb);
+                                    }
+                                }
                                 mediaAssetRepository.delete(other);
                             }
                         }
@@ -1016,6 +1069,38 @@ public class ConnectorHubService {
         String norm = filePath.replace('\\', '/').trim();
         int slash = norm.lastIndexOf('/');
         return slash > 0 ? norm.substring(0, slash).toLowerCase() : "";
+    }
+
+    /**
+     * Returns true ONLY for dedicated per-topic subfolders (e.g. /workspace/Brainora/police_vs_army/output),
+     * and false for shared channel-wide directories (e.g. /workspace/Rivaansh_Story_studio/output or /workspace/Brainora)
+     * where multiple unrelated videos coexist.
+     */
+    public static boolean isDedicatedTopicFolder(String parentDirLower) {
+        if (parentDirLower == null || parentDirLower.isBlank()) return false;
+        String clean = parentDirLower.replace('\\', '/').replaceAll("^/+|/+$", "");
+        String[] parts = clean.split("/");
+        // Check Linux /workspace/<Channel>/... layout
+        if (parts.length >= 2 && "workspace".equals(parts[0])) {
+            if (parts.length == 2) return false; // /workspace/<Channel>
+            if (parts.length == 3 && Set.of("output", "outputs", "reels", "shorts", "short", "videos").contains(parts[2])) {
+                return false; // /workspace/<Channel>/output
+            }
+            return true; // /workspace/<Channel>/<topic_slug> or /workspace/<Channel>/<topic_slug>/output
+        }
+        // Check Windows D:/Social Studio/<Channel>/... layout
+        for (int i = 0; i < parts.length; i++) {
+            if ("social studio".equals(parts[i])) {
+                int relLen = parts.length - (i + 1); // segments after "social studio"
+                if (relLen <= 1) return false; // <Channel>
+                if (relLen == 2 && Set.of("output", "outputs", "reels", "shorts", "short", "videos").contains(parts[i + 2])) {
+                    return false; // <Channel>/output
+                }
+                return true;
+            }
+        }
+        // Generic fallback: if the last segment is "output" at depth <= 2, treat as shared
+        return parts.length >= 3 && !Set.of("output", "outputs", "reels", "shorts").contains(parts[parts.length - 1]);
     }
 
     public LiveTurnState getLiveTurn(String agyConversationId) {

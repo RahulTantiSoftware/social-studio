@@ -1,5 +1,7 @@
 package com.socialstudio.server.connector;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -10,6 +12,8 @@ import java.net.URI;
 
 @Component
 public class ConnectorWebSocketHandler extends TextWebSocketHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(ConnectorWebSocketHandler.class);
 
     private final ConnectorHubService hubService;
 
@@ -31,7 +35,11 @@ public class ConnectorWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
-        hubService.handleIncomingMessage(session, message.getPayload());
+        try {
+            hubService.handleIncomingMessage(session, message.getPayload());
+        } catch (Exception ex) {
+            log.error("Unhandled error processing connector WebSocket message (keeping session alive): {}", ex.getMessage(), ex);
+        }
     }
 
     @Override

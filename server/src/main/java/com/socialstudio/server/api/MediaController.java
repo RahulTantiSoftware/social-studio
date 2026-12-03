@@ -8,6 +8,7 @@ import com.socialstudio.server.media.GoogleDriveStorageService;
 import com.socialstudio.server.media.R2StorageService;
 import com.socialstudio.server.realtime.SseHubService;
 import com.socialstudio.server.repository.MediaAssetRepository;
+import com.socialstudio.server.repository.PublishJobRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
 import com.socialstudio.server.social.SocialOAuthService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -131,6 +133,7 @@ public class MediaController {
     private static final Logger log = LoggerFactory.getLogger(MediaController.class);
 
     private final MediaAssetRepository mediaAssetRepository;
+    private final PublishJobRepository publishJobRepository;
     private final UserConversationRepository conversationRepository;
     private final R2StorageService r2StorageService;
     private final GoogleDriveStorageService googleDriveStorageService;
@@ -140,6 +143,7 @@ public class MediaController {
 
     public MediaController(
             MediaAssetRepository mediaAssetRepository,
+            PublishJobRepository publishJobRepository,
             UserConversationRepository conversationRepository,
             R2StorageService r2StorageService,
             GoogleDriveStorageService googleDriveStorageService,
@@ -147,6 +151,7 @@ public class MediaController {
             SseHubService sseHubService
     ) {
         this.mediaAssetRepository = mediaAssetRepository;
+        this.publishJobRepository = publishJobRepository;
         this.conversationRepository = conversationRepository;
         this.r2StorageService = r2StorageService;
         this.googleDriveStorageService = googleDriveStorageService;
@@ -224,6 +229,7 @@ public class MediaController {
     public record CleanDriveRequest(Integer keepLatest) {}
 
     @PostMapping("/storage/clean")
+    @Transactional
     public Map<String, Object> cleanDrive(
             @AuthenticationPrincipal User user,
             @RequestBody(required = false) CleanDriveRequest req
@@ -244,6 +250,7 @@ public class MediaController {
             if (asset.getFileSizeBytes() != null && asset.getFileSizeBytes() > 0) {
                 freedBytes += asset.getFileSizeBytes();
             }
+            publishJobRepository.deleteByMediaAssetId(asset.getId());
             mediaAssetRepository.delete(asset);
             deletedVideos++;
         }
@@ -347,9 +354,14 @@ public class MediaController {
     @GetMapping
     public List<MediaAssetDto> listMedia(@AuthenticationPrincipal User user) {
         List<MediaAsset> list = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
-        if (list.isEmpty()) {
+        Instant staleCutoff = Instant.now().minusSeconds(60);
+        boolean hasStuckUpload = list.stream().anyMatch(m ->
+                (m.getSyncStatus() == MediaAsset.SyncStatus.UPLOADING || m.getSyncStatus() == MediaAsset.SyncStatus.FAILED)
+                        && (m.getUpdatedAt() != null ? m.getUpdatedAt() : m.getCreatedAt()).isBefore(staleCutoff));
+        if (list.isEmpty() || hasStuckUpload) {
             Instant last = lastAutoDriveSync.get(user.getId());
-            if (last == null || last.isBefore(Instant.now().minusSeconds(120))) {
+            long cooldownSec = hasStuckUpload ? 60 : 120;
+            if (last == null || last.isBefore(Instant.now().minusSeconds(cooldownSec))) {
                 lastAutoDriveSync.put(user.getId(), Instant.now());
                 try {
                     int imported = syncUserVideosFromDrive(user);
@@ -392,6 +404,8 @@ public class MediaController {
 
         List<MediaAsset> existing = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
         Set<String> existingDriveIds = new HashSet<>();
+        Set<String> readyFileNames = new HashSet<>();
+        Map<String, MediaAsset> stuckByFileName = new LinkedHashMap<>();
         for (MediaAsset m : existing) {
             if (m.getDriveFileId() != null && !m.getDriveFileId().isBlank()) {
                 existingDriveIds.add(m.getDriveFileId().trim());
@@ -399,6 +413,15 @@ public class MediaController {
             String extracted = GoogleDriveStorageService.extractFileId(m.getR2VideoKey());
             if (extracted != null && !extracted.isBlank()) {
                 existingDriveIds.add(extracted.trim());
+            }
+            String baseName = extractFileName(m.getLocalFilePath()).toLowerCase();
+            if (m.getSyncStatus() == MediaAsset.SyncStatus.READY) {
+                if (!baseName.isBlank()) {
+                    readyFileNames.add(baseName);
+                }
+            } else if ((m.getSyncStatus() == MediaAsset.SyncStatus.UPLOADING || m.getSyncStatus() == MediaAsset.SyncStatus.FAILED)
+                    && !baseName.isBlank()) {
+                stuckByFileName.putIfAbsent(baseName, m);
             }
         }
 
@@ -408,8 +431,48 @@ public class MediaController {
                 .orElse(null);
 
         int imported = 0;
+        int healed = 0;
         for (GoogleDriveStorageService.DriveMediaItem item : driveItems) {
             if (existingDriveIds.contains(item.videoFileId())) continue;
+            String itemBaseName = extractFileName(item.fileName()).toLowerCase();
+
+            // 1. Heal any stuck UPLOADING / FAILED row whose video already landed in Google Drive
+            MediaAsset stuck = !itemBaseName.isBlank() ? stuckByFileName.remove(itemBaseName) : null;
+            if (stuck != null) {
+                stuck.setStorageProvider("GOOGLE_DRIVE");
+                stuck.setDriveFileId(item.videoFileId());
+                stuck.setDriveWebUrl(GoogleDriveStorageService.viewUrl(item.videoFileId()));
+                stuck.setR2VideoKey(GoogleDriveStorageService.GDRIVE_PREFIX + item.videoFileId());
+                if (item.thumbFileId() != null && !item.thumbFileId().isBlank()) {
+                    stuck.setR2ThumbKey(GoogleDriveStorageService.GDRIVE_PREFIX + item.thumbFileId());
+                }
+                if (item.fileSizeBytes() != null && item.fileSizeBytes() > 0) {
+                    stuck.setFileSizeBytes(item.fileSizeBytes());
+                }
+                if (stuck.getDurationSec() == null && item.durationSec() != null) {
+                    stuck.setDurationSec(item.durationSec());
+                }
+                if (stuck.getResolution() == null && item.resolution() != null) {
+                    stuck.setResolution(item.resolution());
+                }
+                if (stuck.getAspectRatio() == null && item.aspectRatio() != null) {
+                    stuck.setAspectRatio(item.aspectRatio());
+                }
+                stuck.setSyncStatus(MediaAsset.SyncStatus.READY);
+                stuck.setUpdatedAt(Instant.now());
+                mediaAssetRepository.save(stuck);
+                existingDriveIds.add(item.videoFileId());
+                readyFileNames.add(itemBaseName);
+                healed++;
+                imported++;
+                continue;
+            }
+
+            // 2. Skip importing older duplicate Drive copies when a READY video with the same filename already exists
+            if (!itemBaseName.isBlank() && readyFileNames.contains(itemBaseName)) {
+                continue;
+            }
+
             MediaAsset asset = new MediaAsset();
             asset.setUser(user);
             asset.setConversation(videoConv);
@@ -432,13 +495,23 @@ public class MediaController {
             asset.setUpdatedAt(ts);
             mediaAssetRepository.save(asset);
             existingDriveIds.add(item.videoFileId());
+            if (!itemBaseName.isBlank()) {
+                readyFileNames.add(itemBaseName);
+            }
             imported++;
         }
 
         if (imported > 0) {
-            log.info("Synced {} existing Google Drive video(s) into library for user @{}", imported, user.getUsername());
+            log.info("Synced {} Google Drive video(s) ({} healed) into library for user @{}", imported, healed, user.getUsername());
         }
         return imported;
+    }
+
+    private String extractFileName(String filePath) {
+        if (filePath == null || filePath.isBlank()) return "";
+        String normalized = filePath.replace('\\', '/').trim();
+        int slash = normalized.lastIndexOf('/');
+        return slash >= 0 ? normalized.substring(slash + 1) : normalized;
     }
 
     private String prettyTitleFromFileName(String fileName) {
@@ -459,10 +532,12 @@ public class MediaController {
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void deleteMedia(@AuthenticationPrincipal User user, @PathVariable String id) {
         MediaAsset asset = requireAccess(user, id);
         googleDriveStorageService.findDriveAccount(asset.getUser().getId())
                 .ifPresent(driveAcc -> deleteAssetFromDrive(driveAcc, asset));
+        publishJobRepository.deleteByMediaAssetId(asset.getId());
         mediaAssetRepository.delete(asset);
     }
 

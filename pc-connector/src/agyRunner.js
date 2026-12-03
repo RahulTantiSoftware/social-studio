@@ -23,10 +23,11 @@ const MAX_CONCURRENT_TURNS = Math.max(1, Number.parseInt(process.env.MAX_CONCURR
 const LOW_PRIORITY_BUSY_DELAY_MS = Math.max(0, Number.parseInt(process.env.LOW_PRIORITY_BUSY_DELAY_MS || "25000", 10) || 25000);
 
 // Anti-drift context-rot protection for VIDEO and ANALYZE CLI sessions
+// Note: A single VIDEO turn with visual QA screenshots embeds ~15-30 MB in SQLite, so keep DB caps realistic (45MB/90MB)
 const VIDEO_SOFT_ROTATE_TURNS = Math.max(2, Number.parseInt(process.env.VIDEO_SOFT_ROTATE_TURNS || "6", 10) || 6);
 const VIDEO_HARD_ROTATE_TURNS = Math.max(VIDEO_SOFT_ROTATE_TURNS + 2, Number.parseInt(process.env.VIDEO_HARD_ROTATE_TURNS || "12", 10) || 12);
-const VIDEO_SOFT_ROTATE_DB_BYTES = Math.max(500_000, Number.parseInt(process.env.VIDEO_SOFT_ROTATE_DB_BYTES || String(2_500_000), 10) || 2_500_000);
-const VIDEO_HARD_ROTATE_DB_BYTES = Math.max(VIDEO_SOFT_ROTATE_DB_BYTES + 1_000_000, Number.parseInt(process.env.VIDEO_HARD_ROTATE_DB_BYTES || String(5_000_000), 10) || 5_000_000);
+const VIDEO_SOFT_ROTATE_DB_BYTES = Math.max(5_000_000, Number.parseInt(process.env.VIDEO_SOFT_ROTATE_DB_BYTES || String(45_000_000), 10) || 45_000_000);
+const VIDEO_HARD_ROTATE_DB_BYTES = Math.max(VIDEO_SOFT_ROTATE_DB_BYTES + 10_000_000, Number.parseInt(process.env.VIDEO_HARD_ROTATE_DB_BYTES || String(90_000_000), 10) || 90_000_000);
 const ANALYZE_MAX_TURNS = Math.max(4, Number.parseInt(process.env.ANALYZE_MAX_TURNS || "12", 10) || 12);
 
 const VISUAL_EDIT_OR_FOLLOWUP_RE =

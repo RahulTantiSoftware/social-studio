@@ -6,6 +6,8 @@ import java.util.List;
 
 public interface PublishJobRepository extends JpaRepository<PublishJob, String> {
     List<PublishJob> findByMediaAssetIdOrderByCreatedAtDesc(String mediaAssetId);
+    boolean existsByMediaAssetId(String mediaAssetId);
+    void deleteByMediaAssetId(String mediaAssetId);
     List<PublishJob> findBySocialAccountUserIdOrderByCreatedAtDesc(String userId);
     List<PublishJob> findAllByOrderByCreatedAtDesc();
 }

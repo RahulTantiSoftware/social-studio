@@ -6,15 +6,25 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const VIDEO_EXTS = new Set([".mp4"]);
-const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4|recording_\d+\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|raw_|_subbed|silent|no_audio|unmuxed|concat|draft|test_clip|scene_\d+|part_\d+)|\.f\d+\.mp4$/i;
+const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4|recording_\d+\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|raw_|_subbed|silent|no_audio|unmuxed|concat|draft|test_clip|scene_\d+|part_\d+)|(?:\s*-\s*copy(?:\s*\(\d+\))?|_copy)\.mp4$|\.f\d+\.mp4$/i;
 const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|temp_refs|tmp_refs|build|temp|tmp|cache|frames|renders|staging|scripts|manim_media|videos|\.)/i;
 const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
 const MAX_VIDEOS_PER_CONV = 10;
+const FILE_SETTLE_MS = 5000;
 const reportedFiles = new Map();
 const inFlightUploads = new Set();
+const inFlightPaths = new Set();
+
+function normalizePathKey(filePath) {
+  return path.normalize(String(filePath || "")).toLowerCase();
+}
 
 export function resetReportedMedia() {
   reportedFiles.clear();
+}
+
+export function isIgnoredVideoName(fileName) {
+  return IGNORED_NAME_REGEX.test(path.basename(String(fileName || "")));
 }
 
 // Matches Windows absolute paths (C:\...mp4) and Linux absolute paths (/workspace/...mp4)
@@ -29,7 +39,7 @@ function hasIgnoredPathSegment(filePath) {
   return false;
 }
 
-function isCandidateVideo(filePath) {
+export function isCandidateVideo(filePath) {
   if (!VIDEO_EXTS.has(path.extname(filePath).toLowerCase())) return false;
   if (IGNORED_NAME_REGEX.test(path.basename(filePath))) return false;
   if (hasIgnoredPathSegment(filePath)) return false;
@@ -252,11 +262,17 @@ export async function scanLinkedMedia(
   linkedConvIds,
   sendJson,
   cliBrainDir = null,
-  getCliSession = null
+  getCliSession = null,
+  isConversationBusy = null
 ) {
   for (const convId of linkedConvIds) {
     // Only scan primary VIDEO chats — never scan analyze-* or prompt-eng-* aliases
     if (String(convId).startsWith("analyze-") || String(convId).startsWith("prompt-eng-")) {
+      continue;
+    }
+    // CRITICAL: Never upload or delete output/*.mp4 mid-turn while agy is actively rendering/QA-ing!
+    // Uploading & deleting mid-turn forces agy to re-export the same video 2-3x, causing duplicate Drive files.
+    if (typeof isConversationBusy === "function" && isConversationBusy(convId)) {
       continue;
     }
     const convDir = path.join(brainDir, convId);
@@ -284,14 +300,17 @@ export async function scanLinkedMedia(
     const allVideos = pickLatestVideoPerFolder(candidates, extraRoots);
 
     for (const filePath of allVideos) {
+      const normPath = normalizePathKey(filePath);
+      if (inFlightPaths.has(normPath)) continue;
+
       let stat;
       try {
         stat = fs.statSync(filePath);
       } catch {
         continue;
       }
-      // Wait until the file hasn't been modified for at least 8s AND is not write-locked by FFmpeg
-      if (Date.now() - stat.mtimeMs < 8000) continue;
+      // Wait until the file hasn't been modified for at least FILE_SETTLE_MS AND is not write-locked by FFmpeg
+      if (Date.now() - stat.mtimeMs < FILE_SETTLE_MS) continue;
       try {
         const fd = fs.openSync(filePath, "r+");
         fs.closeSync(fd);
@@ -299,13 +318,17 @@ export async function scanLinkedMedia(
         continue; // still locked by FFmpeg / encoder — wait for next scan
       }
 
-      const key = `${convId}|${filePath.toLowerCase()}`;
+      const key = `${convId}|${normPath}`;
       const fingerprint = `${stat.size}:${Math.floor(stat.mtimeMs)}`;
       if (reportedFiles.get(key) === fingerprint) continue;
 
       const meta = await probeVideo(filePath);
       // Never upload or delete silent intermediate renders (no audio track yet) mid-build!
       if (!meta.audioCodec) {
+        continue;
+      }
+      // Re-check busy status after async ffprobe in case a new turn started while probing
+      if (typeof isConversationBusy === "function" && isConversationBusy(convId)) {
         continue;
       }
       const sent = sendJson({
@@ -326,8 +349,9 @@ export async function scanLinkedMedia(
 export async function uploadMediaToR2(msg, sendJson) {
   const { mediaId, localFilePath, videoPutUrl, thumbPutUrl, storage } = msg;
   if (!mediaId || !localFilePath || !videoPutUrl) return;
-  if (inFlightUploads.has(mediaId)) {
-    console.log(`[media] Skipping duplicate in-flight upload for ${mediaId}`);
+  const normPath = normalizePathKey(localFilePath);
+  if (inFlightUploads.has(mediaId) || inFlightPaths.has(normPath)) {
+    console.log(`[media] Skipping duplicate in-flight upload for ${mediaId} (${path.basename(localFilePath)})`);
     return;
   }
   if (!fs.existsSync(localFilePath)) {
@@ -339,6 +363,7 @@ export async function uploadMediaToR2(msg, sendJson) {
     return;
   }
   inFlightUploads.add(mediaId);
+  inFlightPaths.add(normPath);
 
   const label = storage === "GOOGLE_DRIVE" ? "Google Drive" : "Cloud Storage";
   let thumbPath = null;
@@ -413,6 +438,7 @@ export async function uploadMediaToR2(msg, sendJson) {
     sendJson({ type: "media.uploaded", mediaId, success: false, error: err.message });
   } finally {
     inFlightUploads.delete(mediaId);
+    inFlightPaths.delete(normPath);
     if (thumbPath && fs.existsSync(thumbPath)) {
       fs.unlinkSync(thumbPath);
     }

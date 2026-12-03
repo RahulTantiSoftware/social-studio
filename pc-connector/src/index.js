@@ -50,6 +50,22 @@ const cliOffsets = new Map();
 /** Tracks conversations already auto-backfilled in this session to avoid redundant scans */
 const autoReplayedThisSession = new Set();
 
+/**
+ * Returns true whenever ANY chat belonging to this user's channel (VIDEO, Prompt Hub, Analyze,
+ * or initial training) is actively executing an `agy` turn so mediaWatcher waits until the turn
+ * completes cleanly before uploading and removing the local final MP4.
+ */
+function isChannelBusy(baseConvId) {
+  if (!baseConvId) return false;
+  const id = String(baseConvId);
+  return (
+    isTurnActive(id) ||
+    isTurnActive(`prompt-eng-${id}`) ||
+    isTurnActive(`analyze-${id}`) ||
+    isTrainingActive(id)
+  );
+}
+
 function replayConversationTranscript(convId) {
   if (!convId) return 0;
   const isPromptEngineer = String(convId).startsWith("prompt-eng-");
@@ -379,7 +395,8 @@ function connect() {
         linkedOffsets.keys(),
         sendJson,
         CLI_BRAIN_DIR,
-        getMappedCliSession
+        getMappedCliSession,
+        isChannelBusy
       ).catch(() => {});
     }, 3000);
 
@@ -451,7 +468,8 @@ function connect() {
         linkedOffsets.keys(),
         sendJson,
         CLI_BRAIN_DIR,
-        getMappedCliSession
+        getMappedCliSession,
+        isChannelBusy
       ).catch(() => {});
     }
 
@@ -718,9 +736,10 @@ function connect() {
                 linkedOffsets.keys(),
                 sendJson,
                 CLI_BRAIN_DIR,
-                getMappedCliSession
+                getMappedCliSession,
+                isChannelBusy
               ).catch(() => {});
-            }, 1000);
+            }, 5500);
           },
           onError: (error, meta = {}) => {
             sendReliable({
