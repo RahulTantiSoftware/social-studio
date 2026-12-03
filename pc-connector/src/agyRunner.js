@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import {
@@ -20,6 +21,91 @@ const perConvFollowUpQueue = new Map();
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
 const MAX_CONCURRENT_TURNS = Math.max(1, Number.parseInt(process.env.MAX_CONCURRENT_TURNS || "2", 10) || 2);
 const LOW_PRIORITY_BUSY_DELAY_MS = Math.max(0, Number.parseInt(process.env.LOW_PRIORITY_BUSY_DELAY_MS || "25000", 10) || 25000);
+
+// Anti-drift context-rot protection for VIDEO and ANALYZE CLI sessions
+const VIDEO_SOFT_ROTATE_TURNS = Math.max(2, Number.parseInt(process.env.VIDEO_SOFT_ROTATE_TURNS || "6", 10) || 6);
+const VIDEO_HARD_ROTATE_TURNS = Math.max(VIDEO_SOFT_ROTATE_TURNS + 2, Number.parseInt(process.env.VIDEO_HARD_ROTATE_TURNS || "12", 10) || 12);
+const VIDEO_SOFT_ROTATE_DB_BYTES = Math.max(500_000, Number.parseInt(process.env.VIDEO_SOFT_ROTATE_DB_BYTES || String(2_500_000), 10) || 2_500_000);
+const VIDEO_HARD_ROTATE_DB_BYTES = Math.max(VIDEO_SOFT_ROTATE_DB_BYTES + 1_000_000, Number.parseInt(process.env.VIDEO_HARD_ROTATE_DB_BYTES || String(5_000_000), 10) || 5_000_000);
+const ANALYZE_MAX_TURNS = Math.max(4, Number.parseInt(process.env.ANALYZE_MAX_TURNS || "12", 10) || 12);
+
+const VISUAL_EDIT_OR_FOLLOWUP_RE =
+  /\b(continue|resume|fix|edit|change|improve|undo|upgrade|re-?render|remux|re-?encode|character|visuals?|animation|sound effect|sfx|bgm|music|voice|hindi text|remove text|text hatao|upload|drive|play|same video|this video|previous|above|current|isko|isme|upar wala|sudhar|hata kar|thoda|wahi|pura karo|0 credit)\b/i;
+
+export function isLikelyVisualEditOrFollowUp(rawUserText = "") {
+  const clean = String(rawUserText || "").trim();
+  if (!clean) return false;
+  // A pasted reference URL or brand-new multi-scene script title signals a NEW video, not a follow-up edit
+  if (/https?:\/\/\S+/i.test(clean) && !/\b(continue|resume|pending|upar wala)\b/i.test(clean)) {
+    return false;
+  }
+  if (/^\s*VIDEO\s+TITLE\s*:/im.test(clean) || /\bnew\s+(video|reel|short|topic)\b/i.test(clean)) {
+    return false;
+  }
+  return VISUAL_EDIT_OR_FOLLOWUP_RE.test(clean);
+}
+
+export function getCliConversationDbSize(cliId) {
+  if (!cliId) return 0;
+  try {
+    const dbPath = path.join(os.homedir(), ".gemini", "antigravity-cli", "conversations", `${cliId}.db`);
+    if (fs.existsSync(dbPath)) {
+      return fs.statSync(dbPath).size || 0;
+    }
+  } catch {
+    // ignore stat errors
+  }
+  return 0;
+}
+
+export function shouldRotateWorkSession({
+  kind = "VIDEO",
+  sessionEntry = null,
+  cliId = null,
+  rawUserText = "",
+  dbBytesOverride = null,
+} = {}) {
+  if (!cliId) return { rotate: false, reason: "already_fresh", turnCount: 0, dbBytes: 0 };
+  const turnCount = Number(sessionEntry?.turnCount || 0);
+  const dbBytes = dbBytesOverride !== null ? Number(dbBytesOverride) || 0 : getCliConversationDbSize(cliId);
+
+  if (kind === "ANALYZE") {
+    if (turnCount >= ANALYZE_MAX_TURNS || dbBytes >= VIDEO_SOFT_ROTATE_DB_BYTES) {
+      return { rotate: true, reason: "analyze_cap", turnCount, dbBytes };
+    }
+    return { rotate: false, reason: "healthy", turnCount, dbBytes };
+  }
+
+  // VIDEO session: never let context bloat past hard cap; on new videos rotate cleanly at soft cap
+  if (turnCount >= VIDEO_HARD_ROTATE_TURNS || dbBytes >= VIDEO_HARD_ROTATE_DB_BYTES) {
+    return { rotate: true, reason: "video_hard_cap", turnCount, dbBytes };
+  }
+  const isEdit = isLikelyVisualEditOrFollowUp(rawUserText);
+  if (!isEdit && (turnCount >= VIDEO_SOFT_ROTATE_TURNS || dbBytes >= VIDEO_SOFT_ROTATE_DB_BYTES)) {
+    return { rotate: true, reason: "video_new_topic_refresh", turnCount, dbBytes };
+  }
+  return { rotate: false, reason: isEdit ? "active_edit_preserved" : "healthy", turnCount, dbBytes };
+}
+
+function listRecentProjectDirs(cwd, limit = 3) {
+  try {
+    return fs
+      .readdirSync(cwd, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && !d.name.startsWith(".") && !/^(_?ref|_attachments|scripts|images|reference_templates|motion_graphics_engine|node_modules)$/i.test(d.name))
+      .map((d) => {
+        let mtime = 0;
+        try {
+          mtime = fs.statSync(path.join(cwd, d.name)).mtimeMs;
+        } catch {}
+        return { name: d.name, mtime };
+      })
+      .sort((a, b) => b.mtime - a.mtime)
+      .slice(0, limit)
+      .map((d) => d.name);
+  } catch {
+    return [];
+  }
+}
 
 const FORBIDDEN_CWD_FRAGMENTS = [
   "\\windows\\",
@@ -934,7 +1020,17 @@ function spawnAgyProcess({
         const map = loadSessionMap();
         const key = sessionKey || linkedConversationId;
         const prev = map[key] || {};
-        map[key] = { ...prev, cliConversationId: discoveredCliId, cwd, ...(model ? { model } : {}) };
+        const rotatedNow = Boolean(prev.cliConversationId && prev.cliConversationId !== discoveredCliId);
+        const nextTurns = rotatedNow ? 1 : Number(prev.turnCount || 0) + 1;
+        map[key] = {
+          ...prev,
+          cliConversationId: discoveredCliId,
+          cwd,
+          ...(model ? { model } : {}),
+          turnCount: nextTurns,
+          lastUsedAt: new Date().toISOString(),
+          ...(rotatedNow ? { rotatedAt: new Date().toISOString() } : {}),
+        };
         saveSessionMap(map);
       }
       let finalReply = (explicitFinal || accumulated).trim();
@@ -1249,6 +1345,45 @@ export async function runAgyTurn({
         effectiveSessionKey = isRemote ? `${videoKey}:REMOTE` : videoKey;
         effectiveTargetCliId = videoSaved?.cliConversationId || (isRemote ? null : videoKey);
         effectiveTargetModel = (videoModel && String(videoModel).trim()) || videoSaved?.model || "gemini-4-neon-xhigh";
+      }
+    }
+  }
+
+  // Anti-drift auto-rotation for VIDEO & ANALYZE sessions (prevents multi-thousand-step context rot!)
+  if (!isRemote && (!isPromptEng || isHub)) {
+    const rawUserForRotate = (() => {
+      const m = "\nUser request: ";
+      const i = String(prompt || "").lastIndexOf(m);
+      return i !== -1 ? String(prompt).slice(i + m.length).trim() : String(prompt || "").trim();
+    })();
+    const activeEntry = map[effectiveSessionKey] || null;
+    const activeKind = routedTargetChoice === "ANALYZE" || isAnalyze ? "ANALYZE" : "VIDEO";
+    const rot = shouldRotateWorkSession({
+      kind: activeKind,
+      sessionEntry: activeEntry,
+      cliId: effectiveTargetCliId,
+      rawUserText: rawUserForRotate,
+    });
+    if (rot.rotate) {
+      console.log(
+        `[agy] Auto-rotating ${activeKind} session ${effectiveSessionKey} (oldCli=${effectiveTargetCliId}, reason=${rot.reason}, turns=${rot.turnCount}, dbMB=${(rot.dbBytes / 1_048_576).toFixed(2)}) -> fresh context!`
+      );
+      effectiveTargetCliId = null;
+      const recentDirs = listRecentProjectDirs(cwd, 3);
+      const dirHint = recentDirs.length > 0 ? ` Recent workspace project folders: ${recentDirs.join(", ")}.` : "";
+      const anchor =
+        `[FRESH_SESSION_ANCHOR] Fresh anti-drift ${activeKind} session started so context stays razor-sharp. ` +
+        `ALWAYS read AGENTS.md and GEMINI.md in your workspace FIRST before acting.${dirHint} ` +
+        `If editing or fixing a recent video without changing spoken words, inspect the latest project folder on disk and reuse audio/voice_dry_reusable.m4a + audio/timings.json for 0 ElevenLabs credits.\n\n`;
+      const marker = "\nUser request: ";
+      const idx = effectivePrompt.lastIndexOf(marker);
+      if (idx !== -1) {
+        effectivePrompt =
+          effectivePrompt.slice(0, idx + marker.length) +
+          anchor +
+          effectivePrompt.slice(idx + marker.length);
+      } else {
+        effectivePrompt = anchor + effectivePrompt;
       }
     }
   }
