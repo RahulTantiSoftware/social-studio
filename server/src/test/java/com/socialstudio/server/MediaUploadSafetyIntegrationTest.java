@@ -188,6 +188,31 @@ class MediaUploadSafetyIntegrationTest {
                 .andExpect(jsonPath("$.syncStatus").value("READY"))
                 .andExpect(jsonPath("$.videoUrl").value("/api/media/" + mediaId2 + "/stream"));
 
+        // 4b. Direct Drive-ID chat stream validates fileId format & enforces strict per-user isolation
+        mockMvc.perform(get("/api/media/drive/bad!id/stream")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"uploadsafe_other\",\"password\":\"secret123\",\"channelName\":\"Other\"}"))
+                .andExpect(status().isCreated());
+        String otherToken = login("uploadsafe_other", "secret123");
+
+        // Another user MUST be denied access to uploadsafe_user's Drive video ID (403 Forbidden)
+        mockMvc.perform(get("/api/media/drive/drive-vid-2/stream")
+                        .header("Authorization", "Bearer " + otherToken))
+                .andExpect(status().isForbidden());
+
+        // HEAD requests are supported on both /stream endpoints (400 because test user has no real Drive token, NOT 405!)
+        mockMvc.perform(head("/api/media/" + mediaId2 + "/stream")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(head("/api/media/drive/drive-vid-2/stream")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isBadRequest());
+
         // 5. DELETE /api/media/{id} cleanly removes a published video + its PublishJob without FK error
         mockMvc.perform(delete("/api/media/" + mediaId1)
                         .header("Authorization", "Bearer " + userToken))

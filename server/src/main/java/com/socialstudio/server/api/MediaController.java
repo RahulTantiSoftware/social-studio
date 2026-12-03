@@ -318,21 +318,78 @@ public class MediaController {
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Media file unavailable");
     }
 
-    @GetMapping("/{id}/stream")
+    @RequestMapping(value = "/{id}/stream", method = {RequestMethod.GET, RequestMethod.HEAD})
     public void streamVideo(
             @AuthenticationPrincipal User user,
             @PathVariable String id,
             @RequestHeader(value = "Range", required = false) String rangeHeader,
+            HttpServletRequest request,
             HttpServletResponse response
     ) throws Exception {
         MediaAsset asset = requireAccess(user, id);
+        boolean headOnly = "HEAD".equalsIgnoreCase(request.getMethod());
         String fileId = GoogleDriveStorageService.extractFileId(asset.getR2VideoKey());
-        if (fileId == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Video is not stored on Google Drive");
+        if ((fileId == null || fileId.isBlank()) && asset.getDriveFileId() != null && !asset.getDriveFileId().isBlank()) {
+            fileId = asset.getDriveFileId().trim();
         }
-        SocialAccount driveAcc = googleDriveStorageService.findDriveAccount(asset.getUser().getId())
+        if (fileId != null && !fileId.isBlank()) {
+            SocialAccount driveAcc = googleDriveStorageService.findDriveAccount(asset.getUser().getId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google Drive not connected"));
+            googleDriveStorageService.streamToResponse(driveAcc, fileId, rangeHeader, "video/mp4", response, headOnly);
+            return;
+        }
+        String presigned = r2StorageService.presignGetUrl(asset.getR2VideoKey(), Duration.ofMinutes(15));
+        if (presigned != null) {
+            response.sendRedirect(presigned);
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Video is not available for streaming");
+    }
+
+    /**
+     * Authenticated direct stream by Google Drive fileId for inline chat video playback
+     * (handles messages whose Google Drive review link has no MediaAsset ID or whose older draft row was replaced).
+     * Strictly scoped to the authenticated user's own connected Google Drive (or target creator's Drive for ADMIN).
+     */
+    @RequestMapping(value = "/drive/{fileId}/stream", method = {RequestMethod.GET, RequestMethod.HEAD})
+    public void streamDriveVideo(
+            @AuthenticationPrincipal User user,
+            @PathVariable String fileId,
+            @RequestParam(value = "userId", required = false) String ownerUserId,
+            @RequestHeader(value = "Range", required = false) String rangeHeader,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) throws Exception {
+        if (fileId == null || !fileId.matches("^[a-zA-Z0-9_-]{8,128}$")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Google Drive file ID");
+        }
+        boolean headOnly = "HEAD".equalsIgnoreCase(request.getMethod());
+
+        // Resolve owner securely: if a MediaAsset owns this Drive ID, enforce access & use its owner's Drive account
+        Optional<MediaAsset> matchingAsset = mediaAssetRepository.findFirstByDriveFileIdOrderByCreatedAtDesc(fileId)
+                .or(() -> mediaAssetRepository.findFirstByR2VideoKeyOrderByCreatedAtDesc(GoogleDriveStorageService.GDRIVE_PREFIX + fileId));
+
+        String targetUserId;
+        if (matchingAsset.isPresent()) {
+            MediaAsset asset = matchingAsset.get();
+            if (user.getRole() != User.Role.ADMIN && !asset.getUser().getId().equals(user.getId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+            }
+            targetUserId = asset.getUser().getId();
+        } else if (user.getRole() == User.Role.ADMIN && ownerUserId != null && !ownerUserId.isBlank()) {
+            targetUserId = ownerUserId.trim();
+        } else {
+            targetUserId = user.getId();
+        }
+
+        Optional<SocialAccount> driveAccOpt = googleDriveStorageService.findDriveAccount(targetUserId);
+        if (driveAccOpt.isEmpty() && user.getRole() == User.Role.ADMIN && !targetUserId.equals(user.getId())) {
+            driveAccOpt = googleDriveStorageService.findDriveAccount(user.getId());
+        }
+        SocialAccount driveAcc = driveAccOpt
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google Drive not connected"));
-        googleDriveStorageService.streamToResponse(driveAcc, fileId, rangeHeader, "video/mp4", response);
+
+        googleDriveStorageService.streamToResponse(driveAcc, fileId, rangeHeader, "video/mp4", response, headOnly);
     }
 
     @GetMapping("/{id}/thumb")

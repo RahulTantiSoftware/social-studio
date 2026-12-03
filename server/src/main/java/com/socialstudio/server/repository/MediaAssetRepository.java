@@ -11,5 +11,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, String> 
     List<MediaAsset> findByConversationIdOrderByCreatedAtDesc(String conversationId);
     List<MediaAsset> findAllByOrderByCreatedAtDesc();
     Optional<MediaAsset> findByConversationIdAndLocalFilePath(String conversationId, String localFilePath);
+    Optional<MediaAsset> findFirstByDriveFileIdOrderByCreatedAtDesc(String driveFileId);
+    Optional<MediaAsset> findFirstByR2VideoKeyOrderByCreatedAtDesc(String r2VideoKey);
     long countByUserIdAndCreatedAtAfter(String userId, Instant after);
 }

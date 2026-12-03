@@ -190,11 +190,14 @@ public class GoogleDriveStorageService {
             }
             JsonNode meta = objectMapper.readTree(metaRes.body());
             String mime = meta.path("mimeType").asString("");
+            if (mime.isBlank() || "application/octet-stream".equalsIgnoreCase(mime)) {
+                mime = defaultContentType;
+            }
             long size = parseLong(meta.path("size").asString("0"));
             response.setStatus(HttpServletResponse.SC_OK);
             response.setHeader("Accept-Ranges", "bytes");
             response.setHeader("Cache-Control", "private, max-age=1800");
-            response.setContentType(!mime.isBlank() ? mime : defaultContentType);
+            response.setContentType(mime);
             if (size > 0) {
                 response.setHeader("Content-Length", String.valueOf(size));
             }
@@ -213,7 +216,11 @@ public class GoogleDriveStorageService {
         response.setStatus(res.statusCode());
         response.setHeader("Accept-Ranges", "bytes");
         response.setHeader("Cache-Control", "private, max-age=3600");
-        response.setContentType(res.headers().firstValue("content-type").orElse(defaultContentType));
+        String contentType = res.headers().firstValue("content-type").orElse("");
+        if (res.statusCode() < 300 && (contentType.isBlank() || "application/octet-stream".equalsIgnoreCase(contentType))) {
+            contentType = defaultContentType;
+        }
+        response.setContentType(!contentType.isBlank() ? contentType : defaultContentType);
         res.headers().firstValue("content-range").ifPresent(v -> response.setHeader("Content-Range", v));
         res.headers().firstValue("content-length").ifPresent(v -> response.setHeader("Content-Length", v));
 

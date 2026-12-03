@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
   adminUsersApi,
+  API_BASE,
   authApi,
   ChatAttachmentRef,
   ChatMessageDto,
@@ -11,6 +12,7 @@ import {
   conversationsApi,
   ElevenLabsVoiceConfigDto,
   ElevenLabsVoiceDto,
+  getToken,
   UserDto,
 } from "@/lib/api";
 import { BuyCreditsModal } from "./BuyCreditsModal";
@@ -441,21 +443,56 @@ interface ExtractedMediaItem {
   kind: "image" | "video";
   url: string;
   previewUrl: string;
+  streamUrls?: string[];
+  posterUrl?: string;
   downloadUrl?: string;
   fileName: string;
   isDrive?: boolean;
+  driveFileId?: string;
+  mediaAssetId?: string;
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|avif)(?:[?#]|$)/i;
 const VIDEO_EXT_RE = /\.(mp4|webm|mov)(?:[?#]|$)/i;
 
-function extractChatMedia(content: string): ExtractedMediaItem[] {
-  if (!content) return [];
+function buildAuthenticatedMediaUrl(apiPath: string): string {
+  const token = getToken();
+  if (!token) return `${API_BASE}${apiPath}`;
+  const sep = apiPath.includes("?") ? "&" : "?";
+  return `${API_BASE}${apiPath}${sep}access_token=${encodeURIComponent(token)}`;
+}
+
+function buildVideoStreamUrls(
+  mediaAssetId?: string | null,
+  driveFileId?: string | null,
+  ownerUserId?: string | null
+): string[] {
+  const urls: string[] = [];
+  if (mediaAssetId) {
+    urls.push(buildAuthenticatedMediaUrl(`/api/media/${encodeURIComponent(mediaAssetId)}/stream`));
+  }
+  if (driveFileId) {
+    const ownerQs = ownerUserId ? `?userId=${encodeURIComponent(ownerUserId)}` : "";
+    urls.push(
+      buildAuthenticatedMediaUrl(
+        `/api/media/drive/${encodeURIComponent(driveFileId)}/stream${ownerQs}`
+      )
+    );
+  }
+  return urls;
+}
+
+function extractChatMedia(
+  content: string,
+  mediaAssetId?: string | null,
+  ownerUserId?: string | null
+): ExtractedMediaItem[] {
+  if (!content && !mediaAssetId) return [];
   const items: ExtractedMediaItem[] = [];
   const seen = new Set<string>();
 
   const pushUnique = (item: ExtractedMediaItem) => {
-    const key = `${item.kind}:${item.previewUrl}`;
+    const key = `${item.kind}:${item.driveFileId || item.mediaAssetId || item.previewUrl}`;
     if (seen.has(key)) return;
     seen.add(key);
     items.push(item);
@@ -464,7 +501,7 @@ function extractChatMedia(content: string): ExtractedMediaItem[] {
   // 1. Markdown images: ![alt](https://...)
   const mdImgRe = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi;
   let m: RegExpExecArray | null;
-  while ((m = mdImgRe.exec(content)) !== null) {
+  while ((m = mdImgRe.exec(content || "")) !== null) {
     const alt = (m[1] || "image.png").trim() || "image.png";
     const url = m[2].trim();
     const driveMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
@@ -477,6 +514,7 @@ function extractChatMedia(content: string): ExtractedMediaItem[] {
         downloadUrl: `https://drive.google.com/uc?export=download&id=${id}`,
         fileName: IMAGE_EXT_RE.test(alt) ? alt : `${alt}.png`,
         isDrive: true,
+        driveFileId: id,
       });
     } else {
       pushUnique({
@@ -491,14 +529,14 @@ function extractChatMedia(content: string): ExtractedMediaItem[] {
 
   // 2. Direct URLs in text (images, videos, or Google Drive file links)
   const urlRe = /https?:\/\/[^\s<>()"'\]]+/gi;
-  while ((m = urlRe.exec(content)) !== null) {
+  while ((m = urlRe.exec(content || "")) !== null) {
     const rawUrl = m[0].replace(/[.,;!?]+$/, "");
     const driveMatch = rawUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
     if (driveMatch) {
       const id = driveMatch[1];
       // Check if nearby text explicitly mentions an image file for this Drive link
       const windowStart = Math.max(0, m.index - 120);
-      const nearby = content.slice(windowStart, m.index + rawUrl.length + 40);
+      const nearby = (content || "").slice(windowStart, m.index + rawUrl.length + 40);
       const isExplicitImage =
         /\.(png|jpe?g|webp|gif)\b/i.test(nearby) && !/\.mp4\b/i.test(nearby);
       if (isExplicitImage) {
@@ -510,6 +548,7 @@ function extractChatMedia(content: string): ExtractedMediaItem[] {
           downloadUrl: `https://drive.google.com/uc?export=download&id=${id}`,
           fileName: nameMatch ? nameMatch[1] : `image_${id.slice(0, 6)}.png`,
           isDrive: true,
+          driveFileId: id,
         });
       } else {
         const vidName = nearby.match(/([\w.-]+\.mp4)/i);
@@ -517,8 +556,14 @@ function extractChatMedia(content: string): ExtractedMediaItem[] {
           kind: "video",
           url: rawUrl,
           previewUrl: `https://drive.google.com/file/d/${id}/preview`,
+          streamUrls: buildVideoStreamUrls(mediaAssetId, id, ownerUserId),
+          posterUrl: mediaAssetId
+            ? buildAuthenticatedMediaUrl(`/api/media/${encodeURIComponent(mediaAssetId)}/thumb`)
+            : undefined,
           fileName: vidName ? vidName[1] : "Video Preview",
           isDrive: true,
+          driveFileId: id,
+          mediaAssetId: mediaAssetId || undefined,
         });
       }
       continue;
@@ -539,9 +584,25 @@ function extractChatMedia(content: string): ExtractedMediaItem[] {
         kind: "video",
         url: rawUrl,
         previewUrl: rawUrl,
+        streamUrls: [rawUrl],
         fileName: cleanName,
       });
     }
+  }
+
+  // 3. Fallback: message has an attached mediaAssetId even without a Drive URL in the text
+  if (mediaAssetId && !items.some((it) => it.kind === "video")) {
+    const vidName = (content || "").match(/([\w.-]+\.mp4)/i);
+    const streamUrls = buildVideoStreamUrls(mediaAssetId, null, ownerUserId);
+    pushUnique({
+      kind: "video",
+      url: streamUrls[0] || "",
+      previewUrl: streamUrls[0] || "",
+      streamUrls,
+      posterUrl: buildAuthenticatedMediaUrl(`/api/media/${encodeURIComponent(mediaAssetId)}/thumb`),
+      fileName: vidName ? vidName[1] : "Video Preview",
+      mediaAssetId,
+    });
   }
 
   return items;
@@ -772,6 +833,175 @@ async function triggerImageDownload(url: string, fileName: string) {
   }
 }
 
+function ChatVideoPlayerCard({ item }: { item: ExtractedMediaItem }) {
+  const streamUrls =
+    item.streamUrls && item.streamUrls.length > 0
+      ? item.streamUrls
+      : !item.isDrive && item.previewUrl
+      ? [item.previewUrl]
+      : [];
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [sourceIdx, setSourceIdx] = useState(0);
+  const [streamFailed, setStreamFailed] = useState(false);
+  const [useIframeFallback, setUseIframeFallback] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
+
+  const activeStreamUrl = streamUrls[sourceIdx] || null;
+  const hasExternalLink = Boolean(item.url && /^https?:\/\//i.test(item.url));
+
+  const handleRetry = () => {
+    setSourceIdx(0);
+    setStreamFailed(false);
+    setUseIframeFallback(false);
+    setIsPlaying(true);
+  };
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-950/90">
+      {!isPlaying ? (
+        item.posterUrl && !posterFailed ? (
+          <button
+            type="button"
+            onClick={() => setIsPlaying(true)}
+            className="group relative flex w-full items-center justify-center bg-black/90"
+            title="Tap to play video"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={item.posterUrl}
+              alt={item.fileName}
+              loading="lazy"
+              onError={() => setPosterFailed(true)}
+              className="max-h-72 w-full object-contain opacity-90 transition group-hover:opacity-100"
+            />
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-gradient-to-t from-black/75 via-black/25 to-transparent">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full border border-white/25 bg-indigo-600/95 text-white shadow-xl shadow-indigo-950/60 transition group-hover:scale-105 group-hover:bg-indigo-500">
+                <Play className="h-5 w-5 translate-x-0.5 fill-current" />
+              </div>
+              <span className="rounded-full bg-black/65 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-100 backdrop-blur-sm">
+                Tap to play video
+              </span>
+            </div>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setIsPlaying(true)}
+            className="flex w-full items-center justify-between gap-3 bg-gradient-to-r from-indigo-950/70 via-zinc-900 to-zinc-950 px-3 py-3 text-left transition hover:from-indigo-900/70"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40">
+                <Play className="h-4 w-4 fill-indigo-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-semibold text-white">
+                  {item.fileName}
+                </div>
+                <div className="text-[10px] text-zinc-400">
+                  Tap to play inline HD video
+                </div>
+              </div>
+            </div>
+            <span className="shrink-0 whitespace-nowrap rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-semibold text-white">
+              Play
+            </span>
+          </button>
+        )
+      ) : useIframeFallback && item.isDrive ? (
+        <div className="aspect-[9/16] max-h-96 w-full bg-black">
+          <iframe
+            src={item.previewUrl}
+            title={item.fileName}
+            allow="autoplay; fullscreen"
+            className="h-full w-full border-0"
+          />
+        </div>
+      ) : activeStreamUrl && !streamFailed ? (
+        <video
+          key={activeStreamUrl}
+          src={activeStreamUrl}
+          poster={!posterFailed ? item.posterUrl : undefined}
+          controls
+          autoPlay
+          playsInline
+          preload="auto"
+          controlsList="nodownload"
+          disablePictureInPicture
+          onContextMenu={(e) => e.preventDefault()}
+          onError={() => {
+            if (sourceIdx + 1 < streamUrls.length) {
+              setSourceIdx((idx) => idx + 1);
+            } else {
+              setStreamFailed(true);
+            }
+          }}
+          className="max-h-[420px] w-full bg-black object-contain"
+        />
+      ) : (
+        <div className="flex flex-col items-center justify-center gap-2 bg-zinc-950 px-4 py-6 text-center">
+          <div className="text-xs font-medium text-zinc-200">
+            Could not stream video inline.
+          </div>
+          <div className="text-[11px] text-zinc-400">
+            {item.isDrive
+              ? "Check that Google Drive is connected in the Social tab, or open it directly in Drive."
+              : "The video file could not be loaded."}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>Retry</span>
+            </button>
+            {item.isDrive && (
+              <button
+                type="button"
+                onClick={() => setUseIframeFallback(true)}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-[11px] font-medium text-zinc-200 hover:border-indigo-500/50"
+              >
+                <Play className="h-3 w-3" />
+                <span>Drive Embed</span>
+              </button>
+            )}
+            {hasExternalLink && (
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>Open in Drive</span>
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="flex items-center justify-between gap-2 border-t border-zinc-800/80 px-2.5 py-1.5 text-[10px] text-zinc-400">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
+          <Film className="h-3 w-3 shrink-0 text-indigo-400" />
+          <span className="truncate">{item.fileName}</span>
+        </span>
+        {hasExternalLink && (
+          <a
+            href={item.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-medium text-indigo-300 transition hover:border-indigo-500/50 hover:text-indigo-200"
+          >
+            <ExternalLink className="h-2.5 w-2.5" />
+            <span>Open</span>
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ChatMediaPreviews({
   items,
   isUser,
@@ -781,13 +1011,12 @@ function ChatMediaPreviews({
   isUser: boolean;
   onOpenImage: (item: ExtractedMediaItem) => void;
 }) {
-  const [activeVideoKey, setActiveVideoKey] = useState<string | null>(null);
   if (items.length === 0) return null;
 
   return (
     <div className="mt-2 space-y-2">
       {items.map((item, idx) => {
-        const key = `${item.kind}-${idx}-${item.previewUrl}`;
+        const key = `${item.kind}-${idx}-${item.driveFileId || item.mediaAssetId || item.previewUrl}`;
         if (item.kind === "image") {
           return (
             <div
@@ -813,7 +1042,7 @@ function ChatMediaPreviews({
                 />
               </button>
               <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]">
-                <span className="flex min-w-0 items-center gap-1.5 truncate text-zinc-200">
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-zinc-200">
                   <ImageIcon className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
                   <span className="truncate">{item.fileName}</span>
                 </span>
@@ -832,76 +1061,7 @@ function ChatMediaPreviews({
           );
         }
 
-        // Video Preview ONLY (no Download button)
-        const isPlaying = activeVideoKey === key;
-        return (
-          <div
-            key={key}
-            className="overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-950/90"
-          >
-            {item.isDrive ? (
-              isPlaying ? (
-                <div className="aspect-[9/16] max-h-96 w-full bg-black">
-                  <iframe
-                    src={item.previewUrl}
-                    title={item.fileName}
-                    allow="autoplay; fullscreen"
-                    className="h-full w-full border-0"
-                  />
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setActiveVideoKey(key)}
-                  className="flex w-full items-center justify-between gap-3 bg-gradient-to-r from-indigo-950/70 via-zinc-900 to-zinc-950 px-3 py-3 text-left transition hover:from-indigo-900/70"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40">
-                      <Play className="h-4 w-4 fill-indigo-300" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-white">
-                        {item.fileName}
-                      </div>
-                      <div className="text-[10px] text-zinc-400">
-                        Tap to play inline video preview
-                      </div>
-                    </div>
-                  </div>
-                  <span className="shrink-0 whitespace-nowrap rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-semibold text-white">
-                    Preview
-                  </span>
-                </button>
-              )
-            ) : (
-              <video
-                src={item.previewUrl}
-                controls
-                playsInline
-                preload="metadata"
-                controlsList="nodownload"
-                disablePictureInPicture
-                onContextMenu={(e) => e.preventDefault()}
-                className="max-h-80 w-full bg-black object-contain"
-              />
-            )}
-            <div className="flex items-center justify-between gap-2 border-t border-zinc-800/80 px-2.5 py-1.5 text-[10px] text-zinc-400">
-              <span className="flex min-w-0 items-center gap-1.5 truncate">
-                <Film className="h-3 w-3 shrink-0 text-indigo-400" />
-                <span className="truncate">{item.fileName}</span>
-              </span>
-              <a
-                href={item.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-medium text-indigo-300 transition hover:border-indigo-500/50 hover:text-indigo-200"
-              >
-                <ExternalLink className="h-2.5 w-2.5" />
-                <span>Open</span>
-              </a>
-            </div>
-          </div>
-        );
+        return <ChatVideoPlayerCard key={key} item={item} />;
       })}
     </div>
   );
@@ -2055,7 +2215,8 @@ export function ChatsPanel({
                     }`}
                   >
                     {(() => {
-                      const mediaItems = extractChatMedia(m.content);
+                      const chatOwnerUserId = selected?.userId || viewingUserId || user?.id || null;
+                      const mediaItems = extractChatMedia(m.content, m.mediaAssetId, chatOwnerUserId);
                       const cleanedText = stripImageMarkdownLines(m.content);
                       return isUser ? (
                         <>
@@ -2406,6 +2567,15 @@ export function ChatsPanel({
               </div>
 
               <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 text-[13px] leading-relaxed text-zinc-100">
+                <ChatMediaPreviews
+                  items={extractChatMedia(
+                    fullViewMessage.content,
+                    fullViewMessage.mediaAssetId,
+                    selected?.userId || viewingUserId || user?.id || null
+                  )}
+                  isUser={fullViewMessage.role === "USER"}
+                  onOpenImage={(img) => setLightboxImage(img)}
+                />
                 <QuickCopyFieldsBox
                   sections={extractCopyableFields(fullViewMessage.content)}
                 />
