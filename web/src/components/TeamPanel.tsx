@@ -749,8 +749,8 @@ export function TeamPanel({
                           const waPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
                           const firstName = (u.fullName || u.channelName || u.username).split(" ")[0];
                           const msg = (u.totalCreditsPurchased ?? 0) === 0
-                            ? `Hey ${firstName}! Rahul here from Social Studio (@rivaanshprep) 🙌 Aapne Social Studio par sign in kiya — koi bhi help chahiye 1st 3D Reel banane mein? Code VIP300 use karoge toh ₹99 1st Reel trial par +300 FREE bonus credits mil jayenge: https://studio.rivaanshprep.com/login?coupon=VIP300`
-                            : `Hey ${firstName}! Rahul here from Social Studio 🙌 Kaisa lag raha hai 3D Reel Studio? Koi bhi voice ya animation help chahiye toh yahin message kar dena!`;
+                            ? `Hey ${firstName}! Rahul here from Social Studio (@rivaanshprep). Aapne Social Studio par sign in kiya - koi bhi help chahiye 1st 3D Reel banane mein? Code VIP300 use karoge toh ₹99 1st Reel trial par +300 FREE bonus credits mil jayenge: https://studio.rivaanshprep.com/login?coupon=VIP300`
+                            : `Hey ${firstName}! Rahul here from Social Studio. Kaisa lag raha hai 3D Reel Studio? Koi bhi voice ya animation help chahiye toh yahin message kar dena!`;
                           return (
                             <a
                               href={`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`}

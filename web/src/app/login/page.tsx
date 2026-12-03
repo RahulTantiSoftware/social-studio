@@ -39,6 +39,11 @@ import {
 } from "lucide-react";
 
 const INSTAGRAM_DM_URL = "https://ig.me/m/rivaansh.studio";
+const WHATSAPP_SUPPORT_URL =
+  "https://wa.me/917463954350?text=" +
+  encodeURIComponent(
+    "Hi Social Studio! I want to try the ₹99 1st 3D Reel Trial and have a quick question."
+  );
 
 const PROOF_REELS = [
   {
@@ -583,15 +588,23 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              <div className="mt-3 flex items-center justify-center border-t border-zinc-800/70 pt-2.5 text-[11px] text-zinc-400">
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-t border-zinc-800/70 pt-2.5 text-[11px] text-zinc-400">
+                <a
+                  href={WHATSAPP_SUPPORT_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+                >
+                  <MessageCircle className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>Chat on WhatsApp</span>
+                </a>
                 <a
                   href={INSTAGRAM_DM_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 font-medium text-indigo-300 transition hover:text-indigo-200"
+                  className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-indigo-300 transition hover:text-indigo-200"
                 >
-                  <MessageCircle className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                  <span>Questions before trying ₹99? DM @rivaansh.studio</span>
+                  <span>or DM @rivaansh.studio</span>
                 </a>
               </div>
             </div>

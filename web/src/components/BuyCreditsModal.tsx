@@ -487,19 +487,29 @@ export function BuyCreditsModal({
                 </>
               )}
             </button>
-            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[10px] text-zinc-500">
+            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[10px] text-zinc-500">
               <span className="inline-flex items-center gap-1">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
                 <span>Instant UPI / Card via Razorpay • Auto-refunds on crash</span>
               </span>
               <a
+                href={`https://wa.me/917463954350?text=${encodeURIComponent(
+                  "Hi Social Studio! I need quick help with Studio Credits / UPI checkout."
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-emerald-300 hover:text-emerald-200"
+              >
+                <MessageCircle className="h-3 w-3 shrink-0" />
+                <span>WhatsApp Support</span>
+              </a>
+              <a
                 href="https://ig.me/m/rivaansh.studio"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-indigo-300 hover:text-indigo-200"
+                className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-indigo-300 hover:text-indigo-200"
               >
-                <MessageCircle className="h-3 w-3" />
-                <span>Need help? DM @rivaansh.studio</span>
+                <span>DM @rivaansh.studio</span>
               </a>
             </div>
           </div>
