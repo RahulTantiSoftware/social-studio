@@ -67,7 +67,8 @@ export function setRuntimeElevenLabsApiKey(apiKey, clearCustom = false) {
     } catch (err) {
       console.warn(`[tts-proxy] Could not persist runtime API key override: ${err.message}`);
     }
-    console.log("[tts-proxy] Applied custom ElevenLabs API key override in memory.");
+    const masked = `${clean.startsWith("sk_") ? "sk_" : clean.slice(0, 3)}...${clean.slice(-4)}`;
+    console.log(`[tts-proxy] Applied custom ElevenLabs API key override in memory (${masked}).`);
   }
 }
 

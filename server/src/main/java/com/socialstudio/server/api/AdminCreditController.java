@@ -82,6 +82,12 @@ public class AdminCreditController {
             Boolean clearExpiresAt
     ) {}
 
+    public record AddElevenLabsKeyRequest(
+            String label,
+            @NotBlank String apiKey,
+            Boolean activateNow
+    ) {}
+
     private final CreditService creditService;
     private final CreditCheckoutService creditCheckoutService;
     private final CreditPackRepository creditPackRepository;
@@ -145,6 +151,94 @@ public class AdminCreditController {
     public Map<String, Object> getAdminElevenLabsConfig() {
         StudioSettings settings = elevenLabsConfigService.getOrCreateStudioSettings();
         return buildAdminElevenLabsPayload(settings, false);
+    }
+
+    @GetMapping("/elevenlabs/keys")
+    public Map<String, Object> listElevenLabsKeys() {
+        return buildApiKeysPayload(false, false);
+    }
+
+    @PostMapping("/elevenlabs/keys")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> addElevenLabsKey(@Valid @RequestBody AddElevenLabsKeyRequest req) {
+        boolean activateNow = req.activateNow() == null || Boolean.TRUE.equals(req.activateNow());
+        ElevenLabsConfigService.KeySwitchResult res = elevenLabsConfigService.addApiKey(
+                req.label(),
+                req.apiKey(),
+                activateNow
+        );
+        boolean pushed = false;
+        boolean refreshed = false;
+        if (res.workerPushRequired()) {
+            pushed = connectorHubService.pushElevenLabsWorkerConfig(res.plaintextApiKey(), res.clearCustomApiKey());
+            refreshed = pushed && waitForFreshQuotaSync();
+        }
+        return buildApiKeysPayload(pushed, refreshed);
+    }
+
+    @PostMapping("/elevenlabs/keys/{id}/activate")
+    public Map<String, Object> activateElevenLabsKey(@PathVariable String id) {
+        ElevenLabsConfigService.KeySwitchResult res = elevenLabsConfigService.activateApiKey(id);
+        boolean pushed = connectorHubService.pushElevenLabsWorkerConfig(res.plaintextApiKey(), false);
+        boolean refreshed = pushed && waitForFreshQuotaSync();
+        return buildApiKeysPayload(pushed, refreshed);
+    }
+
+    @PostMapping("/elevenlabs/keys/use-worker-default")
+    public Map<String, Object> useWorkerDefaultElevenLabsKey() {
+        elevenLabsConfigService.useWorkerDefaultApiKey();
+        boolean pushed = connectorHubService.pushElevenLabsWorkerConfig(null, true);
+        boolean refreshed = pushed && waitForFreshQuotaSync();
+        return buildApiKeysPayload(pushed, refreshed);
+    }
+
+    @DeleteMapping("/elevenlabs/keys/{id}")
+    public Map<String, Object> deleteElevenLabsKey(@PathVariable String id) {
+        ElevenLabsConfigService.KeySwitchResult res = elevenLabsConfigService.deleteApiKey(id);
+        boolean pushed = false;
+        boolean refreshed = false;
+        if (res.workerPushRequired()) {
+            pushed = connectorHubService.pushElevenLabsWorkerConfig(null, true);
+            refreshed = pushed && waitForFreshQuotaSync();
+        }
+        return buildApiKeysPayload(pushed, refreshed);
+    }
+
+    private boolean waitForFreshQuotaSync() {
+        ConnectorHubService.ElevenLabsQuotaDto before = connectorHubService.getLatestElevenLabsQuota();
+        String prevFetchedAt = before != null ? before.fetchedAt() : null;
+        for (int i = 0; i < 16; i++) {
+            try {
+                Thread.sleep(150L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            ConnectorHubService.ElevenLabsQuotaDto after = connectorHubService.getLatestElevenLabsQuota();
+            if (after != null && after.fetchedAt() != null && !after.fetchedAt().equals(prevFetchedAt)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Map<String, Object> buildApiKeysPayload(boolean syncedToWorker, boolean quotaRefreshed) {
+        List<ElevenLabsConfigService.ApiKeySummaryView> keys = elevenLabsConfigService.listApiKeys();
+        ElevenLabsConfigService.ApiKeySummaryView activeKey = keys.stream()
+                .filter(ElevenLabsConfigService.ApiKeySummaryView::active)
+                .findFirst()
+                .orElse(null);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("keys", keys);
+        out.put("activeKeyId", activeKey != null ? activeKey.id() : null);
+        out.put("activeKeyLabel", activeKey != null ? activeKey.label() : "Worker Default (.env)");
+        out.put("activeKeyHint", activeKey != null ? activeKey.apiKeyHint() : "");
+        out.put("usingWorkerDefault", activeKey == null);
+        out.put("workerOnline", connectorHubService.getStatus().online());
+        out.put("syncedToWorker", syncedToWorker);
+        out.put("summary", buildEnrichedSummary(quotaRefreshed));
+        return out;
     }
 
     @PatchMapping("/elevenlabs/config")

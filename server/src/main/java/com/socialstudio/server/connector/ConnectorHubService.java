@@ -408,6 +408,8 @@ public class ConnectorHubService {
         String customKey = elevenLabsConfigService.getDecryptedCustomApiKeyOrNull();
         if (customKey != null && !customKey.isBlank()) {
             sendRaw(session, Map.of("type", "tts.config_update", "apiKey", customKey));
+        } else {
+            sendRaw(session, Map.of("type", "tts.config_update", "clearCustomApiKey", true));
         }
         resumePendingStudioTrainings();
     }

@@ -824,6 +824,26 @@ export interface CreditSummaryDto {
   userBreakdown?: UserCreditBreakdownDto[];
 }
 
+export interface ElevenLabsApiKeyDto {
+  id: string;
+  label: string;
+  apiKeyHint: string;
+  active: boolean;
+  createdAt?: string | null;
+  lastActivatedAt?: string | null;
+}
+
+export interface AdminElevenLabsKeysResponseDto {
+  keys: ElevenLabsApiKeyDto[];
+  activeKeyId: string | null;
+  activeKeyLabel: string;
+  activeKeyHint: string;
+  usingWorkerDefault: boolean;
+  workerOnline: boolean;
+  syncedToWorker: boolean;
+  summary: CreditSummaryDto;
+}
+
 export interface PromoCouponDto {
   id: string;
   code: string;
@@ -915,6 +935,32 @@ export const adminCreditsApi = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  listElevenLabsKeys: () =>
+    apiFetch<AdminElevenLabsKeysResponseDto>("/api/admin/credits/elevenlabs/keys"),
+  addElevenLabsKey: (payload: {
+    label?: string;
+    apiKey: string;
+    activateNow?: boolean;
+  }) =>
+    apiFetch<AdminElevenLabsKeysResponseDto>("/api/admin/credits/elevenlabs/keys", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  activateElevenLabsKey: (id: string) =>
+    apiFetch<AdminElevenLabsKeysResponseDto>(
+      `/api/admin/credits/elevenlabs/keys/${encodeURIComponent(id)}/activate`,
+      { method: "POST" }
+    ),
+  useWorkerDefaultElevenLabsKey: () =>
+    apiFetch<AdminElevenLabsKeysResponseDto>(
+      "/api/admin/credits/elevenlabs/keys/use-worker-default",
+      { method: "POST" }
+    ),
+  deleteElevenLabsKey: (id: string) =>
+    apiFetch<AdminElevenLabsKeysResponseDto>(
+      `/api/admin/credits/elevenlabs/keys/${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    ),
   adjustUser: (userId: string, delta: number, reason?: string) =>
     apiFetch<UserDto>(`/api/admin/credits/users/${userId}/adjust`, {
       method: "POST",

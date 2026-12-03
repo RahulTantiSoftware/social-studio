@@ -1,7 +1,9 @@
 package com.socialstudio.server.billing;
 
+import com.socialstudio.server.domain.ElevenLabsApiKey;
 import com.socialstudio.server.domain.StudioSettings;
 import com.socialstudio.server.domain.User;
+import com.socialstudio.server.repository.ElevenLabsApiKeyRepository;
 import com.socialstudio.server.repository.StudioSettingsRepository;
 import com.socialstudio.server.repository.UserRepository;
 import com.socialstudio.server.security.TokenCryptoService;
@@ -12,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -112,16 +115,35 @@ public class ElevenLabsConfigService {
             boolean clearedCustomApiKey
     ) {}
 
+    public record ApiKeySummaryView(
+            String id,
+            String label,
+            String apiKeyHint,
+            boolean active,
+            String createdAt,
+            String lastActivatedAt
+    ) {}
+
+    public record KeySwitchResult(
+            ElevenLabsApiKey key,
+            boolean workerPushRequired,
+            String plaintextApiKey,
+            boolean clearCustomApiKey
+    ) {}
+
     private final StudioSettingsRepository studioSettingsRepository;
+    private final ElevenLabsApiKeyRepository elevenLabsApiKeyRepository;
     private final UserRepository userRepository;
     private final TokenCryptoService tokenCryptoService;
 
     public ElevenLabsConfigService(
             StudioSettingsRepository studioSettingsRepository,
+            ElevenLabsApiKeyRepository elevenLabsApiKeyRepository,
             UserRepository userRepository,
             TokenCryptoService tokenCryptoService
     ) {
         this.studioSettingsRepository = studioSettingsRepository;
+        this.elevenLabsApiKeyRepository = elevenLabsApiKeyRepository;
         this.userRepository = userRepository;
         this.tokenCryptoService = tokenCryptoService;
     }
@@ -277,14 +299,25 @@ public class ElevenLabsConfigService {
         boolean cleared = false;
 
         if (Boolean.TRUE.equals(input.clearCustomApiKey())) {
+            deactivateAllSavedKeys();
             s.setElevenLabsApiKeyEnc(null);
             s.setElevenLabsApiKeyHint(null);
             apiKeyChanged = true;
             cleared = true;
         } else if (input.apiKey() != null && !input.apiKey().isBlank()) {
             String cleaned = validateApiKey(input.apiKey().trim());
-            s.setElevenLabsApiKeyEnc(tokenCryptoService.encrypt(cleaned));
-            s.setElevenLabsApiKeyHint(buildApiKeyHint(cleaned));
+            String enc = tokenCryptoService.encrypt(cleaned);
+            String hint = buildApiKeyHint(cleaned);
+            deactivateAllSavedKeys();
+            ElevenLabsApiKey savedKey = new ElevenLabsApiKey();
+            savedKey.setLabel("Key " + hint.substring(Math.max(0, hint.length() - 4)));
+            savedKey.setApiKeyEnc(enc);
+            savedKey.setApiKeyHint(hint);
+            savedKey.setActive(true);
+            savedKey.setLastActivatedAt(Instant.now());
+            elevenLabsApiKeyRepository.save(savedKey);
+            s.setElevenLabsApiKeyEnc(enc);
+            s.setElevenLabsApiKeyHint(hint);
             apiKeyChanged = true;
             newPlaintextKey = cleaned;
         }
@@ -294,20 +327,175 @@ public class ElevenLabsConfigService {
         return new AdminUpdateResult(saved, apiKeyChanged, newPlaintextKey, cleared);
     }
 
+    @Transactional
+    public List<ApiKeySummaryView> listApiKeys() {
+        migrateLegacyStudioKeyIfNeeded();
+        return elevenLabsApiKeyRepository.findAllByOrderByActiveDescCreatedAtDesc()
+                .stream()
+                .map(this::toKeyView)
+                .toList();
+    }
+
+    @Transactional
+    public KeySwitchResult addApiKey(String rawLabel, String rawApiKey, boolean activateNow) {
+        migrateLegacyStudioKeyIfNeeded();
+        if (rawApiKey == null || rawApiKey.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ElevenLabs API key is required.");
+        }
+        String cleaned = validateApiKey(rawApiKey.trim());
+        String hint = buildApiKeyHint(cleaned);
+        String label = sanitizeKeyLabel(rawLabel, hint);
+        String encrypted = tokenCryptoService.encrypt(cleaned);
+
+        if (activateNow) {
+            deactivateAllSavedKeys();
+        }
+
+        ElevenLabsApiKey entry = new ElevenLabsApiKey();
+        entry.setLabel(label);
+        entry.setApiKeyEnc(encrypted);
+        entry.setApiKeyHint(hint);
+        entry.setActive(activateNow);
+        if (activateNow) {
+            entry.setLastActivatedAt(Instant.now());
+        }
+        ElevenLabsApiKey saved = elevenLabsApiKeyRepository.save(entry);
+
+        if (activateNow) {
+            syncStudioSettingsKey(encrypted, hint);
+            return new KeySwitchResult(saved, true, cleaned, false);
+        }
+        return new KeySwitchResult(saved, false, null, false);
+    }
+
+    @Transactional
+    public KeySwitchResult activateApiKey(String keyId) {
+        migrateLegacyStudioKeyIfNeeded();
+        ElevenLabsApiKey target = elevenLabsApiKeyRepository.findById(keyId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "ElevenLabs API key not found"));
+        String plaintext;
+        try {
+            plaintext = tokenCryptoService.decrypt(target.getApiKeyEnc());
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Could not decrypt saved API key");
+        }
+        if (plaintext == null || plaintext.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Saved API key is empty");
+        }
+
+        deactivateAllSavedKeys();
+        target.setActive(true);
+        target.setLastActivatedAt(Instant.now());
+        ElevenLabsApiKey saved = elevenLabsApiKeyRepository.save(target);
+        syncStudioSettingsKey(saved.getApiKeyEnc(), saved.getApiKeyHint());
+        return new KeySwitchResult(saved, true, plaintext.trim(), false);
+    }
+
+    @Transactional
+    public KeySwitchResult useWorkerDefaultApiKey() {
+        migrateLegacyStudioKeyIfNeeded();
+        deactivateAllSavedKeys();
+        syncStudioSettingsKey(null, null);
+        return new KeySwitchResult(null, true, null, true);
+    }
+
+    @Transactional
+    public KeySwitchResult deleteApiKey(String keyId) {
+        migrateLegacyStudioKeyIfNeeded();
+        ElevenLabsApiKey target = elevenLabsApiKeyRepository.findById(keyId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "ElevenLabs API key not found"));
+        boolean wasActive = target.isActive();
+        elevenLabsApiKeyRepository.delete(target);
+        if (wasActive) {
+            syncStudioSettingsKey(null, null);
+            return new KeySwitchResult(null, true, null, true);
+        }
+        return new KeySwitchResult(null, false, null, false);
+    }
+
     @Transactional(readOnly = true)
     public String getDecryptedCustomApiKeyOrNull() {
+        String fromVault = elevenLabsApiKeyRepository.findFirstByActiveTrue()
+                .map(ElevenLabsApiKey::getApiKeyEnc)
+                .filter(enc -> enc != null && !enc.isBlank())
+                .map(this::safeDecrypt)
+                .filter(k -> k != null && !k.isBlank())
+                .orElse(null);
+        if (fromVault != null) {
+            return fromVault;
+        }
         return studioSettingsRepository.findById(StudioSettings.SINGLETON_ID)
                 .map(StudioSettings::getElevenLabsApiKeyEnc)
                 .filter(enc -> enc != null && !enc.isBlank())
-                .map(enc -> {
-                    try {
-                        return tokenCryptoService.decrypt(enc);
-                    } catch (Exception e) {
-                        return null;
-                    }
-                })
+                .map(this::safeDecrypt)
                 .filter(k -> k != null && !k.isBlank())
                 .orElse(null);
+    }
+
+    private String safeDecrypt(String enc) {
+        try {
+            return tokenCryptoService.decrypt(enc);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void deactivateAllSavedKeys() {
+        List<ElevenLabsApiKey> all = elevenLabsApiKeyRepository.findAll();
+        boolean dirty = false;
+        for (ElevenLabsApiKey k : all) {
+            if (k.isActive()) {
+                k.setActive(false);
+                dirty = true;
+            }
+        }
+        if (dirty) {
+            elevenLabsApiKeyRepository.saveAll(all);
+        }
+    }
+
+    private void syncStudioSettingsKey(String encrypted, String hint) {
+        StudioSettings s = getOrCreateStudioSettings();
+        s.setElevenLabsApiKeyEnc(encrypted);
+        s.setElevenLabsApiKeyHint(hint);
+        s.setUpdatedAt(Instant.now());
+        studioSettingsRepository.save(s);
+    }
+
+    private void migrateLegacyStudioKeyIfNeeded() {
+        if (elevenLabsApiKeyRepository.count() > 0) return;
+        StudioSettings s = studioSettingsRepository.findById(StudioSettings.SINGLETON_ID).orElse(null);
+        if (s == null || s.getElevenLabsApiKeyEnc() == null || s.getElevenLabsApiKeyEnc().isBlank()) return;
+        String hint = (s.getElevenLabsApiKeyHint() != null && !s.getElevenLabsApiKeyHint().isBlank())
+                ? s.getElevenLabsApiKeyHint()
+                : "sk_••••";
+        ElevenLabsApiKey migrated = new ElevenLabsApiKey();
+        migrated.setLabel("Saved Studio Key");
+        migrated.setApiKeyEnc(s.getElevenLabsApiKeyEnc());
+        migrated.setApiKeyHint(hint);
+        migrated.setActive(true);
+        migrated.setLastActivatedAt(s.getUpdatedAt() != null ? s.getUpdatedAt() : Instant.now());
+        elevenLabsApiKeyRepository.save(migrated);
+    }
+
+    private ApiKeySummaryView toKeyView(ElevenLabsApiKey k) {
+        return new ApiKeySummaryView(
+                k.getId(),
+                k.getLabel(),
+                k.getApiKeyHint(),
+                k.isActive(),
+                k.getCreatedAt() != null ? k.getCreatedAt().toString() : null,
+                k.getLastActivatedAt() != null ? k.getLastActivatedAt().toString() : null
+        );
+    }
+
+    private String sanitizeKeyLabel(String rawLabel, String hint) {
+        String clean = rawLabel == null ? "" : rawLabel.trim().replaceAll("\\s+", " ");
+        if (clean.isBlank()) {
+            String suffix = hint != null && hint.length() >= 4 ? hint.substring(hint.length() - 4) : "Key";
+            return "ElevenLabs " + suffix;
+        }
+        return clean.length() > 80 ? clean.substring(0, 80) : clean;
     }
 
     public String validateVoiceId(String voiceId) {

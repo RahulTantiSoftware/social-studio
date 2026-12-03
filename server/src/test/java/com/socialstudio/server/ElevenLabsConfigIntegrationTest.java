@@ -154,6 +154,85 @@ class ElevenLabsConfigIntegrationTest {
         assertThat(elevenLabsConfigService.getDecryptedCustomApiKeyOrNull()).isNull();
     }
 
+    @Test
+    void adminCanAddSwitchRevertAndDeleteMultipleEncryptedElevenLabsKeys() throws Exception {
+        String adminToken = loginAsAdmin();
+        String creatorToken = registerCreator("nonadmin_key_" + UUID.randomUUID().toString().substring(0, 6));
+        String keyOne = "sk_first_creator_elevenlabs_secret_key_1111";
+        String keyTwo = "sk_second_backup_elevenlabs_secret_key_2222";
+
+        // Non-admin is forbidden from multi-key endpoints
+        mockMvc.perform(get("/api/admin/credits/elevenlabs/keys")
+                        .header("Authorization", "Bearer " + creatorToken))
+                .andExpect(status().isForbidden());
+
+        // 1. Add key 1 and activate immediately
+        MvcResult add1 = mockMvc.perform(post("/api/admin/credits/elevenlabs/keys")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"label\":\"Primary Creator\",\"apiKey\":\"" + keyOne + "\",\"activateNow\":true}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.activeKeyHint").value("sk_••••1111"))
+                .andExpect(jsonPath("$.usingWorkerDefault").value(false))
+                .andReturn();
+        assertThat(add1.getResponse().getContentAsString()).doesNotContain(keyOne);
+        assertThat(elevenLabsConfigService.getDecryptedCustomApiKeyOrNull()).isEqualTo(keyOne);
+
+        // 2. Add key 2 without activating yet
+        MvcResult add2 = mockMvc.perform(post("/api/admin/credits/elevenlabs/keys")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"label\":\"Backup Creator\",\"apiKey\":\"" + keyTwo + "\",\"activateNow\":false}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.activeKeyHint").value("sk_••••1111"))
+                .andReturn();
+        assertThat(add2.getResponse().getContentAsString()).doesNotContain(keyTwo);
+
+        // Extract key 2 ID via service list
+        String keyTwoId = elevenLabsConfigService.listApiKeys().stream()
+                .filter(k -> "sk_••••2222".equals(k.apiKeyHint()))
+                .map(ElevenLabsConfigService.ApiKeySummaryView::id)
+                .findFirst()
+                .orElseThrow();
+        String keyOneId = elevenLabsConfigService.listApiKeys().stream()
+                .filter(k -> "sk_••••1111".equals(k.apiKeyHint()))
+                .map(ElevenLabsConfigService.ApiKeySummaryView::id)
+                .findFirst()
+                .orElseThrow();
+
+        // 3. Switch active key to key 2
+        mockMvc.perform(post("/api/admin/credits/elevenlabs/keys/" + keyTwoId + "/activate")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeKeyId").value(keyTwoId))
+                .andExpect(jsonPath("$.activeKeyHint").value("sk_••••2222"))
+                .andExpect(jsonPath("$.usingWorkerDefault").value(false));
+        assertThat(elevenLabsConfigService.getDecryptedCustomApiKeyOrNull()).isEqualTo(keyTwo);
+
+        // 4. Switch back to Worker Default (.env)
+        mockMvc.perform(post("/api/admin/credits/elevenlabs/keys/use-worker-default")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.usingWorkerDefault").value(true))
+                .andExpect(jsonPath("$.activeKeyHint").value(""));
+        assertThat(elevenLabsConfigService.getDecryptedCustomApiKeyOrNull()).isNull();
+
+        // 5. Re-activate key 1, then delete it -> cleanly falls back to Worker Default
+        mockMvc.perform(post("/api/admin/credits/elevenlabs/keys/" + keyOneId + "/activate")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/admin/credits/elevenlabs/keys/" + keyOneId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.usingWorkerDefault").value(true));
+        assertThat(elevenLabsConfigService.getDecryptedCustomApiKeyOrNull()).isNull();
+
+        // Clean up key 2
+        mockMvc.perform(delete("/api/admin/credits/elevenlabs/keys/" + keyTwoId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+    }
+
     private String loginAsAdmin() throws Exception {
         MvcResult res = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

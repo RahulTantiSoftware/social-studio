@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import {
   adminCreditsApi,
+  type AdminElevenLabsKeysResponseDto,
   type CreditPackDto,
   type CreditSummaryDto,
+  type ElevenLabsApiKeyDto,
   type PromoCouponDto,
 } from "@/lib/api";
 import {
@@ -25,6 +27,7 @@ import {
   CalendarClock,
   Infinity as InfinityIcon,
   SlidersHorizontal,
+  KeyRound,
 } from "lucide-react";
 import { VoiceConfigModal } from "./VoiceConfigModal";
 
@@ -95,23 +98,53 @@ export function AdminPricingPanel({
   const [newMaxRedeem, setNewMaxRedeem] = useState("100");
   const [creatingCoupon, setCreatingCoupon] = useState(false);
 
+  // ElevenLabs Multi-Key Vault (Add / Switch Live)
+  const [apiKeys, setApiKeys] = useState<ElevenLabsApiKeyDto[]>([]);
+  const [activeKeyLabel, setActiveKeyLabel] = useState("Worker Default (.env)");
+  const [activeKeyHint, setActiveKeyHint] = useState("");
+  const [usingWorkerDefault, setUsingWorkerDefault] = useState(true);
+  const [keysExpanded, setKeysExpanded] = useState(false);
+  const [newKeyLabel, setNewKeyLabel] = useState("");
+  const [newKeyValue, setNewKeyValue] = useState("");
+  const [activateOnAdd, setActivateOnAdd] = useState(true);
+  const [keyBusyId, setKeyBusyId] = useState<string | null>(null);
+  const [keyNotice, setKeyNotice] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
+
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  function applyKeysPayload(res: AdminElevenLabsKeysResponseDto) {
+    setApiKeys(res.keys || []);
+    setActiveKeyLabel(res.activeKeyLabel || "Worker Default (.env)");
+    setActiveKeyHint(res.activeKeyHint || "");
+    setUsingWorkerDefault(Boolean(res.usingWorkerDefault));
+    if (res.summary) {
+      setSummary(res.summary);
+    }
+  }
 
   async function loadAll() {
     setLoading(true);
     try {
-      const [s, p, c, elCfg] = await Promise.all([
+      const [s, p, c, elCfg, elKeys] = await Promise.all([
         adminCreditsApi.summary(),
         adminCreditsApi.listPacks(),
         adminCreditsApi.listCoupons(),
         adminCreditsApi.getElevenLabsConfig().catch(() => null),
+        adminCreditsApi.listElevenLabsKeys().catch(() => null),
       ]);
       setSummary(s);
       setPacks(p);
       setCoupons(c);
       if (elCfg?.studioDefault?.voiceId) {
         setStudioVoiceId(elCfg.studioDefault.voiceId);
+      }
+      if (elKeys) {
+        setApiKeys(elKeys.keys || []);
+        setActiveKeyLabel(elKeys.activeKeyLabel || "Worker Default (.env)");
+        setActiveKeyHint(elKeys.activeKeyHint || "");
+        setUsingWorkerDefault(Boolean(elKeys.usingWorkerDefault));
       }
       const nextDrafts: typeof drafts = {};
       for (const pk of p) {
@@ -253,6 +286,90 @@ export function AdminPricingPanel({
       setCoupons((prev) => prev.filter((x) => x.id !== c.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete coupon");
+    }
+  }
+
+  async function handleAddApiKey(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newKeyValue.trim()) return;
+    setKeyBusyId("__add__");
+    setKeyError(null);
+    setKeyNotice(null);
+    try {
+      const res = await adminCreditsApi.addElevenLabsKey({
+        label: newKeyLabel.trim() || undefined,
+        apiKey: newKeyValue.trim(),
+        activateNow: activateOnAdd,
+      });
+      applyKeysPayload(res);
+      setNewKeyLabel("");
+      setNewKeyValue("");
+      setKeyNotice(
+        activateOnAdd
+          ? res.syncedToWorker
+            ? `Saved & switched live to ${res.activeKeyLabel} (${res.activeKeyHint})!`
+            : `Saved & activated ${res.activeKeyLabel}. Worker will sync automatically when online.`
+          : "Saved ElevenLabs API key encrypted in vault!"
+      );
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : "Failed to add API key");
+    } finally {
+      setKeyBusyId(null);
+    }
+  }
+
+  async function handleActivateApiKey(key: ElevenLabsApiKeyDto) {
+    setKeyBusyId(key.id);
+    setKeyError(null);
+    setKeyNotice(null);
+    try {
+      const res = await adminCreditsApi.activateElevenLabsKey(key.id);
+      applyKeysPayload(res);
+      setKeyNotice(
+        res.syncedToWorker
+          ? `Switched live to ${key.label} (${key.apiKeyHint}) — quota synced!`
+          : `Switched active key to ${key.label} (will sync once worker connects).`
+      );
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : "Failed to switch API key");
+    } finally {
+      setKeyBusyId(null);
+    }
+  }
+
+  async function handleUseWorkerDefaultKey() {
+    setKeyBusyId("__default__");
+    setKeyError(null);
+    setKeyNotice(null);
+    try {
+      const res = await adminCreditsApi.useWorkerDefaultElevenLabsKey();
+      applyKeysPayload(res);
+      setKeyNotice(
+        res.syncedToWorker
+          ? "Reverted live to Worker Default (.env) ElevenLabs key!"
+          : "Set active key to Worker Default (.env)."
+      );
+    } catch (err) {
+      setKeyError(
+        err instanceof Error ? err.message : "Failed to revert to worker key"
+      );
+    } finally {
+      setKeyBusyId(null);
+    }
+  }
+
+  async function handleDeleteApiKey(key: ElevenLabsApiKeyDto) {
+    setKeyBusyId(key.id);
+    setKeyError(null);
+    setKeyNotice(null);
+    try {
+      const res = await adminCreditsApi.deleteElevenLabsKey(key.id);
+      applyKeysPayload(res);
+      setKeyNotice(`Deleted saved key "${key.label}" (${key.apiKeyHint}).`);
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : "Failed to delete API key");
+    } finally {
+      setKeyBusyId(null);
     }
   }
 
@@ -506,6 +623,202 @@ export function AdminPricingPanel({
                 "Waiting for worker to fetch live ElevenLabs quota. Tap Refresh Live once the worker is online."}
             </div>
           )}
+
+          {/* ElevenLabs Multi-Key Vault (Add / Instant Live Switch) */}
+          <div className="mt-3 rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-[11px] font-semibold text-white">
+                      {activeKeyLabel}
+                    </span>
+                    {activeKeyHint ? (
+                      <span className="shrink-0 whitespace-nowrap rounded-md bg-zinc-800 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
+                        {activeKeyHint}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                        Worker .env
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-[9px] text-zinc-400">
+                    {apiKeys.length} saved vault key{apiKeys.length === 1 ? "" : "s"} • Switch live with zero restart
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setKeysExpanded((v) => !v);
+                  setKeyError(null);
+                  setKeyNotice(null);
+                }}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/20"
+              >
+                <span>{keysExpanded ? "Hide Keys" : "Switch / Add Key"}</span>
+                {keysExpanded ? (
+                  <ChevronUp className="h-3 w-3 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-3 w-3 shrink-0" />
+                )}
+              </button>
+            </div>
+
+            {keysExpanded && (
+              <div className="mt-2.5 space-y-2.5 border-t border-zinc-800/80 pt-2.5">
+                {keyError && (
+                  <div className="rounded-lg border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-300">
+                    {keyError}
+                  </div>
+                )}
+                {keyNotice && (
+                  <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-300">
+                    {keyNotice}
+                  </div>
+                )}
+
+                {/* Saved Key Switcher Rows */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[11px] font-semibold text-zinc-100">
+                        Worker Default (.env)
+                      </div>
+                      <div className="truncate text-[9px] text-zinc-500">
+                        Uses ELEVENLABS_API_KEY configured on Docker worker
+                      </div>
+                    </div>
+                    {usingWorkerDefault ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+                        <Check className="h-2.5 w-2.5" />
+                        Active
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={keyBusyId !== null}
+                        onClick={handleUseWorkerDefaultKey}
+                        className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[10px] font-semibold text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-50"
+                      >
+                        {keyBusyId === "__default__" ? "Switching..." : "Use Default"}
+                      </button>
+                    )}
+                  </div>
+
+                  {apiKeys.map((k) => (
+                    <div
+                      key={k.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 ${
+                        k.active
+                          ? "border-emerald-500/40 bg-emerald-500/10"
+                          : "border-zinc-800 bg-zinc-900/70"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[11px] font-semibold text-white">
+                            {k.label}
+                          </span>
+                          <span className="shrink-0 whitespace-nowrap rounded bg-zinc-950/90 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
+                            {k.apiKeyHint}
+                          </span>
+                        </div>
+                        <div className="truncate text-[9px] text-zinc-500">
+                          Added {formatShortDate(k.createdAt)}
+                          {k.lastActivatedAt
+                            ? ` • Last active ${formatShortDate(k.lastActivatedAt)}`
+                            : ""}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {k.active ? (
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+                            <Check className="h-2.5 w-2.5" />
+                            Active
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={keyBusyId !== null}
+                            onClick={() => handleActivateApiKey(k)}
+                            className="whitespace-nowrap rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                          >
+                            {keyBusyId === k.id ? "Switching..." : "Switch"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={keyBusyId !== null}
+                          onClick={() => handleDeleteApiKey(k)}
+                          title="Delete saved API key"
+                          className="rounded-lg border border-zinc-800 p-1 text-zinc-400 transition hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Add New Encrypted ElevenLabs API Key Form */}
+                <form
+                  onSubmit={handleAddApiKey}
+                  className="space-y-2 rounded-lg border border-zinc-800/80 bg-zinc-900/50 p-2.5"
+                >
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Add New ElevenLabs API Key (AES-256 Encrypted)
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={newKeyLabel}
+                      onChange={(e) => setNewKeyLabel(e.target.value)}
+                      placeholder="Label (e.g. Creator 2a47)"
+                      maxLength={80}
+                      className="min-w-0 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+                    />
+                    <input
+                      type="password"
+                      required
+                      value={newKeyValue}
+                      onChange={(e) => setNewKeyValue(e.target.value)}
+                      placeholder="Paste sk_... ElevenLabs API key"
+                      autoComplete="off"
+                      className="min-w-0 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-white placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={activateOnAdd}
+                        onChange={(e) => setActivateOnAdd(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-950 accent-emerald-500"
+                      />
+                      <span>Switch live immediately on save</span>
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={keyBusyId !== null || newKeyValue.trim().length < 16}
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      {keyBusyId === "__add__" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {activateOnAdd ? "Add & Switch Live" : "Save Key"}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
