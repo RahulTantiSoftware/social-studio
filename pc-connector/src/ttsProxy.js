@@ -21,6 +21,19 @@ const ALLOWED_FORMATS = new Set([
   "mp3_44100_96",
   "mp3_22050_32",
 ]);
+const ALLOWED_VOICE_ENERGIES = new Set([
+  "HIGH_ENERGY",
+  "BALANCED",
+  "CALM",
+  "CUSTOM",
+]);
+const LEADING_AUDIO_TAG_RE = /^\s*\[[^\]]{1,40}\]\s*/;
+const LEADING_ENERGY_TAG_RE = /^\s*\[(excited|energetic|calm)\]\s*/i;
+
+export function isV4ElevenLabsModel(modelId) {
+  const m = String(modelId || "").trim().toLowerCase();
+  return m.startsWith("eleven_v4") || m === "eleven_v3";
+}
 
 const RUNTIME_KEY_FILE = path.join(os.homedir(), ".social-studio-tts-key.json");
 let runtimeApiKeyOverride = null;
@@ -104,7 +117,78 @@ function sanitizeElevenLabsConfig(cfg) {
   if (typeof cfg.outputFormat === "string" && ALLOWED_FORMATS.has(cfg.outputFormat.trim())) {
     out.outputFormat = cfg.outputFormat.trim();
   }
+  if (typeof cfg.voiceEnergy === "string") {
+    const normalized = cfg.voiceEnergy.trim().toUpperCase();
+    if (ALLOWED_VOICE_ENERGIES.has(normalized)) {
+      out.voiceEnergy = normalized;
+    }
+  }
   return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * Applies active ElevenLabs model, voice_settings, and Voice Energy preset safely.
+ * - On Eleven v4 / v3: keeps ONLY stability & similarity_boost (strips deprecated style/use_speaker_boost/speed)
+ *   and prepends 0-credit inline audio tags ([excited] / [calm]) unless text already starts with a tag.
+ * - On legacy v2 / v2.5: strips leading energy audio tags (v2 would speak them aloud) and preserves style/speaker boost.
+ */
+export function applyElevenLabsModelAndEnergy(parsed, activeCfg) {
+  if (!parsed || typeof parsed !== "object") {
+    return { modelId: "", ttsText: "" };
+  }
+
+  let modelId = typeof parsed.model_id === "string" ? parsed.model_id.trim() : "";
+  if (activeCfg?.modelId) {
+    parsed.model_id = activeCfg.modelId;
+    modelId = activeCfg.modelId;
+  }
+
+  const isV4 = isV4ElevenLabsModel(modelId);
+  const energy = String(activeCfg?.voiceEnergy || "").trim().toUpperCase();
+
+  const vs =
+    parsed.voice_settings && typeof parsed.voice_settings === "object"
+      ? { ...parsed.voice_settings }
+      : {};
+
+  if (activeCfg?.stability !== undefined) vs.stability = activeCfg.stability;
+  if (activeCfg?.similarityBoost !== undefined) vs.similarity_boost = activeCfg.similarityBoost;
+
+  if (isV4) {
+    delete vs.style;
+    delete vs.use_speaker_boost;
+    delete vs.speed;
+    if (Object.keys(vs).length > 0) {
+      parsed.voice_settings = vs;
+    }
+    if (typeof parsed.text === "string" && parsed.text.trim().length > 0) {
+      const trimmed = parsed.text.trim();
+      if (!LEADING_AUDIO_TAG_RE.test(trimmed)) {
+        if (energy === "HIGH_ENERGY") {
+          parsed.text = `[excited] ${trimmed}`;
+        } else if (energy === "CALM") {
+          parsed.text = `[calm] ${trimmed}`;
+        }
+      }
+    }
+  } else {
+    if (activeCfg?.style !== undefined) vs.style = activeCfg.style;
+    if (energy === "HIGH_ENERGY") {
+      const currentStyle = Number(vs.style);
+      vs.style = Number.isFinite(currentStyle) ? Math.max(currentStyle, 0.35) : 0.35;
+    }
+    if (activeCfg?.useSpeakerBoost !== undefined) vs.use_speaker_boost = activeCfg.useSpeakerBoost;
+    if (Object.keys(vs).length > 0) {
+      parsed.voice_settings = vs;
+    }
+    if (typeof parsed.text === "string" && LEADING_ENERGY_TAG_RE.test(parsed.text)) {
+      parsed.text = parsed.text.replace(LEADING_ENERGY_TAG_RE, "").trimStart();
+    }
+  }
+
+  const rawText = typeof parsed.text === "string" ? parsed.text.trim() : "";
+  const spokenText = isV4 ? rawText.replace(LEADING_AUDIO_TAG_RE, "").trim() : rawText;
+  return { modelId, ttsText: spokenText };
 }
 
 const DURATION_TOLERANCE_SEC = 15; // allows ~3m15s max for a 3-min plan without false blocks
@@ -518,22 +602,10 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
         if (typeof parsed?.text === "string") ttsText = parsed.text.trim();
         if (typeof parsed?.model_id === "string") modelId = parsed.model_id.trim();
 
-        if (activeCfg && parsed && typeof parsed === "object") {
-          if (activeCfg.modelId) {
-            parsed.model_id = activeCfg.modelId;
-            modelId = activeCfg.modelId;
-          }
-          const vs =
-            parsed.voice_settings && typeof parsed.voice_settings === "object"
-              ? { ...parsed.voice_settings }
-              : {};
-          if (activeCfg.stability !== undefined) vs.stability = activeCfg.stability;
-          if (activeCfg.similarityBoost !== undefined) vs.similarity_boost = activeCfg.similarityBoost;
-          if (activeCfg.style !== undefined) vs.style = activeCfg.style;
-          if (activeCfg.useSpeakerBoost !== undefined) vs.use_speaker_boost = activeCfg.useSpeakerBoost;
-          if (Object.keys(vs).length > 0) {
-            parsed.voice_settings = vs;
-          }
+        if (parsed && typeof parsed === "object" && (activeCfg || isV4ElevenLabsModel(modelId))) {
+          const applied = applyElevenLabsModelAndEnergy(parsed, activeCfg);
+          modelId = applied.modelId || modelId;
+          ttsText = applied.ttsText || ttsText;
           forwardBody = Buffer.from(JSON.stringify(parsed), "utf8");
         }
       } catch {

@@ -103,6 +103,9 @@ public class User {
     @Column(length = 32)
     private String elevenLabsOutputFormat;
 
+    @Column(length = 24)
+    private String elevenLabsVoiceEnergy;
+
     /** Prepaid Studio Credit wallet balance (1 credit = 1 ElevenLabs char; 500 = render; 100 = analyze). */
     @Column
     private Long creditBalance = 0L;
@@ -355,4 +358,7 @@ public class User {
 
     public String getElevenLabsOutputFormat() { return elevenLabsOutputFormat; }
     public void setElevenLabsOutputFormat(String elevenLabsOutputFormat) { this.elevenLabsOutputFormat = elevenLabsOutputFormat; }
+
+    public String getElevenLabsVoiceEnergy() { return elevenLabsVoiceEnergy; }
+    public void setElevenLabsVoiceEnergy(String elevenLabsVoiceEnergy) { this.elevenLabsVoiceEnergy = elevenLabsVoiceEnergy; }
 }

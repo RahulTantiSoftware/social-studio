@@ -2555,34 +2555,32 @@ export function ChatsPanel({
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">Prompts</span>
                 </button>
-                {!isPromptEngTab && (
-                  <button
-                    type="button"
-                    onClick={() => setVoiceModalOpen(true)}
-                    title="Change ElevenLabs Voice ID & TTS Config"
-                    className="inline-flex h-8 min-w-0 flex-1 max-w-[230px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2 text-[11px] font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 sm:max-w-[260px]"
-                  >
-                    <AudioLines className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                    <span className="min-w-0 flex-1 truncate text-left">
-                      {(() => {
-                        const vid =
-                          activeVoiceCfg?.voiceId ||
-                          user?.elevenLabsVoiceId ||
-                          "FZkK3TvQ0pjyDmT8fzIW";
-                        const match = voiceCatalog.find((v) => v.voiceId === vid);
-                        const label = match
-                          ? match.name
-                          : vid.length > 10
-                          ? `${vid.slice(0, 9)}…`
-                          : vid;
-                        return `${label} • ${getShortModelLabel(
-                          activeVoiceCfg?.modelId || user?.elevenLabsModelId
-                        )}`;
-                      })()}
-                    </span>
-                    <SlidersHorizontal className="h-3 w-3 shrink-0 text-cyan-300/80" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setVoiceModalOpen(true)}
+                  title="Change ElevenLabs Voice ID, Model, Stability, Similarity & Energy"
+                  className="inline-flex h-8 min-w-0 flex-1 max-w-[230px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2 text-[11px] font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 sm:max-w-[260px]"
+                >
+                  <AudioLines className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                  <span className="min-w-0 flex-1 truncate text-left">
+                    {(() => {
+                      const vid =
+                        activeVoiceCfg?.voiceId ||
+                        user?.elevenLabsVoiceId ||
+                        "FZkK3TvQ0pjyDmT8fzIW";
+                      const match = voiceCatalog.find((v) => v.voiceId === vid);
+                      const label = match
+                        ? match.name
+                        : vid.length > 10
+                        ? `${vid.slice(0, 9)}…`
+                        : vid;
+                      return `${label} • ${getShortModelLabel(
+                        activeVoiceCfg?.modelId || user?.elevenLabsModelId
+                      )}`;
+                    })()}
+                  </span>
+                  <SlidersHorizontal className="h-3 w-3 shrink-0 text-cyan-300/80" />
+                </button>
               </div>
 
               <button

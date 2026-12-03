@@ -52,15 +52,18 @@ class ElevenLabsConfigIntegrationTest {
         String uname = "voicecreator_" + UUID.randomUUID().toString().substring(0, 6);
         String creatorToken = registerCreator(uname);
 
-        // 1. Default config resolves cleanly
+        // 1. Default config resolves cleanly to Eleven v4 (50% stability, 85% similarity, HIGH_ENERGY)
         mockMvc.perform(get("/api/auth/elevenlabs/config")
                         .header("Authorization", "Bearer " + creatorToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.effective.voiceId").isNotEmpty())
-                .andExpect(jsonPath("$.effective.modelId").value("eleven_multilingual_v2"))
+                .andExpect(jsonPath("$.effective.modelId").value("eleven_v4"))
+                .andExpect(jsonPath("$.effective.stability").value(0.5))
+                .andExpect(jsonPath("$.effective.similarityBoost").value(0.85))
+                .andExpect(jsonPath("$.effective.voiceEnergy").value("HIGH_ENERGY"))
                 .andExpect(jsonPath("$.hasUserOverride").value(false));
 
-        // 2. Creator updates Voice ID, model & tuning
+        // 2. Creator updates Voice ID, model, tuning & voiceEnergy
         mockMvc.perform(patch("/api/auth/elevenlabs/config")
                         .header("Authorization", "Bearer " + creatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -72,7 +75,8 @@ class ElevenLabsConfigIntegrationTest {
                                   "similarityBoost": 0.90,
                                   "style": 0.25,
                                   "useSpeakerBoost": false,
-                                  "outputFormat": "mp3_44100_128"
+                                  "outputFormat": "mp3_44100_128",
+                                  "voiceEnergy": "CALM"
                                 }
                                 """))
                 .andExpect(status().isOk())
@@ -83,13 +87,20 @@ class ElevenLabsConfigIntegrationTest {
                 .andExpect(jsonPath("$.effective.style").value(0.25))
                 .andExpect(jsonPath("$.effective.useSpeakerBoost").value(false))
                 .andExpect(jsonPath("$.effective.outputFormat").value("mp3_44100_128"))
+                .andExpect(jsonPath("$.effective.voiceEnergy").value("CALM"))
                 .andExpect(jsonPath("$.hasUserOverride").value(true));
 
-        // 3. Path traversal / malformed voice ID is rejected with 400
+        // 3. Path traversal / malformed voice ID & invalid voiceEnergy are rejected with 400
         mockMvc.perform(patch("/api/auth/elevenlabs/config")
                         .header("Authorization", "Bearer " + creatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"voiceId\":\"../../etc/passwd\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(patch("/api/auth/elevenlabs/config")
+                        .header("Authorization", "Bearer " + creatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"voiceEnergy\":\"INVALID_MODE\"}"))
                 .andExpect(status().isBadRequest());
 
         // 4. Non-admin cannot touch Admin ElevenLabs config
@@ -97,12 +108,16 @@ class ElevenLabsConfigIntegrationTest {
                         .header("Authorization", "Bearer " + creatorToken))
                 .andExpect(status().isForbidden());
 
-        // 5. Creator resets back to Studio Default
+        // 5. Creator resets back to Studio Default (Eleven v4 / 50% / 85% / HIGH_ENERGY)
         mockMvc.perform(patch("/api/auth/elevenlabs/config")
                         .header("Authorization", "Bearer " + creatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"resetToDefault\":true}"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.effective.modelId").value("eleven_v4"))
+                .andExpect(jsonPath("$.effective.stability").value(0.5))
+                .andExpect(jsonPath("$.effective.similarityBoost").value(0.85))
+                .andExpect(jsonPath("$.effective.voiceEnergy").value("HIGH_ENERGY"))
                 .andExpect(jsonPath("$.hasUserOverride").value(false));
     }
 
@@ -117,14 +132,19 @@ class ElevenLabsConfigIntegrationTest {
                         .content("""
                                 {
                                   "voiceId": "EXAVITQu4vr4xnSDxMaL",
-                                  "modelId": "eleven_multilingual_v2",
-                                  "stability": 0.50,
+                                  "modelId": "eleven_v4_turbo",
+                                  "stability": 0.52,
+                                  "similarityBoost": 0.88,
+                                  "voiceEnergy": "BALANCED",
                                   "apiKey": "sk_test_super_secret_elevenlabs_key_9999"
                                 }
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.studioDefault.voiceId").value("EXAVITQu4vr4xnSDxMaL"))
-                .andExpect(jsonPath("$.studioDefault.stability").value(0.5))
+                .andExpect(jsonPath("$.studioDefault.modelId").value("eleven_v4_turbo"))
+                .andExpect(jsonPath("$.studioDefault.stability").value(0.52))
+                .andExpect(jsonPath("$.studioDefault.similarityBoost").value(0.88))
+                .andExpect(jsonPath("$.studioDefault.voiceEnergy").value("BALANCED"))
                 .andExpect(jsonPath("$.hasCustomApiKey").value(true))
                 .andExpect(jsonPath("$.apiKeyHint").value("sk_••••9999"))
                 .andReturn();
@@ -137,14 +157,17 @@ class ElevenLabsConfigIntegrationTest {
         assertThat(stored.getElevenLabsApiKeyEnc()).isNotBlank().doesNotContain(fakeSecretKey);
         assertThat(elevenLabsConfigService.getDecryptedCustomApiKeyOrNull()).isEqualTo(fakeSecretKey);
 
-        // Clean up: revert studio default & clear custom API key
+        // Clean up: revert studio default to Eleven v4 defaults & clear custom API key
         mockMvc.perform(patch("/api/admin/credits/elevenlabs/config")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
                                   "voiceId": "FZkK3TvQ0pjyDmT8fzIW",
-                                  "stability": 0.46,
+                                  "modelId": "eleven_v4",
+                                  "stability": 0.50,
+                                  "similarityBoost": 0.85,
+                                  "voiceEnergy": "HIGH_ENERGY",
                                   "clearCustomApiKey": true
                                 }
                                 """))

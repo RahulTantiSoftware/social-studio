@@ -26,28 +26,62 @@ import {
   ChevronDown,
   ChevronUp,
   Volume2,
+  Zap,
 } from "lucide-react";
 
 const MODEL_OPTIONS = [
   {
+    id: "eleven_v4",
+    label: "Eleven v4 (Recommended)",
+    desc: "Flagship Hindi & High Energy • 1x credits",
+  },
+  {
+    id: "eleven_v4_turbo",
+    label: "Eleven v4 Turbo (0.5x)",
+    desc: "Low-latency v4 • HALF credits per Reel",
+  },
+  {
     id: "eleven_multilingual_v2",
-    label: "Multilingual v2 (Recommended)",
-    desc: "Best Hindi / Hinglish • 1x credits",
+    label: "Multilingual v2 (Classic)",
+    desc: "Legacy Hindi / Hinglish • 1x credits",
   },
   {
     id: "eleven_flash_v2_5",
-    label: "Flash v2.5 (Fast • 0.5x Credits)",
+    label: "Flash v2.5 (Fast • 0.5x)",
     desc: "2x faster • HALF credits per Reel",
   },
   {
     id: "eleven_turbo_v2_5",
-    label: "Turbo v2.5 (Balanced • 0.5x Credits)",
+    label: "Turbo v2.5 (0.5x)",
     desc: "Smooth speed • HALF credits per Reel",
   },
   {
     id: "eleven_v3",
-    label: "Eleven v3 (Most Expressive)",
-    desc: "Highest emotion • 1x credits",
+    label: "Eleven v3 (Expressive)",
+    desc: "Audio tags supported • 1x credits",
+  },
+] as const;
+
+const ENERGY_OPTIONS = [
+  {
+    id: "HIGH_ENERGY",
+    label: "High Energy",
+    desc: "Punchy viral Reels ([excited] on v4)",
+  },
+  {
+    id: "BALANCED",
+    label: "Balanced",
+    desc: "Natural, clear everyday voice",
+  },
+  {
+    id: "CALM",
+    label: "Calm / Story",
+    desc: "Composed pacing ([calm] on v4)",
+  },
+  {
+    id: "CUSTOM",
+    label: "Custom",
+    desc: "No auto-tag • manual script control",
   },
 ] as const;
 
@@ -60,15 +94,19 @@ const FORMAT_OPTIONS = [
 
 export function getShortModelLabel(modelId?: string | null): string {
   switch (modelId) {
+    case "eleven_v4_turbo":
+      return "v4 Turbo (0.5x)";
+    case "eleven_multilingual_v2":
+      return "Multilingual v2";
     case "eleven_flash_v2_5":
       return "Flash v2.5 (0.5x)";
     case "eleven_turbo_v2_5":
       return "Turbo v2.5 (0.5x)";
     case "eleven_v3":
       return "Eleven v3";
-    case "eleven_multilingual_v2":
+    case "eleven_v4":
     default:
-      return "Multilingual v2";
+      return "Eleven v4";
   }
 }
 
@@ -99,12 +137,13 @@ export function VoiceConfigModal({
 
   // Form fields
   const [voiceId, setVoiceId] = useState("FZkK3TvQ0pjyDmT8fzIW");
-  const [modelId, setModelId] = useState("eleven_multilingual_v2");
-  const [stability, setStability] = useState(0.46);
-  const [similarityBoost, setSimilarityBoost] = useState(0.86);
+  const [modelId, setModelId] = useState("eleven_v4");
+  const [stability, setStability] = useState(0.5);
+  const [similarityBoost, setSimilarityBoost] = useState(0.85);
   const [style, setStyle] = useState(0.3);
   const [useSpeakerBoost, setUseSpeakerBoost] = useState(true);
   const [outputFormat, setOutputFormat] = useState("mp3_44100_192");
+  const [voiceEnergy, setVoiceEnergy] = useState("HIGH_ENERGY");
 
   // Admin API key rotation
   const [apiKeyInput, setApiKeyInput] = useState("");
@@ -117,16 +156,19 @@ export function VoiceConfigModal({
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
+  const isV4Family = modelId.startsWith("eleven_v4") || modelId === "eleven_v3";
+
   function applyConfig(cfg: ElevenLabsVoiceConfigDto) {
     setVoiceId(cfg.voiceId || "FZkK3TvQ0pjyDmT8fzIW");
-    setModelId(cfg.modelId || "eleven_multilingual_v2");
-    setStability(typeof cfg.stability === "number" ? cfg.stability : 0.46);
+    setModelId(cfg.modelId || "eleven_v4");
+    setStability(typeof cfg.stability === "number" ? cfg.stability : 0.5);
     setSimilarityBoost(
-      typeof cfg.similarityBoost === "number" ? cfg.similarityBoost : 0.86
+      typeof cfg.similarityBoost === "number" ? cfg.similarityBoost : 0.85
     );
     setStyle(typeof cfg.style === "number" ? cfg.style : 0.3);
     setUseSpeakerBoost(cfg.useSpeakerBoost !== false);
     setOutputFormat(cfg.outputFormat || "mp3_44100_192");
+    setVoiceEnergy(cfg.voiceEnergy || "HIGH_ENERGY");
   }
 
   async function loadConfig() {
@@ -238,6 +280,7 @@ export function VoiceConfigModal({
           style,
           useSpeakerBoost,
           outputFormat,
+          voiceEnergy,
           apiKey: apiKeyInput.trim() || undefined,
           clearCustomApiKey: clearCustomKey || undefined,
         });
@@ -262,6 +305,7 @@ export function VoiceConfigModal({
           style,
           useSpeakerBoost,
           outputFormat,
+          voiceEnergy,
         });
         applyConfig(updated.effective);
         setHasUserOverride(Boolean(updated.hasUserOverride));
@@ -611,6 +655,43 @@ export function VoiceConfigModal({
               </div>
             </div>
 
+            {/* 3b. Voice Energy / Delivery Preset */}
+            <div className="space-y-2 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex min-w-0 items-center gap-1.5 text-xs font-bold text-white">
+                  <Zap className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <span className="truncate">Voice Energy &amp; Delivery</span>
+                </label>
+                <span className="shrink-0 whitespace-nowrap rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                  {ENERGY_OPTIONS.find((o) => o.id === voiceEnergy)?.label || "High Energy"}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {ENERGY_OPTIONS.map((opt) => {
+                  const active = voiceEnergy === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setVoiceEnergy(opt.id)}
+                      className={`rounded-xl border px-2.5 py-2 text-left transition ${
+                        active
+                          ? "border-amber-500/70 bg-amber-500/15"
+                          : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-700"
+                      }`}
+                    >
+                      <div className="truncate text-[11px] font-bold text-white">
+                        {opt.label}
+                      </div>
+                      <div className="mt-0.5 text-[10px] leading-snug text-zinc-400">
+                        {opt.desc}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* 4. Collapsible Advanced ElevenLabs Voice Settings */}
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50">
               <button
@@ -618,14 +699,15 @@ export function VoiceConfigModal({
                 onClick={() => setShowAdvanced((v) => !v)}
                 className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-bold text-zinc-200 hover:text-white"
               >
-                <span className="inline-flex min-w-0 items-center gap-2">
+                <span className="inline-flex min-w-0 flex-1 items-center gap-2">
                   <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
                   <span className="truncate">Voice Tuning &amp; Quality</span>
                 </span>
                 <span className="inline-flex shrink-0 items-center gap-1.5">
                   <span className="whitespace-nowrap rounded-md bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-medium text-cyan-300">
-                    {stability.toFixed(2)} / {similarityBoost.toFixed(2)} /{" "}
-                    {style.toFixed(2)}
+                    {isV4Family
+                      ? `${Math.round(stability * 100)}% / ${Math.round(similarityBoost * 100)}%`
+                      : `${Math.round(stability * 100)}% / ${Math.round(similarityBoost * 100)}% / ${Math.round(style * 100)}%`}
                   </span>
                   {showAdvanced ? (
                     <ChevronUp className="h-4 w-4 text-zinc-400" />
@@ -638,12 +720,12 @@ export function VoiceConfigModal({
               {showAdvanced && (
                 <div className="space-y-3 border-t border-zinc-800/80 px-3.5 py-3">
                   <div>
-                    <div className="mb-1 flex justify-between text-[11px]">
-                      <span className="font-medium text-zinc-300">
-                        Stability (lower = more expressive, higher = steady)
+                    <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="min-w-0 flex-1 font-medium text-zinc-300">
+                        Stability (50% balanced expressive)
                       </span>
-                      <span className="font-mono font-bold text-cyan-300">
-                        {stability.toFixed(2)}
+                      <span className="shrink-0 whitespace-nowrap font-mono font-bold text-cyan-300">
+                        {Math.round(stability * 100)}% ({stability.toFixed(2)})
                       </span>
                     </div>
                     <input
@@ -658,12 +740,12 @@ export function VoiceConfigModal({
                   </div>
 
                   <div>
-                    <div className="mb-1 flex justify-between text-[11px]">
-                      <span className="font-medium text-zinc-300">
-                        Similarity Boost (closer to original speaker)
+                    <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="min-w-0 flex-1 font-medium text-zinc-300">
+                        Similarity Boost (85% crisp speaker lock)
                       </span>
-                      <span className="font-mono font-bold text-cyan-300">
-                        {similarityBoost.toFixed(2)}
+                      <span className="shrink-0 whitespace-nowrap font-mono font-bold text-cyan-300">
+                        {Math.round(similarityBoost * 100)}% ({similarityBoost.toFixed(2)})
                       </span>
                     </div>
                     <input
@@ -679,37 +761,51 @@ export function VoiceConfigModal({
                     />
                   </div>
 
-                  <div>
-                    <div className="mb-1 flex justify-between text-[11px]">
-                      <span className="font-medium text-zinc-300">
-                        Style Exaggeration (0.20–0.40 ideal for Reels)
-                      </span>
-                      <span className="font-mono font-bold text-cyan-300">
-                        {style.toFixed(2)}
-                      </span>
+                  {isV4Family ? (
+                    <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/20 px-2.5 py-2 text-[10px] leading-relaxed text-cyan-200/90">
+                      Eleven v4 uses <strong>Stability</strong>,{" "}
+                      <strong>Similarity</strong>, and{" "}
+                      <strong>Voice Energy</strong> above — legacy Style &amp;
+                      Speaker Boost are managed automatically.
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      value={style}
-                      onChange={(e) => setStyle(Number(e.target.value))}
-                      className="w-full accent-cyan-500"
-                    />
-                  </div>
+                  ) : (
+                    <>
+                      <div>
+                        <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="min-w-0 flex-1 font-medium text-zinc-300">
+                            Style Exaggeration (legacy v2/v2.5)
+                          </span>
+                          <span className="shrink-0 whitespace-nowrap font-mono font-bold text-cyan-300">
+                            {Math.round(style * 100)}% ({style.toFixed(2)})
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={style}
+                          onChange={(e) => setStyle(Number(e.target.value))}
+                          className="w-full accent-cyan-500"
+                        />
+                      </div>
+
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-200">
+                        <input
+                          type="checkbox"
+                          checked={useSpeakerBoost}
+                          onChange={(e) => setUseSpeakerBoost(e.target.checked)}
+                          className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 accent-cyan-500"
+                        />
+                        <span>Speaker Boost (legacy v2/v2.5)</span>
+                      </label>
+                    </>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-200">
-                      <input
-                        type="checkbox"
-                        checked={useSpeakerBoost}
-                        onChange={(e) => setUseSpeakerBoost(e.target.checked)}
-                        className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 accent-cyan-500"
-                      />
-                      <span>Speaker Boost (recommended)</span>
-                    </label>
-
+                    <span className="text-[11px] font-medium text-zinc-400">
+                      Audio Format
+                    </span>
                     <select
                       value={outputFormat}
                       onChange={(e) => setOutputFormat(e.target.value)}

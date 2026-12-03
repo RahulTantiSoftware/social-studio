@@ -68,12 +68,13 @@ function buildChildEnv({
     : String(Math.max(0, Math.floor(Number(remainingCredits) || 0)));
   const el = elevenLabsConfig && typeof elevenLabsConfig === "object" ? elevenLabsConfig : {};
   env.SOCIAL_STUDIO_ELEVENLABS_VOICE_ID = String(el.voiceId || "FZkK3TvQ0pjyDmT8fzIW");
-  env.SOCIAL_STUDIO_ELEVENLABS_MODEL_ID = String(el.modelId || "eleven_multilingual_v2");
-  env.SOCIAL_STUDIO_ELEVENLABS_STABILITY = String(el.stability ?? 0.46);
-  env.SOCIAL_STUDIO_ELEVENLABS_SIMILARITY_BOOST = String(el.similarityBoost ?? 0.86);
+  env.SOCIAL_STUDIO_ELEVENLABS_MODEL_ID = String(el.modelId || "eleven_v4");
+  env.SOCIAL_STUDIO_ELEVENLABS_STABILITY = String(el.stability ?? 0.50);
+  env.SOCIAL_STUDIO_ELEVENLABS_SIMILARITY_BOOST = String(el.similarityBoost ?? 0.85);
   env.SOCIAL_STUDIO_ELEVENLABS_STYLE = String(el.style ?? 0.30);
   env.SOCIAL_STUDIO_ELEVENLABS_SPEAKER_BOOST = el.useSpeakerBoost === false ? "false" : "true";
   env.SOCIAL_STUDIO_ELEVENLABS_OUTPUT_FORMAT = String(el.outputFormat || "mp3_44100_192");
+  env.SOCIAL_STUDIO_ELEVENLABS_ENERGY = String(el.voiceEnergy || "HIGH_ENERGY");
   delete env.SERVER_WS_URL;
   if (process.env.STRIP_CONNECTOR_TOKEN === "true") {
     delete env.CONNECTOR_TOKEN;
@@ -193,7 +194,7 @@ function buildProductionAgentsMd({ brand, username, contentNiche, targetDir }) {
     "- Use `python3`, `manim`, `ffmpeg`, and `ffprobe` directly from `PATH` (never hardcode Windows `C:\\` or `D:\\` paths).",
     "",
     "## 2. ElevenLabs Voiceover & Zero-Clipping Audio Lock (Mandatory)",
-    "- Always generate Hindi/Hinglish voiceovers via **ElevenLabs** reading active creator settings from `os.environ.get(\"SOCIAL_STUDIO_ELEVENLABS_VOICE_ID\", \"FZkK3TvQ0pjyDmT8fzIW\")`, `SOCIAL_STUDIO_ELEVENLABS_MODEL_ID` (`eleven_multilingual_v2`), `SOCIAL_STUDIO_ELEVENLABS_STABILITY` (`0.46`), `SOCIAL_STUDIO_ELEVENLABS_SIMILARITY_BOOST` (`0.86`), `SOCIAL_STUDIO_ELEVENLABS_STYLE` (`0.30`), `SOCIAL_STUDIO_ELEVENLABS_SPEAKER_BOOST` (`true`), and `SOCIAL_STUDIO_ELEVENLABS_OUTPUT_FORMAT` (`mp3_44100_192`).",
+    "- Always generate Hindi/Hinglish voiceovers via **ElevenLabs** reading active creator settings from `os.environ.get(\"SOCIAL_STUDIO_ELEVENLABS_VOICE_ID\", \"FZkK3TvQ0pjyDmT8fzIW\")`, `SOCIAL_STUDIO_ELEVENLABS_MODEL_ID` (default `eleven_v4`), `SOCIAL_STUDIO_ELEVENLABS_STABILITY` (default `0.50` / `50%`), `SOCIAL_STUDIO_ELEVENLABS_SIMILARITY_BOOST` (default `0.85` / `85%`), `SOCIAL_STUDIO_ELEVENLABS_ENERGY` (default `HIGH_ENERGY`), and `SOCIAL_STUDIO_ELEVENLABS_OUTPUT_FORMAT` (`mp3_44100_192`). On `eleven_v4*` models send ONLY `stability` & `similarity_boost` in `voice_settings` (omit deprecated `style`/`use_speaker_boost`); the proxy enforces creator overrides & Voice Energy (`HIGH_ENERGY` auto-applies `[excited]` on v4; never put bracketed tags on legacy v2/v2.5 models).",
     "- **MANDATORY TTS Proxy & Video Duration Validation**: Always call `os.environ[\"SOCIAL_STUDIO_TTS_PROXY_URL\"]` (`POST {SOCIAL_STUDIO_TTS_PROXY_URL}/v1/text-to-speech/<voice_id>?output_format=mp3_44100_192`) — NEVER hardcode API keys or bypass the proxy. Check `os.environ.get(\"SOCIAL_STUDIO_MAX_VIDEO_MINUTES\", \"0\")`: if `> 0` (e.g. `3` for `0-3 min` accounts), NEVER generate scripts/audio longer than that cap; if ElevenLabs returns HTTP `403` (`VIDEO_DURATION_LIMIT_EXCEEDED`), STOP immediately and reply: `You can't generate long video. Your account is currently allowed for 0-<N> min videos only. Please contact Admin to enable longer videos.`",
     "- **VOICEOVER REUSE FOR VISUAL EDITS (0 CREDITS)**: Studio Credits deduct 1:1 ONLY when ElevenLabs TTS is called. Whenever the creator asks to improve, fix, or redesign visuals/animations/colors/text/layout WITHOUT changing the spoken voiceover script, ALWAYS reuse the existing mastered voiceover audio (extract from the previous `output/*.mp4` via `ffmpeg -y -i <prev.mp4> -vn -c:a copy build/reused_audio.m4a` or reuse saved audio) — NEVER re-call ElevenLabs TTS for visual-only edits!",
     "- Write TTS voiceover scripts in **100% Pure Devanagari Hindi** (follow `GEMINI.md` strictly: transliterate acronyms, English words, and numbers phonetically in Devanagari).",
@@ -235,7 +236,7 @@ function buildProductionGeminiMd() {
     "# Hindi Voiceover & ElevenLabs Transliteration Rules (Strict)",
     "",
     "## 1. 100% Pure Devanagari Hindi for ElevenLabs TTS",
-    "- Whenever generating Hindi/Hinglish voiceovers via **ElevenLabs (`eleven_multilingual_v2`)**, write **100% of the spoken payload in Pure Devanagari Hindi script** — never leave English words, numbers, brand names, or acronyms in Latin letters inside the TTS payload.",
+    "- Whenever generating Hindi/Hinglish voiceovers via **ElevenLabs** (default `eleven_v4` with `stability=0.50`, `similarity_boost=0.85`, `HIGH_ENERGY`, or the creator's configured model), write **100% of the spoken payload in Pure Devanagari Hindi script** — never leave English words, numbers, brand names, or acronyms in Latin letters inside the TTS payload.",
     "- Transliterate acronyms and common English words phonetically in Devanagari with clear spacing for natural Indian pronunciation:",
     "  - `CBSE` -> `सी बी एस ई` | `NCERT` -> `एन सी ई आर टी` | `SSC` -> `एस एस सी`",
     "  - `RRB` -> `आर आर बी` | `UPSC` -> `यू पी एस सी` | `NDA` -> `एन डी ए` | `IIT` -> `आई आई टी`",

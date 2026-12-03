@@ -2,9 +2,11 @@ package com.socialstudio.server.billing;
 
 import com.socialstudio.server.domain.CreditPack;
 import com.socialstudio.server.domain.CreditTransaction;
+import com.socialstudio.server.domain.StudioSettings;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.CreditPackRepository;
 import com.socialstudio.server.repository.CreditTransactionRepository;
+import com.socialstudio.server.repository.StudioSettingsRepository;
 import com.socialstudio.server.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,6 +33,7 @@ public class CreditSystemMigrationRunner implements ApplicationRunner {
     private final CreditPackRepository creditPackRepository;
     private final UserRepository userRepository;
     private final CreditTransactionRepository creditTransactionRepository;
+    private final StudioSettingsRepository studioSettingsRepository;
     private final CreditService creditService;
     private final long existingActiveMigrationCredits;
 
@@ -38,12 +41,14 @@ public class CreditSystemMigrationRunner implements ApplicationRunner {
             CreditPackRepository creditPackRepository,
             UserRepository userRepository,
             CreditTransactionRepository creditTransactionRepository,
+            StudioSettingsRepository studioSettingsRepository,
             CreditService creditService,
             @Value("${app.credits.existing-active-migration-credits:11000}") long existingActiveMigrationCredits
     ) {
         this.creditPackRepository = creditPackRepository;
         this.userRepository = userRepository;
         this.creditTransactionRepository = creditTransactionRepository;
+        this.studioSettingsRepository = studioSettingsRepository;
         this.creditService = creditService;
         this.existingActiveMigrationCredits = Math.max(0L, existingActiveMigrationCredits);
     }
@@ -53,6 +58,7 @@ public class CreditSystemMigrationRunner implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         seedDefaultPacks();
         migrateExistingActiveCreators();
+        upgradeLegacyElevenLabsDefaultsToV4();
     }
 
     private void seedDefaultPacks() {
@@ -171,6 +177,53 @@ public class CreditSystemMigrationRunner implements ApplicationRunner {
             );
             log.info("Migrated existing active creator @{} with {} starting Studio Credits",
                     u.getUsername(), existingActiveMigrationCredits);
+        }
+    }
+
+    /**
+     * One-time idempotent upgrade from legacy ElevenLabs v2 defaults (0.46 / 0.86)
+     * to Eleven v4 (stability=0.50, similarity_boost=0.85, voiceEnergy=HIGH_ENERGY)
+     * so all existing studio chats receive the new defaults while remaining user-configurable.
+     */
+    private void upgradeLegacyElevenLabsDefaultsToV4() {
+        studioSettingsRepository.findById(StudioSettings.SINGLETON_ID).ifPresent(s -> {
+            if (s.getDefaultVoiceEnergy() != null && !s.getDefaultVoiceEnergy().isBlank()) {
+                return; // Already migrated or explicitly configured post-v4 release
+            }
+            s.setDefaultVoiceEnergy(ElevenLabsConfigService.BUILTIN_VOICE_ENERGY);
+            String currentModel = s.getDefaultModelId() != null ? s.getDefaultModelId().trim() : "";
+            if (currentModel.isEmpty() || "eleven_multilingual_v2".equalsIgnoreCase(currentModel)) {
+                s.setDefaultModelId(ElevenLabsConfigService.BUILTIN_MODEL_ID);
+                s.setDefaultStability(ElevenLabsConfigService.BUILTIN_STABILITY);
+                s.setDefaultSimilarityBoost(ElevenLabsConfigService.BUILTIN_SIMILARITY_BOOST);
+            }
+            s.setUpdatedAt(java.time.Instant.now());
+            studioSettingsRepository.save(s);
+            log.info("Upgraded Studio ElevenLabs default config to {} (stability={}, similarity={}, energy={})",
+                    s.getDefaultModelId(), s.getDefaultStability(), s.getDefaultSimilarityBoost(), s.getDefaultVoiceEnergy());
+        });
+
+        // Clear any stale legacy v2 default copies saved on individual users (never touching custom voices or non-default models)
+        List<User> users = userRepository.findAll();
+        boolean anyUserUpdated = false;
+        for (User u : users) {
+            if (u.getElevenLabsVoiceEnergy() != null && !u.getElevenLabsVoiceEnergy().isBlank()) {
+                continue;
+            }
+            boolean isExactLegacyV2Copy = "eleven_multilingual_v2".equalsIgnoreCase(
+                    u.getElevenLabsModelId() != null ? u.getElevenLabsModelId().trim() : "")
+                    && u.getElevenLabsStability() != null && Math.abs(u.getElevenLabsStability() - 0.46) < 0.001
+                    && u.getElevenLabsSimilarityBoost() != null && Math.abs(u.getElevenLabsSimilarityBoost() - 0.86) < 0.001;
+            if (isExactLegacyV2Copy) {
+                u.setElevenLabsModelId(null);
+                u.setElevenLabsStability(null);
+                u.setElevenLabsSimilarityBoost(null);
+                anyUserUpdated = true;
+            }
+        }
+        if (anyUserUpdated) {
+            userRepository.saveAll(users);
+            log.info("Cleared redundant legacy v2 default copies on users so they inherit Studio Eleven v4 defaults");
         }
     }
 }

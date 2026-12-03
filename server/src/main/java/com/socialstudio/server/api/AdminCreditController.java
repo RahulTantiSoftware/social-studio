@@ -246,7 +246,7 @@ public class AdminCreditController {
             @RequestBody ElevenLabsConfigService.UpdateAdminConfigInput req
     ) {
         ElevenLabsConfigService.AdminUpdateResult res = elevenLabsConfigService.updateStudioConfig(
-                req != null ? req : new ElevenLabsConfigService.UpdateAdminConfigInput(null, null, null, null, null, null, null, null, false)
+                req != null ? req : new ElevenLabsConfigService.UpdateAdminConfigInput(null, null, null, null, null, null, null, null, null, false)
         );
         boolean pushedToWorker = false;
         if (res.apiKeyChanged()) {

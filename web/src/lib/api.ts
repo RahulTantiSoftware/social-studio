@@ -242,6 +242,7 @@ export interface ElevenLabsVoiceConfigDto {
   style: number;
   useSpeakerBoost: boolean;
   outputFormat: string;
+  voiceEnergy?: string;
 }
 
 export interface ElevenLabsVoiceDto {
@@ -283,6 +284,7 @@ export interface UpdateElevenLabsConfigPayload {
   style?: number;
   useSpeakerBoost?: boolean;
   outputFormat?: string;
+  voiceEnergy?: string;
   resetToDefault?: boolean;
 }
 
@@ -294,6 +296,7 @@ export interface UpdateAdminElevenLabsConfigPayload {
   style?: number;
   useSpeakerBoost?: boolean;
   outputFormat?: string;
+  voiceEnergy?: string;
   apiKey?: string;
   clearCustomApiKey?: boolean;
 }

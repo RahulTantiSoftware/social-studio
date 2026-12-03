@@ -21,13 +21,13 @@ public class StudioSettings {
     private String defaultVoiceId = "FZkK3TvQ0pjyDmT8fzIW";
 
     @Column(length = 64)
-    private String defaultModelId = "eleven_multilingual_v2";
+    private String defaultModelId = "eleven_v4";
 
     @Column
-    private Double defaultStability = 0.46;
+    private Double defaultStability = 0.50;
 
     @Column
-    private Double defaultSimilarityBoost = 0.86;
+    private Double defaultSimilarityBoost = 0.85;
 
     @Column
     private Double defaultStyle = 0.30;
@@ -37,6 +37,10 @@ public class StudioSettings {
 
     @Column(length = 32)
     private String defaultOutputFormat = "mp3_44100_192";
+
+    /** Default voice energy preset for Eleven v4 & Reels delivery: HIGH_ENERGY, BALANCED, CALM, CUSTOM. */
+    @Column(length = 24)
+    private String defaultVoiceEnergy = "HIGH_ENERGY";
 
     /** AES-256-GCM encrypted custom ElevenLabs API key (nullable -> falls back to worker env var). */
     @Column(length = 1024)
@@ -72,6 +76,9 @@ public class StudioSettings {
 
     public String getDefaultOutputFormat() { return defaultOutputFormat; }
     public void setDefaultOutputFormat(String defaultOutputFormat) { this.defaultOutputFormat = defaultOutputFormat; }
+
+    public String getDefaultVoiceEnergy() { return defaultVoiceEnergy; }
+    public void setDefaultVoiceEnergy(String defaultVoiceEnergy) { this.defaultVoiceEnergy = defaultVoiceEnergy; }
 
     public String getElevenLabsApiKeyEnc() { return elevenLabsApiKeyEnc; }
     public void setElevenLabsApiKeyEnc(String elevenLabsApiKeyEnc) { this.elevenLabsApiKeyEnc = elevenLabsApiKeyEnc; }

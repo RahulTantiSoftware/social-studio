@@ -27,12 +27,13 @@ import java.util.regex.Pattern;
 public class ElevenLabsConfigService {
 
     public static final String BUILTIN_VOICE_ID = "FZkK3TvQ0pjyDmT8fzIW";
-    public static final String BUILTIN_MODEL_ID = "eleven_multilingual_v2";
-    public static final double BUILTIN_STABILITY = 0.46;
-    public static final double BUILTIN_SIMILARITY_BOOST = 0.86;
+    public static final String BUILTIN_MODEL_ID = "eleven_v4";
+    public static final double BUILTIN_STABILITY = 0.50;
+    public static final double BUILTIN_SIMILARITY_BOOST = 0.85;
     public static final double BUILTIN_STYLE = 0.30;
     public static final boolean BUILTIN_SPEAKER_BOOST = true;
     public static final String BUILTIN_OUTPUT_FORMAT = "mp3_44100_192";
+    public static final String BUILTIN_VOICE_ENERGY = "HIGH_ENERGY";
 
     private static final Pattern VOICE_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{8,64}$");
     private static final Pattern MODEL_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_.-]{4,64}$");
@@ -42,6 +43,12 @@ public class ElevenLabsConfigService {
             "mp3_44100_96",
             "mp3_22050_32"
     );
+    private static final Set<String> ALLOWED_VOICE_ENERGIES = Set.of(
+            "HIGH_ENERGY",
+            "BALANCED",
+            "CALM",
+            "CUSTOM"
+    );
 
     public record ElevenLabsVoiceConfig(
             String voiceId,
@@ -50,7 +57,8 @@ public class ElevenLabsConfigService {
             double similarityBoost,
             double style,
             boolean useSpeakerBoost,
-            String outputFormat
+            String outputFormat,
+            String voiceEnergy
     ) {
         public Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -61,6 +69,7 @@ public class ElevenLabsConfigService {
             m.put("style", style);
             m.put("useSpeakerBoost", useSpeakerBoost);
             m.put("outputFormat", outputFormat);
+            m.put("voiceEnergy", voiceEnergy);
             return m;
         }
     }
@@ -72,7 +81,8 @@ public class ElevenLabsConfigService {
             Double similarityBoost,
             Double style,
             Boolean useSpeakerBoost,
-            String outputFormat
+            String outputFormat,
+            String voiceEnergy
     ) {
         public boolean hasAnyOverride() {
             return voiceId != null
@@ -81,7 +91,8 @@ public class ElevenLabsConfigService {
                     || similarityBoost != null
                     || style != null
                     || useSpeakerBoost != null
-                    || outputFormat != null;
+                    || outputFormat != null
+                    || voiceEnergy != null;
         }
     }
 
@@ -93,6 +104,7 @@ public class ElevenLabsConfigService {
             Double style,
             Boolean useSpeakerBoost,
             String outputFormat,
+            String voiceEnergy,
             Boolean resetToDefault
     ) {}
 
@@ -104,6 +116,7 @@ public class ElevenLabsConfigService {
             Double style,
             Boolean useSpeakerBoost,
             String outputFormat,
+            String voiceEnergy,
             String apiKey,
             Boolean clearCustomApiKey
     ) {}
@@ -161,6 +174,7 @@ public class ElevenLabsConfigService {
                     s.setDefaultStyle(BUILTIN_STYLE);
                     s.setDefaultUseSpeakerBoost(BUILTIN_SPEAKER_BOOST);
                     s.setDefaultOutputFormat(BUILTIN_OUTPUT_FORMAT);
+                    s.setDefaultVoiceEnergy(BUILTIN_VOICE_ENERGY);
                     s.setUpdatedAt(Instant.now());
                     return studioSettingsRepository.save(s);
                 });
@@ -181,7 +195,8 @@ public class ElevenLabsConfigService {
                     BUILTIN_SIMILARITY_BOOST,
                     BUILTIN_STYLE,
                     BUILTIN_SPEAKER_BOOST,
-                    BUILTIN_OUTPUT_FORMAT
+                    BUILTIN_OUTPUT_FORMAT,
+                    BUILTIN_VOICE_ENERGY
             );
         }
         return new ElevenLabsVoiceConfig(
@@ -191,7 +206,8 @@ public class ElevenLabsConfigService {
                 s.getDefaultSimilarityBoost() != null ? clampUnit(s.getDefaultSimilarityBoost()) : BUILTIN_SIMILARITY_BOOST,
                 s.getDefaultStyle() != null ? clampUnit(s.getDefaultStyle()) : BUILTIN_STYLE,
                 s.getDefaultUseSpeakerBoost() != null ? s.getDefaultUseSpeakerBoost() : BUILTIN_SPEAKER_BOOST,
-                safeOrDefault(s.getDefaultOutputFormat(), BUILTIN_OUTPUT_FORMAT)
+                safeOrDefault(s.getDefaultOutputFormat(), BUILTIN_OUTPUT_FORMAT),
+                safeOrDefault(s.getDefaultVoiceEnergy(), BUILTIN_VOICE_ENERGY)
         );
     }
 
@@ -206,13 +222,14 @@ public class ElevenLabsConfigService {
                 user.getElevenLabsSimilarityBoost() != null ? clampUnit(user.getElevenLabsSimilarityBoost()) : base.similarityBoost(),
                 user.getElevenLabsStyle() != null ? clampUnit(user.getElevenLabsStyle()) : base.style(),
                 user.getElevenLabsUseSpeakerBoost() != null ? user.getElevenLabsUseSpeakerBoost() : base.useSpeakerBoost(),
-                safeOrDefault(user.getElevenLabsOutputFormat(), base.outputFormat())
+                safeOrDefault(user.getElevenLabsOutputFormat(), base.outputFormat()),
+                safeOrDefault(user.getElevenLabsVoiceEnergy(), base.voiceEnergy())
         );
     }
 
     public UserOverrideView getUserOverrideView(User user) {
         if (user == null) {
-            return new UserOverrideView(null, null, null, null, null, null, null);
+            return new UserOverrideView(null, null, null, null, null, null, null, null);
         }
         return new UserOverrideView(
                 blankToNull(user.getElevenLabsVoiceId()),
@@ -221,7 +238,8 @@ public class ElevenLabsConfigService {
                 user.getElevenLabsSimilarityBoost(),
                 user.getElevenLabsStyle(),
                 user.getElevenLabsUseSpeakerBoost(),
-                blankToNull(user.getElevenLabsOutputFormat())
+                blankToNull(user.getElevenLabsOutputFormat()),
+                blankToNull(user.getElevenLabsVoiceEnergy())
         );
     }
 
@@ -238,6 +256,7 @@ public class ElevenLabsConfigService {
             user.setElevenLabsStyle(null);
             user.setElevenLabsUseSpeakerBoost(null);
             user.setElevenLabsOutputFormat(null);
+            user.setElevenLabsVoiceEnergy(null);
             return userRepository.save(user);
         }
 
@@ -264,6 +283,10 @@ public class ElevenLabsConfigService {
         if (input.outputFormat() != null) {
             String trimmed = input.outputFormat().trim();
             user.setElevenLabsOutputFormat(trimmed.isEmpty() ? null : validateOutputFormat(trimmed));
+        }
+        if (input.voiceEnergy() != null) {
+            String trimmed = input.voiceEnergy().trim();
+            user.setElevenLabsVoiceEnergy(trimmed.isEmpty() ? null : validateVoiceEnergy(trimmed));
         }
 
         return userRepository.save(user);
@@ -292,6 +315,9 @@ public class ElevenLabsConfigService {
         }
         if (input.outputFormat() != null && !input.outputFormat().isBlank()) {
             s.setDefaultOutputFormat(validateOutputFormat(input.outputFormat().trim()));
+        }
+        if (input.voiceEnergy() != null && !input.voiceEnergy().isBlank()) {
+            s.setDefaultVoiceEnergy(validateVoiceEnergy(input.voiceEnergy().trim()));
         }
 
         boolean apiKeyChanged = false;
@@ -523,6 +549,17 @@ public class ElevenLabsConfigService {
             );
         }
         return outputFormat;
+    }
+
+    public String validateVoiceEnergy(String energy) {
+        String normalized = energy.trim().toUpperCase();
+        if (!ALLOWED_VOICE_ENERGIES.contains(normalized)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Unsupported voice energy. Allowed: " + String.join(", ", ALLOWED_VOICE_ENERGIES)
+            );
+        }
+        return normalized;
     }
 
     public double validateUnitRange(Double val, String fieldName) {

@@ -248,7 +248,7 @@ public class AuthController {
         }
         User updated = elevenLabsConfigService.updateUserConfig(
                 principal.getId(),
-                req != null ? req : new ElevenLabsConfigService.UpdateVoiceConfigInput(null, null, null, null, null, null, null, false)
+                req != null ? req : new ElevenLabsConfigService.UpdateVoiceConfigInput(null, null, null, null, null, null, null, null, false)
         );
         return buildUserElevenLabsPayload(updated);
     }

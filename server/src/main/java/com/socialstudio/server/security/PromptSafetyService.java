@@ -3,6 +3,7 @@ package com.socialstudio.server.security;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -188,21 +189,42 @@ public class PromptSafetyService {
     ) {
         String voiceClause = "";
         if (elevenLabsConfig != null && !elevenLabsConfig.isEmpty()) {
-            Object vid = elevenLabsConfig.getOrDefault("voiceId", "FZkK3TvQ0pjyDmT8fzIW");
-            Object mid = elevenLabsConfig.getOrDefault("modelId", "eleven_multilingual_v2");
-            Object stab = elevenLabsConfig.getOrDefault("stability", 0.46);
-            Object sim = elevenLabsConfig.getOrDefault("similarityBoost", 0.86);
+            String vid = String.valueOf(elevenLabsConfig.getOrDefault("voiceId", "FZkK3TvQ0pjyDmT8fzIW"));
+            String mid = String.valueOf(elevenLabsConfig.getOrDefault("modelId", "eleven_v4"));
+            Object stab = elevenLabsConfig.getOrDefault("stability", 0.50);
+            Object sim = elevenLabsConfig.getOrDefault("similarityBoost", 0.85);
             Object sty = elevenLabsConfig.getOrDefault("style", 0.30);
             Object boost = elevenLabsConfig.getOrDefault("useSpeakerBoost", true);
-            Object fmt = elevenLabsConfig.getOrDefault("outputFormat", "mp3_44100_192");
-            voiceClause = "9. ACTIVE ELEVENLABS VOICE CONFIG (MANDATORY): Use voice_id=\"" + vid
-                    + "\", model_id=\"" + mid
-                    + "\", output_format=\"" + fmt
-                    + "\", voice_settings={\"stability\": " + stab
-                    + ", \"similarity_boost\": " + sim
-                    + ", \"style\": " + sty
-                    + ", \"use_speaker_boost\": " + (Boolean.TRUE.equals(boost) ? "True" : "False")
-                    + "} (also available via SOCIAL_STUDIO_ELEVENLABS_* env vars and automatically enforced by SOCIAL_STUDIO_TTS_PROXY_URL).\n";
+            String fmt = String.valueOf(elevenLabsConfig.getOrDefault("outputFormat", "mp3_44100_192"));
+            String energy = String.valueOf(elevenLabsConfig.getOrDefault("voiceEnergy", "HIGH_ENERGY"));
+            boolean isV4Family = mid.toLowerCase(Locale.ROOT).startsWith("eleven_v4")
+                    || "eleven_v3".equalsIgnoreCase(mid);
+            if (isV4Family) {
+                String energyHint = switch (energy.toUpperCase(Locale.ROOT)) {
+                    case "HIGH_ENERGY" -> "HIGH_ENERGY (punchy, dynamic high-energy Reels delivery — proxy auto-applies [excited] tag if untagged; you may also use v4 audio tags like [excited], [curious] sparingly)";
+                    case "CALM" -> "CALM (composed storytelling delivery — proxy auto-applies [calm] tag if untagged)";
+                    case "BALANCED" -> "BALANCED (natural clear conversational delivery)";
+                    default -> "CUSTOM (preserve creator's script delivery and explicit audio tags as written)";
+                };
+                voiceClause = "9. ACTIVE ELEVENLABS VOICE CONFIG (MANDATORY): Use voice_id=\"" + vid
+                        + "\", model_id=\"" + mid
+                        + "\", output_format=\"" + fmt
+                        + "\", voice_settings={\"stability\": " + stab
+                        + ", \"similarity_boost\": " + sim
+                        + "} (Eleven v4 uses stability & similarity_boost only — omit legacy style/use_speaker_boost), voice_energy=\"" + energy
+                        + "\" -> " + energyHint
+                        + " (also available via SOCIAL_STUDIO_ELEVENLABS_* env vars and automatically enforced by SOCIAL_STUDIO_TTS_PROXY_URL).\n";
+            } else {
+                voiceClause = "9. ACTIVE ELEVENLABS VOICE CONFIG (MANDATORY): Use voice_id=\"" + vid
+                        + "\", model_id=\"" + mid
+                        + "\", output_format=\"" + fmt
+                        + "\", voice_settings={\"stability\": " + stab
+                        + ", \"similarity_boost\": " + sim
+                        + ", \"style\": " + sty
+                        + ", \"use_speaker_boost\": " + (Boolean.TRUE.equals(boost) ? "True" : "False")
+                        + "}, voice_energy=\"" + energy
+                        + "\" (LEGACY v2/v2.5 model: NEVER put bracketed tags like [excited] in TTS text; also available via SOCIAL_STUDIO_ELEVENLABS_* env vars and enforced by SOCIAL_STUDIO_TTS_PROXY_URL).\n";
+            }
         }
         return "[SOCIAL_STUDIO_VIDEO_DIRECTOR_MODE]\n"
                 + "ROLE: You are a Senior AI Video Production Director & Prompt Engineer operating inside Social Studio.\n"
