@@ -88,6 +88,12 @@ RUN cd /opt/remotion-studio && npx remotion browser ensure
 RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
     && agy --version
 
+# Pre-install official Chrome DevTools MCP for gated Google Flow automation (zero runtime download wait)
+RUN npm install --prefix /home/studio/.flow-mcp --no-audit --no-fund chrome-devtools-mcp@latest
+ENV CHROME_DEVTOOLS_MCP_BIN=/home/studio/.flow-mcp/node_modules/.bin/chrome-devtools-mcp \
+    FLOW_BROWSER_CDP_URL=http://flow-browser:9222 \
+    FLOW_STAGING_DIR=/flow-staging
+
 COPY --chown=studio:studio pc-connector/src ./src
 COPY --chown=studio:studio pc-connector/train-all-prompt-engineers.mjs pc-connector/test-router.mjs ./
 

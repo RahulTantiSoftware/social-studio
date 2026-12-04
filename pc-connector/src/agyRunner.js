@@ -16,6 +16,7 @@ import {
 import {
   clearFlowTurnBudget,
   getFlowTurnStatus,
+  openFlowCdpGate,
   registerFlowTurnBudget,
 } from "./flowProxy.js";
 
@@ -144,6 +145,7 @@ function validateWorkspaceCwd(cwd) {
 function buildChildEnv({
   ttsSessionToken = null,
   flowSessionToken = null,
+  flowCdpUrl = "",
   flowConfig = null,
   maxVideoMinutes = 0,
   remainingCredits = 0,
@@ -165,12 +167,19 @@ function buildChildEnv({
     env.SOCIAL_STUDIO_FLOW_AUDIO_MODE = String(flowConfig.audioMode || "ELEVENLABS_VO");
     env.SOCIAL_STUDIO_FLOW_GEN_MODE = String(flowConfig.generationMode || "IMAGE_TO_VIDEO");
     env.SOCIAL_STUDIO_FLOW_CREDITS_PER_SCENE = String(flowConfig.creditsPerScene || 500);
+    if (flowCdpUrl) {
+      env.SOCIAL_STUDIO_FLOW_CDP_URL = flowCdpUrl;
+    } else {
+      delete env.SOCIAL_STUDIO_FLOW_CDP_URL;
+    }
   } else {
     delete env.SOCIAL_STUDIO_FLOW_PROXY_URL;
     delete env.SOCIAL_STUDIO_FLOW_SESSION_TOKEN;
+    delete env.SOCIAL_STUDIO_FLOW_CDP_URL;
   }
   delete env.FLOW_BRIDGE_SECRET;
   delete env.FLOW_BRIDGE_URL;
+  delete env.FLOW_BROWSER_CDP_URL;
   env.SOCIAL_STUDIO_MAX_VIDEO_MINUTES = String(safeMaxMins);
   env.SOCIAL_STUDIO_REMAINING_CREDITS = unlimitedCredits
     ? "UNLIMITED"
@@ -879,7 +888,7 @@ function extractStreamEvent(line) {
   }
 }
 
-function spawnAgyProcess({
+async function spawnAgyProcess({
   linkedConversationId,
   ttsConversationId = null,
   sessionKey,
@@ -935,16 +944,32 @@ function spawnAgyProcess({
 
   const flowSessionToken =
     flowMode && flowConfig?.enabled ? crypto.randomUUID().replace(/-/g, "") : "";
+  let flowCdpUrl = "";
   if (flowSessionToken) {
     registerFlowTurnBudget(flowSessionToken, {
       ...flowConfig,
       conversationId: ttsConversationId || linkedConversationId,
       requestId,
+      cwd,
     });
+    const activeFlowBudget = getFlowTurnStatus(flowSessionToken);
+    if (activeFlowBudget?.stagingInDir) {
+      try {
+        fs.mkdirSync(activeFlowBudget.stagingInDir, { recursive: true });
+      } catch {}
+      // Allow agy's MCP upload_file tool strictly inside THIS turn's private staging folder (never downloads or other users)
+      args.unshift("--add-dir", activeFlowBudget.stagingInDir);
+    }
+    try {
+      const gate = await openFlowCdpGate(flowSessionToken);
+      flowCdpUrl = gate.url;
+    } catch (err) {
+      console.warn(`[agy] Failed to open ephemeral Flow CDP gate: ${err.message}`);
+    }
   }
 
   console.log(
-    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${flowMode ? ` [FLOW:${flowConfig?.model || "VEO_3_1_LITE"}]` : ""}${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}]${elevenLabsConfig?.voiceId ? `[voice=${elevenLabsConfig.voiceId}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
+    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${flowMode ? ` [FLOW:${flowConfig?.model || "VEO_3_1_LITE"}${flowCdpUrl ? " cdp=GATED" : ""}]` : ""}${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}]${elevenLabsConfig?.voiceId ? `[voice=${elevenLabsConfig.voiceId}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
   );
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   const child = spawn(agyBin, args, {
@@ -952,6 +977,7 @@ function spawnAgyProcess({
     env: buildChildEnv({
       ttsSessionToken,
       flowSessionToken,
+      flowCdpUrl,
       flowConfig: flowSessionToken ? flowConfig : null,
       maxVideoMinutes: safeMaxMins,
       remainingCredits: safeRemainingCredits,
@@ -1046,6 +1072,8 @@ function spawnAgyProcess({
         remainingCredits: ttsStatus ? ttsStatus.remainingCredits : safeRemainingCredits,
         unlimitedCredits: Boolean(unlimitedCredits),
         elevenLabsConfig,
+        flowMode,
+        flowConfig,
         requestId,
         allowFallback: false,
         onStatus,
@@ -1075,8 +1103,15 @@ function spawnAgyProcess({
         saveSessionMap(map);
       }
       let finalReply = (explicitFinal || accumulated).trim();
-      const zeroSpendCreditBlock = Boolean(ttsStatus?.creditBlocked && (ttsStatus?.calls || 0) === 0);
-      if (ttsStatus?.creditBlocked && ttsStatus.creditBlockMessage) {
+      const zeroSpendCreditBlock = Boolean(
+        (ttsStatus?.creditBlocked && (ttsStatus?.calls || 0) === 0) ||
+          (flowStatus?.creditBlocked && (flowStatus?.scenesGenerated || 0) === 0)
+      );
+      if (flowStatus?.creditBlocked && flowStatus.creditBlockMessage) {
+        if (!/insufficient studio credits/i.test(finalReply)) {
+          finalReply = flowStatus.creditBlockMessage;
+        }
+      } else if (ttsStatus?.creditBlocked && ttsStatus.creditBlockMessage) {
         if (!/insufficient studio credits/i.test(finalReply)) {
           finalReply = ttsStatus.creditBlockMessage;
         }
@@ -1091,6 +1126,11 @@ function spawnAgyProcess({
       onDone(finalReply, {
         creditBlockedZeroSpend: zeroSpendCreditBlock,
         executedCliId: discoveredCliId || cliConversationId || "",
+      });
+    } else if (flowStatus?.creditBlocked && flowStatus.creditBlockMessage) {
+      console.warn(`[agy] Turn ${requestId} stopped by Google Flow Studio Credit gate`);
+      onDone(flowStatus.creditBlockMessage, {
+        creditBlockedZeroSpend: (flowStatus?.scenesGenerated || 0) === 0,
       });
     } else if (ttsStatus?.creditBlocked && ttsStatus.creditBlockMessage) {
       console.warn(`[agy] Turn ${requestId} stopped by Studio Credit balance gate`);

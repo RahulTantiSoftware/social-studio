@@ -15,16 +15,16 @@ services:
       - AGY_CLI_BRAIN_DIR=/home/studio/.gemini/antigravity-cli/brain
       - SOCIAL_STUDIO_REMOTION_ROOT=/opt/remotion-studio
       - MAX_CONCURRENT_TURNS=${MAX_CONCURRENT_TURNS:-2}
-      - FLOW_BRIDGE_URL=${FLOW_BRIDGE_URL:-http://host.docker.internal:4646}
-      - FLOW_BRIDGE_SECRET=${FLOW_BRIDGE_SECRET:-}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - FLOW_BROWSER_CDP_URL=${FLOW_BROWSER_CDP_URL:-http://flow-browser:9222}
+      - FLOW_STAGING_DIR=/flow-staging
     volumes:
       # ONLY mount the isolated studio workspaces folder — never host C:\ or /etc
       - ${HOST_WORKSPACES_DIR:-./workspaces}:/workspace
       # Persistent CLI sessions & Antigravity CLI auth/brain state
       - ${HOST_AGY_CONFIG_DIR:-./gemini-state}:/home/studio/.gemini
       - ${HOST_SESSIONS_FILE:-./.cli-sessions.json}:/app/pc-connector/.cli-sessions.json
+      # Shared Flow upload/download staging folder (strictly isolated from other users' workspaces)
+      - ${HOST_FLOW_STAGING_DIR:-./flow-staging}:/flow-staging
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -34,3 +34,30 @@ services:
         limits:
           cpus: "${WORKER_CPUS:-4.0}"
           memory: "${WORKER_MEMORY:-8G}"
+
+  flow-browser:
+    image: social-studio-flow-browser:latest
+    build:
+      context: ../..
+      dockerfile: infra/flow-browser/Dockerfile
+    container_name: social-studio-flow-browser
+    restart: unless-stopped
+    shm_size: "2gb"
+    environment:
+      - FLOW_START_MODE=${FLOW_START_MODE:-login}
+      - FLOW_HOME_URL=https://labs.google/fx/tools/flow
+      - SCREEN_WIDTH=1440
+      - SCREEN_HEIGHT=900
+    ports:
+      # Localhost-only noVNC web view for one-time Google AI Pro/Ultra sign-in (CDP :9222 is NEVER exposed to host!)
+      - "127.0.0.1:6080:6080"
+    volumes:
+      - ${HOST_FLOW_PROFILE_DIR:-./flow-chrome-profile}:/data/chrome-profile
+      - ${HOST_FLOW_STAGING_DIR:-./flow-staging}:/flow-staging
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${FLOW_BROWSER_CPUS:-2.0}"
+          memory: "${FLOW_BROWSER_MEMORY:-4G}"

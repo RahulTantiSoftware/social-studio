@@ -824,8 +824,7 @@ if (process.env.ENABLE_TTS_PROXY !== "false") {
 if (process.env.ENABLE_FLOW_PROXY !== "false") {
   startFlowProxy({
     port: Number.parseInt(process.env.FLOW_PROXY_PORT || "4546", 10) || 4546,
-    bridgeUrl: process.env.FLOW_BRIDGE_URL || "http://host.docker.internal:4646",
-    bridgeSecret: process.env.FLOW_BRIDGE_SECRET || "",
+    cdpUpstreamUrl: process.env.FLOW_BROWSER_CDP_URL || "http://flow-browser:9222",
     onFlowSceneUsed: (ev) => {
       if (ev?.conversationId) {
         sendReliable({

@@ -1,22 +1,110 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { pipeline } from "node:stream/promises";
+import WebSocket, { WebSocketServer } from "ws";
 
 /**
- * Hard Gate #3 — Loopback Google Flow Studio Proxy (127.0.0.1:4546).
+ * Hard Gate #3 — Loopback Google Flow Studio Proxy & Ephemeral CDP Firewall.
  *
  * Security & Billing Invariants:
- *   1. Child `agy` processes NEVER receive FLOW_BRIDGE_SECRET — every Google Flow call MUST pass here.
+ *   1. Child `agy` processes NEVER talk directly to `flow-browser:9222`.
  *   2. Requires a server-authorized per-turn cryptographic token (`X-Flow-Session`) issued ONLY when
  *      `user.flowStudioEnabled === true` on the backend.
- *   3. Character & Start-Frame Images (`/api/flow/generate-image`) are ALWAYS 0 credits (FREE).
- *   4. Video scenes (`/api/flow/generate-scene`) enforce locked model (`VEO_3_1_LITE`, `OMNI_1_1`,
- *      `OMNI_1_2`), remaining Studio Credit balance (`>= creditsPerScene`), and `maxScenes` BEFORE
- *      calling the Windows Flow Bridge (`FLOW_BRIDGE_URL`).
- *   5. Only upon verified scene `.mp4` completion, emits `onFlowSceneUsed` with an idempotent `callId`
- *      so Spring Boot atomically deducts the exact server-side model credit cost.
+ *   3. Ephemeral Per-Turn CDP Firewall (`openFlowCdpGate`):
+ *      - Opens on `127.0.0.1:<ephemeralPort>` ONLY while an Admin-enabled `FLOW_VIDEO` turn is active.
+ *      - Rewrites `Host: 127.0.0.1:9222` so Docker `flow-browser` Chrome accepts cross-container CDP.
+ *      - Enforces strict Flow URL Allowlist on `Page.navigate` & `Target.createTarget`
+ *        (ONLY `https://flow.google.com/*` and `https://labs.google/*` — blocks Gmail, Drive, etc.).
+ *      - Enforces strict upload path sandbox on `DOM.setFileInputFiles` (`/flow-staging/in/<turnSlug>/`).
+ *      - Closes immediately when the turn finishes or credits run out.
+ *   4. Character & Start-Frame Images (`stage-upload` / `collect-image`) are ALWAYS 0 credits (FREE).
+ *   5. Video scenes (`preflight-scene` -> `collect-scene`) verify a real `.mp4` via `ffprobe`,
+ *      move it from `/flow-staging/downloads/` into the user's `./flow_scenes/`, and emit
+ *      `onFlowSceneUsed` with an idempotent `callId` so Spring Boot deducts the exact model rate.
  */
 
 const flowTurnBudgets = new Map();
+const flowCdpGates = new Map();
+
+const DEFAULT_CDP_UPSTREAM = (process.env.FLOW_BROWSER_CDP_URL || "http://flow-browser:9222").replace(/\/+$/, "");
+const DEFAULT_STAGING_DIR = path.resolve(process.env.FLOW_STAGING_DIR || "/flow-staging");
+
+const ALLOWED_FLOW_HOST_RE = /^(flow\.google\.com|labs\.google|.+\.labs\.google|.+\.flow\.google\.com)$/i;
+
+export function isAllowedFlowUrl(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  if (!s) return false;
+  if (s === "about:blank" || s.startsWith("data:")) return true;
+  if (s.startsWith("blob:")) {
+    const inner = s.slice(5);
+    return isAllowedFlowUrl(inner);
+  }
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "https:") return false;
+    return ALLOWED_FLOW_HOST_RE.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isPathInsideDir(childPath, parentDir) {
+  if (!childPath || !parentDir) return false;
+  const resolvedChild = path.resolve(String(childPath));
+  const resolvedParent = path.resolve(String(parentDir));
+  const rel = path.relative(resolvedParent, resolvedChild);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+export function inspectCdpClientCommand(msg, { budget, allowedUploadDir }) {
+  if (!budget || !budget.enabled) {
+    return {
+      allowed: false,
+      code: -32001,
+      message: "Google Flow Studio is locked for this account.",
+    };
+  }
+  if (budget.creditBlocked) {
+    return {
+      allowed: false,
+      code: -32002,
+      message: budget.creditBlockMessage || "Insufficient Studio Credits for Google Flow.",
+    };
+  }
+  const method = String(msg?.method || "");
+  const params = msg?.params && typeof msg.params === "object" ? msg.params : {};
+
+  if (method === "Page.navigate" || method === "Target.createTarget") {
+    const targetUrl = String(params.url || "").trim();
+    if (targetUrl && !isAllowedFlowUrl(targetUrl)) {
+      return {
+        allowed: false,
+        code: -32003,
+        message: `Blocked by Social Studio Flow URL Firewall: only https://flow.google.com and https://labs.google are permitted (blocked: ${targetUrl.slice(0, 120)}).`,
+      };
+    }
+  }
+
+  if (method === "DOM.setFileInputFiles") {
+    const files = Array.isArray(params.files) ? params.files : [];
+    for (const f of files) {
+      if (!allowedUploadDir || !isPathInsideDir(String(f), allowedUploadDir)) {
+        return {
+          allowed: false,
+          code: -32004,
+          message: `Blocked by Flow Upload Sandbox: stage workspace images first via POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/stage-upload (allowed root: ${allowedUploadDir || "/flow-staging/in"}).`,
+        };
+      }
+    }
+  }
+
+  return { allowed: true };
+}
 
 export function registerFlowTurnBudget(
   token,
@@ -32,9 +120,11 @@ export function registerFlowTurnBudget(
     maxScenes = 0,
     conversationId = "",
     requestId = "",
+    cwd = "",
   } = {}
 ) {
   if (!token) return;
+  const turnSlug = String(token).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "turn";
   flowTurnBudgets.set(token, {
     enabled: Boolean(enabled),
     model: String(model || "VEO_3_1_LITE").toUpperCase(),
@@ -52,18 +142,244 @@ export function registerFlowTurnBudget(
     creditBlockMessage: "",
     conversationId: String(conversationId || ""),
     requestId: String(requestId || ""),
+    cwd: cwd ? path.resolve(cwd) : "",
+    turnSlug,
+    stagingInDir: path.join(DEFAULT_STAGING_DIR, "in", turnSlug),
+    downloadsDir: path.join(DEFAULT_STAGING_DIR, "downloads"),
+    downloadSnapshot: listFilesSnapshot(path.join(DEFAULT_STAGING_DIR, "downloads")),
     createdAt: Date.now(),
   });
 }
 
+export function closeFlowCdpGate(token) {
+  if (!token) return;
+  const gate = flowCdpGates.get(token);
+  if (!gate) return;
+  flowCdpGates.delete(token);
+  for (const sock of gate.sockets) {
+    try {
+      sock.terminate();
+    } catch {}
+  }
+  gate.sockets.clear();
+  try {
+    gate.wss.close();
+  } catch {}
+  try {
+    gate.server.close();
+  } catch {}
+}
+
 export function clearFlowTurnBudget(token) {
   if (!token) return;
+  closeFlowCdpGate(token);
+  const budget = flowTurnBudgets.get(token);
   flowTurnBudgets.delete(token);
+  if (budget?.stagingInDir) {
+    try {
+      fs.rmSync(budget.stagingInDir, { recursive: true, force: true });
+    } catch {}
+  }
 }
 
 export function getFlowTurnStatus(token) {
   if (!token) return null;
   return flowTurnBudgets.get(token) || null;
+}
+
+/**
+ * Opens an ephemeral per-turn loopback CDP Firewall (`http://127.0.0.1:<port>`)
+ * forwarding strictly to `upstreamUrl` (default `http://flow-browser:9222`) with:
+ *   - Host header rewrite (`127.0.0.1:9222`)
+ *   - WebSocket URL rewrite back through this firewall
+ *   - URL allowlist + upload path sandbox + credit gate enforcement
+ */
+export function openFlowCdpGate(token, { upstreamUrl = DEFAULT_CDP_UPSTREAM } = {}) {
+  return new Promise((resolve, reject) => {
+    const budget = flowTurnBudgets.get(token);
+    if (!budget || !budget.enabled) {
+      reject(new Error("FLOW_STUDIO_LOCKED"));
+      return;
+    }
+    const existing = flowCdpGates.get(token);
+    if (existing) {
+      resolve({ port: existing.port, url: `http://127.0.0.1:${existing.port}` });
+      return;
+    }
+
+    let upstreamParsed;
+    try {
+      upstreamParsed = new URL(upstreamUrl);
+    } catch {
+      reject(new Error(`Invalid FLOW_BROWSER_CDP_URL: ${upstreamUrl}`));
+      return;
+    }
+    const upstreamHost = upstreamParsed.hostname;
+    const upstreamPort = Number(upstreamParsed.port || 9222);
+
+    try {
+      fs.mkdirSync(budget.stagingInDir, { recursive: true });
+      fs.mkdirSync(budget.downloadsDir, { recursive: true });
+    } catch {}
+
+    const wss = new WebSocketServer({ noServer: true });
+    const sockets = new Set();
+
+    const server = http.createServer((req, res) => {
+      if (!budget.enabled || budget.creditBlocked) {
+        const status = budget.creditBlocked ? 402 : 403;
+        const body = JSON.stringify({ error: budget.creditBlockMessage || "FLOW_STUDIO_LOCKED" });
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(body);
+        return;
+      }
+
+      const localPort = server.address()?.port;
+      const upstreamReq = http.request(
+        {
+          hostname: upstreamHost,
+          port: upstreamPort,
+          path: req.url || "/json/version",
+          method: req.method || "GET",
+          headers: {
+            ...req.headers,
+            host: `127.0.0.1:${upstreamPort}`,
+          },
+          timeout: 15_000,
+        },
+        (upstreamRes) => {
+          const chunks = [];
+          upstreamRes.on("data", (c) => chunks.push(c));
+          upstreamRes.on("end", () => {
+            let payload = Buffer.concat(chunks);
+            const contentType = String(upstreamRes.headers["content-type"] || "");
+            if (localPort && (contentType.includes("json") || (req.url || "").startsWith("/json"))) {
+              const text = payload
+                .toString("utf8")
+                .replace(/ws:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0):\d+/gi, `ws://127.0.0.1:${localPort}`)
+                .replace(/ws=(?:127\.0\.0\.1|localhost|0\.0\.0\.0):\d+/gi, `ws=127.0.0.1:${localPort}`);
+              payload = Buffer.from(text, "utf8");
+            }
+            const headers = { ...upstreamRes.headers };
+            delete headers["content-length"];
+            delete headers["transfer-encoding"];
+            headers["content-length"] = String(payload.length);
+            res.writeHead(upstreamRes.statusCode || 200, headers);
+            res.end(payload);
+          });
+        }
+      );
+
+      upstreamReq.on("error", (err) => {
+        if (!res.headersSent) {
+          res.writeHead(502, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: `Flow browser CDP unreachable: ${err.message}` }));
+        }
+      });
+      upstreamReq.on("timeout", () => {
+        upstreamReq.destroy(new Error("CDP HTTP upstream timeout"));
+      });
+      req.pipe(upstreamReq);
+    });
+
+    server.on("upgrade", (req, socket, head) => {
+      if (!budget.enabled || budget.creditBlocked) {
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (clientWs) => {
+        sockets.add(clientWs);
+        const targetWsUrl = `ws://${upstreamHost}:${upstreamPort}${req.url || "/"}`;
+        const upstreamWs = new WebSocket(targetWsUrl, {
+          headers: { Host: `127.0.0.1:${upstreamPort}` },
+        });
+        sockets.add(upstreamWs);
+
+        const pendingToUpstream = [];
+        let upstreamOpen = false;
+
+        const closeBoth = () => {
+          sockets.delete(clientWs);
+          sockets.delete(upstreamWs);
+          try {
+            if (clientWs.readyState === WebSocket.OPEN || clientWs.readyState === WebSocket.CONNECTING) {
+              clientWs.close();
+            }
+          } catch {}
+          try {
+            if (upstreamWs.readyState === WebSocket.OPEN || upstreamWs.readyState === WebSocket.CONNECTING) {
+              upstreamWs.close();
+            }
+          } catch {}
+        };
+
+        upstreamWs.on("open", () => {
+          upstreamOpen = true;
+          while (pendingToUpstream.length > 0) {
+            const item = pendingToUpstream.shift();
+            if (upstreamWs.readyState === WebSocket.OPEN) {
+              upstreamWs.send(item.data, { binary: item.isBinary });
+            }
+          }
+        });
+
+        upstreamWs.on("message", (data, isBinary) => {
+          if (clientWs.readyState === WebSocket.OPEN) {
+            clientWs.send(data, { binary: isBinary });
+          }
+        });
+
+        clientWs.on("message", (data, isBinary) => {
+          if (!isBinary) {
+            const rawText = typeof data === "string" ? data : data.toString("utf8");
+            try {
+              const msg = JSON.parse(rawText);
+              const verdict = inspectCdpClientCommand(msg, {
+                budget,
+                allowedUploadDir: budget.stagingInDir,
+              });
+              if (!verdict.allowed) {
+                console.warn(`[flow-cdp-firewall] Blocked ${msg.method}: ${verdict.message}`);
+                if (msg.id !== undefined && clientWs.readyState === WebSocket.OPEN) {
+                  clientWs.send(
+                    JSON.stringify({
+                      id: msg.id,
+                      ...(msg.sessionId ? { sessionId: msg.sessionId } : {}),
+                      error: { code: verdict.code || -32001, message: verdict.message },
+                    })
+                  );
+                }
+                return;
+              }
+            } catch {
+              // Non-JSON frame — pass through
+            }
+          }
+          if (upstreamOpen && upstreamWs.readyState === WebSocket.OPEN) {
+            upstreamWs.send(data, { binary: isBinary });
+          } else {
+            pendingToUpstream.push({ data, isBinary });
+          }
+        });
+
+        upstreamWs.on("close", closeBoth);
+        clientWs.on("close", closeBoth);
+        upstreamWs.on("error", closeBoth);
+        clientWs.on("error", closeBoth);
+      });
+    });
+
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const port = server.address().port;
+      flowCdpGates.set(token, { server, wss, sockets, port });
+      console.log(
+        `[flow-cdp-firewall] Opened ephemeral CDP gate on http://127.0.0.1:${port} -> ${upstreamUrl} (turn=${budget.turnSlug})`
+      );
+      resolve({ port, url: `http://127.0.0.1:${port}` });
+    });
+  });
 }
 
 function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
@@ -98,6 +414,155 @@ function sendJsonRes(res, statusCode, payload) {
     "Content-Length": Buffer.byteLength(body),
   });
   res.end(body);
+}
+
+async function fetchUpstreamCdpJson(upstreamUrl, cdpPath = "/json/version") {
+  const u = new URL(upstreamUrl);
+  const port = Number(u.port || 9222);
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: u.hostname,
+        port,
+        path: cdpPath,
+        method: "GET",
+        headers: { Host: `127.0.0.1:${port}` },
+        timeout: 4000,
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          try {
+            const text = Buffer.concat(chunks).toString("utf8");
+            resolve({ status: res.statusCode || 200, data: JSON.parse(text) });
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }
+    );
+    req.on("error", reject);
+    req.on("timeout", () => req.destroy(new Error("CDP health timeout")));
+    req.end();
+  });
+}
+
+function listFilesSnapshot(dir) {
+  const out = new Set();
+  try {
+    if (!fs.existsSync(dir)) return out;
+    for (const name of fs.readdirSync(dir)) {
+      out.add(name);
+    }
+  } catch {}
+  return out;
+}
+
+function detectImageExtFromMagic(filePath) {
+  try {
+    const fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(12);
+    const n = fs.readSync(fd, buf, 0, 12, 0);
+    fs.closeSync(fd);
+    if (n >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return ".png";
+    if (n >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return ".jpg";
+    if (n >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") return ".webp";
+  } catch {}
+  return "";
+}
+
+function isLikelyVideoMagic(filePath) {
+  try {
+    const fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(16);
+    const n = fs.readSync(fd, buf, 0, 16, 0);
+    fs.closeSync(fd);
+    if (n >= 8 && buf.subarray(4, 8).toString("ascii") === "ftyp") return true; // MP4 / MOV
+    if (n >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return true; // WebM / MKV
+  } catch {}
+  return false;
+}
+
+function findNewestDownloadedFile(dir, { exts, kind = "any", excludeNames = new Set(), minBytes = 1024 } = {}) {
+  try {
+    if (!fs.existsSync(dir)) return null;
+    const candidates = [];
+    for (const name of fs.readdirSync(dir)) {
+      if (name.endsWith(".crdownload") || name.endsWith(".tmp") || name.startsWith(".")) continue;
+      if (excludeNames.has(name)) continue;
+      const fullPath = path.join(dir, name);
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile() || stat.size < minBytes) continue;
+      const lower = name.toLowerCase();
+      const hasExt = path.extname(lower);
+      const extMatches = !exts || exts.some((ext) => lower.endsWith(ext));
+      if (!extMatches) {
+        // Google Flow often serves videos/images as extensionless `download` or `download (1)` — detect via magic bytes!
+        if (hasExt) continue;
+        if (kind === "video" && !isLikelyVideoMagic(fullPath)) continue;
+        if (kind === "image" && !detectImageExtFromMagic(fullPath)) continue;
+      }
+      candidates.push({ name, fullPath, mtimeMs: stat.mtimeMs, size: stat.size });
+    }
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return candidates[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Stream-based cross-filesystem copy (avoids fs.copyFileSync fchmod EPERM across ext4 <-> WSL2 9p mounts).
+ */
+async function safeCopyFile(src, dest) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  await pipeline(fs.createReadStream(src), fs.createWriteStream(dest));
+}
+
+function hasActiveChromeDownload(dir) {
+  try {
+    if (!fs.existsSync(dir)) return false;
+    return fs.readdirSync(dir).some((n) => n.endsWith(".crdownload") || n.endsWith(".tmp"));
+  } catch {
+    return false;
+  }
+}
+
+async function waitForDownloadedFile(dir, opts, maxWaitMs = 20_000) {
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() <= deadline) {
+    const found = findNewestDownloadedFile(dir, opts);
+    if (found && !hasActiveChromeDownload(dir)) {
+      return found;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return findNewestDownloadedFile(dir, opts);
+}
+
+function probeVideoDurationSec(filePath) {
+  try {
+    const out = execFileSync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        filePath,
+      ],
+      { encoding: "utf8", timeout: 10_000 }
+    ).trim();
+    const sec = Number.parseFloat(out);
+    return Number.isFinite(sec) ? sec : 0;
+  } catch {
+    return 0;
+  }
 }
 
 /**
@@ -140,12 +605,66 @@ export function evaluateFlowSceneGate(budget) {
   return { allowed: true, status: 200, code: "OK", message: "" };
 }
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+/**
+ * Ensures ~/.gemini/config/mcp_config.json registers our per-turn gated `flow-browser` MCP launcher
+ * with eager core UI tools (non-Flow & locked turns still receive 0 tools from flowMcpLauncher.mjs).
+ */
+export function ensureFlowMcpConfig({ configPath = path.join(os.homedir(), ".gemini", "config", "mcp_config.json") } = {}) {
+  try {
+    const launcherPath = path.join(__dirname, "flowMcpLauncher.mjs");
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    let existing = {};
+    if (fs.existsSync(configPath)) {
+      const raw = fs.readFileSync(configPath, "utf8").trim();
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object") existing = parsed;
+        } catch {}
+      }
+    }
+    const eagerTools = [
+      "list_pages",
+      "select_page",
+      "new_page",
+      "navigate_page",
+      "take_snapshot",
+      "take_screenshot",
+      "click",
+      "fill",
+      "type_text",
+      "press_key",
+      "upload_file",
+      "wait_for",
+    ];
+    const toolsMap = {};
+    for (const t of eagerTools) toolsMap[t] = { eager: true };
+    const nextServers = {
+      ...(existing.mcpServers && typeof existing.mcpServers === "object" ? existing.mcpServers : {}),
+      "flow-browser": {
+        command: "node",
+        args: [launcherPath],
+        timeoutSeconds: 300,
+        enabledTools: [...eagerTools, "close_page", "hover", "handle_dialog"],
+        tools: toolsMap,
+      },
+    };
+    const nextCfg = { ...existing, mcpServers: nextServers };
+    fs.writeFileSync(configPath, JSON.stringify(nextCfg, null, 2) + "\n", "utf8");
+  } catch (err) {
+    console.warn(`[flow-proxy] Could not ensure flow-browser MCP config: ${err.message}`);
+  }
+}
+
 export function startFlowProxy({
   port = Number(process.env.FLOW_PROXY_PORT || 4546),
-  bridgeUrl = (process.env.FLOW_BRIDGE_URL || "http://host.docker.internal:4646").replace(/\/+$/, ""),
-  bridgeSecret = (process.env.FLOW_BRIDGE_SECRET || "").trim(),
+  cdpUpstreamUrl = DEFAULT_CDP_UPSTREAM,
   onFlowSceneUsed = null,
 } = {}) {
+  ensureFlowMcpConfig();
   const server = http.createServer(async (req, res) => {
     try {
       const urlObj = new URL(req.url || "/", "http://127.0.0.1");
@@ -162,25 +681,34 @@ export function startFlowProxy({
         return;
       }
 
-      // 1. Health & active budget status
+      // 1. Health & active budget status (checks Docker flow-browser Chrome CDP directly)
       if (req.method === "GET" && pathname === "/api/flow/health") {
-        let bridgeHealth = { online: false, status: "BRIDGE_OFFLINE", message: "Windows Flow Bridge is not running" };
+        let browserStatus = {
+          online: false,
+          status: "FLOW_BROWSER_OFFLINE",
+          message: "Docker flow-browser CDP is offline. Ensure social-studio-flow-browser is running in 'auto' mode.",
+        };
         try {
-          const r = await fetch(`${bridgeUrl}/api/flow/health`, {
-            headers: bridgeSecret ? { Authorization: `Bearer ${bridgeSecret}` } : {},
-            signal: AbortSignal.timeout(5000),
-          });
-          if (r.ok) {
-            bridgeHealth = await r.json();
-          } else {
-            bridgeHealth = { online: false, status: "BRIDGE_ERROR", httpStatus: r.status };
-          }
+          const ver = await fetchUpstreamCdpJson(cdpUpstreamUrl, "/json/version");
+          const tabs = await fetchUpstreamCdpJson(cdpUpstreamUrl, "/json/list").catch(() => ({ data: [] }));
+          const flowTab = Array.isArray(tabs.data)
+            ? tabs.data.find((t) => t.type === "page" && isAllowedFlowUrl(t.url))
+            : null;
+          browserStatus = {
+            online: true,
+            status: flowTab ? "FLOW_READY" : "CHROME_READY_NO_FLOW_TAB",
+            chromeVersion: ver.data?.Browser || "Chrome",
+            flowTabUrl: flowTab?.url || null,
+            flowTabTitle: flowTab?.title || null,
+          };
         } catch (err) {
-          bridgeHealth = { online: false, status: "BRIDGE_OFFLINE", message: err.message };
+          browserStatus.message = `Docker flow-browser CDP unreachable (${err.message}). Run: docker exec social-studio-flow-browser flow-mode auto`;
         }
+        const gate = flowCdpGates.get(sessionToken);
         sendJsonRes(res, 200, {
           ok: true,
-          bridge: bridgeHealth,
+          browser: browserStatus,
+          cdpGateActive: Boolean(gate),
           config: {
             model: budget.model,
             modelLabel: budget.modelLabel,
@@ -190,48 +718,135 @@ export function startFlowProxy({
             imageCredits: 0,
             remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
             scenesGenerated: budget.scenesGenerated,
+            imagesGenerated: budget.imagesGenerated,
             maxScenes: budget.maxScenes,
           },
         });
         return;
       }
 
-      // 2. FREE Character Sheet / Start-Frame Keyframe Image Generation (0 credits!)
-      if (req.method === "POST" && pathname === "/api/flow/generate-image") {
+      // 2. Stage a FREE workspace start-frame / ingredient image into /flow-staging/in/<turnSlug>/ (0 credits!)
+      if (req.method === "POST" && pathname === "/api/flow/stage-upload") {
         const body = await readJsonBody(req);
-        try {
-          const r = await fetch(`${bridgeUrl}/api/flow/generate-image`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...(bridgeSecret ? { Authorization: `Bearer ${bridgeSecret}` } : {}),
-            },
-            body: JSON.stringify({
-              ...body,
-              billable: false,
-              imageCredits: 0,
-              conversationId: budget.conversationId,
-            }),
-            signal: AbortSignal.timeout(180_000),
-          });
-          const data = await r.json().catch(() => ({ ok: false, error: `Bridge HTTP ${r.status}` }));
-          if (r.ok && data?.ok) {
-            budget.imagesGenerated += 1;
-          }
-          sendJsonRes(res, r.status, { ...data, creditsCharged: 0 });
-        } catch (err) {
-          sendJsonRes(res, 503, {
-            ok: false,
-            code: "BRIDGE_OFFLINE",
-            creditsCharged: 0,
-            error: `Windows Google Flow Bridge unreachable (${err.message}). Start start_flow_bridge.ps1 on Windows with your signed-in Chrome Flow window.`,
-          });
+        const requested = String(body.localPath || "").trim();
+        if (!requested || !budget.cwd) {
+          sendJsonRes(res, 400, { ok: false, error: "localPath is required" });
+          return;
         }
+        const absSrc = path.isAbsolute(requested)
+          ? path.resolve(requested)
+          : path.resolve(budget.cwd, requested);
+        if (!isPathInsideDir(absSrc, budget.cwd)) {
+          sendJsonRes(res, 403, { ok: false, code: "PATH_OUTSIDE_WORKSPACE", error: "Upload source must be inside your studio workspace." });
+          return;
+        }
+        if (!fs.existsSync(absSrc) || !fs.statSync(absSrc).isFile()) {
+          sendJsonRes(res, 404, { ok: false, error: `File not found: ${requested}` });
+          return;
+        }
+        const ext = path.extname(absSrc).toLowerCase();
+        if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
+          sendJsonRes(res, 400, { ok: false, error: "Only PNG/JPG/WEBP reference images can be staged for upload." });
+          return;
+        }
+        fs.mkdirSync(budget.stagingInDir, { recursive: true });
+        const safeBase = path.basename(absSrc).replace(/[^a-zA-Z0-9._-]/g, "_");
+        const dest = path.join(budget.stagingInDir, `${Date.now()}_${safeBase}`);
+        await safeCopyFile(absSrc, dest);
+        sendJsonRes(res, 200, {
+          ok: true,
+          stagingPath: dest,
+          creditsCharged: 0,
+        });
         return;
       }
 
-      // 3. HIGH-CREDIT GATED 6-8s Video Scene Generation (model locked by server!)
-      if (req.method === "POST" && pathname === "/api/flow/generate-scene") {
+      // 3. Collect a FREE downloaded image from Chrome /flow-staging/downloads/ -> workspace _flow_ingredients/ (0 credits!)
+      if (req.method === "POST" && pathname === "/api/flow/collect-image") {
+        const body = await readJsonBody(req);
+        if (!budget.cwd) {
+          sendJsonRes(res, 400, { ok: false, error: "Workspace cwd unavailable" });
+          return;
+        }
+        const found = await waitForDownloadedFile(budget.downloadsDir, {
+          exts: [".png", ".jpg", ".jpeg", ".webp"],
+          kind: "image",
+          excludeNames: budget.downloadSnapshot,
+          minBytes: 2048,
+        });
+        if (!found) {
+          sendJsonRes(res, 404, {
+            ok: false,
+            code: "NO_NEW_IMAGE_DOWNLOAD",
+            creditsCharged: 0,
+            error: "No newly downloaded PNG/JPG/WEBP image found in /flow-staging/downloads/ yet.",
+          });
+          return;
+        }
+        const actualExt = detectImageExtFromMagic(found.fullPath) || path.extname(found.name).toLowerCase() || ".png";
+        let rawTarget = String(body.targetPath || `_flow_ingredients/flow_img_${Date.now()}${actualExt}`).trim();
+        const reqExt = path.extname(rawTarget).toLowerCase();
+        if (reqExt && reqExt !== actualExt && [".png", ".jpg", ".jpeg", ".webp"].includes(reqExt)) {
+          rawTarget = rawTarget.slice(0, -reqExt.length) + actualExt;
+        }
+        const absTarget = path.isAbsolute(rawTarget)
+          ? path.resolve(rawTarget)
+          : path.resolve(budget.cwd, rawTarget);
+        if (!isPathInsideDir(absTarget, budget.cwd)) {
+          sendJsonRes(res, 403, { ok: false, error: "targetPath must stay inside your studio workspace." });
+          return;
+        }
+        await safeCopyFile(found.fullPath, absTarget);
+        try {
+          fs.unlinkSync(found.fullPath);
+        } catch {}
+        budget.imagesGenerated += 1;
+        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        sendJsonRes(res, 200, {
+          ok: true,
+          outputPath: absTarget,
+          bytes: found.size,
+          creditsCharged: 0,
+        });
+        return;
+      }
+
+      // 4. Preflight Credit Gate BEFORE triggering a 6-8s video generation in Google Flow!
+      if (req.method === "POST" && pathname === "/api/flow/preflight-scene") {
+        const gate = evaluateFlowSceneGate(budget);
+        if (!gate.allowed) {
+          if (gate.status === 402) {
+            budget.creditBlocked = true;
+            budget.creditBlockMessage = gate.message;
+          }
+          sendJsonRes(res, gate.status, {
+            ok: false,
+            code: gate.code,
+            error: gate.message,
+            remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
+            creditsPerScene: budget.creditsPerScene,
+          });
+          return;
+        }
+        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        const body = await readJsonBody(req);
+        const sceneIndex = Math.max(1, Number(body.sceneIndex || budget.scenesGenerated + 1));
+        sendJsonRes(res, 200, {
+          ok: true,
+          sceneIndex,
+          model: budget.model,
+          modelLabel: budget.modelLabel,
+          generationMode: budget.generationMode,
+          audioMode: budget.audioMode,
+          creditsPerScene: budget.creditsPerScene,
+          remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
+          maxScenes: budget.maxScenes,
+        });
+        return;
+      }
+
+      // 5. Collect a newly downloaded 6-8s Flow `.mp4` scene -> verify via ffprobe -> move to ./flow_scenes/ -> CHARGE CREDITS!
+      if (req.method === "POST" && pathname === "/api/flow/collect-scene") {
         const gate = evaluateFlowSceneGate(budget);
         if (!gate.allowed) {
           if (gate.status === 402) {
@@ -249,74 +864,89 @@ export function startFlowProxy({
         }
 
         const body = await readJsonBody(req);
+        if (!budget.cwd) {
+          sendJsonRes(res, 400, { ok: false, error: "Workspace cwd unavailable" });
+          return;
+        }
+
+        const found = await waitForDownloadedFile(budget.downloadsDir, {
+          exts: [".mp4", ".webm", ".mov"],
+          kind: "video",
+          excludeNames: budget.downloadSnapshot,
+          minBytes: 50 * 1024,
+        }, 30_000);
+        if (!found) {
+          sendJsonRes(res, 404, {
+            ok: false,
+            code: "NO_NEW_SCENE_DOWNLOAD",
+            creditsCharged: 0,
+            error: "No completed scene .mp4 found in /flow-staging/downloads/ yet. Wait for Google Flow download to finish and retry.",
+          });
+          return;
+        }
+
+        const probedSec = probeVideoDurationSec(found.fullPath);
+        if (probedSec < 1.5) {
+          sendJsonRes(res, 422, {
+            ok: false,
+            code: "INVALID_VIDEO_CLIP",
+            creditsCharged: 0,
+            error: `Downloaded file ${found.name} failed ffprobe video validation (duration=${probedSec}s).`,
+          });
+          return;
+        }
+
         const sceneIndex = Math.max(1, Number(body.sceneIndex || budget.scenesGenerated + 1));
-        const durationSec = Math.max(4, Math.min(8, Number(body.durationSec || 8)));
+        const padded = String(sceneIndex).padStart(2, "0");
+        const rawTarget = String(body.targetPath || `flow_scenes/scene_${padded}.mp4`).trim();
+        const absTarget = path.isAbsolute(rawTarget)
+          ? path.resolve(rawTarget)
+          : path.resolve(budget.cwd, rawTarget);
+        if (!isPathInsideDir(absTarget, budget.cwd)) {
+          sendJsonRes(res, 403, { ok: false, error: "targetPath must stay inside your studio workspace." });
+          return;
+        }
+
+        await safeCopyFile(found.fullPath, absTarget);
+        try {
+          fs.unlinkSync(found.fullPath);
+        } catch {}
+
+        const durationSec = Math.max(4, Math.min(10, Math.round(probedSec)));
         const callId = `flow-${budget.requestId || "turn"}-s${sceneIndex}-${crypto.randomUUID().slice(0, 8)}`;
 
-        try {
-          const r = await fetch(`${bridgeUrl}/api/flow/generate-scene`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...(bridgeSecret ? { Authorization: `Bearer ${bridgeSecret}` } : {}),
-            },
-            body: JSON.stringify({
-              ...body,
-              // Enforce server-locked model, generation mode, and audio mode (never overridable by child prompt)
-              model: budget.model,
-              modelLabel: budget.modelLabel,
-              generationMode: budget.generationMode,
-              audioMode: budget.audioMode,
-              sceneIndex,
-              durationSec,
-              callId,
-            }),
-            signal: AbortSignal.timeout(420_000),
-          });
-          const data = await r.json().catch(() => ({ ok: false, error: `Bridge HTTP ${r.status}` }));
+        budget.scenesGenerated += 1;
+        budget.creditsCharged += budget.creditsPerScene;
+        if (!budget.unlimited) {
+          budget.remainingCredits = Math.max(0, budget.remainingCredits - budget.creditsPerScene);
+        }
+        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
 
-          // Deduct credits ONLY when Flow actually generated & downloaded a valid video clip!
-          if (r.ok && data?.ok && data?.outputPath) {
-            budget.scenesGenerated += 1;
-            budget.creditsCharged += budget.creditsPerScene;
-            if (!budget.unlimited) {
-              budget.remainingCredits = Math.max(0, budget.remainingCredits - budget.creditsPerScene);
-            }
-            if (typeof onFlowSceneUsed === "function") {
-              onFlowSceneUsed({
-                conversationId: budget.conversationId,
-                model: budget.model,
-                sceneIndex,
-                durationSec,
-                callId,
-              });
-            }
-            console.log(
-              `[flow-proxy] Scene #${sceneIndex} complete (${budget.model}, ${durationSec}s) -> charged ${budget.creditsPerScene} cr (remaining=${budget.unlimited ? "UNLIMITED" : budget.remainingCredits})`
-            );
-            sendJsonRes(res, 200, {
-              ...data,
-              model: budget.model,
-              creditsCharged: budget.creditsPerScene,
-              remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
-              callId,
-            });
-            return;
-          }
-
-          sendJsonRes(res, r.status >= 400 ? r.status : 502, {
-            ...data,
-            creditsCharged: 0,
-            remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
-          });
-        } catch (err) {
-          sendJsonRes(res, 503, {
-            ok: false,
-            code: "BRIDGE_OFFLINE",
-            creditsCharged: 0,
-            error: `Windows Google Flow Bridge unreachable (${err.message}). Start start_flow_bridge.ps1 on Windows with your signed-in Chrome Flow window.`,
+        if (typeof onFlowSceneUsed === "function") {
+          onFlowSceneUsed({
+            conversationId: budget.conversationId,
+            model: budget.model,
+            sceneIndex,
+            durationSec,
+            callId,
           });
         }
+
+        console.log(
+          `[flow-proxy] Scene #${sceneIndex} collected (${budget.model}, ${probedSec.toFixed(2)}s, ${found.size}B) -> charged ${budget.creditsPerScene} cr (remaining=${budget.unlimited ? "UNLIMITED" : budget.remainingCredits})`
+        );
+
+        sendJsonRes(res, 200, {
+          ok: true,
+          outputPath: absTarget,
+          sceneIndex,
+          durationSec: Number(probedSec.toFixed(2)),
+          bytes: found.size,
+          model: budget.model,
+          creditsCharged: budget.creditsPerScene,
+          remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
+          callId,
+        });
         return;
       }
 
@@ -331,7 +961,9 @@ export function startFlowProxy({
   });
 
   server.listen(port, "127.0.0.1", () => {
-    console.log(`[flow-proxy] Loopback Google Flow Gate listening on http://127.0.0.1:${port} -> bridge=${bridgeUrl}`);
+    console.log(
+      `[flow-proxy] Loopback Google Flow Gate listening on http://127.0.0.1:${port} -> cdpUpstream=${cdpUpstreamUrl}`
+    );
   });
 
   return server;

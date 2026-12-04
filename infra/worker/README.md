@@ -29,3 +29,18 @@ This worker runs `pc-connector`, `agy`, Python, Manim, FFmpeg, and Hindi Devanag
    docker compose logs -f
    ```
 5. Turn off your local PC — the Cloud VPS stays connected 24/7!
+
+## 3. Google Flow AI Video Studio (100% Docker Chrome + `chrome-devtools-mcp`)
+`docker-compose.yml` also runs a sidecar `flow-browser` container (`Google Chrome Stable` + `Xvfb` + localhost-only `noVNC` on `http://127.0.0.1:6080`) connected privately to `social-studio-worker` via a per-turn ephemeral CDP Firewall (`flowProxy.js`).
+1. First-time Google AI Pro/Ultra sign-in (starts in clean `login` mode with zero debugging flags):
+   - Open `http://127.0.0.1:6080` in your browser and sign into `https://flow.google.com/`.
+2. Switch to Automation mode (keeps your signed-in `/data/chrome-profile` cookies):
+   ```bash
+   docker exec social-studio-flow-browser flow-mode auto
+   ```
+3. If Google ever asks for 2FA/re-login later:
+   ```bash
+   docker exec social-studio-flow-browser flow-mode login
+   # Sign in at http://127.0.0.1:6080, then switch back:
+   docker exec social-studio-flow-browser flow-mode auto
+   ```
