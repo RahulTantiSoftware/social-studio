@@ -611,6 +611,16 @@ public class ConversationController {
                 .toList();
     }
 
+    @GetMapping("/conversations/{id}/flow-progress")
+    public Map<String, Object> getFlowProgress(@AuthenticationPrincipal User currentUser, @PathVariable String id) {
+        UserConversation conv = requireAccess(currentUser, id);
+        Map<String, Object> progress = connectorHubService.getFlowProgress(conv.getAgyConversationId());
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("available", progress != null);
+        res.put("progress", progress);
+        return res;
+    }
+
     @PostMapping(value = "/conversations/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public AttachmentUploadResponse uploadAttachment(

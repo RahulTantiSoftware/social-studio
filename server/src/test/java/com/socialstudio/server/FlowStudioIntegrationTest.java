@@ -254,6 +254,27 @@ class FlowStudioIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"voiceId\":\"HackVoice123456\",\"scope\":\"FLOW\"}"))
                 .andExpect(status().isForbidden());
+
+        // 10. Hierarchical Flow Progress endpoint returns live manifest snapshot across linked Flow chats
+        mockMvc.perform(get("/api/conversations/" + flowPromptConv.getId() + "/flow-progress")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(false));
+
+        connectorHubService.updateFlowProgress(flowVideoAgyId, Map.of(
+                "storySlug", "chatur_kisan_jadui_aam",
+                "titleHi", "चतुर किसान और जादुई आम का पेड़",
+                "completedParts", 4,
+                "totalPartsPlanned", 90
+        ));
+
+        mockMvc.perform(get("/api/conversations/" + flowPromptConv.getId() + "/flow-progress")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(true))
+                .andExpect(jsonPath("$.progress.storySlug").value("chatur_kisan_jadui_aam"))
+                .andExpect(jsonPath("$.progress.completedParts").value(4))
+                .andExpect(jsonPath("$.progress.totalPartsPlanned").value(90));
     }
 
     private String login(String username, String password) throws Exception {

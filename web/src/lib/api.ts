@@ -300,6 +300,113 @@ export interface AdminFlowPricingResponseDto {
   imageCredits: number;
 }
 
+export type FlowProgressStatus = "done" | "in_progress" | "pending" | "failed";
+
+export interface FlowProgressStepDto {
+  id: number;
+  key: string;
+  title: string;
+  status: FlowProgressStatus;
+  detail: string;
+  doneCount: number;
+  totalCount: number;
+  progressPct: number;
+}
+
+export interface FlowProgressPartStagesDto {
+  script: FlowProgressStatus;
+  startFrame: FlowProgressStatus;
+  flowVideo: FlowProgressStatus;
+  audio: FlowProgressStatus;
+  qa: FlowProgressStatus;
+}
+
+export interface FlowProgressPartDto {
+  partKey: string;
+  sceneNumber: number;
+  partNumber: number;
+  label: string;
+  timeRange: string;
+  type: string;
+  speakerKind: "NARRATOR" | "DIALOGUE";
+  speakerName: string;
+  tag?: string;
+  spokenHindi: string;
+  status: FlowProgressStatus;
+  activeStage?: string;
+  cameraAngle?: string;
+  continuityMethod?: string;
+  flowDurationSec?: number | null;
+  narratorDurationSec?: number | null;
+  creditsUsed?: number;
+  qaPassed?: boolean;
+  nativeDialoguePreserved?: boolean;
+  stages: FlowProgressPartStagesDto;
+}
+
+export interface FlowProgressSceneDto {
+  sceneKey: string;
+  sceneNumber: number;
+  title: string;
+  status: FlowProgressStatus;
+  doneParts: number;
+  totalParts: number;
+  progressPct: number;
+  qaPassed?: boolean;
+  previewOutput?: string | null;
+  parts: FlowProgressPartDto[];
+}
+
+export interface FlowProgressCharacterDto {
+  id: string;
+  nameHi: string;
+  nameEn: string;
+  role: string;
+  wardrobeLock: string;
+  voiceProfile: string;
+  refPath: string;
+  status: FlowProgressStatus;
+  qaPassed: boolean;
+}
+
+export interface FlowProgressEnvironmentDto {
+  id: string;
+  nameHi: string;
+  nameEn: string;
+  description: string;
+  refPath: string;
+  status: FlowProgressStatus;
+  qaPassed: boolean;
+}
+
+export interface FlowProgressSnapshotDto {
+  conversationId: string;
+  baseConversationId: string;
+  storySlug: string;
+  titleHi: string;
+  titleEn?: string;
+  format: string;
+  model: string;
+  status: string;
+  flowProjectUrl?: string | null;
+  creditsPerPart: number;
+  totalCreditsUsed: number;
+  remainingCredits?: number | null;
+  totalScenesPlanned: number;
+  totalPartsPlanned: number;
+  completedParts: number;
+  activeParts: number;
+  overallPct: number;
+  isTurnRunning: boolean;
+  updatedAt: string;
+  characters: FlowProgressCharacterDto[];
+  environments: FlowProgressEnvironmentDto[];
+  steps: FlowProgressStepDto[];
+  scenes: FlowProgressSceneDto[];
+  finalPreviewOutput?: string | null;
+  finalPreviewQa?: Record<string, unknown> | null;
+}
+
 export interface ElevenLabsVoiceConfigDto {
   voiceId: string;
   modelId: string;
@@ -745,6 +852,10 @@ export const conversationsApi = {
     }),
   messages: (id: string) =>
     apiFetch<ChatMessageDto[]>(`/api/conversations/${id}/messages`),
+  flowProgress: (id: string) =>
+    apiFetch<{ available: boolean; progress: FlowProgressSnapshotDto | null }>(
+      `/api/conversations/${id}/flow-progress`
+    ),
   uploadAttachment: async (id: string, file: File): Promise<ChatAttachmentRef> => {
     const token = getToken();
     const form = new FormData();

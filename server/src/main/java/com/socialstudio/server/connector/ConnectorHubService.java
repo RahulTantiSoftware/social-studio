@@ -100,6 +100,7 @@ public class ConnectorHubService {
     private final AtomicReference<String> voicesFetchedAt = new AtomicReference<>(null);
     private final List<DiscoveredConversation> discoveredConversations = new CopyOnWriteArrayList<>();
     private final Map<String, LiveTurnState> liveTurns = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, Object>> flowProgressByBaseId = new ConcurrentHashMap<>();
 
     public ConnectorHubService(
             ObjectMapper objectMapper,
@@ -188,6 +189,7 @@ public class ConnectorHubService {
                 case "tts.quota" -> handleTtsQuota(root);
                 case "tts.voices" -> handleTtsVoices(root);
                 case "flow.scene_used" -> handleFlowSceneUsed(root);
+                case "flow.progress" -> handleFlowProgress(root);
                 case "workspace.training_progress" -> handleWorkspaceTrainingProgress(root);
                 case "workspace.training_done" -> handleWorkspaceTrainingDone(root);
                 default -> log.debug("Unhandled connector event type: {}", type);
@@ -366,6 +368,50 @@ public class ConnectorHubService {
         int durationSec = root.path("durationSec").asInt(8);
         String callId = root.path("callId").asString("");
         recordFlowSceneUsage(agyId, model, sceneIndex, durationSec, callId);
+    }
+
+    private String normalizeBaseConversationId(String rawId) {
+        if (rawId == null) return "";
+        return rawId.trim().replaceFirst("^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)", "");
+    }
+
+    @SuppressWarnings("unchecked")
+    private void handleFlowProgress(JsonNode root) {
+        JsonNode progressNode = root.path("progress");
+        if (progressNode == null || progressNode.isMissingNode() || !progressNode.isObject()) return;
+        String rawBase = root.path("baseConversationId").asString("");
+        if (rawBase.isBlank()) {
+            rawBase = root.path("conversationId").asString("");
+        }
+        String baseId = normalizeBaseConversationId(rawBase);
+        if (baseId.isBlank()) return;
+
+        Map<String, Object> progressMap = objectMapper.convertValue(progressNode, LinkedHashMap.class);
+        updateFlowProgress(baseId, progressMap);
+    }
+
+    public void updateFlowProgress(String rawConversationId, Map<String, Object> progressMap) {
+        String baseId = normalizeBaseConversationId(rawConversationId);
+        if (baseId.isBlank() || progressMap == null) return;
+        flowProgressByBaseId.put(baseId, progressMap);
+
+        UserConversation conv = conversationRepository.findByAgyConversationId("flow-video-" + baseId)
+                .or(() -> conversationRepository.findByAgyConversationId("flow-prompt-" + baseId))
+                .or(() -> conversationRepository.findByAgyConversationId(baseId))
+                .orElse(null);
+        if (conv != null && conv.getUser() != null) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("baseConversationId", baseId);
+            payload.put("conversationId", "flow-video-" + baseId);
+            payload.put("progress", progressMap);
+            sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "flow.progress", payload);
+        }
+    }
+
+    public Map<String, Object> getFlowProgress(String agyConversationId) {
+        String baseId = normalizeBaseConversationId(agyConversationId);
+        if (baseId.isBlank()) return null;
+        return flowProgressByBaseId.get(baseId);
     }
 
     @Transactional

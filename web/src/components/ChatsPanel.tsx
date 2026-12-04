@@ -12,12 +12,14 @@ import {
   conversationsApi,
   ElevenLabsVoiceConfigDto,
   ElevenLabsVoiceDto,
+  type FlowProgressSnapshotDto,
   getToken,
   UserDto,
   type UserFlowConfigDto,
 } from "@/lib/api";
 import { BuyCreditsModal } from "./BuyCreditsModal";
 import { FlowConfigModal } from "./FlowConfigModal";
+import { FlowProgressPanel } from "./FlowProgressPanel";
 import { getShortModelLabel, VoiceConfigModal } from "./VoiceConfigModal";
 import {
   MessageSquare,
@@ -1078,6 +1080,7 @@ export function ChatsPanel({
   connectorStatus,
   lastSseMessage,
   streamsByConv = {},
+  flowProgressByBaseId = {},
   sseConnected = false,
   refreshSignal = 0,
 }: {
@@ -1095,6 +1098,7 @@ export function ChatsPanel({
   connectorStatus: ConnectorStatusDto | null;
   lastSseMessage: { conversationId: string; message: ChatMessageDto } | null;
   streamsByConv?: Record<string, StreamState>;
+  flowProgressByBaseId?: Record<string, FlowProgressSnapshotDto>;
   sseConnected?: boolean;
   refreshSignal?: number;
 }) {
@@ -1138,6 +1142,8 @@ export function ChatsPanel({
   const [voiceCatalog, setVoiceCatalog] = useState<ElevenLabsVoiceDto[]>([]);
   const [flowModalOpen, setFlowModalOpen] = useState(false);
   const [flowConfig, setFlowConfig] = useState<UserFlowConfigDto | null>(null);
+  const [fetchedFlowProgress, setFetchedFlowProgress] =
+    useState<FlowProgressSnapshotDto | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const voiceTargetUserId =
@@ -1206,6 +1212,7 @@ export function ChatsPanel({
       setAnalyzeTraceMessages([]);
       setVideoTraceMessages([]);
       setExpandedRewriteIds({});
+      setFetchedFlowProgress(null);
       if (list.length > 0) {
         const target =
           (preferType && list.find((c) => (c.chatType || "VIDEO") === preferType)) ||
@@ -1312,7 +1319,7 @@ export function ChatsPanel({
             ) || null
           : null;
       const knownAnalyzeConv =
-        isAdmin && isHubConv
+        isAdmin && (isHubConv || (isFlowConv && conv.chatType !== anType))
           ? candidateList.find(
               (c) => c.chatType === anType && c.userId === conv.userId
             ) || null
@@ -1333,24 +1340,38 @@ export function ChatsPanel({
       const videoTracePromise = knownVideoConv
         ? conversationsApi.messages(knownVideoConv.id).catch(() => null)
         : Promise.resolve(null);
+      const flowProgressPromise = isFlowConv
+        ? conversationsApi.flowProgress(conv.id).catch(() => null)
+        : Promise.resolve(null);
 
-      const [fetched, freshList, peFetched, analyzeTraceFetched, videoTraceFetched] = await Promise.all([
+      const [
+        fetched,
+        freshList,
+        peFetched,
+        analyzeTraceFetched,
+        videoTraceFetched,
+        flowProgressRes,
+      ] = await Promise.all([
         conversationsApi.messages(conv.id),
         listPromise.catch(() => null),
         pePromise,
         analyzeTracePromise,
         videoTracePromise,
+        flowProgressPromise,
       ]);
       // Guard against stale async response if user already switched tabs or channels
       const sameChannel =
         !viewingUserIdRef.current || !ownerUid || viewingUserIdRef.current === ownerUid;
       if (activeConvIdRef.current === conv.id && sameChannel) {
         setMessages(fetched);
+        setFetchedFlowProgress(
+          isFlowConv && flowProgressRes?.available ? flowProgressRes.progress : null
+        );
         if (peFetched) {
           setPromptEngMessages(peFetched);
         } else if (isAdmin && isMainConv && freshList) {
           const freshPe = freshList.find(
-            (c) => c.chatType === "PROMPT_ENGINEER" && c.userId === conv.userId
+            (c) => c.chatType === peType && c.userId === conv.userId
           );
           if (freshPe) {
             conversationsApi
@@ -1361,11 +1382,11 @@ export function ChatsPanel({
               .catch(() => {});
           }
         }
-        if (analyzeTraceFetched) {
-          setAnalyzeTraceMessages(analyzeTraceFetched);
-        }
+        setAnalyzeTraceMessages(analyzeTraceFetched || []);
         if (videoTraceFetched) {
           setVideoTraceMessages(videoTraceFetched);
+        } else if (!isHubConv) {
+          setVideoTraceMessages([]);
         }
         if (freshList) {
           setConversations(freshList);
@@ -1419,8 +1440,11 @@ export function ChatsPanel({
     }
     if (!selected) return;
     if (isAdmin) {
+      const selFlow = Boolean(selected.chatType?.startsWith("FLOW_"));
       const peConv = conversations.find(
-        (c) => c.chatType === "PROMPT_ENGINEER" && c.userId === selected.userId
+        (c) =>
+          c.chatType === (selFlow ? "FLOW_PROMPT" : "PROMPT_ENGINEER") &&
+          c.userId === selected.userId
       );
       if (peConv && lastSseMessage.conversationId === peConv.id) {
         setPromptEngMessages((prev) =>
@@ -1430,7 +1454,9 @@ export function ChatsPanel({
         );
       }
       const anConv = conversations.find(
-        (c) => c.chatType === "ANALYZE" && c.userId === selected.userId
+        (c) =>
+          c.chatType === (selFlow ? "FLOW_ANALYZE" : "ANALYZE") &&
+          c.userId === selected.userId
       );
       if (anConv && lastSseMessage.conversationId === anConv.id) {
         setAnalyzeTraceMessages((prev) =>
@@ -1440,7 +1466,9 @@ export function ChatsPanel({
         );
       }
       const vidConv = conversations.find(
-        (c) => (c.chatType || "VIDEO") === "VIDEO" && c.userId === selected.userId
+        (c) =>
+          (c.chatType || "VIDEO") === (selFlow ? "FLOW_VIDEO" : "VIDEO") &&
+          c.userId === selected.userId
       );
       if (vidConv && lastSseMessage.conversationId === vidConv.id) {
         setVideoTraceMessages((prev) =>
@@ -1593,12 +1621,18 @@ export function ChatsPanel({
           isAdmin && ownerUid && ownerUid !== user?.id
             ? conversationsApi.listForUserAdmin(ownerUid)
             : conversationsApi.list();
-        const [list, latest] = await Promise.all([
+        const [list, latest, fpRes] = await Promise.all([
           listPromise,
           conversationsApi.messages(convId),
+          selected.chatType?.startsWith("FLOW_")
+            ? conversationsApi.flowProgress(convId).catch(() => null)
+            : Promise.resolve(null),
         ]);
         if (activeConvIdRef.current !== convId) return;
         if (ownerUid && viewingUserIdRef.current && viewingUserIdRef.current !== ownerUid) return;
+        if (fpRes?.available && fpRes.progress) {
+          setFetchedFlowProgress(fpRes.progress);
+        }
         setConversations(list);
         const fresh = list.find((c) => c.id === convId);
         if (fresh) {
@@ -2003,6 +2037,21 @@ export function ChatsPanel({
     const visibleMessages = isAdmin
       ? messages
       : messages.filter((m) => !isLegacyPromptDebugMessage(m));
+    const selectedBaseAgyId = (selected.agyConversationId || "").replace(
+      /^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/,
+      ""
+    );
+    const sseFlowProgress =
+      isFlowMode && selectedBaseAgyId
+        ? flowProgressByBaseId[selectedBaseAgyId] ?? null
+        : null;
+    const activeFlowProgress = !isFlowMode
+      ? null
+      : sseFlowProgress && fetchedFlowProgress
+      ? (sseFlowProgress.updatedAt || "") >= (fetchedFlowProgress.updatedAt || "")
+        ? sseFlowProgress
+        : fetchedFlowProgress
+      : sseFlowProgress || fetchedFlowProgress;
     const promptRewritesByMsgId = isAdmin
       ? isPromptEngTab
         ? matchHubRoutedTraces(messages, analyzeTraceMessages, videoTraceMessages)
@@ -2266,6 +2315,25 @@ export function ChatsPanel({
           <div className="shrink-0 break-words [overflow-wrap:anywhere] rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
             {error || streamErrorHere}
           </div>
+        )}
+
+        {/* Antigravity-Style Live Hierarchical Step & Scene/Part Progress Panel (Google Flow Studio) */}
+        {isFlowMode && (
+          <FlowProgressPanel
+            progress={activeFlowProgress}
+            messages={visibleMessages}
+            extraScriptMessages={analyzeTraceMessages}
+            isRunning={
+              isStreamingHere ||
+              Boolean(flowVideoConv && isConversationRunning(flowVideoConv))
+            }
+            onQuickPrompt={(promptText, noticeText) => {
+              setPromptInput(promptText);
+              setHandoffNotice(noticeText);
+              setTimeout(() => setHandoffNotice(null), 5000);
+              setTimeout(() => textareaRef.current?.focus(), 60);
+            }}
+          />
         )}
 
         {/* Independent Full-Width Scrollable Messages Feed (Reels rail floats cleanly over edge) */}

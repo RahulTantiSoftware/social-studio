@@ -31,6 +31,10 @@ import {
   startTtsProxy,
 } from "./ttsProxy.js";
 import { startFlowProxy } from "./flowProxy.js";
+import {
+  resetReportedFlowProgress,
+  scanLinkedFlowProgress,
+} from "./flowProgressWatcher.js";
 
 const SERVER_WS_URL =
   process.env.SERVER_WS_URL || "ws://localhost:8080/ws/connector";
@@ -377,8 +381,9 @@ function connect() {
   ws.on("open", () => {
     console.log("[connector] Connected to Cloud Server!");
     reconnectDelayMs = 2000;
-    // Reconcile all latest videos with server after any disconnect/restart
+    // Reconcile all latest videos & Flow progress manifests with server after any disconnect/restart
     resetReportedMedia();
+    resetReportedFlowProgress();
 
     const allConversations = discoverAllAvailableConversations();
     const recentConversations = allConversations.slice(0, 100);
@@ -409,6 +414,9 @@ function connect() {
         getMappedCliSession,
         isChannelBusy
       ).catch(() => {});
+      try {
+        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendJson);
+      } catch {}
     }, 3000);
 
     // Push live ElevenLabs remaining quota + voice catalog immediately on connect + refresh quota every 5 min

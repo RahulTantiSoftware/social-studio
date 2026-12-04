@@ -9,6 +9,7 @@ import {
   clearAuth,
   connectorApi,
   ConnectorStatusDto,
+  type FlowProgressSnapshotDto,
   getToken,
   saveAuth,
   UserDto,
@@ -49,6 +50,9 @@ export default function HomePage() {
   } | null>(null);
   const [streamsByConv, setStreamsByConv] = useState<
     Record<string, StreamState>
+  >({});
+  const [flowProgressByBaseId, setFlowProgressByBaseId] = useState<
+    Record<string, FlowProgressSnapshotDto>
   >({});
   const [sseConnected, setSseConnected] = useState(false);
   const [mediaRefresh, setMediaRefresh] = useState(0);
@@ -234,6 +238,19 @@ export default function HomePage() {
     });
     es.addEventListener("elevenlabs.quota", () => {
       setAdminRefresh((n) => n + 1);
+    });
+    es.addEventListener("flow.progress", (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        const baseId = String(data.baseConversationId || "").trim();
+        if (!baseId || !data.progress) return;
+        setFlowProgressByBaseId((prev) => ({
+          ...prev,
+          [baseId]: data.progress as FlowProgressSnapshotDto,
+        }));
+      } catch {
+        // ignore
+      }
     });
     es.addEventListener("credit.updated", (ev) => {
       setAdminRefresh((n) => n + 1);
@@ -447,6 +464,7 @@ export default function HomePage() {
             connectorStatus={connectorStatus}
             lastSseMessage={lastSseMessage}
             streamsByConv={streamsByConv}
+            flowProgressByBaseId={flowProgressByBaseId}
             sseConnected={sseConnected}
             refreshSignal={chatRefresh}
           />
