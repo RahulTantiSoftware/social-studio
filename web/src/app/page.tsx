@@ -12,6 +12,7 @@ import {
   type FlowProgressSnapshotDto,
   getToken,
   saveAuth,
+  type StudioScope,
   UserDto,
 } from "@/lib/api";
 import { TeamPanel } from "@/components/TeamPanel";
@@ -72,14 +73,19 @@ export default function HomePage() {
     text: string;
   } | null>(null);
   const [pendingPickId, setPendingPickId] = useState<string | null>(null);
+  const [socialStudio, setSocialStudio] = useState<StudioScope>("MOTION");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const reqTab = params.get("tab") as Tab | null;
+    const reqStudio = (params.get("studio") || "").trim().toUpperCase();
     const connected = params.get("connected");
     const oauthErr = params.get("oauth_error");
     const pick = params.get("pick");
+    if (reqStudio === "FLOW" || reqStudio === "MOTION") {
+      setSocialStudio(reqStudio);
+    }
     if (reqTab && ["chats", "videos", "social", "team"].includes(reqTab)) {
       setTab(reqTab);
     }
@@ -89,9 +95,10 @@ export default function HomePage() {
       window.history.replaceState({}, "", "/");
     } else if (connected) {
       setTab("social");
+      const studioLabel = reqStudio === "FLOW" ? "Google Flow" : "Motion Studio";
       setOauthNotice({
         type: "success",
-        text: `${connected} connected! Your encrypted OAuth token has been saved securely.`,
+        text: `${connected} connected for ${studioLabel}! Your encrypted OAuth token has been saved securely.`,
       });
       window.history.replaceState({}, "", "/");
     } else if (oauthErr) {
@@ -474,12 +481,15 @@ export default function HomePage() {
           <VideosPanel
             refreshSignal={mediaRefresh}
             isAdmin={user.role === "ADMIN"}
+            flowStudioEnabled={Boolean(user.flowStudioEnabled)}
           />
         )}
 
         {tab === "social" && (
           <SocialPanel
             isAdmin={user.role === "ADMIN"}
+            flowStudioEnabled={Boolean(user.flowStudioEnabled)}
+            initialStudio={socialStudio}
             oauthNotice={oauthNotice}
             pendingPickId={pendingPickId}
             onPickComplete={(connectedName) => {

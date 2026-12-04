@@ -34,7 +34,7 @@ public class SocialOAuthService {
 
     private static final Logger log = LoggerFactory.getLogger(SocialOAuthService.class);
 
-    public record StatePayload(String userId, SocialAccount.Platform platform, long exp) {}
+    public record StatePayload(String userId, SocialAccount.Platform platform, long exp, String studioScope) {}
 
     public record OAuthCandidate(String id, String name, String subtitle, String accessToken) {}
 
@@ -42,12 +42,13 @@ public class SocialOAuthService {
             String pickId,
             String userId,
             SocialAccount.Platform platform,
+            String studioScope,
             List<OAuthCandidate> candidates,
             Instant tokenExpiresAt,
             Instant createdAt
     ) {}
 
-    public record OAuthCallbackOutcome(SocialAccount connectedAccount, String pendingPickId) {}
+    public record OAuthCallbackOutcome(SocialAccount connectedAccount, String pendingPickId, String studioScope) {}
 
     private final Map<String, PendingOAuthSelection> pendingSelections = new ConcurrentHashMap<>();
 
@@ -161,8 +162,13 @@ public class SocialOAuthService {
     }
 
     public String createSignedState(String userId, SocialAccount.Platform platform) {
+        return createSignedState(userId, platform, SocialAccount.SCOPE_MOTION);
+    }
+
+    public String createSignedState(String userId, SocialAccount.Platform platform, String studioScope) {
         long exp = Instant.now().getEpochSecond() + 600;
-        String payload = userId + "|" + platform.name() + "|" + exp + "|" + UUID.randomUUID();
+        String scope = SocialAccount.normalizeScope(studioScope);
+        String payload = userId + "|" + platform.name() + "|" + exp + "|" + UUID.randomUUID() + "|" + scope;
         String b64 = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(payload.getBytes(StandardCharsets.UTF_8));
         return b64 + "." + sign(b64);
@@ -183,13 +189,18 @@ public class SocialOAuthService {
             if (fields.length < 3) return Optional.empty();
             long exp = Long.parseLong(fields[2]);
             if (Instant.now().getEpochSecond() > exp) return Optional.empty();
-            return Optional.of(new StatePayload(fields[0], SocialAccount.Platform.valueOf(fields[1]), exp));
+            String scope = fields.length >= 5 ? SocialAccount.normalizeScope(fields[4]) : SocialAccount.SCOPE_MOTION;
+            return Optional.of(new StatePayload(fields[0], SocialAccount.Platform.valueOf(fields[1]), exp, scope));
         } catch (Exception e) {
             return Optional.empty();
         }
     }
 
     public String buildAuthorizationUrl(User user, SocialAccount.Platform platform) {
+        return buildAuthorizationUrl(user, platform, SocialAccount.SCOPE_MOTION);
+    }
+
+    public String buildAuthorizationUrl(User user, SocialAccount.Platform platform, String studioScope) {
         if (!isProviderConfigured(platform)) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -198,7 +209,7 @@ public class SocialOAuthService {
                             : "Set META_APP_ID and META_APP_SECRET first"
             );
         }
-        String state = createSignedState(user.getId(), platform);
+        String state = createSignedState(user.getId(), platform, studioScope);
         String redirect = enc(callbackUri(platform));
 
         return switch (platform) {
@@ -273,15 +284,16 @@ public class SocialOAuthService {
 
         User user = userRepository.findById(verified.userId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        String studioScope = SocialAccount.normalizeScope(verified.studioScope());
 
         try {
             return switch (platform) {
-                case YOUTUBE -> new OAuthCallbackOutcome(exchangeYouTubeCode(user, code), null);
-                case GOOGLE_DRIVE -> new OAuthCallbackOutcome(exchangeGoogleDriveCode(user, code), null);
+                case YOUTUBE -> new OAuthCallbackOutcome(exchangeYouTubeCode(user, code, studioScope), null, studioScope);
+                case GOOGLE_DRIVE -> new OAuthCallbackOutcome(exchangeGoogleDriveCode(user, code, studioScope), null, studioScope);
                 case INSTAGRAM -> isDirectInstagramLoginConfigured()
-                        ? new OAuthCallbackOutcome(exchangeDirectInstagramCode(user, code), null)
-                        : exchangeMetaCodeWithPicker(user, platform, code);
-                case FACEBOOK -> exchangeMetaCodeWithPicker(user, platform, code);
+                        ? new OAuthCallbackOutcome(exchangeDirectInstagramCode(user, code, studioScope), null, studioScope)
+                        : exchangeMetaCodeWithPicker(user, platform, code, studioScope);
+                case FACEBOOK -> exchangeMetaCodeWithPicker(user, platform, code, studioScope);
             };
         } catch (ResponseStatusException e) {
             throw e;
@@ -323,7 +335,8 @@ public class SocialOAuthService {
                 chosen.name(),
                 chosen.accessToken(),
                 null,
-                sel.tokenExpiresAt()
+                sel.tokenExpiresAt(),
+                sel.studioScope()
         );
     }
 
@@ -342,14 +355,35 @@ public class SocialOAuthService {
             String refreshToken,
             Instant expiresAt
     ) {
-        SocialAccount account = socialAccountRepository
-                .findByUserIdAndPlatformAndPlatformAccountId(user.getId(), platform, platformAccountId)
+        return saveEncryptedAccount(
+                user, platform, platformAccountId, accountName, accessToken, refreshToken, expiresAt, SocialAccount.SCOPE_MOTION
+        );
+    }
+
+    @Transactional
+    public SocialAccount saveEncryptedAccount(
+            User user,
+            SocialAccount.Platform platform,
+            String platformAccountId,
+            String accountName,
+            String accessToken,
+            String refreshToken,
+            Instant expiresAt,
+            String studioScope
+    ) {
+        String normalizedScope = SocialAccount.normalizeScope(studioScope);
+        SocialAccount account = socialAccountRepository.findByUserId(user.getId()).stream()
+                .filter(a -> a.getPlatform() == platform
+                        && Objects.equals(a.getPlatformAccountId(), platformAccountId)
+                        && normalizedScope.equals(a.getStudioScope()))
+                .findFirst()
                 .orElseGet(SocialAccount::new);
 
         account.setUser(user);
         account.setPlatform(platform);
         account.setPlatformAccountId(platformAccountId);
         account.setAccountName(accountName);
+        account.setStudioScope(normalizedScope);
         account.setAccessTokenEnc(cryptoService.encrypt(accessToken));
         if (refreshToken != null && !refreshToken.isBlank()) {
             account.setRefreshTokenEnc(cryptoService.encrypt(refreshToken));
@@ -395,7 +429,7 @@ public class SocialOAuthService {
         return current;
     }
 
-    private SocialAccount exchangeYouTubeCode(User user, String code) throws Exception {
+    private SocialAccount exchangeYouTubeCode(User user, String code, String studioScope) throws Exception {
         String body = "code=" + enc(code)
                 + "&client_id=" + enc(googleClientId)
                 + "&client_secret=" + enc(googleClientSecret)
@@ -422,11 +456,11 @@ public class SocialOAuthService {
 
         return saveEncryptedAccount(
                 user, SocialAccount.Platform.YOUTUBE, channelId, channelTitle,
-                accessToken, refreshToken, Instant.now().plusSeconds(expiresIn)
+                accessToken, refreshToken, Instant.now().plusSeconds(expiresIn), studioScope
         );
     }
 
-    private SocialAccount exchangeGoogleDriveCode(User user, String code) throws Exception {
+    private SocialAccount exchangeGoogleDriveCode(User user, String code, String studioScope) throws Exception {
         String body = "code=" + enc(code)
                 + "&client_id=" + enc(googleClientId)
                 + "&client_secret=" + enc(googleClientSecret)
@@ -447,11 +481,11 @@ public class SocialOAuthService {
 
         return saveEncryptedAccount(
                 user, SocialAccount.Platform.GOOGLE_DRIVE, driveAccountId, email,
-                accessToken, refreshToken, Instant.now().plusSeconds(expiresIn)
+                accessToken, refreshToken, Instant.now().plusSeconds(expiresIn), studioScope
         );
     }
 
-    private SocialAccount exchangeDirectInstagramCode(User user, String code) throws Exception {
+    private SocialAccount exchangeDirectInstagramCode(User user, String code, String studioScope) throws Exception {
         // Strip trailing #_ if Instagram appended fragment artifact
         String cleanCode = code.replaceAll("#_$", "");
         String body = "client_id=" + enc(instagramAppId)
@@ -487,11 +521,11 @@ public class SocialOAuthService {
 
         return saveEncryptedAccount(
                 user, SocialAccount.Platform.INSTAGRAM, igUserId, "@" + igUsername,
-                longToken, null, Instant.now().plusSeconds(expiresIn)
+                longToken, null, Instant.now().plusSeconds(expiresIn), studioScope
         );
     }
 
-    private OAuthCallbackOutcome exchangeMetaCodeWithPicker(User user, SocialAccount.Platform platform, String code) throws Exception {
+    private OAuthCallbackOutcome exchangeMetaCodeWithPicker(User user, SocialAccount.Platform platform, String code, String studioScope) throws Exception {
         String tokenUrl = "https://graph.facebook.com/v21.0/oauth/access_token"
                 + "?client_id=" + enc(metaAppId)
                 + "&redirect_uri=" + enc(callbackUri(platform))
@@ -590,16 +624,16 @@ public class SocialOAuthService {
                 OAuthCandidate c = igCandidates.get(0);
                 SocialAccount saved = saveEncryptedAccount(
                         user, SocialAccount.Platform.INSTAGRAM, c.id(), c.name(),
-                        c.accessToken(), null, expiresAt
+                        c.accessToken(), null, expiresAt, studioScope
                 );
-                return new OAuthCallbackOutcome(saved, null);
+                return new OAuthCallbackOutcome(saved, null, studioScope);
             }
             purgeExpiredSelections();
             String pickId = UUID.randomUUID().toString();
             pendingSelections.put(pickId, new PendingOAuthSelection(
-                    pickId, user.getId(), SocialAccount.Platform.INSTAGRAM, igCandidates, expiresAt, Instant.now()
+                    pickId, user.getId(), SocialAccount.Platform.INSTAGRAM, studioScope, igCandidates, expiresAt, Instant.now()
             ));
-            return new OAuthCallbackOutcome(null, pickId);
+            return new OAuthCallbackOutcome(null, pickId, studioScope);
         }
 
         // FACEBOOK: If multiple Pages exist, let the user choose their exact Page on mobile!
@@ -616,17 +650,17 @@ public class SocialOAuthService {
             OAuthCandidate c = fbCandidates.get(0);
             SocialAccount saved = saveEncryptedAccount(
                     user, SocialAccount.Platform.FACEBOOK, c.id(), c.name(),
-                    c.accessToken(), null, expiresAt
+                    c.accessToken(), null, expiresAt, studioScope
             );
-            return new OAuthCallbackOutcome(saved, null);
+            return new OAuthCallbackOutcome(saved, null, studioScope);
         }
 
         purgeExpiredSelections();
         String pickId = UUID.randomUUID().toString();
         pendingSelections.put(pickId, new PendingOAuthSelection(
-                pickId, user.getId(), SocialAccount.Platform.FACEBOOK, fbCandidates, expiresAt, Instant.now()
+                pickId, user.getId(), SocialAccount.Platform.FACEBOOK, studioScope, fbCandidates, expiresAt, Instant.now()
         ));
-        return new OAuthCallbackOutcome(null, pickId);
+        return new OAuthCallbackOutcome(null, pickId, studioScope);
     }
 
     private JsonNode postForm(String url, String formBody) throws Exception {

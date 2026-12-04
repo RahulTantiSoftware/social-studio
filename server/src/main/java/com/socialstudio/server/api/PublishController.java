@@ -185,18 +185,31 @@ public class PublishController {
             mediaAssetRepository.save(media);
         }
 
-        // Route Upload Now into the main Prompt Hub chat (`prompt-eng-<baseId>`) so Creators & Admin see
-        // the upload request, progress, SEO package, and live links in the main Prompt chat (while executing in Video CLI).
+        // Route Upload Now into the matching Studio's Prompt Hub chat (`flow-prompt-<rawBase>` for Flow videos,
+        // `prompt-eng-<baseId>` for Motion videos) so Creators & Admin see progress and live links in the exact studio!
         String baseVideoAgyId = videoConv.getAgyConversationId();
+        boolean isFlowMedia = SocialAccount.SCOPE_FLOW.equals(media.resolveStudioScope())
+                || (baseVideoAgyId != null && baseVideoAgyId.startsWith("flow-video-"));
+        String rawBaseId = (baseVideoAgyId != null && baseVideoAgyId.startsWith("flow-video-"))
+                ? baseVideoAgyId.substring("flow-video-".length())
+                : baseVideoAgyId;
         final String ownerId = videoConv.getUser().getId();
-        UserConversation promptHubConv = conversationRepository.findByAgyConversationId("prompt-eng-" + baseVideoAgyId)
-                .orElseGet(() -> conversationRepository.findByUserIdOrderByLinkedAtDesc(ownerId).stream()
-                        .filter(c -> "PROMPT_ENGINEER".equalsIgnoreCase(c.getChatType())
-                                || (c.getAgyConversationId() != null && c.getAgyConversationId().startsWith("prompt-eng-")))
-                        .findFirst()
-                        .orElse(null));
+        UserConversation promptHubConv = isFlowMedia
+                ? conversationRepository.findByAgyConversationId("flow-prompt-" + rawBaseId)
+                    .orElseGet(() -> conversationRepository.findByUserIdOrderByLinkedAtDesc(ownerId).stream()
+                            .filter(c -> "FLOW_PROMPT".equalsIgnoreCase(c.getChatType())
+                                    || (c.getAgyConversationId() != null && c.getAgyConversationId().startsWith("flow-prompt-")))
+                            .findFirst()
+                            .orElse(null))
+                : conversationRepository.findByAgyConversationId("prompt-eng-" + baseVideoAgyId)
+                    .orElseGet(() -> conversationRepository.findByUserIdOrderByLinkedAtDesc(ownerId).stream()
+                            .filter(c -> "PROMPT_ENGINEER".equalsIgnoreCase(c.getChatType())
+                                    || (c.getAgyConversationId() != null && c.getAgyConversationId().startsWith("prompt-eng-")))
+                            .findFirst()
+                            .orElse(null));
         boolean usePromptHub = promptHubConv != null;
         UserConversation conv = usePromptHub ? promptHubConv : videoConv;
+        String mediaStudioScope = isFlowMedia ? SocialAccount.SCOPE_FLOW : SocialAccount.SCOPE_MOTION;
 
         List<String> targetLabels = new ArrayList<>();
         List<String> targetPlatforms = new ArrayList<>();
@@ -226,8 +239,10 @@ public class PublishController {
                 if (targetPlatforms.contains(normalized)) continue;
                 targetPlatforms.add(normalized);
 
+                // Strictly prefer the social account connected under this video's studioScope (FLOW vs MOTION)
                 SocialAccount matched = userAccounts.stream()
-                        .filter(a -> a.getPlatform().name().equalsIgnoreCase(normalized))
+                        .filter(a -> a.getPlatform().name().equalsIgnoreCase(normalized)
+                                && mediaStudioScope.equals(a.getStudioScope()))
                         .findFirst()
                         .orElse(null);
                 if (matched != null) {
@@ -322,7 +337,10 @@ public class PublishController {
             if (usePromptHub) {
                 payload.put("baseVideoConversationId", baseVideoAgyId);
                 payload.put("videoModel", videoModel);
-                payload.put("analyzeConversationId", "analyze-" + baseVideoAgyId);
+                payload.put("analyzeConversationId", isFlowMedia ? ("flow-analyze-" + rawBaseId) : ("analyze-" + baseVideoAgyId));
+                if (isFlowMedia) {
+                    payload.put("flowMode", true);
+                }
             }
             dispatched = connectorHubService.sendToConnector(payload);
             if (!dispatched) {
@@ -435,11 +453,14 @@ public class PublishController {
     private boolean isVideoConversation(UserConversation conv) {
         if (conv == null) return false;
         String agyId = conv.getAgyConversationId();
-        if (agyId != null && (agyId.startsWith("analyze-") || agyId.startsWith("prompt-eng-"))) {
+        if (agyId != null && (agyId.startsWith("analyze-") || agyId.startsWith("prompt-eng-")
+                || agyId.startsWith("flow-analyze-") || agyId.startsWith("flow-prompt-"))) {
             return false;
         }
         String type = conv.getChatType();
-        return type == null || type.isBlank() || "VIDEO".equalsIgnoreCase(type);
+        return type == null || type.isBlank()
+                || "VIDEO".equalsIgnoreCase(type)
+                || "FLOW_VIDEO".equalsIgnoreCase(type);
     }
 
     private UserConversation findVideoConversationForUser(String userId) {

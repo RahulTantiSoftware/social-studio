@@ -8,6 +8,13 @@ import java.util.UUID;
 @Table(name = "social_accounts")
 public class SocialAccount {
 
+    public static final String SCOPE_MOTION = "MOTION";
+    public static final String SCOPE_FLOW = "FLOW";
+
+    public static String normalizeScope(String raw) {
+        return SCOPE_FLOW.equalsIgnoreCase(raw == null ? "" : raw.trim()) ? SCOPE_FLOW : SCOPE_MOTION;
+    }
+
     public enum Platform {
         YOUTUBE, INSTAGRAM, FACEBOOK, GOOGLE_DRIVE
     }
@@ -47,6 +54,9 @@ public class SocialAccount {
     @Column(nullable = false, length = 20)
     private Status status = Status.CONNECTED;
 
+    @Column(length = 16)
+    private String studioScope = SCOPE_MOTION;
+
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
 
@@ -73,4 +83,7 @@ public class SocialAccount {
 
     public Status getStatus() { return status; }
     public void setStatus(Status status) { this.status = status; }
+
+    public String getStudioScope() { return normalizeScope(studioScope); }
+    public void setStudioScope(String studioScope) { this.studioScope = normalizeScope(studioScope); }
 }

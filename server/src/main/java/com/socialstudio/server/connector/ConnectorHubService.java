@@ -775,11 +775,13 @@ public class ConnectorHubService {
         UserConversation conv = convOpt.get();
         String normIncoming = normalizePathKey(localFilePath);
 
-        // Server-side defense-in-depth: any video inside /flow_output/ or /flow_videos/ ALWAYS belongs
-        // exclusively to the user's FLOW_VIDEO chat (never Motion Studio's VIDEO / PROMPT_ENGINEER!)
+        // Server-side defense-in-depth: any video inside /google_flow/, /flow_output/, or /flow_videos/
+        // ALWAYS belongs exclusively to the user's FLOW_VIDEO chat (never Motion Studio's VIDEO / PROMPT_ENGINEER!)
         if (conv.getAgyConversationId() != null
                 && !conv.getAgyConversationId().startsWith("flow-video-")
-                && (normIncoming.contains("/flow_output/")
+                && (normIncoming.contains("/google_flow/")
+                    || normIncoming.contains("/flow_projects/")
+                    || normIncoming.contains("/flow_output/")
                     || normIncoming.contains("/flow_outputs/")
                     || normIncoming.contains("/flow_videos/"))) {
             String rawBase = normalizeBaseConversationId(conv.getAgyConversationId());
@@ -796,18 +798,29 @@ public class ConnectorHubService {
                 .findFirst()
                 .orElse(null);
 
-        Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccount(conv.getUser().getId());
+        boolean isFlowUpload = (conv.getAgyConversationId() != null && conv.getAgyConversationId().startsWith("flow-"))
+                || (conv.getChatType() != null && conv.getChatType().toUpperCase().startsWith("FLOW_"))
+                || normIncoming.contains("/google_flow/")
+                || normIncoming.contains("/flow_projects/")
+                || normIncoming.contains("/flow_output/")
+                || normIncoming.contains("/flow_outputs/")
+                || normIncoming.contains("/flow_videos/");
+        String targetStudioScope = isFlowUpload ? SocialAccount.SCOPE_FLOW : SocialAccount.SCOPE_MOTION;
+
+        Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccount(conv.getUser().getId(), targetStudioScope);
         boolean alreadyInDrive = existing != null && GoogleDriveStorageService.isDriveKey(existing.getR2VideoKey());
         Instant generatedAt = (fileModifiedAtMs != null && fileModifiedAtMs > 0)
                 ? Instant.ofEpochMilli(fileModifiedAtMs)
                 : Instant.now();
 
         // Prevent duplicate concurrent Google Drive upload sessions while an identical file is already uploading
+        // (allow up to 30 min for large 500MB-2GB 15-scene long-form resumable chunked uploads!)
+        long inFlightWindowSec = (fileSizeBytes != null && fileSizeBytes > 100L * 1024 * 1024) ? 1800L : 180L;
         if (existing != null
                 && existing.getSyncStatus() == MediaAsset.SyncStatus.UPLOADING
                 && Objects.equals(existing.getFileSizeBytes(), fileSizeBytes)
                 && existing.getUpdatedAt() != null
-                && existing.getUpdatedAt().isAfter(Instant.now().minusSeconds(90))) {
+                && existing.getUpdatedAt().isAfter(Instant.now().minusSeconds(inFlightWindowSec))) {
             log.info("Skipping duplicate in-flight upload init for {} ({})", extractFileName(localFilePath), existing.getId());
             return Map.of();
         }
@@ -844,6 +857,7 @@ public class ConnectorHubService {
         asset.setFps(fps);
         asset.setVideoCodec(videoCodec);
         asset.setAudioCodec(audioCodec);
+        asset.setStudioScope(targetStudioScope);
         asset.setResolution(resolution);
         asset.setAspectRatio(aspectRatio);
         asset.setCreatedAt(generatedAt);
@@ -858,6 +872,7 @@ public class ConnectorHubService {
                 String videoPutUrl = googleDriveStorageService.initiateResumableUpload(driveAcc, baseName, "video/mp4");
                 String thumbPutUrl = googleDriveStorageService.initiateResumableUpload(driveAcc, thumbName, "image/jpeg");
                 asset.setStorageProvider("GOOGLE_DRIVE");
+                asset.setDriveAccountId(driveAcc.getId());
                 MediaAsset saved = mediaAssetRepository.save(asset);
                 return Map.of(
                         "type", "media.upload_url",
@@ -962,7 +977,7 @@ public class ConnectorHubService {
             MediaAsset saved = mediaAssetRepository.save(asset);
 
             if (success) {
-                Optional<SocialAccount> driveAccOpt = googleDriveStorageService.findDriveAccount(saved.getUser().getId());
+                Optional<SocialAccount> driveAccOpt = googleDriveStorageService.findDriveAccountForAsset(saved);
 
                 // Clean up orphaned previous Google Drive copy when the same MediaAsset was re-uploaded
                 if (driveAccOpt.isPresent()) {
@@ -1174,26 +1189,35 @@ public class ConnectorHubService {
         String clean = parentDirLower.replace('\\', '/').replaceAll("^/+|/+$", "");
         String[] parts = clean.split("/");
         // Check Linux /workspace/<Channel>/... layout
+        Set<String> sharedRootFolders = Set.of("output", "outputs", "flow_output", "flow_outputs", "flow_videos", "google_flow", "flow_projects", "reels", "shorts", "short", "videos");
         if (parts.length >= 2 && "workspace".equals(parts[0])) {
             if (parts.length == 2) return false; // /workspace/<Channel>
-            if (parts.length == 3 && Set.of("output", "outputs", "flow_output", "flow_outputs", "flow_videos", "reels", "shorts", "short", "videos").contains(parts[2])) {
-                return false; // /workspace/<Channel>/output or /flow_output
+            if (parts.length == 3 && sharedRootFolders.contains(parts[2])) {
+                return false; // /workspace/<Channel>/output or /flow_output or /google_flow
             }
-            return true; // /workspace/<Channel>/<topic_slug> or /workspace/<Channel>/<topic_slug>/output
+            if (parts.length == 4 && ("google_flow".equals(parts[2]) || "flow_projects".equals(parts[2]))
+                    && Set.of("output", "outputs", "final", "_shared_assets").contains(parts[3])) {
+                return false;
+            }
+            return true; // /workspace/<Channel>/<topic_slug> or /workspace/<Channel>/google_flow/<YYYY-MM_video_slug>/final
         }
         // Check Windows D:/Social Studio/<Channel>/... layout
         for (int i = 0; i < parts.length; i++) {
             if ("social studio".equals(parts[i])) {
                 int relLen = parts.length - (i + 1); // segments after "social studio"
                 if (relLen <= 1) return false; // <Channel>
-                if (relLen == 2 && Set.of("output", "outputs", "flow_output", "flow_outputs", "flow_videos", "reels", "shorts", "short", "videos").contains(parts[i + 2])) {
-                    return false; // <Channel>/output or /flow_output
+                if (relLen == 2 && sharedRootFolders.contains(parts[i + 2])) {
+                    return false; // <Channel>/output or /flow_output or /google_flow
+                }
+                if (relLen == 3 && ("google_flow".equals(parts[i + 2]) || "flow_projects".equals(parts[i + 2]))
+                        && Set.of("output", "outputs", "final", "_shared_assets").contains(parts[i + 3])) {
+                    return false;
                 }
                 return true;
             }
         }
         // Generic fallback: if the last segment is "output" at depth <= 2, treat as shared
-        return parts.length >= 3 && !Set.of("output", "outputs", "flow_output", "flow_outputs", "flow_videos", "reels", "shorts").contains(parts[parts.length - 1]);
+        return parts.length >= 3 && !sharedRootFolders.contains(parts[parts.length - 1]);
     }
 
     public LiveTurnState getLiveTurn(String agyConversationId) {

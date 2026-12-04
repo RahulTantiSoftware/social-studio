@@ -45,6 +45,12 @@ public class MediaAsset {
     @Column(length = 500)
     private String driveWebUrl;
 
+    @Column(length = 36)
+    private String driveAccountId;
+
+    @Column(length = 16)
+    private String studioScope;
+
     private Integer durationSec;
 
     private Long fileSizeBytes;
@@ -101,6 +107,39 @@ public class MediaAsset {
 
     public String getDriveWebUrl() { return driveWebUrl; }
     public void setDriveWebUrl(String driveWebUrl) { this.driveWebUrl = driveWebUrl; }
+
+    public String getDriveAccountId() { return driveAccountId; }
+    public void setDriveAccountId(String driveAccountId) { this.driveAccountId = driveAccountId; }
+
+    public String getStudioScope() { return studioScope; }
+    public void setStudioScope(String studioScope) {
+        this.studioScope = studioScope == null || studioScope.isBlank()
+                ? null
+                : SocialAccount.normalizeScope(studioScope);
+    }
+
+    public String resolveStudioScope() {
+        if (SocialAccount.SCOPE_FLOW.equalsIgnoreCase(this.studioScope)) {
+            return SocialAccount.SCOPE_FLOW;
+        }
+        if (this.conversation != null) {
+            String ct = this.conversation.getChatType();
+            String agyId = this.conversation.getAgyConversationId();
+            if ((ct != null && ct.toUpperCase().startsWith("FLOW_"))
+                    || (agyId != null && agyId.startsWith("flow-"))) {
+                return SocialAccount.SCOPE_FLOW;
+            }
+        }
+        if (this.localFilePath != null) {
+            String norm = this.localFilePath.replace('\\', '/').toLowerCase();
+            if (norm.contains("/google_flow/") || norm.contains("/flow_projects/")
+                    || norm.contains("/flow_output/") || norm.contains("/flow_outputs/")
+                    || norm.contains("/flow_videos/")) {
+                return SocialAccount.SCOPE_FLOW;
+            }
+        }
+        return SocialAccount.SCOPE_MOTION;
+    }
 
     public Integer getDurationSec() { return durationSec; }
     public void setDurationSec(Integer durationSec) { this.durationSec = durationSec; }

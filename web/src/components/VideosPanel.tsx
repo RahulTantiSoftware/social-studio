@@ -243,9 +243,11 @@ function formatStorageLabel(provider?: string | null): string {
 export function VideosPanel({
   refreshSignal,
   isAdmin = false,
+  flowStudioEnabled = false,
 }: {
   refreshSignal: number;
   isAdmin?: boolean;
+  flowStudioEnabled?: boolean;
 }) {
   const [videos, setVideos] = useState<MediaAssetDto[]>([]);
   const [accounts, setAccounts] = useState<SocialAccountDto[]>([]);
@@ -422,6 +424,11 @@ export function VideosPanel({
     return totalBytes > 0 ? formatBytesPrecise(totalBytes) : null;
   }, [sortedVideos]);
 
+  function accountsForVideoScope(v: MediaAssetDto | null): SocialAccountDto[] {
+    const scope = v?.studioScope === "FLOW" ? "FLOW" : "MOTION";
+    return accounts.filter((a) => (a.studioScope === "FLOW" ? "FLOW" : "MOTION") === scope);
+  }
+
   function openPublishModal(v: MediaAssetDto, e?: React.MouseEvent) {
     if (e) e.stopPropagation();
     setPlayingVideo(null);
@@ -430,9 +437,10 @@ export function VideosPanel({
     setVisibility(defaultVisibility);
     setScheduleEnabled(false);
     setScheduledLocal(defaultScheduleLocal());
+    const scopedAccounts = accountsForVideoScope(v);
     const connectedPlatforms = Array.from(
       new Set(
-        accounts
+        scopedAccounts
           .filter(
             (a) =>
               a.status === "CONNECTED" && a.platform !== "GOOGLE_DRIVE"
@@ -503,7 +511,8 @@ export function VideosPanel({
     setSubmitting(true);
     setError(null);
     try {
-      const matchedAccountIds = accounts
+      const scopedAccounts = accountsForVideoScope(publishingVideo);
+      const matchedAccountIds = scopedAccounts
         .filter(
           (a) =>
             a.status === "CONNECTED" && selectedPlatforms.includes(a.platform)
@@ -1477,16 +1486,31 @@ export function VideosPanel({
 
             <form onSubmit={handlePublishSubmit} className="space-y-3.5">
               <div className="space-y-2">
-                <label className="block text-[11px] font-medium text-zinc-400">
-                  Select Platforms (YT, Facebook, Insta)
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-[11px] font-medium text-zinc-400">
+                    Select Platforms (YT, Facebook, Insta)
+                  </label>
+                  {flowStudioEnabled && (
+                    <span
+                      className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        publishingVideo.studioScope === "FLOW"
+                          ? "border-violet-500/40 bg-violet-500/15 text-violet-200"
+                          : "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
+                      }`}
+                    >
+                      {publishingVideo.studioScope === "FLOW"
+                        ? "Google Flow Accounts"
+                        : "Motion Studio Accounts"}
+                    </span>
+                  )}
+                </div>
                 <div className="grid grid-cols-3 gap-2">
                   {PLATFORM_OPTIONS.map((opt) => {
                     const isComingSoon =
                       !isAdmin &&
                       (opt.key === "FACEBOOK" || opt.key === "INSTAGRAM");
                     const active = !isComingSoon && selectedPlatforms.includes(opt.key);
-                    const connected = accounts.find(
+                    const connected = accountsForVideoScope(publishingVideo).find(
                       (a) => a.platform === opt.key && a.status === "CONNECTED"
                     );
                     return (

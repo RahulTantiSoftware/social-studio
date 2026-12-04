@@ -6,10 +6,10 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const VIDEO_EXTS = new Set([".mp4"]);
-const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4|recording_\d+\.mp4)$|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|raw_|_subbed|silent|no_audio|unmuxed|concat|draft|test_clip|scene_\d+|part_\d+)|(?:\s*-\s*copy(?:\s*\(\d+\))?|_copy)\.mp4$|\.f\d+\.mp4$/i;
-const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|_flow_ingredients|flow_scenes|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|temp_refs|tmp_refs|build|temp|tmp|cache|frames|renders|staging|scripts|manim_media|videos|\.)/i;
+const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4|recording_\d+\.mp4|s\d{2}_p\d{2}(?:[_.-]|$))|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|raw_|_subbed|silent|no_audio|unmuxed|concat|draft|test_clip|scene_\d+|part_\d+)|(?:\s*-\s*copy(?:\s*\(\d+\))?|_copy)\.mp4$|\.f\d+\.mp4$/i;
+const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|_flow_ingredients|_shared_assets|flow_scenes|ingredients|clips|audio|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|temp_refs|tmp_refs|build|temp|tmp|cache|frames|renders|staging|scripts|manim_media|videos|\.)/i;
 const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
-const MAX_VIDEOS_PER_CONV = 10;
+const MAX_VIDEOS_PER_CONV = 100;
 const FILE_SETTLE_MS = 5000;
 const reportedFiles = new Map();
 const inFlightUploads = new Set();
@@ -52,6 +52,7 @@ export function isCandidateVideo(filePath) {
 }
 
 const FLOW_OUTPUT_DIR_NAMES = new Set(["flow_output", "flow_outputs", "flow_videos"]);
+const FLOW_ROOT_DIR_NAMES = new Set(["google_flow", "flow_projects", "flow_stories"]);
 
 function collectWorkspaceFlowSignals(cwd) {
   const signals = {
@@ -116,6 +117,22 @@ function collectWorkspaceFlowSignals(cwd) {
       if (fs.existsSync(subManifest)) {
         inspectManifest(subManifest, subDir);
       }
+      // Also scan scalable per-video folders inside ./google_flow/<YYYY-MM>_<video_slug>/
+      if (FLOW_ROOT_DIR_NAMES.has(entry.name.toLowerCase())) {
+        try {
+          for (const storyEntry of fs.readdirSync(subDir, { withFileTypes: true })) {
+            if (!storyEntry.isDirectory() || storyEntry.name.startsWith(".")) continue;
+            if (IGNORED_DIR_REGEX.test(storyEntry.name)) continue;
+            const storyDir = path.join(subDir, storyEntry.name);
+            const storyManifest = path.join(storyDir, "production_manifest.json");
+            if (fs.existsSync(storyManifest)) {
+              inspectManifest(storyManifest, storyDir);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
     }
   } catch {
     // ignore
@@ -148,8 +165,12 @@ export function classifyVideoStudioOwner(
     .filter(Boolean)
     .map((p) => p.toLowerCase());
 
-  // 1. Dedicated Google Flow output directories -> 100% FLOW
-  if (parts.slice(0, -1).some((p) => FLOW_OUTPUT_DIR_NAMES.has(p))) {
+  // 1. Dedicated Google Flow root (google_flow/<video_slug>/...) or legacy flow_output/ -> 100% FLOW
+  if (
+    parts
+      .slice(0, -1)
+      .some((p) => FLOW_OUTPUT_DIR_NAMES.has(p) || FLOW_ROOT_DIR_NAMES.has(p))
+  ) {
     return "FLOW";
   }
 
@@ -197,7 +218,7 @@ export function classifyVideoStudioOwner(
  * non-backup video per folder (matching optional ownerFilter) so duplicate older versions
  * are never uploaded and Motion vs Flow never shadow each other in a shared folder.
  */
-function pickLatestVideoPerFolder(
+export function pickLatestVideoPerFolder(
   videoPaths,
   extraRootDirs = [],
   { isFlowConv = false, ownerFilter = null } = {}
@@ -207,13 +228,15 @@ function pickLatestVideoPerFolder(
     path
       .normalize(dirPath)
       .split(/[/\\]+/)
-      .some((seg) => FLOW_OUTPUT_DIR_NAMES.has(seg.toLowerCase()));
+      .some((seg) => {
+        const lower = seg.toLowerCase();
+        return FLOW_OUTPUT_DIR_NAMES.has(lower) || FLOW_ROOT_DIR_NAMES.has(lower);
+      });
 
   for (const vp of videoPaths) {
     const dir = path.dirname(path.normalize(vp));
-    const base = path.basename(dir);
     if (!isFlowConv && isFlowDir(dir)) continue;
-    if (!IGNORED_DIR_REGEX.test(base) && !/[/\\](?:media|partial_movie_files|_ref|_attachments)[/\\]/i.test(dir + path.sep)) {
+    if (!hasIgnoredPathSegment(vp)) {
       dirsToCheck.add(dir);
     }
     const parent = path.dirname(dir);
@@ -231,11 +254,36 @@ function pickLatestVideoPerFolder(
   }
   for (const rootDir of extraRootDirs) {
     if (!rootDir || !fs.existsSync(rootDir)) continue;
-    // Always include dedicated flow_output/ for FLOW_VIDEO chats (and NEVER for Motion VIDEO chats)
+    // Always include dedicated google_flow/<video_slug>/final/ AND legacy flow_output/ for FLOW_VIDEO chats (NEVER Motion!)
     if (isFlowConv) {
       for (const fDirName of FLOW_OUTPUT_DIR_NAMES) {
         const fDir = path.join(rootDir, fDirName);
         if (fs.existsSync(fDir)) dirsToCheck.add(fDir);
+      }
+      for (const fRootName of FLOW_ROOT_DIR_NAMES) {
+        const fRoot = path.join(rootDir, fRootName);
+        if (!fs.existsSync(fRoot)) continue;
+        try {
+          for (const videoEntry of fs.readdirSync(fRoot, { withFileTypes: true })) {
+            if (!videoEntry.isDirectory() || videoEntry.name.startsWith(".")) continue;
+            if (IGNORED_DIR_REGEX.test(videoEntry.name)) continue;
+            const videoDir = path.join(fRoot, videoEntry.name);
+            const finalSub = path.join(videoDir, "final");
+            const flowOutSub = path.join(videoDir, "flow_output");
+            const outSub = path.join(videoDir, "output");
+            if (fs.existsSync(finalSub)) {
+              dirsToCheck.add(finalSub);
+            } else if (fs.existsSync(flowOutSub)) {
+              dirsToCheck.add(flowOutSub);
+            } else if (fs.existsSync(outSub)) {
+              dirsToCheck.add(outSub);
+            } else {
+              dirsToCheck.add(videoDir);
+            }
+          }
+        } catch {
+          // ignore
+        }
       }
     }
     // Check direct subfolders AND <rootDir>/reels/* if present
@@ -247,20 +295,25 @@ function pickLatestVideoPerFolder(
         for (const sub of fs.readdirSync(sr, { withFileTypes: true })) {
           if (sub.isDirectory() && !sub.name.startsWith(".") && !IGNORED_DIR_REGEX.test(sub.name)) {
             const subLower = sub.name.toLowerCase();
+            if (FLOW_ROOT_DIR_NAMES.has(subLower)) continue; // handled above for Flow, completely skipped for Motion
             if (!isFlowConv && FLOW_OUTPUT_DIR_NAMES.has(subLower)) continue;
             const subPath = path.join(sr, sub.name);
             // Motion Studio skips Flow story folders that have production_manifest.json
             if (!isFlowConv && fs.existsSync(path.join(subPath, "production_manifest.json"))) {
               continue;
             }
+            const finalSub = path.join(subPath, "final");
             const flowOutSub = path.join(subPath, "flow_output");
             const outSub = path.join(subPath, "output");
+            if (isFlowConv && fs.existsSync(finalSub)) {
+              dirsToCheck.add(finalSub);
+            }
             if (isFlowConv && fs.existsSync(flowOutSub)) {
               dirsToCheck.add(flowOutSub);
             }
             if (fs.existsSync(outSub)) {
               dirsToCheck.add(outSub);
-            } else {
+            } else if (!(isFlowConv && (fs.existsSync(finalSub) || fs.existsSync(flowOutSub)))) {
               dirsToCheck.add(subPath);
             }
           }
@@ -594,6 +647,179 @@ export async function scanLinkedMedia(
   }
 }
 
+const DRIVE_CHUNK_BYTES = 16 * 1024 * 1024; // 16 MiB (strict multiple of Google Drive's 256 KiB requirement)
+const DRIVE_CHUNK_TIMEOUT_MS = 120_000;
+const DRIVE_MAX_CHUNK_RETRIES = 4;
+
+/**
+ * Uploads any size video (including 800MB–2GB+ 15-min stories) to a Google Drive
+ * resumable session URI in 16 MiB aligned chunks using constant 16 MiB RAM, with
+ * automatic per-chunk retry & Google Drive `308 Resume Incomplete` offset recovery.
+ */
+export async function uploadFileResumableToGoogleDrive(
+  uploadUrl,
+  localFilePath,
+  contentType = "video/mp4",
+  { chunkBytes = DRIVE_CHUNK_BYTES, onProgress = null } = {}
+) {
+  const totalSize = fs.statSync(localFilePath).size;
+  if (totalSize <= 0) {
+    throw new Error(`Empty file cannot be uploaded: ${localFilePath}`);
+  }
+  // Ensure chunk size is a valid multiple of 256 KiB (262,144 bytes)
+  const alignedChunk = Math.max(256 * 1024, Math.floor(chunkBytes / (256 * 1024)) * (256 * 1024));
+
+  // Small files (<= 1 chunk): single PUT is fast and atomic
+  if (totalSize <= alignedChunk) {
+    const buf = fs.readFileSync(localFilePath);
+    const res = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Type": contentType,
+        "Content-Length": String(buf.length),
+      },
+      body: buf,
+      signal: AbortSignal.timeout(DRIVE_CHUNK_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      throw new Error(`Google Drive PUT failed (${res.status})`);
+    }
+    try {
+      const j = await res.json();
+      return j?.id || null;
+    } catch {
+      return null;
+    }
+  }
+
+  const fd = fs.openSync(localFilePath, "r");
+  const chunkBuf = Buffer.allocUnsafe(alignedChunk);
+  let offset = 0;
+  let lastLoggedBucket = -1;
+
+  const queryResumeOffset = async () => {
+    try {
+      const probe = await fetch(uploadUrl, {
+        method: "PUT",
+        headers: {
+          "Content-Length": "0",
+          "Content-Range": `bytes */${totalSize}`,
+        },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (probe.status === 200 || probe.status === 201) {
+        try {
+          const j = await probe.json();
+          return { completed: true, driveId: j?.id || null, nextOffset: totalSize };
+        } catch {
+          return { completed: true, driveId: null, nextOffset: totalSize };
+        }
+      }
+      if (probe.status === 308) {
+        const rangeHdr = probe.headers.get("range") || "";
+        const m = rangeHdr.match(/bytes=0-(\d+)/i);
+        return { completed: false, driveId: null, nextOffset: m ? Number.parseInt(m[1], 10) + 1 : 0 };
+      }
+    } catch {
+      // ignore probe failure; caller will retry from current offset
+    }
+    return { completed: false, driveId: null, nextOffset: offset };
+  };
+
+  try {
+    while (offset < totalSize) {
+      const len = Math.min(alignedChunk, totalSize - offset);
+      const bytesRead = fs.readSync(fd, chunkBuf, 0, len, offset);
+      if (bytesRead <= 0) {
+        throw new Error(`Unexpected EOF while reading ${localFilePath} at offset ${offset}`);
+      }
+      const slice = bytesRead === chunkBuf.length ? chunkBuf : chunkBuf.subarray(0, bytesRead);
+      const end = offset + bytesRead - 1;
+
+      let committed = false;
+      let lastErr = null;
+      for (let attempt = 1; attempt <= DRIVE_MAX_CHUNK_RETRIES; attempt++) {
+        try {
+          const res = await fetch(uploadUrl, {
+            method: "PUT",
+            headers: {
+              "Content-Type": contentType,
+              "Content-Length": String(bytesRead),
+              "Content-Range": `bytes ${offset}-${end}/${totalSize}`,
+            },
+            body: slice,
+            signal: AbortSignal.timeout(DRIVE_CHUNK_TIMEOUT_MS),
+          });
+
+          if (res.status === 200 || res.status === 201) {
+            try {
+              const j = await res.json();
+              return j?.id || null;
+            } catch {
+              return null;
+            }
+          }
+          if (res.status === 308) {
+            const rangeHdr = res.headers.get("range") || "";
+            const m = rangeHdr.match(/bytes=0-(\d+)/i);
+            offset = m ? Number.parseInt(m[1], 10) + 1 : end + 1;
+            committed = true;
+            break;
+          }
+          if (res.status === 404 || res.status === 410) {
+            throw new Error(`Google Drive resumable session expired (HTTP ${res.status})`);
+          }
+          if (res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408) {
+            throw new Error(`Google Drive chunk PUT failed (HTTP ${res.status})`);
+          }
+          lastErr = new Error(`Google Drive transient HTTP ${res.status}`);
+        } catch (err) {
+          lastErr = err;
+          if (/session expired|chunk PUT failed \(HTTP 4/i.test(String(err?.message || ""))) {
+            throw err;
+          }
+        }
+
+        if (attempt < DRIVE_MAX_CHUNK_RETRIES) {
+          const delayMs = Math.min(16_000, 2000 * Math.pow(2, attempt - 1));
+          console.warn(
+            `[media] Chunk retry ${attempt}/${DRIVE_MAX_CHUNK_RETRIES - 1} for ${path.basename(localFilePath)} at ${(offset / 1048576).toFixed(1)} MB (${lastErr?.message || "error"})...`
+          );
+          await new Promise((r) => setTimeout(r, delayMs));
+          const resumed = await queryResumeOffset();
+          if (resumed.completed) return resumed.driveId;
+          if (resumed.nextOffset > offset) {
+            offset = resumed.nextOffset;
+            committed = true;
+            break;
+          }
+        }
+      }
+
+      if (!committed) {
+        throw lastErr || new Error("Google Drive chunked upload failed after retries");
+      }
+
+      const pct = Math.min(100, Math.round((offset / totalSize) * 100));
+      const bucket = Math.floor(pct / 20);
+      if (bucket > lastLoggedBucket && pct < 100) {
+        lastLoggedBucket = bucket;
+        const msg = `[media] Uploading ${path.basename(localFilePath)}: ${pct}% (${(offset / 1048576).toFixed(0)}/${(totalSize / 1048576).toFixed(0)} MB)`;
+        console.log(msg);
+        if (typeof onProgress === "function") onProgress(pct, offset, totalSize);
+      }
+    }
+    // If loop reached totalSize without 200/201, confirm final Drive status once
+    const finalProbe = await queryResumeOffset();
+    if (finalProbe.completed) return finalProbe.driveId;
+    throw new Error("Google Drive upload reached EOF without final confirmation");
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {}
+  }
+}
+
 export async function uploadMediaToR2(msg, sendJson) {
   const { mediaId, localFilePath, videoPutUrl, thumbPutUrl, storage } = msg;
   if (!mediaId || !localFilePath || !videoPutUrl) return;
@@ -618,46 +844,42 @@ export async function uploadMediaToR2(msg, sendJson) {
   let driveVideoId = null;
   let driveThumbId = null;
   try {
-    console.log(`[media] Uploading ${path.basename(localFilePath)} to ${label}...`);
-    const videoBuf = fs.readFileSync(localFilePath);
-    const putVideo = await fetch(videoPutUrl, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "video/mp4",
-        "Content-Length": String(videoBuf.length),
-      },
-      body: videoBuf,
-    });
-    if (!putVideo.ok) {
-      throw new Error(`${label} video PUT failed (${putVideo.status})`);
-    }
+    const sizeMb = (fs.statSync(localFilePath).size / 1048576).toFixed(1);
+    console.log(`[media] Uploading ${path.basename(localFilePath)} (${sizeMb} MB) to ${label}...`);
     if (storage === "GOOGLE_DRIVE") {
-      try {
-        const j = await putVideo.json();
-        driveVideoId = j?.id || null;
-      } catch {
-        // ignore
+      driveVideoId = await uploadFileResumableToGoogleDrive(videoPutUrl, localFilePath, "video/mp4");
+    } else {
+      const videoBuf = fs.readFileSync(localFilePath);
+      const putVideo = await fetch(videoPutUrl, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "video/mp4",
+          "Content-Length": String(videoBuf.length),
+        },
+        body: videoBuf,
+      });
+      if (!putVideo.ok) {
+        throw new Error(`${label} video PUT failed (${putVideo.status})`);
       }
     }
 
     if (thumbPutUrl) {
       thumbPath = await generateThumbnail(localFilePath);
       if (thumbPath) {
-        const thumbBuf = fs.readFileSync(thumbPath);
-        const putThumb = await fetch(thumbPutUrl, {
-          method: "PUT",
-          headers: {
-            "Content-Type": "image/jpeg",
-            "Content-Length": String(thumbBuf.length),
-          },
-          body: thumbBuf,
-        });
-        if (putThumb.ok && storage === "GOOGLE_DRIVE") {
-          try {
-            const tj = await putThumb.json();
-            driveThumbId = tj?.id || null;
-          } catch {
-            // ignore
+        if (storage === "GOOGLE_DRIVE") {
+          driveThumbId = await uploadFileResumableToGoogleDrive(thumbPutUrl, thumbPath, "image/jpeg");
+        } else {
+          const thumbBuf = fs.readFileSync(thumbPath);
+          const putThumb = await fetch(thumbPutUrl, {
+            method: "PUT",
+            headers: {
+              "Content-Type": "image/jpeg",
+              "Content-Length": String(thumbBuf.length),
+            },
+            body: thumbBuf,
+          });
+          if (!putThumb.ok) {
+            console.warn(`[media] Thumbnail PUT returned ${putThumb.status}`);
           }
         }
       }

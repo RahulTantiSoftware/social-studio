@@ -617,10 +617,13 @@ export const connectorApi = {
   status: () => apiFetch<ConnectorStatusDto>("/api/connector/status"),
 };
 
+export type StudioScope = "MOTION" | "FLOW";
+
 export interface MediaAssetDto {
   id: string;
   userId: string;
   conversationId: string | null;
+  studioScope?: StudioScope;
   fileName: string;
   displayTitle?: string | null;
   storageProvider?: string | null;
@@ -672,6 +675,7 @@ export interface SocialAccountDto {
   id: string;
   userId: string;
   platform: SocialPlatform;
+  studioScope?: StudioScope;
   platformAccountId: string;
   accountName: string;
   status: "CONNECTED" | "EXPIRED";
@@ -687,14 +691,22 @@ export interface PendingOAuthCandidate {
 export interface PendingOAuthSelectionDto {
   pickId: string;
   platform: SocialPlatform;
+  studioScope?: StudioScope;
   candidates: PendingOAuthCandidate[];
 }
 
 export const socialApi = {
   providers: () => apiFetch<SocialProviderDto[]>("/api/social/providers"),
-  accounts: () => apiFetch<SocialAccountDto[]>("/api/social/accounts"),
-  startOAuth: (platform: SocialPlatform) =>
-    apiFetch<{ authUrl: string }>(`/api/oauth/${platform.toLowerCase()}/start`),
+  accounts: (scope?: StudioScope) =>
+    apiFetch<SocialAccountDto[]>(
+      scope
+        ? `/api/social/accounts?scope=${encodeURIComponent(scope)}`
+        : "/api/social/accounts"
+    ),
+  startOAuth: (platform: SocialPlatform, scope: StudioScope = "MOTION") =>
+    apiFetch<{ authUrl: string; studioScope?: StudioScope }>(
+      `/api/oauth/${platform.toLowerCase()}/start?scope=${encodeURIComponent(scope)}`
+    ),
   getPendingSelection: (pickId: string) =>
     apiFetch<PendingOAuthSelectionDto>(`/api/social/oauth/pending/${pickId}`),
   selectPendingCandidate: (pickId: string, candidateId: string) =>
@@ -708,6 +720,7 @@ export const socialApi = {
     accountName: string;
     accessToken: string;
     refreshToken?: string;
+    studioScope?: StudioScope;
   }) =>
     apiFetch<SocialAccountDto>("/api/social/accounts/manual", {
       method: "POST",
@@ -777,7 +790,12 @@ export const publishApi = {
 };
 
 export const mediaApi = {
-  storageStatus: () => apiFetch<StorageStatusDto>("/api/media/storage/status"),
+  storageStatus: (scope?: StudioScope) =>
+    apiFetch<StorageStatusDto>(
+      scope
+        ? `/api/media/storage/status?scope=${encodeURIComponent(scope)}`
+        : "/api/media/storage/status"
+    ),
   list: () => apiFetch<MediaAssetDto[]>("/api/media"),
   presignUpload: (payload: {
     fileName: string;

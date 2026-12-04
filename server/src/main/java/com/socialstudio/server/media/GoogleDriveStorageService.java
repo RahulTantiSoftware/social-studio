@@ -1,5 +1,6 @@
 package com.socialstudio.server.media;
 
+import com.socialstudio.server.domain.MediaAsset;
 import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.repository.SocialAccountRepository;
 import com.socialstudio.server.social.SocialOAuthService;
@@ -63,18 +64,62 @@ public class GoogleDriveStorageService {
                 : "https://drive.google.com/file/d/" + fileId + "/view";
     }
 
-    public Optional<SocialAccount> findDriveAccount(String userId) {
+    public List<SocialAccount> findAllDriveAccounts(String userId) {
         return socialAccountRepository.findByUserId(userId).stream()
                 .filter(a -> a.getPlatform() == SocialAccount.Platform.GOOGLE_DRIVE
                         && a.getStatus() == SocialAccount.Status.CONNECTED)
+                .toList();
+    }
+
+    public Optional<SocialAccount> findDriveAccount(String userId) {
+        return findDriveAccount(userId, SocialAccount.SCOPE_MOTION);
+    }
+
+    /**
+     * Resolves the connected Google Drive account for the requested studioScope ("MOTION" or "FLOW"),
+     * gracefully falling back to the user's other connected Google Drive if the dedicated studio Drive
+     * has not been connected yet.
+     */
+    public Optional<SocialAccount> findDriveAccount(String userId, String studioScope) {
+        List<SocialAccount> drives = findAllDriveAccounts(userId);
+        if (drives.isEmpty()) return Optional.empty();
+        String target = SocialAccount.normalizeScope(studioScope);
+        return drives.stream()
+                .filter(a -> target.equals(a.getStudioScope()))
+                .findFirst()
+                .or(() -> drives.stream().findFirst());
+    }
+
+    public Optional<SocialAccount> findDriveAccountStrict(String userId, String studioScope) {
+        String target = SocialAccount.normalizeScope(studioScope);
+        return findAllDriveAccounts(userId).stream()
+                .filter(a -> target.equals(a.getStudioScope()))
                 .findFirst();
+    }
+
+    /**
+     * Resolves the exact Google Drive account that stores a given MediaAsset (preferring its recorded
+     * driveAccountId, then its studioScope Drive, then any connected Drive of the owner).
+     */
+    public Optional<SocialAccount> findDriveAccountForAsset(MediaAsset asset) {
+        if (asset == null || asset.getUser() == null) return Optional.empty();
+        if (asset.getDriveAccountId() != null && !asset.getDriveAccountId().isBlank()) {
+            Optional<SocialAccount> byId = socialAccountRepository.findById(asset.getDriveAccountId())
+                    .filter(a -> a.getPlatform() == SocialAccount.Platform.GOOGLE_DRIVE
+                            && a.getStatus() == SocialAccount.Status.CONNECTED);
+            if (byId.isPresent()) return byId;
+        }
+        return findDriveAccount(asset.getUser().getId(), asset.resolveStudioScope());
     }
 
     public String ensureStudioFolder(SocialAccount driveAcc, String accessToken) throws Exception {
         String cached = folderCache.get(driveAcc.getId());
         if (cached != null) return cached;
 
-        String q = "name='Social Studio' and mimeType='application/vnd.google-apps.folder' and trashed=false";
+        String folderName = SocialAccount.SCOPE_FLOW.equals(driveAcc.getStudioScope())
+                ? "Social Studio - Google Flow"
+                : "Social Studio";
+        String q = "name='" + folderName + "' and mimeType='application/vnd.google-apps.folder' and trashed=false";
         String searchUrl = "https://www.googleapis.com/drive/v3/files?q="
                 + URLEncoder.encode(q, StandardCharsets.UTF_8)
                 + "&fields=files(id,name)&pageSize=5";
@@ -95,7 +140,7 @@ public class GoogleDriveStorageService {
         }
 
         String metaJson = objectMapper.writeValueAsString(Map.of(
-                "name", "Social Studio",
+                "name", folderName,
                 "mimeType", "application/vnd.google-apps.folder"
         ));
         HttpRequest createReq = HttpRequest.newBuilder(URI.create("https://www.googleapis.com/drive/v3/files?fields=id"))
@@ -105,7 +150,7 @@ public class GoogleDriveStorageService {
                 .build();
         HttpResponse<String> createRes = httpClient.send(createReq, HttpResponse.BodyHandlers.ofString());
         if (createRes.statusCode() >= 300) {
-            throw new IllegalStateException("Failed to create Social Studio folder in Drive (" + createRes.statusCode() + ")");
+            throw new IllegalStateException("Failed to create " + folderName + " folder in Drive (" + createRes.statusCode() + ")");
         }
         String folderId = objectMapper.readTree(createRes.body()).path("id").asString("");
         if (!folderId.isBlank()) {

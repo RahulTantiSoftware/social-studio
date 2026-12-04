@@ -56,26 +56,39 @@ function formatTimeSec(sec) {
   return `${mins}:${String(rem).padStart(2, "0")}`;
 }
 
+const FLOW_ROOT_DIR_NAMES = new Set(["google_flow", "flow_projects", "flow_stories"]);
+
 function findNewestManifestInWorkspace(cwd) {
   if (!cwd || !fs.existsSync(cwd)) return null;
   let best = null;
-  try {
-    // Check root production_manifest.json first
-    const rootManifest = path.join(cwd, "production_manifest.json");
-    if (fs.existsSync(rootManifest)) {
-      const st = fs.statSync(rootManifest);
-      best = { manifestPath: rootManifest, mtimeMs: st.mtimeMs };
+  const considerManifest = (manifestPath) => {
+    if (!fs.existsSync(manifestPath)) return;
+    const st = fs.statSync(manifestPath);
+    if (!best || st.mtimeMs > best.mtimeMs) {
+      best = { manifestPath, mtimeMs: st.mtimeMs };
     }
+  };
+  try {
+    // 1. Check root production_manifest.json
+    considerManifest(path.join(cwd, "production_manifest.json"));
+    // 2. Check direct subfolders (legacy) AND ./google_flow/<YYYY-MM>_<video_slug>/ (scalable 30+ videos/month!)
     for (const entry of fs.readdirSync(cwd, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
-      if (entry.name.startsWith(".") || /^(node_modules|output|flow_scenes|_flow_ingredients|_ref_assets|scripts|images|motion_graphics_engine|reference_templates)$/i.test(entry.name)) {
+      if (entry.name.startsWith(".") || /^(node_modules|output|flow_output|flow_scenes|_flow_ingredients|_ref_assets|scripts|images|motion_graphics_engine|reference_templates)$/i.test(entry.name)) {
         continue;
       }
-      const candidate = path.join(cwd, entry.name, "production_manifest.json");
-      if (fs.existsSync(candidate)) {
-        const st = fs.statSync(candidate);
-        if (!best || st.mtimeMs > best.mtimeMs) {
-          best = { manifestPath: candidate, mtimeMs: st.mtimeMs };
+      const subDir = path.join(cwd, entry.name);
+      considerManifest(path.join(subDir, "production_manifest.json"));
+      if (FLOW_ROOT_DIR_NAMES.has(entry.name.toLowerCase())) {
+        try {
+          for (const storyEntry of fs.readdirSync(subDir, { withFileTypes: true })) {
+            if (!storyEntry.isDirectory() || storyEntry.name.startsWith(".") || /^_/.test(storyEntry.name)) {
+              continue;
+            }
+            considerManifest(path.join(subDir, storyEntry.name, "production_manifest.json"));
+          }
+        } catch {
+          // ignore
         }
       }
     }
@@ -91,12 +104,22 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
   const manifest = readJsonSafe(found.manifestPath);
   if (!manifest || typeof manifest !== "object") return null;
 
+  const manifestDir = path.dirname(found.manifestPath);
+  const resolveAssetPath = (relOrAbs) => {
+    const raw = String(relOrAbs || "").trim();
+    if (!raw) return "";
+    if (path.isAbsolute(raw)) return raw;
+    const fromManifest = path.resolve(manifestDir, raw);
+    if (fs.existsSync(fromManifest)) return fromManifest;
+    return path.resolve(cwd, raw);
+  };
+
   const bibleRel = manifest.bible_path || manifest.biblePath || "";
-  const biblePath = bibleRel
-    ? path.isAbsolute(bibleRel)
-      ? bibleRel
-      : path.resolve(cwd, bibleRel)
-    : "";
+  let biblePath = bibleRel ? resolveAssetPath(bibleRel) : "";
+  if (!biblePath || !fs.existsSync(biblePath)) {
+    const localBible = path.join(manifestDir, "bible.json");
+    if (fs.existsSync(localBible)) biblePath = localBible;
+  }
   const bible = readJsonSafe(biblePath);
 
   const refSheetsObj =
@@ -115,7 +138,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       const sheetKey = c.id || (k.startsWith("char_") ? k : `char_${k}`);
       const sheet = refSheetsObj[sheetKey] || refSheetsObj[k] || null;
       const refPath = sheet?.path || c.reference_sheet || "";
-      const refExists = refPath ? fs.existsSync(path.resolve(cwd, refPath)) : false;
+      const refExists = refPath ? fs.existsSync(resolveAssetPath(refPath)) : false;
       const status = sheet ? normalizeStatus(sheet.status) : refExists ? "done" : "pending";
       characters.push({
         id: sheetKey,
@@ -157,7 +180,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       const sheetKey = e.id || (k.startsWith("env_") ? k : `env_${k}`);
       const sheet = refSheetsObj[sheetKey] || refSheetsObj[k] || null;
       const refPath = sheet?.path || e.reference_plate || e.reference_sheet || "";
-      const refExists = refPath ? fs.existsSync(path.resolve(cwd, refPath)) : false;
+      const refExists = refPath ? fs.existsSync(resolveAssetPath(refPath)) : false;
       const status = sheet ? normalizeStatus(sheet.status) : refExists ? "done" : "pending";
       environments.push({
         id: sheetKey,
@@ -221,15 +244,15 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         : "Narrator (Female)";
 
       const startFrameDone = Boolean(
-        p?.start_frame && (partStatus === "done" || fs.existsSync(path.resolve(cwd, String(p.start_frame))))
+        p?.start_frame && (partStatus === "done" || fs.existsSync(resolveAssetPath(p.start_frame)))
       );
       const flowClipDone = Boolean(
         partStatus === "done" ||
-          (p?.flow_clip && fs.existsSync(path.resolve(cwd, String(p.flow_clip))))
+          (p?.flow_clip && fs.existsSync(resolveAssetPath(p.flow_clip)))
       );
       const audioDone = Boolean(
         partStatus === "done" ||
-          (isDialogue ? p?.native_flow_dialogue_preserved : p?.narrator_audio && fs.existsSync(path.resolve(cwd, String(p.narrator_audio))))
+          (isDialogue ? p?.native_flow_dialogue_preserved : p?.narrator_audio && fs.existsSync(resolveAssetPath(p.narrator_audio)))
       );
       const qaDone = Boolean(p?.qa_passed);
 

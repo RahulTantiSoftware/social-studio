@@ -6,7 +6,9 @@ import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.CreditTransaction;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.domain.UserConversation;
+import com.socialstudio.server.media.GoogleDriveStorageService;
 import com.socialstudio.server.repository.ChatMessageRepository;
+import com.socialstudio.server.repository.MediaAssetRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
 import com.socialstudio.server.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +59,12 @@ class FlowStudioIntegrationTest {
 
     @Autowired
     private ConnectorHubService connectorHubService;
+
+    @Autowired
+    private GoogleDriveStorageService googleDriveStorageService;
+
+    @Autowired
+    private MediaAssetRepository mediaAssetRepository;
 
     private MockMvc mockMvc;
 
@@ -201,13 +209,27 @@ class FlowStudioIntegrationTest {
         String mediaId = (String) up.get("mediaId");
         connectorHubService.markMediaUploadComplete(mediaId, true, "drive-flow-vid-1", null);
 
-        // Server-side defense-in-depth: even if /flow_output/ is reported under base Motion ID, it auto-isolates to FLOW_VIDEO & FLOW_PROMPT!
+        // Server-side defense-in-depth: even if /flow_output/ or /google_flow/<video_slug>/final/ is reported under base Motion ID, it auto-isolates to FLOW_VIDEO & FLOW_PROMPT!
         Map<String, Object> up2 = connectorHubService.registerDetectedMedia(
                 baseAgyId, "/workspace/FlowCreator/flow_output/Story_Scene03_16x9.mp4",
                 48, "1920x1080", "16:9", 18_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
         );
         String mediaId2 = (String) up2.get("mediaId");
         connectorHubService.markMediaUploadComplete(mediaId2, true, "drive-flow-vid-2", null);
+
+        Map<String, Object> up3 = connectorHubService.registerDetectedMedia(
+                baseAgyId, "/workspace/FlowCreator/google_flow/2026-12_buddhiman_khargosh/final/FlowCreator_Buddhiman_Khargosh_16x9.mp4",
+                720, "1920x1080", "16:9", 380_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
+        );
+        String mediaId3 = (String) up3.get("mediaId");
+        connectorHubService.markMediaUploadComplete(mediaId3, true, "drive-flow-vid-3", null);
+
+        // Verify scalable per-video google_flow folders are treated as dedicated topic folders (so re-renders cleanly replace ONLY that video!)
+        assertThat(ConnectorHubService.isDedicatedTopicFolder("/workspace/flowcreator/google_flow")).isFalse();
+        assertThat(ConnectorHubService.isDedicatedTopicFolder("/workspace/flowcreator/google_flow/final")).isFalse();
+        assertThat(ConnectorHubService.isDedicatedTopicFolder("/workspace/flowcreator/google_flow/2026-12_buddhiman_khargosh/final")).isTrue();
+        assertThat(ConnectorHubService.isDedicatedTopicFolder("d:/social studio/brainora/google_flow")).isFalse();
+        assertThat(ConnectorHubService.isDedicatedTopicFolder("d:/social studio/brainora/google_flow/2026-12_story_01/final")).isTrue();
 
         UserConversation flowVideoConv = conversationRepository.findByAgyConversationId(flowVideoAgyId).orElseThrow();
         UserConversation flowPromptConv = conversationRepository.findByAgyConversationId("flow-prompt-" + baseAgyId).orElseThrow();
@@ -216,16 +238,20 @@ class FlowStudioIntegrationTest {
 
         assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(flowVideoConv.getId()))
                 .anyMatch(m -> mediaId.equals(m.getMediaAssetId()))
-                .anyMatch(m -> mediaId2.equals(m.getMediaAssetId()));
+                .anyMatch(m -> mediaId2.equals(m.getMediaAssetId()))
+                .anyMatch(m -> mediaId3.equals(m.getMediaAssetId()));
         assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(flowPromptConv.getId()))
                 .anyMatch(m -> mediaId.equals(m.getMediaAssetId()))
-                .anyMatch(m -> mediaId2.equals(m.getMediaAssetId()));
+                .anyMatch(m -> mediaId2.equals(m.getMediaAssetId()))
+                .anyMatch(m -> mediaId3.equals(m.getMediaAssetId()));
         assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(motionPromptConv.getId()))
                 .noneMatch(m -> mediaId.equals(m.getMediaAssetId()))
-                .noneMatch(m -> mediaId2.equals(m.getMediaAssetId()));
+                .noneMatch(m -> mediaId2.equals(m.getMediaAssetId()))
+                .noneMatch(m -> mediaId3.equals(m.getMediaAssetId()));
         assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(motionVideoConv.getId()))
                 .noneMatch(m -> mediaId.equals(m.getMediaAssetId()))
-                .noneMatch(m -> mediaId2.equals(m.getMediaAssetId()));
+                .noneMatch(m -> mediaId2.equals(m.getMediaAssetId()))
+                .noneMatch(m -> mediaId3.equals(m.getMediaAssetId()));
 
         // Restore default pricing so other tests see clean defaults
         flowConfigService.updatePricingConfig(new FlowConfigService.UpdateFlowPricingInput(500L, 900L, 1200L));
@@ -290,6 +316,81 @@ class FlowStudioIntegrationTest {
                 .andExpect(jsonPath("$.progress.storySlug").value("chatur_kisan_jadui_aam"))
                 .andExpect(jsonPath("$.progress.completedParts").value(4))
                 .andExpect(jsonPath("$.progress.totalPartsPlanned").value(90));
+
+        // 11. Dual-Studio Social Accounts: Separate YT / IG / FB / Google Drive for Motion Studio vs Google Flow!
+        // Connect Motion Studio YouTube & Drive
+        mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"YOUTUBE\",\"platformAccountId\":\"yt-shared-id\",\"accountName\":\"Motion Shorts YT\",\"accessToken\":\"tok-m-yt\",\"studioScope\":\"MOTION\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.studioScope").value("MOTION"));
+        mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"GOOGLE_DRIVE\",\"platformAccountId\":\"drv-motion-1\",\"accountName\":\"motion@gmail.com\",\"accessToken\":\"tok-m-drv\",\"studioScope\":\"MOTION\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.studioScope").value("MOTION"));
+
+        // Connect separate Google Flow YouTube, Instagram, Facebook & Drive (same YT platformAccountId must NOT overwrite Motion!)
+        mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"YOUTUBE\",\"platformAccountId\":\"yt-shared-id\",\"accountName\":\"Flow Stories YT\",\"accessToken\":\"tok-f-yt\",\"studioScope\":\"FLOW\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.studioScope").value("FLOW"));
+        mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"INSTAGRAM\",\"platformAccountId\":\"ig-flow-1\",\"accountName\":\"@flowstories\",\"accessToken\":\"tok-f-ig\",\"studioScope\":\"FLOW\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.studioScope").value("FLOW"));
+        mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"FACEBOOK\",\"platformAccountId\":\"fb-flow-1\",\"accountName\":\"Flow Stories Page\",\"accessToken\":\"tok-f-fb\",\"studioScope\":\"FLOW\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.studioScope").value("FLOW"));
+        mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"GOOGLE_DRIVE\",\"platformAccountId\":\"drv-flow-2\",\"accountName\":\"flowstories@gmail.com\",\"accessToken\":\"tok-f-drv\",\"studioScope\":\"FLOW\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.studioScope").value("FLOW"));
+
+        // Scoped listing isolates MOTION (2) vs FLOW (4) cleanly
+        mockMvc.perform(get("/api/social/accounts?scope=MOTION")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+        mockMvc.perform(get("/api/social/accounts?scope=FLOW")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(4));
+
+        // Drive resolver picks exact Drive per studio (FLOW Drive for Flow video, MOTION Drive for Motion video!)
+        var flowAsset = mediaAssetRepository.findById(mediaId3).orElseThrow();
+        assertThat(flowAsset.resolveStudioScope()).isEqualTo("FLOW");
+        assertThat(googleDriveStorageService.findDriveAccountForAsset(flowAsset).orElseThrow().getAccountName())
+                .isEqualTo("flowstories@gmail.com");
+        assertThat(googleDriveStorageService.findDriveAccount(userId, "MOTION").orElseThrow().getAccountName())
+                .isEqualTo("motion@gmail.com");
+
+        // Non-Flow creator MUST receive 403 Forbidden if attempting to connect a FLOW social account
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"motion_only_creator\",\"password\":\"secret123\",\"channelName\":\"MotionOnly\"}"))
+                .andExpect(status().isCreated());
+        String motionOnlyToken = login("motion_only_creator", "secret123");
+        mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + motionOnlyToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"YOUTUBE\",\"platformAccountId\":\"yt-no-flow\",\"accountName\":\"Blocked YT\",\"accessToken\":\"tok\",\"studioScope\":\"FLOW\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/oauth/youtube/start?scope=FLOW")
+                        .header("Authorization", "Bearer " + motionOnlyToken))
+                .andExpect(status().isForbidden());
     }
 
     private String login(String username, String password) throws Exception {

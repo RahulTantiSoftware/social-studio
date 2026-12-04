@@ -7,6 +7,7 @@ import {
   SocialAccountDto,
   SocialPlatform,
   SocialProviderDto,
+  type StudioScope,
 } from "@/lib/api";
 import {
   Youtube,
@@ -19,6 +20,8 @@ import {
   AlertCircle,
   Settings2,
   X,
+  Film,
+  Sparkles,
 } from "lucide-react";
 
 const PLATFORM_META: Record<
@@ -60,15 +63,22 @@ function PlatformIcon({ platform }: { platform: SocialPlatform }) {
 
 export function SocialPanel({
   isAdmin,
+  flowStudioEnabled = false,
+  initialStudio = "MOTION",
   oauthNotice,
   pendingPickId,
   onPickComplete,
 }: {
   isAdmin: boolean;
+  flowStudioEnabled?: boolean;
+  initialStudio?: StudioScope;
   oauthNotice: { type: "success" | "error"; text: string } | null;
   pendingPickId?: string | null;
   onPickComplete?: (connectedName?: string) => void;
 }) {
+  const [activeStudio, setActiveStudio] = useState<StudioScope>(
+    flowStudioEnabled && initialStudio === "FLOW" ? "FLOW" : "MOTION"
+  );
   const [providers, setProviders] = useState<SocialProviderDto[]>([]);
   const [accounts, setAccounts] = useState<SocialAccountDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -77,6 +87,28 @@ export function SocialPanel({
   const [pendingSelection, setPendingSelection] =
     useState<PendingOAuthSelectionDto | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!flowStudioEnabled) {
+      setActiveStudio("MOTION");
+    } else if (initialStudio === "FLOW") {
+      setActiveStudio("FLOW");
+    }
+  }, [flowStudioEnabled, initialStudio]);
+
+  const effectiveStudio: StudioScope = flowStudioEnabled ? activeStudio : "MOTION";
+  const normalizeAccScope = (acc: SocialAccountDto): StudioScope =>
+    acc.studioScope === "FLOW" ? "FLOW" : "MOTION";
+
+  const motionAccounts = accounts.filter((a) => normalizeAccScope(a) === "MOTION");
+  const flowAccounts = accounts.filter((a) => normalizeAccScope(a) === "FLOW");
+  const scopedAccounts = effectiveStudio === "FLOW" ? flowAccounts : motionAccounts;
+  const motionConnectedPlatforms = new Set(
+    motionAccounts.filter((a) => a.status === "CONNECTED").map((a) => a.platform)
+  ).size;
+  const flowConnectedPlatforms = new Set(
+    flowAccounts.filter((a) => a.status === "CONNECTED").map((a) => a.platform)
+  ).size;
 
   async function loadAll() {
     setLoading(true);
@@ -108,7 +140,12 @@ export function SocialPanel({
     }
     socialApi
       .getPendingSelection(pendingPickId)
-      .then(setPendingSelection)
+      .then((sel) => {
+        setPendingSelection(sel);
+        if (flowStudioEnabled && sel.studioScope === "FLOW") {
+          setActiveStudio("FLOW");
+        }
+      })
       .catch((err) => {
         setError(
           err instanceof Error
@@ -144,7 +181,7 @@ export function SocialPanel({
     setError(null);
     setConnecting(platform);
     try {
-      const { authUrl } = await socialApi.startOAuth(platform);
+      const { authUrl } = await socialApi.startOAuth(platform, effectiveStudio);
       window.location.href = authUrl;
     } catch (err) {
       setError(err instanceof Error ? err.message : "OAuth sign-in not configured yet");
@@ -180,16 +217,77 @@ export function SocialPanel({
         </div>
       )}
 
+      {/* Dual-Studio Social Switcher (Shown ONLY when Google Flow Studio is enabled for this creator) */}
+      {flowStudioEnabled && (
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveStudio("MOTION")}
+              className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                effectiveStudio === "MOTION"
+                  ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/30"
+                  : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+              }`}
+            >
+              <Film className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Motion Studio</span>
+              <span
+                className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  effectiveStudio === "MOTION"
+                    ? "bg-white/20 text-white"
+                    : "bg-zinc-800 text-zinc-400"
+                }`}
+              >
+                {motionConnectedPlatforms}/4
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveStudio("FLOW")}
+              className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                effectiveStudio === "FLOW"
+                  ? "bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-sm shadow-violet-600/30"
+                  : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Google Flow</span>
+              <span
+                className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  effectiveStudio === "FLOW"
+                    ? "bg-white/20 text-white"
+                    : "bg-zinc-800 text-zinc-400"
+                }`}
+              >
+                {flowConnectedPlatforms}/4
+              </span>
+            </button>
+          </div>
+          <p className="px-1 text-[11px] leading-snug text-zinc-400">
+            {effectiveStudio === "FLOW"
+              ? "Dedicated YouTube, Instagram, Facebook & Google Drive accounts for your Google Flow videos (stored in \"Social Studio - Google Flow\" on Drive)."
+              : "Dedicated YouTube, Instagram, Facebook & Google Drive accounts for your Motion Studio Reels & Shorts."}
+          </p>
+        </div>
+      )}
+
       {/* One-Tap Email / Mobile Sign-In (Official OAuth 2.0 — No Token Pasting!) */}
       <section className="space-y-2.5">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          Connect Accounts (Sign in with Email or Mobile)
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            {flowStudioEnabled
+              ? effectiveStudio === "FLOW"
+                ? "Google Flow — Connect Accounts"
+                : "Motion Studio — Connect Accounts"
+              : "Connect Accounts (Sign in with Email or Mobile)"}
+          </h2>
+        </div>
 
         <div className="grid gap-2.5">
           {providers.map((p) => {
             const meta = PLATFORM_META[p.platform];
-            const connectedForPlatform = accounts.filter(
+            const connectedForPlatform = scopedAccounts.filter(
               (a) => a.platform === p.platform && a.status === "CONNECTED"
             );
             const isConnected = connectedForPlatform.length > 0;
@@ -302,19 +400,22 @@ export function SocialPanel({
       {/* Connected Accounts List */}
       <section className="space-y-2.5">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          Connected Accounts ({accounts.length})
+          {flowStudioEnabled
+            ? `${effectiveStudio === "FLOW" ? "Google Flow" : "Motion Studio"} Connected Accounts (${scopedAccounts.length})`
+            : `Connected Accounts (${scopedAccounts.length})`}
         </h2>
         {loading ? (
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-4 text-xs text-zinc-400">
             Loading accounts...
           </div>
-        ) : accounts.length === 0 ? (
+        ) : scopedAccounts.length === 0 ? (
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 text-center text-xs text-zinc-400">
-            No social accounts connected yet. Tap any platform above to sign in
-            with your email or mobile number.
+            {flowStudioEnabled && effectiveStudio === "FLOW"
+              ? "No Google Flow accounts connected yet. Connect a dedicated YouTube, Instagram, Facebook, or Google Drive account above for your Google Flow videos."
+              : "No social accounts connected yet. Tap any platform above to sign in with your email or mobile number."}
           </div>
         ) : (
-          accounts.map((acc) => {
+          scopedAccounts.map((acc) => {
             const meta = PLATFORM_META[acc.platform];
             return (
               <div
@@ -380,7 +481,10 @@ export function SocialPanel({
                     : "Facebook Page"}
                 </h3>
                 <p className="truncate text-[11px] text-zinc-400">
-                  Tap the exact account to connect for this channel
+                  Tap the exact account to connect for{" "}
+                  {pendingSelection.studioScope === "FLOW"
+                    ? "Google Flow"
+                    : "Motion Studio"}
                 </p>
               </div>
               <button

@@ -32,6 +32,16 @@ public class H2EnumConstraintMigration implements ApplicationRunner {
             log.debug("Skipping SOCIAL_ACCOUNTS.PLATFORM migration: {}", e.getMessage());
         }
         try {
+            int normalized = jdbcTemplate.update(
+                    "UPDATE SOCIAL_ACCOUNTS SET STUDIO_SCOPE = 'MOTION' WHERE STUDIO_SCOPE IS NULL OR STUDIO_SCOPE = ''"
+            );
+            if (normalized > 0) {
+                log.info("Backfilled STUDIO_SCOPE='MOTION' on {} existing social account(s)", normalized);
+            }
+        } catch (Exception e) {
+            log.debug("Skipping SOCIAL_ACCOUNTS.STUDIO_SCOPE backfill: {}", e.getMessage());
+        }
+        try {
             jdbcTemplate.execute("ALTER TABLE USER_CONVERSATIONS ALTER COLUMN CHAT_TYPE VARCHAR(24)");
             log.info("Ensured USER_CONVERSATIONS.CHAT_TYPE is VARCHAR(24) (supports FLOW_* chats)");
         } catch (Exception e) {
