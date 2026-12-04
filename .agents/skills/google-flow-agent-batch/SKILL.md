@@ -32,21 +32,23 @@ Before generating any scene batch inside a Google Flow project, ensure all maste
 5. Download every start frame via `POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/collect-image` (`0` cr) into `./_flow_ingredients/sXX_pYY_start.jpg`.
 6. **Mandatory Pre-Video Contact-Sheet QA (`0` cr)**: Stitch all 6 start frames into `./<slug>/build/qa_sXX_starts.jpg` and inspect via `read_file` against the **5-Point Character Invariant Checklist** (Section 4). Regenerate any drifted start frame for FREE before animating.
 
-## 3. Phase 2 — Credit-Gated Batch Video Generation (2 Parallel Waves of 3 Clips)
+## 3. Phase 2 — Turbo Overlapped 2-Tab & 4-Slot Parallel Video Pipeline (Target: 7–9 min/scene)
 1. **Hard Credit & Settings Gate (NON-NEGOTIABLE)**:
-   - Call `GET $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/health` and confirm `remainingCredits >= batchCount * creditsPerScene` (unless Admin unlimited).
-   - Call `POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/preflight-scene` BEFORE starting the wave.
+   - Call `GET $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/health` and **`POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/preflight-batch`** (`{count: 3 or 4}`) BEFORE starting any video wave.
    - Confirm Flow settings are strictly locked: **Model = exact locked model** (`Veo 3.1 - Lite` / `Omni 1.1` / `Omni 1.2`), **Aspect = `16:9` (or `9:16`)**, **Outputs = `x1`** (NEVER `x2`/`x4`), **Resolution = `720p`**, **Length = `8 sec`**.
-2. **2-Wave Parallel Execution (3–4x Faster, Zero Timeout Loops)**:
-   - Update `production_manifest.json` marking the wave's 3 parts as `"status": "in_progress", "active_stage": "flow_video"`.
-   - **Wave A (`Parts X.1–X.3` simultaneously)** via Flow Agent Side Panel (explicitly instructing `x1`, locked model, `16:9`, `720p`, referencing each verified `@sXX_pYY_start` + `@char_*` anchor and using the Layered Prompt Formula: *Camera -> Subject + Verbatim Facial/Mustache/Outfit Lock -> Action -> Environment -> Audio/Dialogue*).
-   - Wait for Wave A to finish, then immediately fire **Wave B (`Parts X.4–X.6` simultaneously)**.
-   - **Instant Fallback on Error**: If Flow Agent shows `"Something went wrong"` ONCE during video queueing, do NOT repeatedly click Retry (avoids ghost credit burn). Close/reopen side panel once; if it errors again, toggle **`Flow agent` OFF** and submit the 3 clips in parallel directly in Flow's `Frames` / `Ingredients` composer (`x1` locked).
+2. **4-Slot Sliding Window + 2-Tab Zero-Idle Overlap**:
+   - Update `production_manifest.json` marking active wave parts `"status": "in_progress", "active_stage": "flow_video"`.
+   - Fire up to **4 concurrent video clips** (or Wave A = 3–4 clips, queueing Wave B immediately as slots free up) via Flow Agent Side Panel or direct `Frames`/`Ingredients` composer.
+   - **ZERO IDLE GPU TIME**: While Google's GPUs render the active video wave (~3–4 min), immediately overlap:
+     - **Tab 1 (`new_page` on same Flow project)**: Batch-generate **Next Scene's 6 FREE start-frame images (`0` cr)** and download ALL 6 in ~2s via ONE `evaluate_script` (`fetch(img.src, {credentials:'include'})` -> `<a download='sXX_pYY_start.jpg'>`) + **`POST /api/flow/collect-images-batch`**.
+     - **CPU/API Work**: Run ElevenLabs `[NARRATOR]` TTS, 4-frame QA contact sheets, and FFmpeg audio mixing for the PREVIOUS completed wave!
+   - **Instant Fallback on Error**: If Flow Agent shows `"Something went wrong"` ONCE during video queueing, do NOT spam Retry (avoids ghost credit burn). Close/reopen side panel once; if it errors again, toggle **`Flow agent` OFF** and submit the 3–4 clips in parallel directly in Flow's `Frames` / `Ingredients` composer (`x1` locked).
 3. **Anti-Drift Continuity Rule (Max 1 Last-Frame Hop)**:
    - NEVER chain more than **1 consecutive** `LAST_FRAME_CONTINUITY_BRIDGE` hop from a generated video.
    - Every 2nd part (and ALL camera angle changes / wide shots) MUST start fresh from a verified Phase-1 `@sXX_pYY_start` image anchored directly to `@char_*` + `@env_*` (optionally using `Start = @sXX_pYY_start` + `End = @sXX_p(Y+1)_start` in `Frames` mode for ultra-smooth continuous bridges).
-4. **Sequential Exact Download & Billing Collection**:
-   - Because `flowProxy.js` tracks downloads one file at a time, click **Download (`720p Original size`)** on Part `X.1` -> wait -> `POST /api/flow/collect-scene {sceneIndex, targetPath: "flow_scenes/sXX_p01.mp4"}` -> repeat cleanly for `X.2`, `X.3`, etc. Never bulk-download 6 files simultaneously before calling `collect-scene`.
+4. **1-Shot Turbo Wave Download & Batch Billing Collection**:
+   - Use `evaluate_script` to check card completion status (avoiding slow repeated full snapshots) and trigger downloads for all 3–4 completed wave videos cleanly, then call **`POST /api/flow/collect-scenes-batch`** `{items: [{sceneIndex, targetPath, downloadName?}]}` ONCE to `ffprobe`-verify, move into `./flow_scenes/`, and bill exact credits atomically (keeping single `collect-scene` as fallback!).
+   - In multi-scene batches (e.g., 3 scenes = 18 clips), save fast checkpoints per scene and run ONE combined 1080p preview encode into `./flow_output/` at the end of the batch!
 
 ## 4. Mandatory 5-Point Character Invariant QA Checklist
 Extract 4 frames (`0.5s`, `2.5s`, `5.0s`, `7.5s`) of EVERY generated video clip into a contact sheet and inspect with `read_file`. Reject and retake any clip failing ANY point:

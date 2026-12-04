@@ -529,6 +529,77 @@ function hasActiveChromeDownload(dir) {
   }
 }
 
+function findAllNewDownloadedFiles(dir, { exts = null, kind = "any", excludeNames = new Set(), minBytes = 1024 } = {}) {
+  try {
+    if (!fs.existsSync(dir)) return [];
+    const candidates = [];
+    for (const name of fs.readdirSync(dir)) {
+      if (name.endsWith(".crdownload") || name.endsWith(".tmp") || name.startsWith(".")) continue;
+      if (excludeNames.has(name)) continue;
+      const fullPath = path.join(dir, name);
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile() || stat.size < minBytes) continue;
+      const lower = name.toLowerCase();
+      const hasExt = path.extname(lower);
+      const extMatches = !exts || exts.some((ext) => lower.endsWith(ext));
+      if (!extMatches) {
+        if (hasExt) continue;
+        if (kind === "video" && !isLikelyVideoMagic(fullPath)) continue;
+        if (kind === "image" && !detectImageExtFromMagic(fullPath)) continue;
+      }
+      candidates.push({ name, fullPath, mtimeMs: stat.mtimeMs, size: stat.size });
+    }
+    candidates.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    return candidates;
+  } catch {
+    return [];
+  }
+}
+
+async function waitForDownloadedBatch(dir, expectedCount, opts, maxWaitMs = 45_000) {
+  const target = Math.max(1, Number(expectedCount || 1));
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() <= deadline) {
+    const found = findAllNewDownloadedFiles(dir, opts);
+    if (found.length >= target && !hasActiveChromeDownload(dir)) {
+      return found;
+    }
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  return findAllNewDownloadedFiles(dir, opts);
+}
+
+/**
+ * Pure helper exported for unit testing: matches downloaded files to requested target items
+ * by exact basename first (e.g. a.download="s07_p01_start.jpg"), falling back to chronological order.
+ */
+export function matchDownloadedBatch(foundFiles, items) {
+  const remaining = [...foundFiles];
+  const matched = new Array(items.length).fill(null);
+
+  // Pass 1: exact basename match (handles in-page a.download="s07_p01_start.jpg"!)
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const desiredNames = [
+      it.downloadName ? path.basename(String(it.downloadName)).toLowerCase() : null,
+      it.targetPath ? path.basename(String(it.targetPath)).toLowerCase() : null,
+    ].filter(Boolean);
+    if (desiredNames.length === 0) continue;
+    const idx = remaining.findIndex((f) => desiredNames.includes(f.name.toLowerCase()));
+    if (idx !== -1) {
+      matched[i] = remaining.splice(idx, 1)[0];
+    }
+  }
+
+  // Pass 2: chronological order fallback for extensionless `download`, `download (1)`, etc.
+  for (let i = 0; i < items.length; i++) {
+    if (!matched[i] && remaining.length > 0) {
+      matched[i] = remaining.shift();
+    }
+  }
+  return matched;
+}
+
 async function waitForDownloadedFile(dir, opts, maxWaitMs = 20_000) {
   const deadline = Date.now() + maxWaitMs;
   while (Date.now() <= deadline) {
@@ -638,6 +709,7 @@ export function ensureFlowMcpConfig({ configPath = path.join(os.homedir(), ".gem
       "type_text",
       "press_key",
       "upload_file",
+      "evaluate_script",
       "wait_for",
     ];
     const toolsMap = {};
@@ -761,6 +833,43 @@ export function startFlowProxy({
         return;
       }
 
+      // 2b. Batch-stage multiple FREE workspace start-frame / ingredient images in 1 call (0 credits!)
+      if (req.method === "POST" && pathname === "/api/flow/stage-upload-batch") {
+        const body = await readJsonBody(req);
+        const localPaths = Array.isArray(body.localPaths) ? body.localPaths : [];
+        if (localPaths.length === 0 || !budget.cwd) {
+          sendJsonRes(res, 400, { ok: false, error: "localPaths[] is required" });
+          return;
+        }
+        fs.mkdirSync(budget.stagingInDir, { recursive: true });
+        const staged = [];
+        for (const requestedRaw of localPaths.slice(0, 12)) {
+          const requested = String(requestedRaw || "").trim();
+          const absSrc = path.isAbsolute(requested)
+            ? path.resolve(requested)
+            : path.resolve(budget.cwd, requested);
+          if (!isPathInsideDir(absSrc, budget.cwd)) {
+            sendJsonRes(res, 403, { ok: false, code: "PATH_OUTSIDE_WORKSPACE", error: `Upload source outside workspace: ${requested}` });
+            return;
+          }
+          if (!fs.existsSync(absSrc) || !fs.statSync(absSrc).isFile()) {
+            sendJsonRes(res, 404, { ok: false, error: `File not found: ${requested}` });
+            return;
+          }
+          const ext = path.extname(absSrc).toLowerCase();
+          if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
+            sendJsonRes(res, 400, { ok: false, error: `Invalid image extension: ${requested}` });
+            return;
+          }
+          const safeBase = path.basename(absSrc).replace(/[^a-zA-Z0-9._-]/g, "_");
+          const dest = path.join(budget.stagingInDir, `${Date.now()}_${staged.length}_${safeBase}`);
+          await safeCopyFile(absSrc, dest);
+          staged.push({ localPath: requested, stagingPath: dest });
+        }
+        sendJsonRes(res, 200, { ok: true, count: staged.length, staged, creditsCharged: 0 });
+        return;
+      }
+
       // 3. Collect a FREE downloaded image from Chrome /flow-staging/downloads/ -> workspace _flow_ingredients/ (0 credits!)
       if (req.method === "POST" && pathname === "/api/flow/collect-image") {
         const body = await readJsonBody(req);
@@ -811,6 +920,75 @@ export function startFlowProxy({
         return;
       }
 
+      // 3b. Turbo Batch-Collect ALL newly downloaded FREE images in ONE call (0 credits!)
+      if (req.method === "POST" && pathname === "/api/flow/collect-images-batch") {
+        const body = await readJsonBody(req);
+        const rawItems = Array.isArray(body.items)
+          ? body.items
+          : Array.isArray(body.targetPaths)
+          ? body.targetPaths.map((tp) => ({ targetPath: tp }))
+          : [];
+        if (rawItems.length === 0 || !budget.cwd) {
+          sendJsonRes(res, 400, { ok: false, error: "targetPaths[] or items[] is required" });
+          return;
+        }
+        const timeoutMs = Math.min(90_000, Math.max(5_000, Number(body.timeoutMs || 45_000)));
+        const foundList = await waitForDownloadedBatch(
+          budget.downloadsDir,
+          rawItems.length,
+          {
+            exts: [".png", ".jpg", ".jpeg", ".webp"],
+            kind: "image",
+            excludeNames: budget.downloadSnapshot,
+            minBytes: 2048,
+          },
+          timeoutMs
+        );
+        if (foundList.length === 0) {
+          sendJsonRes(res, 404, {
+            ok: false,
+            code: "NO_NEW_IMAGE_DOWNLOAD",
+            creditsCharged: 0,
+            error: "No newly downloaded images found in /flow-staging/downloads/ yet.",
+          });
+          return;
+        }
+        const matched = matchDownloadedBatch(foundList, rawItems);
+        const collected = [];
+        for (let i = 0; i < rawItems.length; i++) {
+          const f = matched[i];
+          if (!f) continue;
+          const actualExt = detectImageExtFromMagic(f.fullPath) || path.extname(f.name).toLowerCase() || ".png";
+          let rawTarget = String(rawItems[i].targetPath || `_flow_ingredients/flow_img_${Date.now()}_${i}${actualExt}`).trim();
+          const reqExt = path.extname(rawTarget).toLowerCase();
+          if (reqExt && reqExt !== actualExt && [".png", ".jpg", ".jpeg", ".webp"].includes(reqExt)) {
+            rawTarget = rawTarget.slice(0, -reqExt.length) + actualExt;
+          }
+          const absTarget = path.isAbsolute(rawTarget)
+            ? path.resolve(rawTarget)
+            : path.resolve(budget.cwd, rawTarget);
+          if (!isPathInsideDir(absTarget, budget.cwd)) {
+            sendJsonRes(res, 403, { ok: false, error: "targetPath must stay inside your studio workspace." });
+            return;
+          }
+          await safeCopyFile(f.fullPath, absTarget);
+          try {
+            fs.unlinkSync(f.fullPath);
+          } catch {}
+          budget.imagesGenerated += 1;
+          collected.push({ targetPath: rawTarget, outputPath: absTarget, bytes: f.size, sourceName: f.name });
+        }
+        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        sendJsonRes(res, 200, {
+          ok: true,
+          requested: rawItems.length,
+          collectedCount: collected.length,
+          collected,
+          creditsCharged: 0,
+        });
+        return;
+      }
+
       // 4. Preflight Credit Gate BEFORE triggering a 6-8s video generation in Google Flow!
       if (req.method === "POST" && pathname === "/api/flow/preflight-scene") {
         const gate = evaluateFlowSceneGate(budget);
@@ -834,6 +1012,64 @@ export function startFlowProxy({
         sendJsonRes(res, 200, {
           ok: true,
           sceneIndex,
+          model: budget.model,
+          modelLabel: budget.modelLabel,
+          generationMode: budget.generationMode,
+          audioMode: budget.audioMode,
+          creditsPerScene: budget.creditsPerScene,
+          remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
+          maxScenes: budget.maxScenes,
+        });
+        return;
+      }
+
+      // 4b. Wave Preflight Credit Gate BEFORE triggering a parallel batch of 3-4 Flow videos!
+      if (req.method === "POST" && pathname === "/api/flow/preflight-batch") {
+        const body = await readJsonBody(req);
+        const count = Math.max(1, Math.min(8, Number(body.count || (Array.isArray(body.sceneIndices) ? body.sceneIndices.length : 1))));
+        const gate = evaluateFlowSceneGate(budget);
+        if (!gate.allowed) {
+          if (gate.status === 402) {
+            budget.creditBlocked = true;
+            budget.creditBlockMessage = gate.message;
+          }
+          sendJsonRes(res, gate.status, {
+            ok: false,
+            code: gate.code,
+            error: gate.message,
+            remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
+            creditsPerScene: budget.creditsPerScene,
+          });
+          return;
+        }
+        const requiredCredits = count * budget.creditsPerScene;
+        if (!budget.unlimited && budget.remainingCredits < requiredCredits) {
+          const affordable = Math.floor(budget.remainingCredits / Math.max(1, budget.creditsPerScene));
+          sendJsonRes(res, 402, {
+            ok: false,
+            code: "INSUFFICIENT_FLOW_CREDITS_FOR_BATCH",
+            error: `Batch of ${count} clips requires ${requiredCredits} credits, but only ${budget.remainingCredits} credits remain (max ${affordable} clip(s) affordable).`,
+            remainingCredits: budget.remainingCredits,
+            creditsPerScene: budget.creditsPerScene,
+            maxAffordableInBatch: affordable,
+          });
+          return;
+        }
+        if (budget.maxScenes > 0 && budget.scenesGenerated + count > budget.maxScenes) {
+          const leftInCap = Math.max(0, budget.maxScenes - budget.scenesGenerated);
+          sendJsonRes(res, budget.unlimited ? 429 : 402, {
+            ok: false,
+            code: "FLOW_BATCH_EXCEEDS_TURN_CAP",
+            error: `Batch of ${count} clips exceeds remaining turn safety cap (${leftInCap} clip(s) left in this turn).`,
+            remainingInTurnCap: leftInCap,
+          });
+          return;
+        }
+        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        sendJsonRes(res, 200, {
+          ok: true,
+          count,
+          requiredCredits,
           model: budget.model,
           modelLabel: budget.modelLabel,
           generationMode: budget.generationMode,
@@ -946,6 +1182,126 @@ export function startFlowProxy({
           creditsCharged: budget.creditsPerScene,
           remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
           callId,
+        });
+        return;
+      }
+
+      // 5b. Turbo Batch-Collect ALL newly downloaded wave `.mp4` clips -> verify every clip via ffprobe -> atomic per-clip billing!
+      if (req.method === "POST" && pathname === "/api/flow/collect-scenes-batch") {
+        const body = await readJsonBody(req);
+        const rawItems = Array.isArray(body.items) ? body.items : [];
+        if (rawItems.length === 0 || !budget.cwd) {
+          sendJsonRes(res, 400, { ok: false, error: "items[] ([{sceneIndex, targetPath, downloadName?}]) is required" });
+          return;
+        }
+        const timeoutMs = Math.min(120_000, Math.max(10_000, Number(body.timeoutMs || 60_000)));
+        const foundList = await waitForDownloadedBatch(
+          budget.downloadsDir,
+          rawItems.length,
+          {
+            exts: [".mp4", ".webm", ".mov"],
+            kind: "video",
+            excludeNames: budget.downloadSnapshot,
+            minBytes: 50 * 1024,
+          },
+          timeoutMs
+        );
+        if (foundList.length === 0) {
+          sendJsonRes(res, 404, {
+            ok: false,
+            code: "NO_NEW_SCENE_DOWNLOAD",
+            creditsCharged: 0,
+            error: "No completed scene .mp4 files found in /flow-staging/downloads/ yet.",
+          });
+          return;
+        }
+
+        const matched = matchDownloadedBatch(foundList, rawItems);
+        const collected = [];
+        const failed = [];
+        let totalBatchCredits = 0;
+
+        for (let i = 0; i < rawItems.length; i++) {
+          const item = rawItems[i];
+          const found = matched[i];
+          if (!found) {
+            failed.push({ index: i, targetPath: item.targetPath, error: "No matching downloaded video file found" });
+            continue;
+          }
+          const gate = evaluateFlowSceneGate(budget);
+          if (!gate.allowed) {
+            if (gate.status === 402) {
+              budget.creditBlocked = true;
+              budget.creditBlockMessage = gate.message;
+            }
+            failed.push({ index: i, targetPath: item.targetPath, code: gate.code, error: gate.message });
+            break;
+          }
+          const probedSec = probeVideoDurationSec(found.fullPath);
+          if (probedSec < 1.5) {
+            failed.push({ index: i, targetPath: item.targetPath, code: "INVALID_VIDEO_CLIP", error: `ffprobe duration=${probedSec}s` });
+            continue;
+          }
+          const sceneIndex = Math.max(1, Number(item.sceneIndex || budget.scenesGenerated + 1));
+          const padded = String(sceneIndex).padStart(2, "0");
+          const rawTarget = String(item.targetPath || `flow_scenes/scene_${padded}.mp4`).trim();
+          const absTarget = path.isAbsolute(rawTarget)
+            ? path.resolve(rawTarget)
+            : path.resolve(budget.cwd, rawTarget);
+          if (!isPathInsideDir(absTarget, budget.cwd)) {
+            failed.push({ index: i, targetPath: rawTarget, error: "targetPath outside workspace" });
+            continue;
+          }
+          await safeCopyFile(found.fullPath, absTarget);
+          try {
+            fs.unlinkSync(found.fullPath);
+          } catch {}
+
+          const durationSec = Math.max(4, Math.min(10, Math.round(probedSec)));
+          const callId = `flow-${budget.requestId || "turn"}-s${sceneIndex}-${crypto.randomUUID().slice(0, 8)}`;
+
+          budget.scenesGenerated += 1;
+          budget.creditsCharged += budget.creditsPerScene;
+          totalBatchCredits += budget.creditsPerScene;
+          if (!budget.unlimited) {
+            budget.remainingCredits = Math.max(0, budget.remainingCredits - budget.creditsPerScene);
+          }
+
+          if (typeof onFlowSceneUsed === "function") {
+            onFlowSceneUsed({
+              conversationId: budget.conversationId,
+              model: budget.model,
+              sceneIndex,
+              durationSec,
+              callId,
+            });
+          }
+
+          console.log(
+            `[flow-proxy] Batch Scene #${sceneIndex} collected (${budget.model}, ${probedSec.toFixed(2)}s, ${found.size}B) -> charged ${budget.creditsPerScene} cr (remaining=${budget.unlimited ? "UNLIMITED" : budget.remainingCredits})`
+          );
+
+          collected.push({
+            sceneIndex,
+            targetPath: rawTarget,
+            outputPath: absTarget,
+            durationSec: Number(probedSec.toFixed(2)),
+            bytes: found.size,
+            creditsCharged: budget.creditsPerScene,
+            callId,
+            sourceName: found.name,
+          });
+        }
+
+        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        sendJsonRes(res, collected.length > 0 ? 200 : 422, {
+          ok: collected.length > 0,
+          requested: rawItems.length,
+          collectedCount: collected.length,
+          collected,
+          failed,
+          creditsCharged: totalBatchCredits,
+          remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
         });
         return;
       }
