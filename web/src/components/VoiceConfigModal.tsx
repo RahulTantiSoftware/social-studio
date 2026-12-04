@@ -112,17 +112,31 @@ export function getShortModelLabel(modelId?: string | null): string {
 
 export function VoiceConfigModal({
   mode = "user",
+  studioScope = "MOTION",
+  flowEnabled = false,
+  targetUserId,
+  channelLabel,
   onClose,
   onSaved,
 }: {
   mode?: "user" | "admin";
+  studioScope?: "MOTION" | "FLOW";
+  flowEnabled?: boolean;
+  targetUserId?: string;
+  channelLabel?: string;
   onClose: () => void;
   onSaved?: (
     effective: ElevenLabsVoiceConfigDto,
-    voices: ElevenLabsVoiceDto[]
+    voices: ElevenLabsVoiceDto[],
+    flowEffective?: ElevenLabsVoiceConfigDto
   ) => void;
 }) {
   const isAdminMode = mode === "admin";
+  const [activeScope, setActiveScope] = useState<"MOTION" | "FLOW">(studioScope);
+  const [applyToBoth, setApplyToBoth] = useState(false);
+  const [motionEffectiveCfg, setMotionEffectiveCfg] = useState<ElevenLabsVoiceConfigDto | null>(null);
+  const [flowEffectiveCfg, setFlowEffectiveCfg] = useState<ElevenLabsVoiceConfigDto | null>(null);
+  const [hasFlowUserOverride, setHasFlowUserOverride] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [refreshingVoices, setRefreshingVoices] = useState(false);
@@ -185,11 +199,16 @@ export function VoiceConfigModal({
         setApiKeyHint(res.apiKeyHint || "");
       } else {
         const res: UserElevenLabsConfigDto =
-          await authApi.getElevenLabsConfig();
-        applyConfig(res.effective);
+          await authApi.getElevenLabsConfig(targetUserId);
+        const motionCfg = res.effective;
+        const flowCfg = res.flowEffective || res.effective;
+        setMotionEffectiveCfg(motionCfg);
+        setFlowEffectiveCfg(flowCfg);
+        applyConfig(activeScope === "FLOW" ? flowCfg : motionCfg);
         setVoices(res.voices || []);
         setWorkerOnline(Boolean(res.workerOnline));
         setHasUserOverride(Boolean(res.hasUserOverride));
+        setHasFlowUserOverride(Boolean(res.hasFlowUserOverride));
       }
     } catch (err) {
       setError(
@@ -202,6 +221,19 @@ export function VoiceConfigModal({
     }
   }
 
+  function handleSwitchScope(nextScope: "MOTION" | "FLOW") {
+    if (nextScope === activeScope) return;
+    setActiveScope(nextScope);
+    setApplyToBoth(false);
+    setNotice(null);
+    setError(null);
+    if (nextScope === "FLOW" && flowEffectiveCfg) {
+      applyConfig(flowEffectiveCfg);
+    } else if (nextScope === "MOTION" && motionEffectiveCfg) {
+      applyConfig(motionEffectiveCfg);
+    }
+  }
+
   useEffect(() => {
     loadConfig();
     return () => {
@@ -211,7 +243,7 @@ export function VoiceConfigModal({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdminMode]);
+  }, [isAdminMode, targetUserId]);
 
   function stopPreview() {
     if (audioRef.current) {
@@ -297,23 +329,37 @@ export function VoiceConfigModal({
         );
         onSaved?.(updated.studioDefault, updated.voices || []);
       } else {
-        const updated = await authApi.updateElevenLabsConfig({
-          voiceId: trimmedVoice,
-          modelId,
-          stability,
-          similarityBoost,
-          style,
-          useSpeakerBoost,
-          outputFormat,
-          voiceEnergy,
-        });
-        applyConfig(updated.effective);
+        const updated = await authApi.updateElevenLabsConfig(
+          {
+            voiceId: trimmedVoice,
+            modelId,
+            stability,
+            similarityBoost,
+            style,
+            useSpeakerBoost,
+            outputFormat,
+            voiceEnergy,
+            scope: applyToBoth ? "BOTH" : activeScope,
+            applyToBoth,
+          },
+          targetUserId
+        );
+        const motionCfg = updated.effective;
+        const flowCfg = updated.flowEffective || updated.effective;
+        setMotionEffectiveCfg(motionCfg);
+        setFlowEffectiveCfg(flowCfg);
+        applyConfig(activeScope === "FLOW" ? flowCfg : motionCfg);
         setHasUserOverride(Boolean(updated.hasUserOverride));
+        setHasFlowUserOverride(Boolean(updated.hasFlowUserOverride));
         setVoices(updated.voices || []);
         setNotice(
-          "Saved your ElevenLabs Voice & Config! Your next video will automatically use these settings."
+          applyToBoth
+            ? "Saved! Applied this voice to BOTH Motion Studio & Google Flow Studio."
+            : activeScope === "FLOW"
+            ? "Saved your separate Google Flow Studio voice! Motion Studio voice was kept unchanged."
+            : "Saved your Motion Studio voice! Google Flow Studio voice was kept separate."
         );
-        onSaved?.(updated.effective, updated.voices || []);
+        onSaved?.(motionCfg, updated.voices || [], flowCfg);
       }
     } catch (err) {
       setError(
@@ -330,13 +376,26 @@ export function VoiceConfigModal({
     setError(null);
     setNotice(null);
     try {
-      const updated = await authApi.updateElevenLabsConfig({
-        resetToDefault: true,
-      });
-      applyConfig(updated.effective);
-      setHasUserOverride(false);
-      setNotice("Reset back to Studio Default voice & settings.");
-      onSaved?.(updated.effective, updated.voices || []);
+      const updated = await authApi.updateElevenLabsConfig(
+        {
+          resetToDefault: true,
+          scope: activeScope,
+        },
+        targetUserId
+      );
+      const motionCfg = updated.effective;
+      const flowCfg = updated.flowEffective || updated.effective;
+      setMotionEffectiveCfg(motionCfg);
+      setFlowEffectiveCfg(flowCfg);
+      applyConfig(activeScope === "FLOW" ? flowCfg : motionCfg);
+      setHasUserOverride(Boolean(updated.hasUserOverride));
+      setHasFlowUserOverride(Boolean(updated.hasFlowUserOverride));
+      setNotice(
+        activeScope === "FLOW"
+          ? "Reset Google Flow voice override (now inherits Motion Studio / Studio default)."
+          : "Reset Motion Studio voice back to Studio Default."
+      );
+      onSaved?.(motionCfg, updated.voices || [], flowCfg);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to reset config");
     } finally {
@@ -375,12 +434,16 @@ export function VoiceConfigModal({
               <h2 className="truncate text-sm font-bold text-white">
                 {isAdminMode
                   ? "Admin ElevenLabs Config & API"
-                  : "ElevenLabs Voice & Config"}
+                  : activeScope === "FLOW"
+                  ? "Google Flow Narrator Voice"
+                  : "Motion Studio Voice & Config"}
               </h2>
               <p className="truncate text-[11px] text-zinc-400">
                 {isAdminMode
                   ? "Default studio voice & encrypted API key"
-                  : "Pick a Voice ID or tune TTS settings"}
+                  : channelLabel
+                  ? `Channel: ${channelLabel} • Separate Motion & Flow voices`
+                  : "Separate ElevenLabs voices for Motion Studio & Google Flow"}
               </p>
             </div>
           </div>
@@ -416,6 +479,44 @@ export function VoiceConfigModal({
               <div className="flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{notice}</span>
+              </div>
+            )}
+
+            {/* Separate Studio Scope Switcher (Motion Studio vs Google Flow Studio) */}
+            {!isAdminMode && flowEnabled && (
+              <div className="space-y-1.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-2.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchScope("MOTION")}
+                    className={`min-w-0 flex-1 whitespace-nowrap rounded-xl px-2.5 py-2 text-[11px] font-bold transition ${
+                      activeScope === "MOTION"
+                        ? "bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/45"
+                        : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                    }`}
+                  >
+                    Motion Studio Voice
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchScope("FLOW")}
+                    className={`min-w-0 flex-1 whitespace-nowrap rounded-xl px-2.5 py-2 text-[11px] font-bold transition ${
+                      activeScope === "FLOW"
+                        ? "bg-fuchsia-500/20 text-fuchsia-200 ring-1 ring-fuchsia-500/45"
+                        : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                    }`}
+                  >
+                    Google Flow Voice
+                    {hasFlowUserOverride ? " • Custom" : ""}
+                  </button>
+                </div>
+                <p className="px-1 text-[10px] text-zinc-400">
+                  {activeScope === "FLOW"
+                    ? hasFlowUserOverride
+                      ? "Editing Google Flow's dedicated voice (separate from Motion Studio)."
+                      : "Google Flow currently inherits your Motion voice — save here to give Flow its own voice (e.g., Female Storyteller)."
+                    : "Editing Motion Studio's voice (separate from Google Flow)."}
+                </p>
               </div>
             )}
 
@@ -877,9 +978,28 @@ export function VoiceConfigModal({
               </div>
             )}
 
+            {/* Optional Sync Both Studios Checkbox */}
+            {!isAdminMode && flowEnabled && (
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-[11px] text-zinc-300 transition hover:border-zinc-700">
+                <input
+                  type="checkbox"
+                  checked={applyToBoth}
+                  onChange={(e) => setApplyToBoth(e.target.checked)}
+                  className="h-3.5 w-3.5 shrink-0 accent-fuchsia-500"
+                />
+                <span className="min-w-0 flex-1">
+                  Also apply this same voice to{" "}
+                  <strong className="text-white">
+                    {activeScope === "FLOW" ? "Motion Studio" : "Google Flow Studio"}
+                  </strong>
+                </span>
+              </label>
+            )}
+
             {/* Footer Action Buttons */}
             <div className="flex items-center justify-between gap-2 pt-1">
-              {!isAdminMode && hasUserOverride ? (
+              {!isAdminMode &&
+              (activeScope === "FLOW" ? hasFlowUserOverride : hasUserOverride) ? (
                 <button
                   type="button"
                   disabled={saving}
@@ -887,18 +1007,24 @@ export function VoiceConfigModal({
                   className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-xs font-semibold text-zinc-300 transition hover:bg-zinc-800 hover:text-white disabled:opacity-50"
                 >
                   <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                  <span>Reset</span>
+                  <span>{activeScope === "FLOW" ? "Reset Flow" : "Reset"}</span>
                 </button>
               ) : (
                 <span className="min-w-0 truncate text-[10px] text-zinc-500">
-                  Applies to your next video
+                  {activeScope === "FLOW"
+                    ? "Applies to Google Flow chats"
+                    : "Applies to Motion Studio chats"}
                 </span>
               )}
 
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-cyan-950/40 transition hover:brightness-110 disabled:opacity-50"
+                className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-lg transition hover:brightness-110 disabled:opacity-50 ${
+                  activeScope === "FLOW" && !isAdminMode
+                    ? "bg-gradient-to-r from-fuchsia-600 to-indigo-600 shadow-fuchsia-950/40"
+                    : "bg-gradient-to-r from-cyan-600 to-indigo-600 shadow-cyan-950/40"
+                }`}
               >
                 {saving ? (
                   <>
@@ -911,7 +1037,11 @@ export function VoiceConfigModal({
                     <span>
                       {isAdminMode
                         ? "Save Studio Config"
-                        : "Save Voice Config"}
+                        : applyToBoth
+                        ? "Save to Both"
+                        : activeScope === "FLOW"
+                        ? "Save Flow Voice"
+                        : "Save Motion Voice"}
                     </span>
                   </>
                 )}

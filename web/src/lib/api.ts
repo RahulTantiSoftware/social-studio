@@ -227,13 +227,25 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  getElevenLabsConfig: () =>
-    apiFetch<UserElevenLabsConfigDto>("/api/auth/elevenlabs/config"),
-  updateElevenLabsConfig: (payload: UpdateElevenLabsConfigPayload) =>
-    apiFetch<UserElevenLabsConfigDto>("/api/auth/elevenlabs/config", {
-      method: "PATCH",
-      body: JSON.stringify(payload),
-    }),
+  getElevenLabsConfig: (userId?: string) =>
+    apiFetch<UserElevenLabsConfigDto>(
+      userId
+        ? `/api/auth/elevenlabs/config?userId=${encodeURIComponent(userId)}`
+        : "/api/auth/elevenlabs/config"
+    ),
+  updateElevenLabsConfig: (
+    payload: UpdateElevenLabsConfigPayload,
+    userId?: string
+  ) =>
+    apiFetch<UserElevenLabsConfigDto>(
+      userId
+        ? `/api/auth/elevenlabs/config?userId=${encodeURIComponent(userId)}`
+        : "/api/auth/elevenlabs/config",
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    ),
   refreshElevenLabsVoices: () =>
     apiFetch<UserElevenLabsConfigDto>("/api/auth/elevenlabs/voices/refresh", {
       method: "POST",
@@ -310,10 +322,14 @@ export interface ElevenLabsVoiceDto {
 }
 
 export interface UserElevenLabsConfigDto {
+  targetUserId?: string;
   effective: ElevenLabsVoiceConfigDto;
+  flowEffective?: ElevenLabsVoiceConfigDto;
   studioDefault: ElevenLabsVoiceConfigDto;
   userOverride: Partial<ElevenLabsVoiceConfigDto>;
   hasUserOverride: boolean;
+  flowUserOverride?: Partial<ElevenLabsVoiceConfigDto>;
+  hasFlowUserOverride?: boolean;
   voices: ElevenLabsVoiceDto[];
   voicesFetchedAt?: string | null;
   workerOnline: boolean;
@@ -340,6 +356,8 @@ export interface UpdateElevenLabsConfigPayload {
   outputFormat?: string;
   voiceEnergy?: string;
   resetToDefault?: boolean;
+  scope?: "MOTION" | "FLOW" | "BOTH";
+  applyToBoth?: boolean;
 }
 
 export interface UpdateAdminElevenLabsConfigPayload {

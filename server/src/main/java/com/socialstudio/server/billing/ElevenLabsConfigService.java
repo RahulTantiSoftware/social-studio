@@ -105,8 +105,24 @@ public class ElevenLabsConfigService {
             Boolean useSpeakerBoost,
             String outputFormat,
             String voiceEnergy,
-            Boolean resetToDefault
-    ) {}
+            Boolean resetToDefault,
+            String scope,
+            Boolean applyToBoth
+    ) {
+        public UpdateVoiceConfigInput(
+                String voiceId,
+                String modelId,
+                Double stability,
+                Double similarityBoost,
+                Double style,
+                Boolean useSpeakerBoost,
+                String outputFormat,
+                String voiceEnergy,
+                Boolean resetToDefault
+        ) {
+            this(voiceId, modelId, stability, similarityBoost, style, useSpeakerBoost, outputFormat, voiceEnergy, resetToDefault, "MOTION", false);
+        }
+    }
 
     public record UpdateAdminConfigInput(
             String voiceId,
@@ -213,9 +229,14 @@ public class ElevenLabsConfigService {
 
     @Transactional(readOnly = true)
     public ElevenLabsVoiceConfig resolveForUser(User user) {
+        return resolveForUser(user, false);
+    }
+
+    @Transactional(readOnly = true)
+    public ElevenLabsVoiceConfig resolveForUser(User user, boolean flowScope) {
         ElevenLabsVoiceConfig base = getStudioDefaultConfig();
         if (user == null) return base;
-        return new ElevenLabsVoiceConfig(
+        ElevenLabsVoiceConfig motionCfg = new ElevenLabsVoiceConfig(
                 safeOrDefault(user.getElevenLabsVoiceId(), base.voiceId()),
                 safeOrDefault(user.getElevenLabsModelId(), base.modelId()),
                 user.getElevenLabsStability() != null ? clampUnit(user.getElevenLabsStability()) : base.stability(),
@@ -224,6 +245,19 @@ public class ElevenLabsConfigService {
                 user.getElevenLabsUseSpeakerBoost() != null ? user.getElevenLabsUseSpeakerBoost() : base.useSpeakerBoost(),
                 safeOrDefault(user.getElevenLabsOutputFormat(), base.outputFormat()),
                 safeOrDefault(user.getElevenLabsVoiceEnergy(), base.voiceEnergy())
+        );
+        if (!flowScope) {
+            return motionCfg;
+        }
+        return new ElevenLabsVoiceConfig(
+                safeOrDefault(user.getFlowElevenLabsVoiceId(), motionCfg.voiceId()),
+                safeOrDefault(user.getFlowElevenLabsModelId(), motionCfg.modelId()),
+                user.getFlowElevenLabsStability() != null ? clampUnit(user.getFlowElevenLabsStability()) : motionCfg.stability(),
+                user.getFlowElevenLabsSimilarityBoost() != null ? clampUnit(user.getFlowElevenLabsSimilarityBoost()) : motionCfg.similarityBoost(),
+                user.getFlowElevenLabsStyle() != null ? clampUnit(user.getFlowElevenLabsStyle()) : motionCfg.style(),
+                user.getFlowElevenLabsUseSpeakerBoost() != null ? user.getFlowElevenLabsUseSpeakerBoost() : motionCfg.useSpeakerBoost(),
+                safeOrDefault(user.getFlowElevenLabsOutputFormat(), motionCfg.outputFormat()),
+                safeOrDefault(user.getFlowElevenLabsVoiceEnergy(), motionCfg.voiceEnergy())
         );
     }
 
@@ -243,50 +277,103 @@ public class ElevenLabsConfigService {
         );
     }
 
+    public UserOverrideView getUserFlowOverrideView(User user) {
+        if (user == null) {
+            return new UserOverrideView(null, null, null, null, null, null, null, null);
+        }
+        return new UserOverrideView(
+                blankToNull(user.getFlowElevenLabsVoiceId()),
+                blankToNull(user.getFlowElevenLabsModelId()),
+                user.getFlowElevenLabsStability(),
+                user.getFlowElevenLabsSimilarityBoost(),
+                user.getFlowElevenLabsStyle(),
+                user.getFlowElevenLabsUseSpeakerBoost(),
+                blankToNull(user.getFlowElevenLabsOutputFormat()),
+                blankToNull(user.getFlowElevenLabsVoiceEnergy())
+        );
+    }
+
     @Transactional
     public User updateUserConfig(String userId, UpdateVoiceConfigInput input) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
+        String rawScope = input.scope() != null ? input.scope().trim().toUpperCase() : "MOTION";
+        boolean both = Boolean.TRUE.equals(input.applyToBoth()) || "BOTH".equals(rawScope);
+        boolean updateFlow = both || "FLOW".equals(rawScope);
+        boolean updateMotion = both || !"FLOW".equals(rawScope);
+
         if (Boolean.TRUE.equals(input.resetToDefault())) {
-            user.setElevenLabsVoiceId(null);
-            user.setElevenLabsModelId(null);
-            user.setElevenLabsStability(null);
-            user.setElevenLabsSimilarityBoost(null);
-            user.setElevenLabsStyle(null);
-            user.setElevenLabsUseSpeakerBoost(null);
-            user.setElevenLabsOutputFormat(null);
-            user.setElevenLabsVoiceEnergy(null);
+            if (updateMotion) {
+                user.setElevenLabsVoiceId(null);
+                user.setElevenLabsModelId(null);
+                user.setElevenLabsStability(null);
+                user.setElevenLabsSimilarityBoost(null);
+                user.setElevenLabsStyle(null);
+                user.setElevenLabsUseSpeakerBoost(null);
+                user.setElevenLabsOutputFormat(null);
+                user.setElevenLabsVoiceEnergy(null);
+            }
+            if (updateFlow) {
+                user.setFlowElevenLabsVoiceId(null);
+                user.setFlowElevenLabsModelId(null);
+                user.setFlowElevenLabsStability(null);
+                user.setFlowElevenLabsSimilarityBoost(null);
+                user.setFlowElevenLabsStyle(null);
+                user.setFlowElevenLabsUseSpeakerBoost(null);
+                user.setFlowElevenLabsOutputFormat(null);
+                user.setFlowElevenLabsVoiceEnergy(null);
+            }
             return userRepository.save(user);
         }
 
-        if (input.voiceId() != null) {
+        String validatedVoice = null;
+        boolean hasVoice = input.voiceId() != null;
+        if (hasVoice) {
             String trimmed = input.voiceId().trim();
-            user.setElevenLabsVoiceId(trimmed.isEmpty() ? null : validateVoiceId(trimmed));
+            validatedVoice = trimmed.isEmpty() ? null : validateVoiceId(trimmed);
         }
-        if (input.modelId() != null) {
+        String validatedModel = null;
+        boolean hasModel = input.modelId() != null;
+        if (hasModel) {
             String trimmed = input.modelId().trim();
-            user.setElevenLabsModelId(trimmed.isEmpty() ? null : validateModelId(trimmed));
+            validatedModel = trimmed.isEmpty() ? null : validateModelId(trimmed);
         }
-        if (input.stability() != null) {
-            user.setElevenLabsStability(validateUnitRange(input.stability(), "stability"));
-        }
-        if (input.similarityBoost() != null) {
-            user.setElevenLabsSimilarityBoost(validateUnitRange(input.similarityBoost(), "similarityBoost"));
-        }
-        if (input.style() != null) {
-            user.setElevenLabsStyle(validateUnitRange(input.style(), "style"));
-        }
-        if (input.useSpeakerBoost() != null) {
-            user.setElevenLabsUseSpeakerBoost(input.useSpeakerBoost());
-        }
-        if (input.outputFormat() != null) {
+        Double validatedStability = input.stability() != null ? validateUnitRange(input.stability(), "stability") : null;
+        Double validatedSimilarity = input.similarityBoost() != null ? validateUnitRange(input.similarityBoost(), "similarityBoost") : null;
+        Double validatedStyle = input.style() != null ? validateUnitRange(input.style(), "style") : null;
+        String validatedFormat = null;
+        boolean hasFormat = input.outputFormat() != null;
+        if (hasFormat) {
             String trimmed = input.outputFormat().trim();
-            user.setElevenLabsOutputFormat(trimmed.isEmpty() ? null : validateOutputFormat(trimmed));
+            validatedFormat = trimmed.isEmpty() ? null : validateOutputFormat(trimmed);
         }
-        if (input.voiceEnergy() != null) {
+        String validatedEnergy = null;
+        boolean hasEnergy = input.voiceEnergy() != null;
+        if (hasEnergy) {
             String trimmed = input.voiceEnergy().trim();
-            user.setElevenLabsVoiceEnergy(trimmed.isEmpty() ? null : validateVoiceEnergy(trimmed));
+            validatedEnergy = trimmed.isEmpty() ? null : validateVoiceEnergy(trimmed);
+        }
+
+        if (updateMotion) {
+            if (hasVoice) user.setElevenLabsVoiceId(validatedVoice);
+            if (hasModel) user.setElevenLabsModelId(validatedModel);
+            if (validatedStability != null) user.setElevenLabsStability(validatedStability);
+            if (validatedSimilarity != null) user.setElevenLabsSimilarityBoost(validatedSimilarity);
+            if (validatedStyle != null) user.setElevenLabsStyle(validatedStyle);
+            if (input.useSpeakerBoost() != null) user.setElevenLabsUseSpeakerBoost(input.useSpeakerBoost());
+            if (hasFormat) user.setElevenLabsOutputFormat(validatedFormat);
+            if (hasEnergy) user.setElevenLabsVoiceEnergy(validatedEnergy);
+        }
+        if (updateFlow) {
+            if (hasVoice) user.setFlowElevenLabsVoiceId(validatedVoice);
+            if (hasModel) user.setFlowElevenLabsModelId(validatedModel);
+            if (validatedStability != null) user.setFlowElevenLabsStability(validatedStability);
+            if (validatedSimilarity != null) user.setFlowElevenLabsSimilarityBoost(validatedSimilarity);
+            if (validatedStyle != null) user.setFlowElevenLabsStyle(validatedStyle);
+            if (input.useSpeakerBoost() != null) user.setFlowElevenLabsUseSpeakerBoost(input.useSpeakerBoost());
+            if (hasFormat) user.setFlowElevenLabsOutputFormat(validatedFormat);
+            if (hasEnergy) user.setFlowElevenLabsVoiceEnergy(validatedEnergy);
         }
 
         return userRepository.save(user);

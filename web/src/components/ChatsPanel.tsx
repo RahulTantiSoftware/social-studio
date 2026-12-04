@@ -1134,19 +1134,29 @@ export function ChatsPanel({
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [activeVoiceCfg, setActiveVoiceCfg] = useState<ElevenLabsVoiceConfigDto | null>(null);
+  const [activeFlowVoiceCfg, setActiveFlowVoiceCfg] = useState<ElevenLabsVoiceConfigDto | null>(null);
   const [voiceCatalog, setVoiceCatalog] = useState<ElevenLabsVoiceDto[]>([]);
   const [flowModalOpen, setFlowModalOpen] = useState(false);
   const [flowConfig, setFlowConfig] = useState<UserFlowConfigDto | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const voiceTargetUserId =
+    isAdmin && viewingUserId && viewingUserId !== user?.id
+      ? viewingUserId
+      : undefined;
+
   useEffect(() => {
     authApi
-      .getElevenLabsConfig()
+      .getElevenLabsConfig(voiceTargetUserId)
       .then((res) => {
         setActiveVoiceCfg(res.effective);
+        setActiveFlowVoiceCfg(res.flowEffective || res.effective);
         setVoiceCatalog(res.voices || []);
       })
       .catch(() => {});
+  }, [user?.id, voiceTargetUserId]);
+
+  useEffect(() => {
     authApi
       .getFlowConfig()
       .then((res) => setFlowConfig(res))
@@ -2847,8 +2857,11 @@ export function ChatsPanel({
                     <AudioLines className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
                     <span className="min-w-0 flex-1 truncate text-left">
                       {(() => {
+                        const scopedCfg = isFlowMode
+                          ? activeFlowVoiceCfg || activeVoiceCfg
+                          : activeVoiceCfg;
                         const vid =
-                          activeVoiceCfg?.voiceId ||
+                          scopedCfg?.voiceId ||
                           user?.elevenLabsVoiceId ||
                           "FZkK3TvQ0pjyDmT8fzIW";
                         const match = voiceCatalog.find((v) => v.voiceId === vid);
@@ -2860,7 +2873,7 @@ export function ChatsPanel({
                         return isFlowMode
                           ? label
                           : `${label} • ${getShortModelLabel(
-                              activeVoiceCfg?.modelId || user?.elevenLabsModelId
+                              scopedCfg?.modelId || user?.elevenLabsModelId
                             )}`;
                       })()}
                     </span>
@@ -2908,9 +2921,14 @@ export function ChatsPanel({
         {voiceModalOpen && (
           <VoiceConfigModal
             mode="user"
+            studioScope={isFlowMode ? "FLOW" : "MOTION"}
+            flowEnabled={Boolean(flowConfig?.enabled || isAdmin)}
+            targetUserId={voiceTargetUserId}
+            channelLabel={activeChannelUser?.channelName || activeChannelUser?.username}
             onClose={() => setVoiceModalOpen(false)}
-            onSaved={(effective, voices) => {
+            onSaved={(effective, voices, flowEffective) => {
               setActiveVoiceCfg(effective);
+              setActiveFlowVoiceCfg(flowEffective || effective);
               setVoiceCatalog(voices);
             }}
           />

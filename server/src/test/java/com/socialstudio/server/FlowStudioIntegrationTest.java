@@ -214,6 +214,46 @@ class FlowStudioIntegrationTest {
 
         // Restore default pricing so other tests see clean defaults
         flowConfigService.updatePricingConfig(new FlowConfigService.UpdateFlowPricingInput(500L, 900L, 1200L));
+
+        // 9. Separate ElevenLabs Voice Config for Motion Studio vs Google Flow Studio (+ optional applyToBoth)
+        // First set Motion Studio voice -> Flow inherits it until customized
+        mockMvc.perform(patch("/api/auth/elevenlabs/config")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"voiceId\":\"MotionVoice12345\",\"voiceEnergy\":\"HIGH_ENERGY\",\"scope\":\"MOTION\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.effective.voiceId").value("MotionVoice12345"))
+                .andExpect(jsonPath("$.flowEffective.voiceId").value("MotionVoice12345"))
+                .andExpect(jsonPath("$.hasUserOverride").value(true))
+                .andExpect(jsonPath("$.hasFlowUserOverride").value(false));
+
+        // Now set separate Google Flow Female Storytelling voice -> Motion voice MUST stay untouched!
+        mockMvc.perform(patch("/api/auth/elevenlabs/config")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"voiceId\":\"FlowFemaleStory99\",\"voiceEnergy\":\"CALM\",\"scope\":\"FLOW\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.effective.voiceId").value("MotionVoice12345"))
+                .andExpect(jsonPath("$.effective.voiceEnergy").value("HIGH_ENERGY"))
+                .andExpect(jsonPath("$.flowEffective.voiceId").value("FlowFemaleStory99"))
+                .andExpect(jsonPath("$.flowEffective.voiceEnergy").value("CALM"))
+                .andExpect(jsonPath("$.hasFlowUserOverride").value(true));
+
+        // Optional applyToBoth=true syncs BOTH studios when desired
+        mockMvc.perform(patch("/api/auth/elevenlabs/config")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"voiceId\":\"SharedBothVoice88\",\"voiceEnergy\":\"BALANCED\",\"scope\":\"FLOW\",\"applyToBoth\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.effective.voiceId").value("SharedBothVoice88"))
+                .andExpect(jsonPath("$.flowEffective.voiceId").value("SharedBothVoice88"));
+
+        // Non-admin cannot modify another user's voice config
+        mockMvc.perform(patch("/api/auth/elevenlabs/config?userId=someone-else")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"voiceId\":\"HackVoice123456\",\"scope\":\"FLOW\"}"))
+                .andExpect(status().isForbidden());
     }
 
     private String login(String username, String password) throws Exception {

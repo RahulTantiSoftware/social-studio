@@ -167,6 +167,31 @@ public class User {
     @Column
     private Long flowCreditsUsed = 0L;
 
+    /** Separate Google Flow Studio ElevenLabs voice config (null = inherit Motion Studio / Studio default). */
+    @Column(length = 80)
+    private String flowElevenLabsVoiceId;
+
+    @Column(length = 64)
+    private String flowElevenLabsModelId;
+
+    @Column
+    private Double flowElevenLabsStability;
+
+    @Column
+    private Double flowElevenLabsSimilarityBoost;
+
+    @Column
+    private Double flowElevenLabsStyle;
+
+    @Column
+    private Boolean flowElevenLabsUseSpeakerBoost;
+
+    @Column(length = 32)
+    private String flowElevenLabsOutputFormat;
+
+    @Column(length = 24)
+    private String flowElevenLabsVoiceEnergy;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -431,4 +456,28 @@ public class User {
     public void setFlowCreditsUsed(Long flowCreditsUsed) {
         this.flowCreditsUsed = (flowCreditsUsed != null && flowCreditsUsed > 0) ? flowCreditsUsed : 0L;
     }
+
+    public String getFlowElevenLabsVoiceId() { return flowElevenLabsVoiceId; }
+    public void setFlowElevenLabsVoiceId(String flowElevenLabsVoiceId) { this.flowElevenLabsVoiceId = flowElevenLabsVoiceId; }
+
+    public String getFlowElevenLabsModelId() { return flowElevenLabsModelId; }
+    public void setFlowElevenLabsModelId(String flowElevenLabsModelId) { this.flowElevenLabsModelId = flowElevenLabsModelId; }
+
+    public Double getFlowElevenLabsStability() { return flowElevenLabsStability; }
+    public void setFlowElevenLabsStability(Double flowElevenLabsStability) { this.flowElevenLabsStability = flowElevenLabsStability; }
+
+    public Double getFlowElevenLabsSimilarityBoost() { return flowElevenLabsSimilarityBoost; }
+    public void setFlowElevenLabsSimilarityBoost(Double flowElevenLabsSimilarityBoost) { this.flowElevenLabsSimilarityBoost = flowElevenLabsSimilarityBoost; }
+
+    public Double getFlowElevenLabsStyle() { return flowElevenLabsStyle; }
+    public void setFlowElevenLabsStyle(Double flowElevenLabsStyle) { this.flowElevenLabsStyle = flowElevenLabsStyle; }
+
+    public Boolean getFlowElevenLabsUseSpeakerBoost() { return flowElevenLabsUseSpeakerBoost; }
+    public void setFlowElevenLabsUseSpeakerBoost(Boolean flowElevenLabsUseSpeakerBoost) { this.flowElevenLabsUseSpeakerBoost = flowElevenLabsUseSpeakerBoost; }
+
+    public String getFlowElevenLabsOutputFormat() { return flowElevenLabsOutputFormat; }
+    public void setFlowElevenLabsOutputFormat(String flowElevenLabsOutputFormat) { this.flowElevenLabsOutputFormat = flowElevenLabsOutputFormat; }
+
+    public String getFlowElevenLabsVoiceEnergy() { return flowElevenLabsVoiceEnergy; }
+    public void setFlowElevenLabsVoiceEnergy(String flowElevenLabsVoiceEnergy) { this.flowElevenLabsVoiceEnergy = flowElevenLabsVoiceEnergy; }
 }

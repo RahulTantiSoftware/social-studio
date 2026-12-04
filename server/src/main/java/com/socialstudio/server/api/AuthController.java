@@ -233,11 +233,15 @@ public class AuthController {
     }
 
     @GetMapping("/elevenlabs/config")
-    public Map<String, Object> getMyElevenLabsConfig(@AuthenticationPrincipal User principal) {
+    public Map<String, Object> getMyElevenLabsConfig(
+            @AuthenticationPrincipal User principal,
+            @RequestParam(required = false) String userId
+    ) {
         if (principal == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
         }
-        User fresh = userRepository.findById(principal.getId())
+        String targetId = resolveVoiceTargetUserId(principal, userId);
+        User fresh = userRepository.findById(targetId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         return buildUserElevenLabsPayload(fresh);
     }
@@ -245,16 +249,28 @@ public class AuthController {
     @PatchMapping("/elevenlabs/config")
     public Map<String, Object> updateMyElevenLabsConfig(
             @AuthenticationPrincipal User principal,
+            @RequestParam(required = false) String userId,
             @RequestBody ElevenLabsConfigService.UpdateVoiceConfigInput req
     ) {
         if (principal == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
         }
+        String targetId = resolveVoiceTargetUserId(principal, userId);
         User updated = elevenLabsConfigService.updateUserConfig(
-                principal.getId(),
+                targetId,
                 req != null ? req : new ElevenLabsConfigService.UpdateVoiceConfigInput(null, null, null, null, null, null, null, null, false)
         );
         return buildUserElevenLabsPayload(updated);
+    }
+
+    private String resolveVoiceTargetUserId(User principal, String requestedUserId) {
+        if (requestedUserId == null || requestedUserId.isBlank() || requestedUserId.equals(principal.getId())) {
+            return principal.getId();
+        }
+        if (principal.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can configure another user's voice settings");
+        }
+        return requestedUserId.trim();
     }
 
     @PostMapping("/elevenlabs/voices/refresh")
@@ -306,14 +322,20 @@ public class AuthController {
     }
 
     private Map<String, Object> buildUserElevenLabsPayload(User user) {
-        ElevenLabsConfigService.ElevenLabsVoiceConfig effective = elevenLabsConfigService.resolveForUser(user);
+        ElevenLabsConfigService.ElevenLabsVoiceConfig effective = elevenLabsConfigService.resolveForUser(user, false);
+        ElevenLabsConfigService.ElevenLabsVoiceConfig flowEffective = elevenLabsConfigService.resolveForUser(user, true);
         ElevenLabsConfigService.ElevenLabsVoiceConfig studioDefault = elevenLabsConfigService.getStudioDefaultConfig();
         ElevenLabsConfigService.UserOverrideView override = elevenLabsConfigService.getUserOverrideView(user);
+        ElevenLabsConfigService.UserOverrideView flowOverride = elevenLabsConfigService.getUserFlowOverrideView(user);
         Map<String, Object> out = new LinkedHashMap<>();
+        out.put("targetUserId", user.getId());
         out.put("effective", effective);
+        out.put("flowEffective", flowEffective);
         out.put("studioDefault", studioDefault);
         out.put("userOverride", override);
         out.put("hasUserOverride", override.hasAnyOverride());
+        out.put("flowUserOverride", flowOverride);
+        out.put("hasFlowUserOverride", flowOverride.hasAnyOverride());
         out.put("voices", connectorHubService.getCachedElevenLabsVoices());
         out.put("voicesFetchedAt", connectorHubService.getVoicesFetchedAt());
         out.put("workerOnline", connectorHubService.getStatus().online());

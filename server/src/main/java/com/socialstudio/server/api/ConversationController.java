@@ -770,8 +770,8 @@ public class ConversationController {
         // Execution mode is controlled strictly by Admin in Team settings (never overridable by operators)
         String execMode = conv.getExecutionMode();
 
-        // Resolve active ElevenLabs voice & synthesis config (user custom override ?? studio default)
-        Map<String, Object> resolvedElevenLabs = elevenLabsConfigService.resolveForUser(convOwner).toMap();
+        // Resolve active ElevenLabs voice & synthesis config scoped separately for Motion Studio vs Google Flow Studio
+        Map<String, Object> resolvedElevenLabs = elevenLabsConfigService.resolveForUser(convOwner, isFlowChat).toMap();
 
         boolean isPromptHub = "PROMPT_ENGINEER".equalsIgnoreCase(conv.getChatType());
         boolean isAnalyzeDirect = "ANALYZE".equalsIgnoreCase(conv.getChatType());

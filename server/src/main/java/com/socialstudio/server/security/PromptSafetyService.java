@@ -341,8 +341,9 @@ public class PromptSafetyService {
         if (!"NATIVE_LIPSYNC".equalsIgnoreCase(audioMode) && elevenLabsConfig != null && !elevenLabsConfig.isEmpty()) {
             String vid = String.valueOf(elevenLabsConfig.getOrDefault("voiceId", "FZkK3TvQ0pjyDmT8fzIW"));
             String mid = String.valueOf(elevenLabsConfig.getOrDefault("modelId", "eleven_v4"));
-            voiceClause = "ACTIVE ELEVENLABS VOICE: voice_id=\"" + vid + "\", model_id=\"" + mid
-                    + "\" via SOCIAL_STUDIO_TTS_PROXY_URL.\n";
+            String energy = String.valueOf(elevenLabsConfig.getOrDefault("voiceEnergy", "CALM"));
+            voiceClause = "ACTIVE GOOGLE FLOW ELEVENLABS VOICE: voice_id=\"" + vid + "\", model_id=\"" + mid
+                    + "\", voice_energy=\"" + energy + "\" via SOCIAL_STUDIO_TTS_PROXY_URL.\n";
         }
 
         return "[SOCIAL_STUDIO_FLOW_VIDEO_DIRECTOR_MODE]\n"
