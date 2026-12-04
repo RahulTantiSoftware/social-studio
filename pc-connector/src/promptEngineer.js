@@ -359,8 +359,21 @@ export async function enhancePromptWithEngineer({
     );
   }
 
+  const hasFlowAgentsOverride = isFlow && cwd && fs.existsSync(path.join(cwd, "FLOW_AGENTS.md"));
+  let flowWorkspaceOverrideHint = "";
+  if (hasFlowAgentsOverride) {
+    try {
+      const head = fs.readFileSync(path.join(cwd, "FLOW_AGENTS.md"), "utf8").slice(0, 1200);
+      const is16x9Story = /16:9/i.test(head) && /2D/i.test(head);
+      flowWorkspaceOverrideHint = is16x9Story
+        ? "WORKSPACE FLOW_AGENTS.md OVERRIDE (MANDATORY): This channel's Google Flow Studio is STRICTLY for **16:9 widescreen (1920x1080) 10-15 minute Classic 2D Indian Cartoon / Panchatantra / Moral Story animations** (NEVER 9:16 vertical!). For ANALYZE: demand 3 story hooks + multi-scene breakdown into strictly 8-second sequential Parts tagged `[NARRATOR]` or `[DIALOGUE: <Character>]` (14-20 Pure Devanagari Hindi words/part, ZERO visual descriptions). For VIDEO: demand reading `FLOW_AGENTS.md` FIRST, locked 2D Indian Cartoon multi-character + environment bible (`./_flow_ingredients/`), FREE 16:9 sheets & start-frames (`x1`), strictly 8s sequential Parts with Last-Frame Continuity Bridge + dynamic full-body camera angles (zero sudden dress/background swaps), Hybrid Audio (replace ONLY `[NARRATOR]` voice via ElevenLabs Female Hindi Storytelling voice while keeping ALL native Flow character voices/SFX/background ambience AS-IS + attractive ducked storytelling BGM), and `production_manifest.json` scene-by-scene checkpointing."
+        : "WORKSPACE FLOW_AGENTS.md OVERRIDE: Always instruct the target agent to read `./FLOW_AGENTS.md` FIRST before `AGENTS.md` and obey its aspect ratio, runtime, art style, and audio pipeline.";
+    } catch {}
+  }
+
   const flowContractNote = isFlow
-    ? "GOOGLE FLOW MODE: For ANALYZE, demand ONLY 3 A/B Hooks + numbered 6-8 second spoken beats (14-19 Hindi/Hinglish words per beat, ZERO visual descriptions). For VIDEO, demand locked Character & Wardrobe Bible (`./_flow_ingredients/`), FREE 9:16 start-frame keyframe images first (verified before animation), and word-by-word matched 6-8s Google Flow Image-to-Video prompts with smooth full-body motion, varied dynamic camera angles, and ZERO unexpected dress/face changes."
+    ? flowWorkspaceOverrideHint ||
+      "GOOGLE FLOW MODE: Always check `./FLOW_AGENTS.md` first if present. For ANALYZE, demand ONLY 3 A/B Hooks + numbered 6-8 second spoken beats (14-19 Hindi/Hinglish words per beat, ZERO visual descriptions). For VIDEO, demand locked Character & Wardrobe Bible (`./_flow_ingredients/`), FREE start-frame keyframe images first (verified before animation), and word-by-word matched 6-8s Google Flow Image-to-Video prompts with smooth full-body motion, varied dynamic camera angles, and ZERO unexpected dress/face changes."
     : "";
 
   const outputRule =
