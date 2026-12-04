@@ -37,7 +37,7 @@ const VIDEO_HARD_ROTATE_DB_BYTES = Math.max(VIDEO_SOFT_ROTATE_DB_BYTES + 10_000_
 const ANALYZE_MAX_TURNS = Math.max(4, Number.parseInt(process.env.ANALYZE_MAX_TURNS || "12", 10) || 12);
 
 const VISUAL_EDIT_OR_FOLLOWUP_RE =
-  /\b(continue|resume|fix|edit|change|improve|undo|upgrade|re-?render|remux|re-?encode|character|visuals?|animation|sound effect|sfx|bgm|music|voice|hindi text|remove text|text hatao|upload|drive|play|same video|this video|previous|above|current|isko|isme|upar wala|sudhar|hata kar|thoda|wahi|pura karo|0 credit)\b/i;
+  /\b(continue|resume|fix|edit|change|improve|undo|upgrade|re-?render|remux|re-?encode|character|visuals?|animation|sound effect|sfx|bgm|music|voice|hindi text|remove text|text hatao|upload|drive|play|same video|this video|previous|above|current|isko|isme|upar wala|sudhar|hata kar|thoda|wahi|pura karo|0 credit|scene\s*\d+|scenes?\s*\d+|part\s*\d+|next\s+scene|remaining|batch|chapter|episode|agla|baki|aage)\b/i;
 
 export function isLikelyVisualEditOrFollowUp(rawUserText = "") {
   const clean = String(rawUserText || "").trim();
@@ -1465,10 +1465,13 @@ export async function runAgyTurn({
       effectiveTargetCliId = null;
       const recentDirs = listRecentProjectDirs(cwd, 3);
       const dirHint = recentDirs.length > 0 ? ` Recent workspace project folders: ${recentDirs.join(", ")}.` : "";
-      const anchor =
-        `[FRESH_SESSION_ANCHOR] Fresh anti-drift ${activeKind} session started so context stays razor-sharp. ` +
-        `ALWAYS read AGENTS.md and GEMINI.md in your workspace FIRST before acting.${dirHint} ` +
-        `If editing or fixing a recent video without changing spoken words, inspect the latest project folder on disk and reuse audio/voice_dry_reusable.m4a + audio/timings.json for 0 ElevenLabs credits.\n\n`;
+      const anchor = isFlow
+        ? `[FRESH_SESSION_ANCHOR] Fresh anti-drift Google Flow ${activeKind} session started so context stays razor-sharp. ` +
+          `ALWAYS read ./FLOW_AGENTS.md (first!), ./_flow_ingredients/*_bible.json, ./<story_slug>/script.md, and ./<story_slug>/production_manifest.json BEFORE generating or planning any scene.${dirHint} ` +
+          `CRITICAL: Check total_scenes_planned & total_parts_planned in production_manifest.json — NEVER invent an early ending or export *_Full_Story*.mp4 while completed_scenes < total_scenes_planned! Reuse all existing character/environment sheets, completed flow_scenes/*.mp4 clips, and narrator audio tracks for 0 wasted credits.\n\n`
+        : `[FRESH_SESSION_ANCHOR] Fresh anti-drift ${activeKind} session started so context stays razor-sharp. ` +
+          `ALWAYS read AGENTS.md and GEMINI.md in your workspace FIRST before acting.${dirHint} ` +
+          `If editing or fixing a recent video without changing spoken words, inspect the latest project folder on disk and reuse audio/voice_dry_reusable.m4a + audio/timings.json for 0 ElevenLabs credits.\n\n`;
       const marker = "\nUser request: ";
       const idx = effectivePrompt.lastIndexOf(marker);
       if (idx !== -1) {
