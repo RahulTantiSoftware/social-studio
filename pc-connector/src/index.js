@@ -56,26 +56,34 @@ const cliOffsets = new Map();
 const autoReplayedThisSession = new Set();
 
 /**
- * Returns true whenever ANY chat belonging to this user's channel (VIDEO, Prompt Hub, Analyze,
- * or initial training) is actively executing an `agy` turn so mediaWatcher waits until the turn
- * completes cleanly before uploading and removing the local final MP4.
+ * Studio-isolated busy check:
+ * - Google Flow chats (`flow-*`) check ONLY Flow turns + initial training.
+ * - Motion Studio chats check ONLY Motion turns + initial training.
+ * Prevents Motion Studio and Google Flow Studio from blocking each other's Drive uploads.
  */
-function isChannelBusy(baseConvId) {
-  if (!baseConvId) return false;
-  let root = String(baseConvId);
+function isChannelBusy(convId) {
+  if (!convId) return false;
+  const raw = String(convId);
+  const isFlow = raw.startsWith("flow-");
+  let root = raw;
   for (const pfx of ["flow-video-", "flow-prompt-", "flow-analyze-", "prompt-eng-", "analyze-"]) {
     if (root.startsWith(pfx)) {
       root = root.slice(pfx.length);
       break;
     }
   }
+  if (isFlow) {
+    return (
+      isTurnActive(`flow-video-${root}`) ||
+      isTurnActive(`flow-prompt-${root}`) ||
+      isTurnActive(`flow-analyze-${root}`) ||
+      isTrainingActive(root)
+    );
+  }
   return (
     isTurnActive(root) ||
     isTurnActive(`prompt-eng-${root}`) ||
     isTurnActive(`analyze-${root}`) ||
-    isTurnActive(`flow-video-${root}`) ||
-    isTurnActive(`flow-prompt-${root}`) ||
-    isTurnActive(`flow-analyze-${root}`) ||
     isTrainingActive(root)
   );
 }

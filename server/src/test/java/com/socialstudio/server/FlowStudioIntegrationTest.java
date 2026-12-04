@@ -195,22 +195,37 @@ class FlowStudioIntegrationTest {
 
         // 8. Flow video completion mirrors card ONLY to FLOW_VIDEO & FLOW_PROMPT (never Motion chats!)
         Map<String, Object> up = connectorHubService.registerDetectedMedia(
-                flowVideoAgyId, "/workspace/FlowCreator/output/My_Flow_Reel_9x16.mp4",
+                flowVideoAgyId, "/workspace/FlowCreator/flow_output/My_Flow_Reel_9x16.mp4",
                 42, "1080x1920", "9:16", 15_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
         );
         String mediaId = (String) up.get("mediaId");
         connectorHubService.markMediaUploadComplete(mediaId, true, "drive-flow-vid-1", null);
 
+        // Server-side defense-in-depth: even if /flow_output/ is reported under base Motion ID, it auto-isolates to FLOW_VIDEO & FLOW_PROMPT!
+        Map<String, Object> up2 = connectorHubService.registerDetectedMedia(
+                baseAgyId, "/workspace/FlowCreator/flow_output/Story_Scene03_16x9.mp4",
+                48, "1920x1080", "16:9", 18_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
+        );
+        String mediaId2 = (String) up2.get("mediaId");
+        connectorHubService.markMediaUploadComplete(mediaId2, true, "drive-flow-vid-2", null);
+
         UserConversation flowVideoConv = conversationRepository.findByAgyConversationId(flowVideoAgyId).orElseThrow();
         UserConversation flowPromptConv = conversationRepository.findByAgyConversationId("flow-prompt-" + baseAgyId).orElseThrow();
         UserConversation motionPromptConv = conversationRepository.findByAgyConversationId("prompt-eng-" + baseAgyId).orElseThrow();
+        UserConversation motionVideoConv = conversationRepository.findByAgyConversationId(baseAgyId).orElseThrow();
 
         assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(flowVideoConv.getId()))
-                .anyMatch(m -> mediaId.equals(m.getMediaAssetId()));
+                .anyMatch(m -> mediaId.equals(m.getMediaAssetId()))
+                .anyMatch(m -> mediaId2.equals(m.getMediaAssetId()));
         assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(flowPromptConv.getId()))
-                .anyMatch(m -> mediaId.equals(m.getMediaAssetId()));
+                .anyMatch(m -> mediaId.equals(m.getMediaAssetId()))
+                .anyMatch(m -> mediaId2.equals(m.getMediaAssetId()));
         assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(motionPromptConv.getId()))
-                .noneMatch(m -> mediaId.equals(m.getMediaAssetId()));
+                .noneMatch(m -> mediaId.equals(m.getMediaAssetId()))
+                .noneMatch(m -> mediaId2.equals(m.getMediaAssetId()));
+        assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(motionVideoConv.getId()))
+                .noneMatch(m -> mediaId.equals(m.getMediaAssetId()))
+                .noneMatch(m -> mediaId2.equals(m.getMediaAssetId()));
 
         // Restore default pricing so other tests see clean defaults
         flowConfigService.updatePricingConfig(new FlowConfigService.UpdateFlowPricingInput(500L, 900L, 1200L));

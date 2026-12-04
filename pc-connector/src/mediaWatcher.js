@@ -51,16 +51,168 @@ export function isCandidateVideo(filePath) {
   }
 }
 
+const FLOW_OUTPUT_DIR_NAMES = new Set(["flow_output", "flow_outputs", "flow_videos"]);
+
+function collectWorkspaceFlowSignals(cwd) {
+  const signals = {
+    flowLocked16x9: false,
+    manifestDirs: new Set(),
+    manifestFilenames: new Set(),
+    storySlugTokens: new Set(),
+  };
+  if (!cwd || !fs.existsSync(cwd)) return signals;
+  try {
+    const flowAgentsPath = path.join(cwd, "FLOW_AGENTS.md");
+    if (fs.existsSync(flowAgentsPath)) {
+      const head = fs.readFileSync(flowAgentsPath, "utf8").slice(0, 1500);
+      if (/16:9/i.test(head) && /NEVER generate 9:16|STRICT 16:9/i.test(head)) {
+        signals.flowLocked16x9 = true;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const inspectManifest = (manifestPath, dirPath) => {
+    try {
+      const m = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      if (!m || typeof m !== "object") return;
+      signals.manifestDirs.add(normalizePathKey(dirPath));
+      const slug = String(m.story_slug || "").trim().toLowerCase();
+      if (slug.length >= 6) {
+        signals.storySlugTokens.add(slug);
+        const slugParts = slug.split("_").filter((t) => t.length >= 4);
+        if (slugParts.length >= 2) {
+          signals.storySlugTokens.add(`${slugParts[0]}_${slugParts[1]}`);
+        }
+      }
+      const addPathField = (val) => {
+        if (typeof val === "string" && val.trim()) {
+          signals.manifestFilenames.add(path.basename(val.trim()).toLowerCase());
+        }
+      };
+      addPathField(m.final_preview_output);
+      addPathField(m.final_master_output);
+      if (m.scenes && typeof m.scenes === "object") {
+        const scList = Array.isArray(m.scenes) ? m.scenes : Object.values(m.scenes);
+        for (const sc of scList) {
+          addPathField(sc?.final_preview_mp4);
+          addPathField(sc?.assembled_checkpoint);
+        }
+      }
+    } catch {
+      // ignore invalid manifest
+    }
+  };
+  try {
+    const rootManifest = path.join(cwd, "production_manifest.json");
+    if (fs.existsSync(rootManifest)) {
+      inspectManifest(rootManifest, cwd);
+    }
+    for (const entry of fs.readdirSync(cwd, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      if (IGNORED_DIR_REGEX.test(entry.name)) continue;
+      const subDir = path.join(cwd, entry.name);
+      const subManifest = path.join(subDir, "production_manifest.json");
+      if (fs.existsSync(subManifest)) {
+        inspectManifest(subManifest, subDir);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return signals;
+}
+
+/**
+ * Deterministically assigns each detected video to EITHER Google Flow ("FLOW") OR Motion Studio ("MOTION")
+ * when both studios share the same user workspace directory (e.g. /workspace/Brainora), preventing any
+ * cross-chat video mixing or duplicate upload theft.
+ */
+export function classifyVideoStudioOwner(
+  filePath,
+  {
+    hasFlowSibling = false,
+    cwd = "",
+    flowSignals = null,
+    motionTranscriptFiles = new Set(),
+    flowTranscriptFiles = new Set(),
+    aspectRatio = null,
+  } = {}
+) {
+  if (!hasFlowSibling) return "MOTION";
+  const norm = normalizePathKey(filePath);
+  const baseLower = path.basename(norm);
+  const parts = path
+    .normalize(filePath)
+    .split(/[/\\]+/)
+    .filter(Boolean)
+    .map((p) => p.toLowerCase());
+
+  // 1. Dedicated Google Flow output directories -> 100% FLOW
+  if (parts.slice(0, -1).some((p) => FLOW_OUTPUT_DIR_NAMES.has(p))) {
+    return "FLOW";
+  }
+
+  // 2. Story folder containing production_manifest.json OR filename/slug listed in manifest -> 100% FLOW
+  const signals = flowSignals || (cwd ? collectWorkspaceFlowSignals(cwd) : null);
+  if (signals) {
+    for (const mDir of signals.manifestDirs) {
+      if (norm.startsWith(mDir + path.sep) || path.dirname(norm) === mDir) {
+        return "FLOW";
+      }
+    }
+    if (signals.manifestFilenames.has(baseLower)) {
+      return "FLOW";
+    }
+    for (const slugToken of signals.storySlugTokens) {
+      if (slugToken.length >= 6 && baseLower.includes(slugToken)) {
+        return "FLOW";
+      }
+    }
+  }
+
+  // 3. Authoritative CLI Transcript Evidence (exact path or filename written by Flow vs Motion CLI!)
+  const inFlowTx = flowTranscriptFiles.has(norm) || flowTranscriptFiles.has(baseLower);
+  const inMotionTx = motionTranscriptFiles.has(norm) || motionTranscriptFiles.has(baseLower);
+  if (inFlowTx && !inMotionTx) return "FLOW";
+  if (inMotionTx && !inFlowTx) return "MOTION";
+
+  // 4. Explicit filename / FLOW_AGENTS.md 16:9 lock fallback
+  if (/(?:^|[_-])flow(?:[_-]|$)/i.test(baseLower)) {
+    return "FLOW";
+  }
+  if (
+    signals?.flowLocked16x9 &&
+    (aspectRatio === "16:9" || /(?:_16x9|1920x1080)/i.test(baseLower))
+  ) {
+    return "FLOW";
+  }
+
+  return "MOTION";
+}
+
 /**
  * Given a list of candidate video file paths, checks each video's containing folder
  * for any newer renders (e.g. _v3_DarkStudio.mp4) and returns ONLY the single latest
- * non-backup video per folder so duplicate older versions are never uploaded.
+ * non-backup video per folder (matching optional ownerFilter) so duplicate older versions
+ * are never uploaded and Motion vs Flow never shadow each other in a shared folder.
  */
-function pickLatestVideoPerFolder(videoPaths, extraRootDirs = []) {
+function pickLatestVideoPerFolder(
+  videoPaths,
+  extraRootDirs = [],
+  { isFlowConv = false, ownerFilter = null } = {}
+) {
   const dirsToCheck = new Set();
+  const isFlowDir = (dirPath) =>
+    path
+      .normalize(dirPath)
+      .split(/[/\\]+/)
+      .some((seg) => FLOW_OUTPUT_DIR_NAMES.has(seg.toLowerCase()));
+
   for (const vp of videoPaths) {
     const dir = path.dirname(path.normalize(vp));
     const base = path.basename(dir);
+    if (!isFlowConv && isFlowDir(dir)) continue;
     if (!IGNORED_DIR_REGEX.test(base) && !/[/\\](?:media|partial_movie_files|_ref|_attachments)[/\\]/i.test(dir + path.sep)) {
       dirsToCheck.add(dir);
     }
@@ -79,16 +231,33 @@ function pickLatestVideoPerFolder(videoPaths, extraRootDirs = []) {
   }
   for (const rootDir of extraRootDirs) {
     if (!rootDir || !fs.existsSync(rootDir)) continue;
+    // Always include dedicated flow_output/ for FLOW_VIDEO chats (and NEVER for Motion VIDEO chats)
+    if (isFlowConv) {
+      for (const fDirName of FLOW_OUTPUT_DIR_NAMES) {
+        const fDir = path.join(rootDir, fDirName);
+        if (fs.existsSync(fDir)) dirsToCheck.add(fDir);
+      }
+    }
     // Check direct subfolders AND <rootDir>/reels/* if present
     const scanRoots = [rootDir];
     const reelsSub = path.join(rootDir, "reels");
-    if (fs.existsSync(reelsSub)) scanRoots.push(reelsSub);
+    if (!isFlowConv && fs.existsSync(reelsSub)) scanRoots.push(reelsSub);
     for (const sr of scanRoots) {
       try {
         for (const sub of fs.readdirSync(sr, { withFileTypes: true })) {
           if (sub.isDirectory() && !sub.name.startsWith(".") && !IGNORED_DIR_REGEX.test(sub.name)) {
+            const subLower = sub.name.toLowerCase();
+            if (!isFlowConv && FLOW_OUTPUT_DIR_NAMES.has(subLower)) continue;
             const subPath = path.join(sr, sub.name);
+            // Motion Studio skips Flow story folders that have production_manifest.json
+            if (!isFlowConv && fs.existsSync(path.join(subPath, "production_manifest.json"))) {
+              continue;
+            }
+            const flowOutSub = path.join(subPath, "flow_output");
             const outSub = path.join(subPath, "output");
+            if (isFlowConv && fs.existsSync(flowOutSub)) {
+              dirsToCheck.add(flowOutSub);
+            }
             if (fs.existsSync(outSub)) {
               dirsToCheck.add(outSub);
             } else {
@@ -112,6 +281,7 @@ function pickLatestVideoPerFolder(videoPaths, extraRootDirs = []) {
         if (!entry.isFile() || entry.name.startsWith(".")) continue;
         const full = path.join(dir, entry.name);
         if (!isCandidateVideo(full)) continue;
+        if (typeof ownerFilter === "function" && !ownerFilter(full)) continue;
         const mtime = fs.statSync(full).mtimeMs;
         if (mtime > bestMtime) {
           bestMtime = mtime;
@@ -265,9 +435,34 @@ export async function scanLinkedMedia(
   getCliSession = null,
   isConversationBusy = null
 ) {
-  for (const convId of linkedConvIds) {
+  const linkedList = Array.from(linkedConvIds || []).map((id) => String(id));
+  const linkedSet = new Set(linkedList);
+  const flowSignalsCache = new Map();
+  const transcriptFilesCache = new Map();
+
+  const getTranscriptFileSet = (targetConvId) => {
+    if (transcriptFilesCache.has(targetConvId)) return transcriptFilesCache.get(targetConvId);
+    const set = new Set();
+    for (const p of findVideoFilesInTranscript(brainDir, targetConvId)) {
+      set.add(normalizePathKey(p));
+      set.add(path.basename(p).toLowerCase());
+    }
+    if (cliBrainDir && typeof getCliSession === "function") {
+      const sess = getCliSession(targetConvId);
+      if (sess?.cliConversationId) {
+        for (const p of findVideoFilesInTranscript(cliBrainDir, sess.cliConversationId)) {
+          set.add(normalizePathKey(p));
+          set.add(path.basename(p).toLowerCase());
+        }
+      }
+    }
+    transcriptFilesCache.set(targetConvId, set);
+    return set;
+  };
+
+  for (const cidStr of linkedList) {
+    const convId = cidStr;
     // Only scan primary VIDEO & FLOW_VIDEO chats — never scan analyze-*, prompt-eng-*, flow-analyze-*, or flow-prompt-* aliases
-    const cidStr = String(convId);
     if (
       cidStr.startsWith("analyze-") ||
       cidStr.startsWith("prompt-eng-") ||
@@ -276,11 +471,16 @@ export async function scanLinkedMedia(
     ) {
       continue;
     }
-    // CRITICAL: Never upload or delete output/*.mp4 mid-turn while agy is actively rendering/QA-ing!
-    // Uploading & deleting mid-turn forces agy to re-export the same video 2-3x, causing duplicate Drive files.
+    // CRITICAL: Never upload or delete output/*.mp4 mid-turn while THIS studio's agy is actively rendering/QA-ing!
     if (typeof isConversationBusy === "function" && isConversationBusy(convId)) {
       continue;
     }
+
+    const isFlowConv = cidStr.startsWith("flow-video-");
+    const baseConvId = isFlowConv ? cidStr.slice("flow-video-".length) : cidStr;
+    const flowConvId = `flow-video-${baseConvId}`;
+    const hasFlowSibling = linkedSet.has(flowConvId);
+
     const convDir = path.join(brainDir, convId);
     const candidates = [
       ...findVideoFilesInDir(convDir),
@@ -289,6 +489,7 @@ export async function scanLinkedMedia(
 
     // Also scan the mapped persistent CLI session's brain folder, transcript, and workspace cwd
     const extraRoots = [];
+    let workspaceCwd = "";
     if (cliBrainDir && typeof getCliSession === "function") {
       const cliSession = getCliSession(convId);
       const cliId = cliSession?.cliConversationId;
@@ -299,11 +500,38 @@ export async function scanLinkedMedia(
         );
       }
       if (cliSession?.cwd) {
+        workspaceCwd = cliSession.cwd;
         extraRoots.push(cliSession.cwd);
       }
     }
 
-    const allVideos = pickLatestVideoPerFolder(candidates, extraRoots);
+    let flowSignals = null;
+    if (hasFlowSibling && workspaceCwd) {
+      if (!flowSignalsCache.has(workspaceCwd)) {
+        flowSignalsCache.set(workspaceCwd, collectWorkspaceFlowSignals(workspaceCwd));
+      }
+      flowSignals = flowSignalsCache.get(workspaceCwd);
+    }
+
+    const motionTranscriptFiles = hasFlowSibling ? getTranscriptFileSet(baseConvId) : new Set();
+    const flowTranscriptFiles = hasFlowSibling ? getTranscriptFileSet(flowConvId) : new Set();
+    const expectedOwner = isFlowConv ? "FLOW" : "MOTION";
+
+    const ownerFilter = hasFlowSibling
+      ? (fp) =>
+          classifyVideoStudioOwner(fp, {
+            hasFlowSibling: true,
+            cwd: workspaceCwd,
+            flowSignals,
+            motionTranscriptFiles,
+            flowTranscriptFiles,
+          }) === expectedOwner
+      : null;
+
+    const allVideos = pickLatestVideoPerFolder(candidates, extraRoots, {
+      isFlowConv,
+      ownerFilter,
+    });
 
     for (const filePath of allVideos) {
       const normPath = normalizePathKey(filePath);
@@ -332,6 +560,20 @@ export async function scanLinkedMedia(
       // Never upload or delete silent intermediate renders (no audio track yet) mid-build!
       if (!meta.audioCodec) {
         continue;
+      }
+      // Second pass with probed aspectRatio so 16:9 Flow videos NEVER leak into Motion Studio even with generic filenames
+      if (hasFlowSibling) {
+        const verifiedOwner = classifyVideoStudioOwner(filePath, {
+          hasFlowSibling: true,
+          cwd: workspaceCwd,
+          flowSignals,
+          motionTranscriptFiles,
+          flowTranscriptFiles,
+          aspectRatio: meta.aspectRatio,
+        });
+        if (verifiedOwner !== expectedOwner) {
+          continue;
+        }
       }
       // Re-check busy status after async ffprobe in case a new turn started while probing
       if (typeof isConversationBusy === "function" && isConversationBusy(convId)) {

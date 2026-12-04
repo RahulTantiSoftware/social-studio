@@ -775,6 +775,19 @@ public class ConnectorHubService {
         UserConversation conv = convOpt.get();
         String normIncoming = normalizePathKey(localFilePath);
 
+        // Server-side defense-in-depth: any video inside /flow_output/ or /flow_videos/ ALWAYS belongs
+        // exclusively to the user's FLOW_VIDEO chat (never Motion Studio's VIDEO / PROMPT_ENGINEER!)
+        if (conv.getAgyConversationId() != null
+                && !conv.getAgyConversationId().startsWith("flow-video-")
+                && (normIncoming.contains("/flow_output/")
+                    || normIncoming.contains("/flow_outputs/")
+                    || normIncoming.contains("/flow_videos/"))) {
+            String rawBase = normalizeBaseConversationId(conv.getAgyConversationId());
+            if (!rawBase.isBlank()) {
+                conv = conversationRepository.findByAgyConversationId("flow-video-" + rawBase).orElse(conv);
+            }
+        }
+
         // Case-insensitive lookup by path so D:\... and d:\... never duplicate
         MediaAsset existing = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(conv.getUser().getId())
                 .stream()
@@ -1163,8 +1176,8 @@ public class ConnectorHubService {
         // Check Linux /workspace/<Channel>/... layout
         if (parts.length >= 2 && "workspace".equals(parts[0])) {
             if (parts.length == 2) return false; // /workspace/<Channel>
-            if (parts.length == 3 && Set.of("output", "outputs", "reels", "shorts", "short", "videos").contains(parts[2])) {
-                return false; // /workspace/<Channel>/output
+            if (parts.length == 3 && Set.of("output", "outputs", "flow_output", "flow_outputs", "flow_videos", "reels", "shorts", "short", "videos").contains(parts[2])) {
+                return false; // /workspace/<Channel>/output or /flow_output
             }
             return true; // /workspace/<Channel>/<topic_slug> or /workspace/<Channel>/<topic_slug>/output
         }
@@ -1173,14 +1186,14 @@ public class ConnectorHubService {
             if ("social studio".equals(parts[i])) {
                 int relLen = parts.length - (i + 1); // segments after "social studio"
                 if (relLen <= 1) return false; // <Channel>
-                if (relLen == 2 && Set.of("output", "outputs", "reels", "shorts", "short", "videos").contains(parts[i + 2])) {
-                    return false; // <Channel>/output
+                if (relLen == 2 && Set.of("output", "outputs", "flow_output", "flow_outputs", "flow_videos", "reels", "shorts", "short", "videos").contains(parts[i + 2])) {
+                    return false; // <Channel>/output or /flow_output
                 }
                 return true;
             }
         }
         // Generic fallback: if the last segment is "output" at depth <= 2, treat as shared
-        return parts.length >= 3 && !Set.of("output", "outputs", "reels", "shorts").contains(parts[parts.length - 1]);
+        return parts.length >= 3 && !Set.of("output", "outputs", "flow_output", "flow_outputs", "flow_videos", "reels", "shorts").contains(parts[parts.length - 1]);
     }
 
     public LiveTurnState getLiveTurn(String agyConversationId) {

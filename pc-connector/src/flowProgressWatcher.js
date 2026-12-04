@@ -487,7 +487,8 @@ export function scanLinkedFlowProgress(linkedConvIds, getMappedCliSession, isCha
     const cwd = session?.cwd;
     if (!cwd) continue;
 
-    const busy = typeof isChannelBusy === "function" ? isChannelBusy(baseId) : false;
+    const busy =
+      typeof isChannelBusy === "function" ? isChannelBusy(`flow-video-${baseId}`) : false;
     const snapshot = buildFlowProgressSnapshot(cwd, `flow-video-${baseId}`, busy);
     if (!snapshot) continue;
 
