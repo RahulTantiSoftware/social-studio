@@ -274,10 +274,7 @@ public class MediaController {
 
         for (int i = keepLatest; i < all.size(); i++) {
             MediaAsset asset = all.get(i);
-            Optional<SocialAccount> driveAcc = googleDriveStorageService.findDriveAccountForAsset(asset);
-            if (driveAcc.isPresent()) {
-                deletedDriveFiles += deleteAssetFromDrive(driveAcc.get(), asset);
-            }
+            deletedDriveFiles += deleteAssetFromConnectedDrives(asset);
             if (asset.getFileSizeBytes() != null && asset.getFileSizeBytes() > 0) {
                 freedBytes += asset.getFileSizeBytes();
             }
@@ -334,10 +331,13 @@ public class MediaController {
 
         if (GoogleDriveStorageService.isDriveKey(key)) {
             String fileId = GoogleDriveStorageService.extractFileId(key);
-            SocialAccount driveAcc = googleDriveStorageService.findDriveAccountForAsset(asset)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Google Drive not connected"));
+            List<SocialAccount> drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(asset);
+            if (drives.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Google Drive not connected");
+            }
             response.setHeader("Content-Disposition", "inline; filename=\"" + ("thumb".equals(kind) ? "cover.jpg" : "reel.mp4") + "\"");
-            googleDriveStorageService.streamToResponse(driveAcc, fileId, rangeHeader, defaultContentType, response, headOnly);
+            googleDriveStorageService.streamToResponseWithFallback(drives, fileId, rangeHeader, defaultContentType, response, headOnly)
+                    .ifPresent(win -> persistResolvedDriveAccount(asset, win));
             return;
         }
 
@@ -364,9 +364,12 @@ public class MediaController {
             fileId = asset.getDriveFileId().trim();
         }
         if (fileId != null && !fileId.isBlank()) {
-            SocialAccount driveAcc = googleDriveStorageService.findDriveAccountForAsset(asset)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google Drive not connected"));
-            googleDriveStorageService.streamToResponse(driveAcc, fileId, rangeHeader, "video/mp4", response, headOnly);
+            List<SocialAccount> drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(asset);
+            if (drives.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google Drive not connected");
+            }
+            googleDriveStorageService.streamToResponseWithFallback(drives, fileId, rangeHeader, "video/mp4", response, headOnly)
+                    .ifPresent(win -> persistResolvedDriveAccount(asset, win));
             return;
         }
         String presigned = r2StorageService.presignGetUrl(asset.getR2VideoKey(), Duration.ofMinutes(15));
@@ -413,16 +416,24 @@ public class MediaController {
             targetUserId = user.getId();
         }
 
-        Optional<SocialAccount> driveAccOpt = matchingAsset.isPresent()
-                ? googleDriveStorageService.findDriveAccountForAsset(matchingAsset.get())
-                : googleDriveStorageService.findDriveAccount(targetUserId);
-        if (driveAccOpt.isEmpty() && user.getRole() == User.Role.ADMIN && !targetUserId.equals(user.getId())) {
-            driveAccOpt = googleDriveStorageService.findDriveAccount(user.getId());
+        List<SocialAccount> candidateDrives = new ArrayList<>();
+        if (matchingAsset.isPresent()) {
+            candidateDrives.addAll(googleDriveStorageService.findDriveAccountsOrderedForAsset(matchingAsset.get()));
+        } else {
+            candidateDrives.addAll(googleDriveStorageService.findAllDriveAccounts(targetUserId));
         }
-        SocialAccount driveAcc = driveAccOpt
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google Drive not connected"));
-
-        googleDriveStorageService.streamToResponse(driveAcc, fileId, rangeHeader, "video/mp4", response, headOnly);
+        if (user.getRole() == User.Role.ADMIN && !targetUserId.equals(user.getId())) {
+            for (SocialAccount adminDrive : googleDriveStorageService.findAllDriveAccounts(user.getId())) {
+                if (candidateDrives.stream().noneMatch(d -> d.getId().equals(adminDrive.getId()))) {
+                    candidateDrives.add(adminDrive);
+                }
+            }
+        }
+        if (candidateDrives.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google Drive not connected");
+        }
+        googleDriveStorageService.streamToResponseWithFallback(candidateDrives, fileId, rangeHeader, "video/mp4", response, headOnly)
+                .ifPresent(win -> matchingAsset.ifPresent(a -> persistResolvedDriveAccount(a, win)));
     }
 
     @GetMapping("/{id}/thumb")
@@ -436,9 +447,12 @@ public class MediaController {
         if (fileId == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Thumbnail not found on Google Drive");
         }
-        SocialAccount driveAcc = googleDriveStorageService.findDriveAccountForAsset(asset)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google Drive not connected"));
-        googleDriveStorageService.streamToResponse(driveAcc, fileId, null, "image/jpeg", response);
+        List<SocialAccount> drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(asset);
+        if (drives.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google Drive not connected");
+        }
+        googleDriveStorageService.streamToResponseWithFallback(drives, fileId, null, "image/jpeg", response, false)
+                .ifPresent(win -> persistResolvedDriveAccount(asset, win));
     }
 
     @GetMapping
@@ -724,10 +738,32 @@ public class MediaController {
     @Transactional
     public void deleteMedia(@AuthenticationPrincipal User user, @PathVariable String id) {
         MediaAsset asset = requireAccess(user, id);
-        googleDriveStorageService.findDriveAccountForAsset(asset)
-                .ifPresent(driveAcc -> deleteAssetFromDrive(driveAcc, asset));
+        deleteAssetFromConnectedDrives(asset);
         publishJobRepository.deleteByMediaAssetId(asset.getId());
         mediaAssetRepository.delete(asset);
+    }
+
+    private void persistResolvedDriveAccount(MediaAsset asset, SocialAccount winningDrive) {
+        if (asset == null || winningDrive == null) return;
+        if (!winningDrive.getId().equals(asset.getDriveAccountId())) {
+            try {
+                asset.setDriveAccountId(winningDrive.getId());
+                mediaAssetRepository.save(asset);
+            } catch (Exception e) {
+                log.debug("Could not backfill driveAccountId for {}: {}", asset.getId(), e.getMessage());
+            }
+        }
+    }
+
+    private int deleteAssetFromConnectedDrives(MediaAsset asset) {
+        List<SocialAccount> drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(asset);
+        int deleted = 0;
+        for (SocialAccount driveAcc : drives) {
+            int c = deleteAssetFromDrive(driveAcc, asset);
+            deleted += c;
+            if (c > 0) break;
+        }
+        return deleted;
     }
 
     private int deleteAssetFromDrive(SocialAccount driveAcc, MediaAsset asset) {

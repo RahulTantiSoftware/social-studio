@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -98,18 +99,37 @@ public class GoogleDriveStorageService {
     }
 
     /**
-     * Resolves the exact Google Drive account that stores a given MediaAsset (preferring its recorded
-     * driveAccountId, then its studioScope Drive, then any connected Drive of the owner).
+     * Resolves an ordered, deduplicated list of ALL connected Google Drive accounts for a MediaAsset:
+     *   1. Recorded driveAccountId (exact Drive where this video was uploaded)
+     *   2. Studio-matching Drive (FLOW vs MOTION)
+     *   3. Any other connected Drive of the owner (automatic fallback for older Flow videos uploaded
+     *      to the user's Motion Drive before a separate Google Flow Drive was connected!)
      */
-    public Optional<SocialAccount> findDriveAccountForAsset(MediaAsset asset) {
-        if (asset == null || asset.getUser() == null) return Optional.empty();
+    public List<SocialAccount> findDriveAccountsOrderedForAsset(MediaAsset asset) {
+        if (asset == null || asset.getUser() == null) return List.of();
+        Map<String, SocialAccount> ordered = new LinkedHashMap<>();
         if (asset.getDriveAccountId() != null && !asset.getDriveAccountId().isBlank()) {
-            Optional<SocialAccount> byId = socialAccountRepository.findById(asset.getDriveAccountId())
+            socialAccountRepository.findById(asset.getDriveAccountId())
                     .filter(a -> a.getPlatform() == SocialAccount.Platform.GOOGLE_DRIVE
-                            && a.getStatus() == SocialAccount.Status.CONNECTED);
-            if (byId.isPresent()) return byId;
+                            && a.getStatus() == SocialAccount.Status.CONNECTED)
+                    .ifPresent(a -> ordered.put(a.getId(), a));
         }
-        return findDriveAccount(asset.getUser().getId(), asset.resolveStudioScope());
+        String scope = asset.resolveStudioScope();
+        List<SocialAccount> all = findAllDriveAccounts(asset.getUser().getId());
+        for (SocialAccount a : all) {
+            if (scope.equals(a.getStudioScope())) {
+                ordered.putIfAbsent(a.getId(), a);
+            }
+        }
+        for (SocialAccount a : all) {
+            ordered.putIfAbsent(a.getId(), a);
+        }
+        return new ArrayList<>(ordered.values());
+    }
+
+    public Optional<SocialAccount> findDriveAccountForAsset(MediaAsset asset) {
+        List<SocialAccount> ordered = findDriveAccountsOrderedForAsset(asset);
+        return ordered.isEmpty() ? Optional.empty() : Optional.of(ordered.get(0));
     }
 
     public String ensureStudioFolder(SocialAccount driveAcc, String accessToken) throws Exception {
@@ -190,17 +210,35 @@ public class GoogleDriveStorageService {
     }
 
     public byte[] downloadBytes(SocialAccount driveAcc, String fileId) throws Exception {
-        String accessToken = oauthService.getValidAccessToken(driveAcc);
-        HttpRequest req = HttpRequest.newBuilder(
-                        URI.create("https://www.googleapis.com/drive/v3/files/" + fileId + "?alt=media"))
-                .header("Authorization", "Bearer " + accessToken)
-                .GET()
-                .build();
-        HttpResponse<byte[]> res = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
-        if (res.statusCode() >= 300) {
-            throw new IllegalStateException("Google Drive download failed (" + res.statusCode() + ")");
+        return downloadBytesWithFallback(List.of(driveAcc), fileId);
+    }
+
+    public byte[] downloadBytesWithFallback(List<SocialAccount> driveAccounts, String fileId) throws Exception {
+        if (driveAccounts == null || driveAccounts.isEmpty()) {
+            throw new IllegalStateException("Google Drive account is not connected for this user");
         }
-        return res.body();
+        int lastStatus = 404;
+        for (int i = 0; i < driveAccounts.size(); i++) {
+            SocialAccount driveAcc = driveAccounts.get(i);
+            String accessToken = oauthService.getValidAccessToken(driveAcc);
+            HttpRequest req = HttpRequest.newBuilder(
+                            URI.create("https://www.googleapis.com/drive/v3/files/" + fileId + "?alt=media"))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> res = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            lastStatus = res.statusCode();
+            if (lastStatus < 300) {
+                return res.body();
+            }
+            if ((lastStatus == 404 || lastStatus == 403) && i + 1 < driveAccounts.size()) {
+                log.debug("Drive {} returned {} downloading {}; trying next connected Drive",
+                        driveAcc.getAccountName(), lastStatus, fileId);
+                continue;
+            }
+            break;
+        }
+        throw new IllegalStateException("Google Drive download failed (" + lastStatus + ")");
     }
 
     public void streamToResponse(
@@ -210,7 +248,7 @@ public class GoogleDriveStorageService {
             String defaultContentType,
             HttpServletResponse response
     ) throws Exception {
-        streamToResponse(driveAcc, fileId, rangeHeader, defaultContentType, response, false);
+        streamToResponseWithFallback(List.of(driveAcc), fileId, rangeHeader, defaultContentType, response, false);
     }
 
     public void streamToResponse(
@@ -221,60 +259,105 @@ public class GoogleDriveStorageService {
             HttpServletResponse response,
             boolean headOnly
     ) throws Exception {
-        String accessToken = oauthService.getValidAccessToken(driveAcc);
-        if (headOnly) {
-            HttpRequest metaReq = HttpRequest.newBuilder(
-                            URI.create("https://www.googleapis.com/drive/v3/files/" + fileId + "?fields=size,mimeType"))
+        streamToResponseWithFallback(List.of(driveAcc), fileId, rangeHeader, defaultContentType, response, headOnly);
+    }
+
+    /**
+     * Streams a Google Drive file cleanly with automatic 404/403 fallback across all connected Drive
+     * accounts of the user (so pre-migration Flow videos stored on the Motion Drive continue playing
+     * seamlessly after connecting a dedicated Google Flow Drive). Returns the winning Drive account
+     * on success so callers can persist driveAccountId for instant future playback.
+     */
+    public Optional<SocialAccount> streamToResponseWithFallback(
+            List<SocialAccount> driveAccounts,
+            String fileId,
+            String rangeHeader,
+            String defaultContentType,
+            HttpServletResponse response,
+            boolean headOnly
+    ) throws Exception {
+        if (driveAccounts == null || driveAccounts.isEmpty()) {
+            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            return Optional.empty();
+        }
+        for (int i = 0; i < driveAccounts.size(); i++) {
+            SocialAccount driveAcc = driveAccounts.get(i);
+            boolean hasNext = (i + 1) < driveAccounts.size();
+            String accessToken = oauthService.getValidAccessToken(driveAcc);
+
+            if (headOnly) {
+                HttpRequest metaReq = HttpRequest.newBuilder(
+                                URI.create("https://www.googleapis.com/drive/v3/files/" + fileId + "?fields=size,mimeType"))
+                        .header("Authorization", "Bearer " + accessToken)
+                        .GET()
+                        .build();
+                HttpResponse<String> metaRes = httpClient.send(metaReq, HttpResponse.BodyHandlers.ofString());
+                int status = metaRes.statusCode();
+                if ((status == 404 || status == 403) && hasNext) {
+                    log.debug("Drive {} returned {} on HEAD {}; trying next connected Drive",
+                            driveAcc.getAccountName(), status, fileId);
+                    continue;
+                }
+                if (status >= 300) {
+                    response.setStatus(status);
+                    return Optional.empty();
+                }
+                JsonNode meta = objectMapper.readTree(metaRes.body());
+                String mime = meta.path("mimeType").asString("");
+                if (mime.isBlank() || "application/octet-stream".equalsIgnoreCase(mime)) {
+                    mime = defaultContentType;
+                }
+                long size = parseLong(meta.path("size").asString("0"));
+                response.setStatus(HttpServletResponse.SC_OK);
+                response.setHeader("Accept-Ranges", "bytes");
+                response.setHeader("Cache-Control", "private, max-age=1800");
+                response.setContentType(mime);
+                if (size > 0) {
+                    response.setHeader("Content-Length", String.valueOf(size));
+                }
+                return Optional.of(driveAcc);
+            }
+
+            var builder = HttpRequest.newBuilder(
+                            URI.create("https://www.googleapis.com/drive/v3/files/" + fileId + "?alt=media"))
                     .header("Authorization", "Bearer " + accessToken)
-                    .GET()
-                    .build();
-            HttpResponse<String> metaRes = httpClient.send(metaReq, HttpResponse.BodyHandlers.ofString());
-            if (metaRes.statusCode() >= 300) {
-                response.setStatus(metaRes.statusCode());
-                return;
+                    .GET();
+            if (rangeHeader != null && !rangeHeader.isBlank()) {
+                builder.header("Range", rangeHeader);
             }
-            JsonNode meta = objectMapper.readTree(metaRes.body());
-            String mime = meta.path("mimeType").asString("");
-            if (mime.isBlank() || "application/octet-stream".equalsIgnoreCase(mime)) {
-                mime = defaultContentType;
+
+            HttpResponse<InputStream> res = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            int status = res.statusCode();
+            if ((status == 404 || status == 403) && hasNext) {
+                try (InputStream ignored = res.body()) {
+                    // close upstream stream cleanly before trying next Drive
+                } catch (Exception ignored) {
+                }
+                log.debug("Drive {} returned {} on GET {}; trying next connected Drive",
+                        driveAcc.getAccountName(), status, fileId);
+                continue;
             }
-            long size = parseLong(meta.path("size").asString("0"));
-            response.setStatus(HttpServletResponse.SC_OK);
+
+            response.setStatus(status);
             response.setHeader("Accept-Ranges", "bytes");
-            response.setHeader("Cache-Control", "private, max-age=1800");
-            response.setContentType(mime);
-            if (size > 0) {
-                response.setHeader("Content-Length", String.valueOf(size));
+            response.setHeader("Cache-Control", "private, max-age=3600");
+            String contentType = res.headers().firstValue("content-type").orElse("");
+            if (status < 300 && (contentType.isBlank() || "application/octet-stream".equalsIgnoreCase(contentType))) {
+                contentType = defaultContentType;
             }
-            return;
-        }
+            response.setContentType(!contentType.isBlank() ? contentType : defaultContentType);
+            res.headers().firstValue("content-range").ifPresent(v -> response.setHeader("Content-Range", v));
+            res.headers().firstValue("content-length").ifPresent(v -> response.setHeader("Content-Length", v));
 
-        var builder = HttpRequest.newBuilder(
-                        URI.create("https://www.googleapis.com/drive/v3/files/" + fileId + "?alt=media"))
-                .header("Authorization", "Bearer " + accessToken)
-                .GET();
-        if (rangeHeader != null && !rangeHeader.isBlank()) {
-            builder.header("Range", rangeHeader);
+            try (InputStream in = res.body(); var out = response.getOutputStream()) {
+                in.transferTo(out);
+                out.flush();
+            } catch (Exception e) {
+                log.debug("Client closed Drive stream early for {}: {}", fileId, e.getMessage());
+            }
+            return status < 300 ? Optional.of(driveAcc) : Optional.empty();
         }
-
-        HttpResponse<InputStream> res = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-        response.setStatus(res.statusCode());
-        response.setHeader("Accept-Ranges", "bytes");
-        response.setHeader("Cache-Control", "private, max-age=3600");
-        String contentType = res.headers().firstValue("content-type").orElse("");
-        if (res.statusCode() < 300 && (contentType.isBlank() || "application/octet-stream".equalsIgnoreCase(contentType))) {
-            contentType = defaultContentType;
-        }
-        response.setContentType(!contentType.isBlank() ? contentType : defaultContentType);
-        res.headers().firstValue("content-range").ifPresent(v -> response.setHeader("Content-Range", v));
-        res.headers().firstValue("content-length").ifPresent(v -> response.setHeader("Content-Length", v));
-
-        try (InputStream in = res.body(); var out = response.getOutputStream()) {
-            in.transferTo(out);
-            out.flush();
-        } catch (Exception e) {
-            log.debug("Client closed Drive stream early for {}: {}", fileId, e.getMessage());
-        }
+        return Optional.empty();
     }
 
     public record DriveQuota(

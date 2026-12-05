@@ -100,9 +100,11 @@ public class SocialPublishService {
     private byte[] loadVideoBytes(MediaAsset media) throws Exception {
         if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
             String fileId = GoogleDriveStorageService.extractFileId(media.getR2VideoKey());
-            SocialAccount driveAcc = googleDriveStorageService.findDriveAccountForAsset(media)
-                    .orElseThrow(() -> new IllegalStateException("Google Drive account is not connected for this user"));
-            return googleDriveStorageService.downloadBytes(driveAcc, fileId);
+            var drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(media);
+            if (drives.isEmpty()) {
+                throw new IllegalStateException("Google Drive account is not connected for this user");
+            }
+            return googleDriveStorageService.downloadBytesWithFallback(drives, fileId);
         }
         if (!r2StorageService.isConfigured() || media.getR2VideoKey() == null) {
             throw new IllegalStateException("Video storage is not ready");
@@ -217,9 +219,9 @@ public class SocialPublishService {
         if (!GoogleDriveStorageService.isDriveKey(media.getR2ThumbKey())) return;
         try {
             String thumbFileId = GoogleDriveStorageService.extractFileId(media.getR2ThumbKey());
-            var driveAccOpt = googleDriveStorageService.findDriveAccountForAsset(media);
-            if (driveAccOpt.isEmpty() || thumbFileId == null) return;
-            byte[] thumbBytes = googleDriveStorageService.downloadBytes(driveAccOpt.get(), thumbFileId);
+            var drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(media);
+            if (drives.isEmpty() || thumbFileId == null) return;
+            byte[] thumbBytes = googleDriveStorageService.downloadBytesWithFallback(drives, thumbFileId);
             if (thumbBytes == null || thumbBytes.length == 0) return;
 
             HttpRequest thumbReq = HttpRequest.newBuilder(

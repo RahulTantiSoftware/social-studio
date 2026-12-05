@@ -436,6 +436,12 @@ class FlowStudioIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reachable").value(false));
 
+        // Verify multi-Drive ordered fallback includes BOTH Flow Drive (1st) and Motion Drive (2nd) for pre-migration Flow videos!
+        var orderedForFlow = googleDriveStorageService.findDriveAccountsOrderedForAsset(flowAsset);
+        assertThat(orderedForFlow).hasSize(2);
+        assertThat(orderedForFlow.get(0).getAccountName()).isEqualTo("flowstories@gmail.com");
+        assertThat(orderedForFlow.get(1).getAccountName()).isEqualTo("motion@gmail.com");
+
         // Verify requestMediaRescanForUser resets stuck UPLOADING rows back to PENDING cleanly
         var stuckAsset = mediaAssetRepository.findById(mediaId3).orElseThrow();
         stuckAsset.setSyncStatus(com.socialstudio.server.domain.MediaAsset.SyncStatus.UPLOADING);
