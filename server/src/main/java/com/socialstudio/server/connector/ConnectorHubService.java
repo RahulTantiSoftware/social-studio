@@ -34,8 +34,10 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Service
@@ -91,6 +93,10 @@ public class ConnectorHubService {
     private final String expectedToken;
 
     public record LiveTurnState(String status, String text, long startedAt) {}
+    public record WorkspaceImageAsset(byte[] bytes, String contentType, long cachedAtMs) {}
+
+    private static final int ASSET_CACHE_MAX = 80;
+    private static final long ASSET_CACHE_TTL_MS = 5L * 60L * 1000L;
 
     private final AtomicReference<WebSocketSession> activeSession = new AtomicReference<>();
     private final AtomicReference<String> activePcName = new AtomicReference<>("Main-PC");
@@ -102,6 +108,15 @@ public class ConnectorHubService {
     private final List<DiscoveredConversation> discoveredConversations = new CopyOnWriteArrayList<>();
     private final Map<String, LiveTurnState> liveTurns = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Object>> flowProgressByBaseId = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<WorkspaceImageAsset>> pendingAssetReads = new ConcurrentHashMap<>();
+    private final Map<String, WorkspaceImageAsset> workspaceAssetCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(ASSET_CACHE_MAX + 1, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, WorkspaceImageAsset> eldest) {
+                    return size() > ASSET_CACHE_MAX;
+                }
+            }
+    );
 
     public ConnectorHubService(
             ObjectMapper objectMapper,
@@ -193,6 +208,7 @@ public class ConnectorHubService {
                 case "tts.voices" -> handleTtsVoices(root);
                 case "flow.scene_used" -> handleFlowSceneUsed(root);
                 case "flow.progress" -> handleFlowProgress(root);
+                case "flow.asset.data" -> handleFlowAssetData(root);
                 case "workspace.training_progress" -> handleWorkspaceTrainingProgress(root);
                 case "workspace.training_done" -> handleWorkspaceTrainingDone(root);
                 default -> log.debug("Unhandled connector event type: {}", type);
@@ -415,6 +431,83 @@ public class ConnectorHubService {
         String baseId = normalizeBaseConversationId(agyConversationId);
         if (baseId.isBlank()) return null;
         return flowProgressByBaseId.get(baseId);
+    }
+
+    private void handleFlowAssetData(JsonNode root) {
+        String requestId = root.path("requestId").asString("");
+        if (requestId.isBlank()) return;
+        CompletableFuture<WorkspaceImageAsset> fut = pendingAssetReads.remove(requestId);
+        if (fut == null) return;
+        boolean ok = root.path("ok").asBoolean(false);
+        if (!ok) {
+            fut.completeExceptionally(new IllegalStateException(root.path("error").asString("Workspace image not available")));
+            return;
+        }
+        String b64 = root.path("base64").asString("");
+        String contentType = root.path("contentType").asString("image/jpeg");
+        if (b64.isBlank()) {
+            fut.completeExceptionally(new IllegalStateException("Empty image payload"));
+            return;
+        }
+        try {
+            byte[] decoded = Base64.getDecoder().decode(b64);
+            fut.complete(new WorkspaceImageAsset(decoded, contentType, System.currentTimeMillis()));
+        } catch (Exception e) {
+            fut.completeExceptionally(e);
+        }
+    }
+
+    /**
+     * Fetches a workspace-relative image (Character Sheet, Environment Plate, QA Sheet, or Start Frame)
+     * from the connected PC worker over WebSocket with short-lived LRU caching.
+     */
+    public WorkspaceImageAsset fetchWorkspaceImage(String agyConversationId, String relPath, String cacheBust) {
+        String baseId = normalizeBaseConversationId(agyConversationId);
+        if (baseId.isBlank()) {
+            throw new IllegalArgumentException("Invalid conversation");
+        }
+        String normalized = relPath != null ? relPath.trim().replace("\\", "/") : "";
+        while (normalized.startsWith("/")) normalized = normalized.substring(1);
+        if (normalized.isBlank()
+                || normalized.contains("..")
+                || !normalized.matches("^[a-zA-Z0-9._/\\- ()]+\\.(?i)(jpg|jpeg|png|webp)$")) {
+            throw new IllegalArgumentException("Invalid image path");
+        }
+
+        String cacheKey = baseId + "|" + normalized + "|" + (cacheBust != null ? cacheBust : "");
+        WorkspaceImageAsset cached = workspaceAssetCache.get(cacheKey);
+        if (cached != null && (System.currentTimeMillis() - cached.cachedAtMs()) < ASSET_CACHE_TTL_MS) {
+            return cached;
+        }
+
+        if (!getStatus().online()) {
+            throw new IllegalStateException("Studio worker is currently offline");
+        }
+
+        String requestId = UUID.randomUUID().toString();
+        CompletableFuture<WorkspaceImageAsset> fut = new CompletableFuture<>();
+        pendingAssetReads.put(requestId, fut);
+        try {
+            boolean sent = sendToConnector(Map.of(
+                    "type", "flow.asset.read",
+                    "requestId", requestId,
+                    "conversationId", "flow-video-" + baseId,
+                    "relPath", normalized
+            ));
+            if (!sent) {
+                throw new IllegalStateException("Failed to reach studio worker");
+            }
+            WorkspaceImageAsset asset = fut.get(15, TimeUnit.SECONDS);
+            workspaceAssetCache.put(cacheKey, asset);
+            return asset;
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            String msg = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
+            throw new IllegalStateException(msg != null && !msg.isBlank() ? msg : "Timed out loading sheet image");
+        } finally {
+            pendingAssetReads.remove(requestId);
+        }
     }
 
     @Transactional

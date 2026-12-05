@@ -621,6 +621,32 @@ public class ConversationController {
         return res;
     }
 
+    @GetMapping("/conversations/{id}/flow-asset")
+    public org.springframework.http.ResponseEntity<byte[]> getFlowWorkspaceAsset(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id,
+            @RequestParam("path") String relPath,
+            @RequestParam(value = "v", required = false) String version
+    ) {
+        UserConversation conv = requireAccess(currentUser, id);
+        try {
+            ConnectorHubService.WorkspaceImageAsset asset =
+                    connectorHubService.fetchWorkspaceImage(conv.getAgyConversationId(), relPath, version);
+            return org.springframework.http.ResponseEntity.ok()
+                    .contentType(MediaType.parseMediaType(asset.contentType()))
+                    .header("Cache-Control", "private, max-age=300")
+                    .body(asset.bytes());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        } catch (IllegalStateException e) {
+            String msg = e.getMessage() != null ? e.getMessage() : "Asset unavailable";
+            HttpStatus status = msg.toLowerCase().contains("not found")
+                    ? HttpStatus.NOT_FOUND
+                    : HttpStatus.BAD_GATEWAY;
+            throw new ResponseStatusException(status, msg);
+        }
+    }
+
     @PostMapping(value = "/conversations/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public AttachmentUploadResponse uploadAttachment(

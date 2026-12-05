@@ -341,6 +341,8 @@ export interface FlowProgressPartDto {
   creditsUsed?: number;
   qaPassed?: boolean;
   nativeDialoguePreserved?: boolean;
+  startFrameRelPath?: string;
+  startFrameMtimeMs?: number | null;
   stages: FlowProgressPartStagesDto;
 }
 
@@ -353,6 +355,8 @@ export interface FlowProgressSceneDto {
   totalParts: number;
   progressPct: number;
   qaPassed?: boolean;
+  qaStartsRelPath?: string;
+  startFramesReady?: number;
   previewOutput?: string | null;
   parts: FlowProgressPartDto[];
 }
@@ -362,9 +366,13 @@ export interface FlowProgressCharacterDto {
   nameHi: string;
   nameEn: string;
   role: string;
+  faceHairLock?: string;
   wardrobeLock: string;
   voiceProfile: string;
+  forbiddenDrift?: string[];
   refPath: string;
+  imageRelPath?: string;
+  imageMtimeMs?: number | null;
   status: FlowProgressStatus;
   qaPassed: boolean;
 }
@@ -375,13 +383,24 @@ export interface FlowProgressEnvironmentDto {
   nameEn: string;
   description: string;
   refPath: string;
+  imageRelPath?: string;
+  imageMtimeMs?: number | null;
   status: FlowProgressStatus;
   qaPassed: boolean;
+}
+
+export interface FlowProgressQaSheetDto {
+  id: string;
+  title: string;
+  relPath: string;
+  mtimeMs?: number | null;
+  kind: "characters_env" | "scene_starts" | "scene_videos" | "other" | string;
 }
 
 export interface FlowProgressSnapshotDto {
   conversationId: string;
   baseConversationId: string;
+  projectRelDir?: string;
   storySlug: string;
   titleHi: string;
   titleEn?: string;
@@ -396,11 +415,14 @@ export interface FlowProgressSnapshotDto {
   totalPartsPlanned: number;
   completedParts: number;
   activeParts: number;
+  startFramesDone?: number;
   overallPct: number;
   isTurnRunning: boolean;
   updatedAt: string;
   characters: FlowProgressCharacterDto[];
   environments: FlowProgressEnvironmentDto[];
+  qaSheets?: FlowProgressQaSheetDto[];
+  assetCount?: number;
   steps: FlowProgressStepDto[];
   scenes: FlowProgressSceneDto[];
   finalPreviewOutput?: string | null;
@@ -911,6 +933,14 @@ export const conversationsApi = {
     apiFetch<{ available: boolean; progress: FlowProgressSnapshotDto | null }>(
       `/api/conversations/${id}/flow-progress`
     ),
+  flowAssetUrl: (id: string, relPath: string, mtimeMs?: number | null) => {
+    const token = getToken();
+    const qs = new URLSearchParams();
+    qs.set("path", relPath);
+    if (mtimeMs) qs.set("v", String(mtimeMs));
+    if (token) qs.set("access_token", token);
+    return `${API_BASE}/api/conversations/${encodeURIComponent(id)}/flow-asset?${qs.toString()}`;
+  },
   uploadAttachment: async (id: string, file: File): Promise<ChatAttachmentRef> => {
     const token = getToken();
     const form = new FormData();

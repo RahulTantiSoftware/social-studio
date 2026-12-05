@@ -2320,6 +2320,7 @@ export function ChatsPanel({
         {/* Antigravity-Style Live Hierarchical Step & Scene/Part Progress Panel (Google Flow Studio) */}
         {isFlowMode && (
           <FlowProgressPanel
+            conversationId={selected?.id || null}
             progress={activeFlowProgress}
             messages={visibleMessages}
             extraScriptMessages={analyzeTraceMessages}

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import WebSocket from "ws";
 import {
   cleanTranscriptUserContent,
@@ -533,6 +534,83 @@ function connect() {
       }
       pushElevenLabsQuota(true).catch(() => {});
       pushElevenLabsVoices(true).catch(() => {});
+    }
+
+    if (msg.type === "flow.asset.read" && msg.requestId && msg.conversationId && msg.relPath) {
+      try {
+        const rawConv = String(msg.conversationId || "").trim();
+        const baseId = rawConv.replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "");
+        const session =
+          getMappedCliSession(`flow-video-${baseId}`) ||
+          getMappedCliSession(`flow-prompt-${baseId}`) ||
+          getMappedCliSession(baseId) ||
+          getMappedCliSession(rawConv);
+        const cwd = session?.cwd ? path.resolve(session.cwd) : "";
+        const relClean = String(msg.relPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+        if (!cwd || !relClean || relClean.includes("..")) {
+          sendJson({ type: "flow.asset.data", requestId: msg.requestId, ok: false, error: "Invalid asset path" });
+        } else {
+          const absPath = path.resolve(cwd, relClean);
+          const relCheck = path.relative(cwd, absPath);
+          const ext = path.extname(absPath).toLowerCase();
+          if (
+            !relCheck ||
+            relCheck.startsWith("..") ||
+            path.isAbsolute(relCheck) ||
+            ![".jpg", ".jpeg", ".png", ".webp"].includes(ext)
+          ) {
+            sendJson({ type: "flow.asset.data", requestId: msg.requestId, ok: false, error: "Blocked outside workspace or unsupported image format" });
+          } else if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
+            sendJson({ type: "flow.asset.data", requestId: msg.requestId, ok: false, error: "Image not found" });
+          } else {
+            const st = fs.statSync(absPath);
+            let buf = fs.readFileSync(absPath);
+            let contentType =
+              ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+            // Keep WebSocket payload crisp & fast (<= 2.5 MB): downscale giant QA sheets cleanly via ffmpeg
+            if (buf.length > 2.5 * 1024 * 1024) {
+              const tmpJpg = path.join(os.tmpdir(), `ss-flow-asset-${Date.now()}-${Math.random().toString(16).slice(2)}.jpg`);
+              try {
+                execFileSync(
+                  "ffmpeg",
+                  ["-y", "-i", absPath, "-vf", "scale='min(1920,iw)':-2", "-q:v", "4", "-frames:v", "1", tmpJpg],
+                  { stdio: "ignore", timeout: 15_000 }
+                );
+                if (fs.existsSync(tmpJpg)) {
+                  buf = fs.readFileSync(tmpJpg);
+                  contentType = "image/jpeg";
+                }
+              } catch {
+                // fallback to original if <= 5 MB
+              } finally {
+                try {
+                  if (fs.existsSync(tmpJpg)) fs.unlinkSync(tmpJpg);
+                } catch {}
+              }
+            }
+            if (buf.length > 5 * 1024 * 1024) {
+              sendJson({ type: "flow.asset.data", requestId: msg.requestId, ok: false, error: "Image too large" });
+            } else {
+              sendJson({
+                type: "flow.asset.data",
+                requestId: msg.requestId,
+                ok: true,
+                contentType,
+                base64: buf.toString("base64"),
+                sizeBytes: buf.length,
+                mtimeMs: Math.floor(st.mtimeMs),
+              });
+            }
+          }
+        }
+      } catch (err) {
+        sendJson({
+          type: "flow.asset.data",
+          requestId: msg.requestId,
+          ok: false,
+          error: err?.message || "Failed to read workspace image",
+        });
+      }
     }
 
     if (msg.type === "media.upload_url") {

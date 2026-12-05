@@ -113,7 +113,36 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     if (fs.existsSync(fromManifest)) return fromManifest;
     return path.resolve(cwd, raw);
   };
+  const toWorkspaceRelPath = (absPath) => {
+    if (!absPath || !cwd || !fs.existsSync(absPath)) return "";
+    const resolvedCwd = path.resolve(cwd);
+    const resolvedFile = path.resolve(absPath);
+    const rel = path.relative(resolvedCwd, resolvedFile);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return "";
+    return rel.split(path.sep).join("/");
+  };
+  const getFileMtimeMs = (absPath) => {
+    try {
+      return absPath && fs.existsSync(absPath) ? Math.floor(fs.statSync(absPath).mtimeMs) : null;
+    } catch {
+      return null;
+    }
+  };
+  const findIngredientImage = (explicitRef, fallbackBaseName) => {
+    if (explicitRef) {
+      const resolved = resolveAssetPath(explicitRef);
+      if (resolved && fs.existsSync(resolved)) return resolved;
+    }
+    if (fallbackBaseName) {
+      for (const ext of [".jpg", ".jpeg", ".png", ".webp"]) {
+        const candidate = path.join(manifestDir, "ingredients", `${fallbackBaseName}${ext}`);
+        if (fs.existsSync(candidate)) return candidate;
+      }
+    }
+    return "";
+  };
 
+  const projectRelDir = toWorkspaceRelPath(manifestDir);
   const bibleRel = manifest.bible_path || manifest.biblePath || "";
   let biblePath = bibleRel ? resolveAssetPath(bibleRel) : "";
   if (!biblePath || !fs.existsSync(biblePath)) {
@@ -127,8 +156,9 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       ? manifest.reference_sheets
       : {};
 
-  // Build normalized characters list
+  // Build normalized characters list (with workspace-relative image paths for live UI gallery!)
   const characters = [];
+  const seenCharIds = new Set();
   if (bible?.characters && typeof bible.characters === "object") {
     const entries = Array.isArray(bible.characters)
       ? bible.characters.map((c, i) => [c.id || `char_${i + 1}`, c])
@@ -136,18 +166,26 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     for (const [k, c] of entries) {
       if (!c || typeof c !== "object") continue;
       const sheetKey = c.id || (k.startsWith("char_") ? k : `char_${k}`);
+      seenCharIds.add(sheetKey.toLowerCase());
       const sheet = refSheetsObj[sheetKey] || refSheetsObj[k] || null;
       const refPath = sheet?.path || c.reference_sheet || "";
-      const refExists = refPath ? fs.existsSync(resolveAssetPath(refPath)) : false;
+      const absImg = findIngredientImage(refPath, sheetKey);
+      const imageRelPath = toWorkspaceRelPath(absImg);
+      const imageMtimeMs = getFileMtimeMs(absImg);
+      const refExists = Boolean(imageRelPath);
       const status = sheet ? normalizeStatus(sheet.status) : refExists ? "done" : "pending";
       characters.push({
         id: sheetKey,
         nameHi: String(c.name_hi || c.name || k),
         nameEn: String(c.name_en || c.name || k),
         role: String(c.role || ""),
+        faceHairLock: String(c.face_and_hair_lock || c.face_lock || ""),
         wardrobeLock: String(c.wardrobe_verbatim_lock || c.wardrobe || ""),
         voiceProfile: String(c.voice_profile_flow || ""),
+        forbiddenDrift: Array.isArray(c.forbidden_drift) ? c.forbidden_drift.map(String) : [],
         refPath,
+        imageRelPath,
+        imageMtimeMs,
         status,
         qaPassed: Boolean(sheet?.qa_passed ?? refExists),
       });
@@ -155,22 +193,61 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
   } else {
     for (const [k, s] of Object.entries(refSheetsObj)) {
       if (!k.toLowerCase().startsWith("char_")) continue;
+      seenCharIds.add(k.toLowerCase());
+      const absImg = findIngredientImage(s?.path || "", k);
+      const imageRelPath = toWorkspaceRelPath(absImg);
       characters.push({
         id: k,
-        nameHi: k.replace(/^char_/i, "").replace(/_/g, " "),
-        nameEn: k.replace(/^char_/i, "").replace(/_/g, " "),
+        nameHi: String(s?.name_hi || s?.name_en || k.replace(/^char_/i, "").replace(/_/g, " ")),
+        nameEn: String(s?.name_en || k.replace(/^char_/i, "").replace(/_/g, " ")),
         role: "Character",
+        faceHairLock: "",
         wardrobeLock: "",
         voiceProfile: "",
+        forbiddenDrift: [],
         refPath: s?.path || "",
+        imageRelPath,
+        imageMtimeMs: getFileMtimeMs(absImg),
         status: normalizeStatus(s?.status),
-        qaPassed: Boolean(s?.qa_passed),
+        qaPassed: Boolean(s?.qa_passed ?? Boolean(imageRelPath)),
       });
     }
+  }
+  // Also auto-discover any char_*.jpg/png in ingredients/ not listed in bible.json
+  const ingredientsDir = path.join(manifestDir, "ingredients");
+  if (fs.existsSync(ingredientsDir)) {
+    try {
+      for (const entry of fs.readdirSync(ingredientsDir, { withFileTypes: true })) {
+        if (!entry.isFile() || !/^char_.*\.(jpg|jpeg|png|webp)$/i.test(entry.name)) continue;
+        const baseId = entry.name.replace(/\.[^.]+$/, "");
+        if (seenCharIds.has(baseId.toLowerCase())) continue;
+        seenCharIds.add(baseId.toLowerCase());
+        const absImg = path.join(ingredientsDir, entry.name);
+        const imageRelPath = toWorkspaceRelPath(absImg);
+        if (!imageRelPath) continue;
+        const label = baseId.replace(/^char_/i, "").replace(/_/g, " ");
+        characters.push({
+          id: baseId,
+          nameHi: label,
+          nameEn: label,
+          role: "Character Sheet",
+          faceHairLock: "",
+          wardrobeLock: "",
+          voiceProfile: "",
+          forbiddenDrift: [],
+          refPath: `ingredients/${entry.name}`,
+          imageRelPath,
+          imageMtimeMs: getFileMtimeMs(absImg),
+          status: "done",
+          qaPassed: true,
+        });
+      }
+    } catch {}
   }
 
   // Build normalized environments list
   const environments = [];
+  const seenEnvIds = new Set();
   if (bible?.environments && typeof bible.environments === "object") {
     const entries = Array.isArray(bible.environments)
       ? bible.environments.map((e, i) => [e.id || `env_${i + 1}`, e])
@@ -178,16 +255,24 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     for (const [k, e] of entries) {
       if (!e || typeof e !== "object") continue;
       const sheetKey = e.id || (k.startsWith("env_") ? k : `env_${k}`);
+      seenEnvIds.add(sheetKey.toLowerCase());
       const sheet = refSheetsObj[sheetKey] || refSheetsObj[k] || null;
       const refPath = sheet?.path || e.reference_plate || e.reference_sheet || "";
-      const refExists = refPath ? fs.existsSync(resolveAssetPath(refPath)) : false;
+      const absImg = findIngredientImage(refPath, sheetKey);
+      const imageRelPath = toWorkspaceRelPath(absImg);
+      const imageMtimeMs = getFileMtimeMs(absImg);
+      const refExists = Boolean(imageRelPath);
       const status = sheet ? normalizeStatus(sheet.status) : refExists ? "done" : "pending";
       environments.push({
         id: sheetKey,
         nameHi: String(e.name_hi || e.name || k),
         nameEn: String(e.name_en || e.name || k),
-        description: String(e.environment_verbatim_lock || e.description || e.lighting_palette || ""),
+        description: String(
+          e.plate_verbatim_lock || e.environment_verbatim_lock || e.description || e.lighting_palette || ""
+        ),
         refPath,
+        imageRelPath,
+        imageMtimeMs,
         status,
         qaPassed: Boolean(sheet?.qa_passed ?? refExists),
       });
@@ -195,16 +280,84 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
   } else {
     for (const [k, s] of Object.entries(refSheetsObj)) {
       if (!k.toLowerCase().startsWith("env_")) continue;
+      seenEnvIds.add(k.toLowerCase());
+      const absImg = findIngredientImage(s?.path || "", k);
+      const imageRelPath = toWorkspaceRelPath(absImg);
       environments.push({
         id: k,
-        nameHi: k.replace(/^env_/i, "").replace(/_/g, " "),
-        nameEn: k.replace(/^env_/i, "").replace(/_/g, " "),
+        nameHi: String(s?.name_hi || s?.name_en || k.replace(/^env_/i, "").replace(/_/g, " ")),
+        nameEn: String(s?.name_en || k.replace(/^env_/i, "").replace(/_/g, " ")),
         description: "",
         refPath: s?.path || "",
+        imageRelPath,
+        imageMtimeMs: getFileMtimeMs(absImg),
         status: normalizeStatus(s?.status),
-        qaPassed: Boolean(s?.qa_passed),
+        qaPassed: Boolean(s?.qa_passed ?? Boolean(imageRelPath)),
       });
     }
+  }
+  // Auto-discover any env_*.jpg/png in ingredients/
+  if (fs.existsSync(ingredientsDir)) {
+    try {
+      for (const entry of fs.readdirSync(ingredientsDir, { withFileTypes: true })) {
+        if (!entry.isFile() || !/^env_.*\.(jpg|jpeg|png|webp)$/i.test(entry.name)) continue;
+        const baseId = entry.name.replace(/\.[^.]+$/, "");
+        if (seenEnvIds.has(baseId.toLowerCase())) continue;
+        seenEnvIds.add(baseId.toLowerCase());
+        const absImg = path.join(ingredientsDir, entry.name);
+        const imageRelPath = toWorkspaceRelPath(absImg);
+        if (!imageRelPath) continue;
+        const label = baseId.replace(/^env_/i, "").replace(/_/g, " ");
+        environments.push({
+          id: baseId,
+          nameHi: label,
+          nameEn: label,
+          description: "",
+          refPath: `ingredients/${entry.name}`,
+          imageRelPath,
+          imageMtimeMs: getFileMtimeMs(absImg),
+          status: "done",
+          qaPassed: true,
+        });
+      }
+    } catch {}
+  }
+
+  // Scan permanent QA contact sheets inside ./qa/ (qa_characters_env.jpg, qa_s01_starts.jpg, etc.)
+  const qaSheets = [];
+  const qaDir = path.join(manifestDir, "qa");
+  if (fs.existsSync(qaDir)) {
+    try {
+      for (const entry of fs.readdirSync(qaDir, { withFileTypes: true })) {
+        if (!entry.isFile() || !/\.(jpg|jpeg|png|webp)$/i.test(entry.name)) continue;
+        const absImg = path.join(qaDir, entry.name);
+        const relPath = toWorkspaceRelPath(absImg);
+        if (!relPath) continue;
+        const lower = entry.name.toLowerCase();
+        const kind = /char|env|bible/i.test(lower)
+          ? "characters_env"
+          : /start/i.test(lower)
+          ? "scene_starts"
+          : /video|clip/i.test(lower)
+          ? "scene_videos"
+          : "other";
+        const title = entry.name
+          .replace(/\.[^.]+$/, "")
+          .replace(/^qa_/i, "QA: ")
+          .replace(/_/g, " ");
+        qaSheets.push({
+          id: entry.name.replace(/\.[^.]+$/, ""),
+          title,
+          relPath,
+          mtimeMs: getFileMtimeMs(absImg),
+          kind,
+        });
+      }
+      qaSheets.sort((a, b) => {
+        const order = { characters_env: 0, scene_starts: 1, scene_videos: 2, other: 3 };
+        return (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || a.id.localeCompare(b.id);
+      });
+    } catch {}
   }
 
   // Normalize scenes -> parts hierarchy
@@ -243,9 +396,13 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         ? rawType.replace(/^dialogue\s*:?\s*/i, "").trim() || "Character"
         : "Narrator (Female)";
 
-      const startFrameDone = Boolean(
-        p?.start_frame && (partStatus === "done" || fs.existsSync(resolveAssetPath(p.start_frame)))
+      const startFrameAbs = findIngredientImage(
+        p?.start_frame || "",
+        `s${String(nums.sceneNumber).padStart(2, "0")}_p${String(nums.partNumber).padStart(2, "0")}_start`
       );
+      const startFrameRelPath = toWorkspaceRelPath(startFrameAbs);
+      const startFrameMtimeMs = getFileMtimeMs(startFrameAbs);
+      const startFrameDone = Boolean(startFrameRelPath || partStatus === "done");
       const flowClipDone = Boolean(
         partStatus === "done" ||
           (p?.flow_clip && fs.existsSync(resolveAssetPath(p.flow_clip)))
@@ -269,7 +426,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       const startSec = runningSec;
       const dur = Number(p?.flow_duration_sec || 8);
       runningSec += 8;
-      const timeRange = p?.time_range || `${formatTimeSec(startSec)}–${formatTimeSec(startSec + 8)}`;
+      const timeRange = p?.time_range || p?.timecode || `${formatTimeSec(startSec)}–${formatTimeSec(startSec + 8)}`;
 
       return {
         partKey,
@@ -280,7 +437,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         type: rawType,
         speakerKind: isDialogue ? "DIALOGUE" : "NARRATOR",
         speakerName,
-        tag: String(p?.tag || ""),
+        tag: String(p?.tag || p?.beat_tag || ""),
         spokenHindi: String(p?.spoken_hindi || p?.script || ""),
         status: partStatus,
         activeStage,
@@ -291,6 +448,8 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         creditsUsed: Number(p?.credits_used || 0),
         qaPassed: qaDone,
         nativeDialoguePreserved: Boolean(p?.native_flow_dialogue_preserved),
+        startFrameRelPath,
+        startFrameMtimeMs,
         stages: {
           script: "done",
           startFrame: startFrameDone ? "done" : activeStage === "start_frame" ? "in_progress" : "pending",
@@ -300,6 +459,13 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         },
       };
     });
+
+    const sPad = String(sceneNumber).padStart(2, "0");
+    const qaStartsAbs = sc?.qa_starts_sheet
+      ? resolveAssetPath(sc.qa_starts_sheet)
+      : path.join(manifestDir, "qa", `qa_s${sPad}_starts.jpg`);
+    const qaStartsRelPath = toWorkspaceRelPath(qaStartsAbs);
+    const startFramesReadyInScene = parts.filter((pt) => Boolean(pt.startFrameRelPath)).length;
 
     const totalSceneParts = Math.max(parts.length, Number(sc?.total_scene_parts || 0));
     const sceneStatus =
@@ -320,6 +486,8 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       totalParts: totalSceneParts,
       progressPct: totalSceneParts > 0 ? Math.round((sceneDone / totalSceneParts) * 100) : 0,
       qaPassed: Boolean(sc?.qa_sheet && sceneDone > 0),
+      qaStartsRelPath,
+      startFramesReady: startFramesReadyInScene,
       previewOutput: sc?.final_preview_mp4 || null,
       parts,
     };
@@ -461,9 +629,16 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
 
   const baseId = String(flowConversationId || "").replace(/^(?:flow-video-|flow-prompt-|flow-analyze-)/, "");
 
+  const assetCount =
+    characters.filter((c) => Boolean(c.imageRelPath)).length +
+    environments.filter((e) => Boolean(e.imageRelPath)).length +
+    qaSheets.length +
+    startFramesDone;
+
   return {
     conversationId: `flow-video-${baseId}`,
     baseConversationId: baseId,
+    projectRelDir,
     storySlug: String(manifest.story_slug || path.basename(path.dirname(found.manifestPath))),
     titleHi: String(manifest.title_hi || manifest.title_en || manifest.story_slug || "Google Flow Story"),
     titleEn: String(manifest.title_en || ""),
@@ -478,12 +653,15 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     totalPartsPlanned,
     completedParts,
     activeParts,
+    startFramesDone,
     overallPct:
       totalPartsPlanned > 0 ? Math.round((completedParts / totalPartsPlanned) * 100) : 0,
     isTurnRunning: Boolean(isTurnRunning),
     updatedAt: new Date(found.mtimeMs).toISOString(),
     characters,
     environments,
+    qaSheets,
+    assetCount,
     steps,
     scenes,
     finalPreviewOutput: manifest.final_preview_output || null,
@@ -515,7 +693,7 @@ export function scanLinkedFlowProgress(linkedConvIds, getMappedCliSession, isCha
     const snapshot = buildFlowProgressSnapshot(cwd, `flow-video-${baseId}`, busy);
     if (!snapshot) continue;
 
-    const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.status}|${busy}`;
+    const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.assetCount}|${snapshot.status}|${busy}`;
     if (lastSignatureByConv.get(baseId) === sig) continue;
     lastSignatureByConv.set(baseId, sig);
 

@@ -23,8 +23,8 @@ public class ConnectorWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
-        session.setTextMessageSizeLimit(4 * 1024 * 1024);
-        session.setBinaryMessageSizeLimit(4 * 1024 * 1024);
+        session.setTextMessageSizeLimit(8 * 1024 * 1024);
+        session.setBinaryMessageSizeLimit(8 * 1024 * 1024);
         String token = extractToken(session);
         if (!hubService.verifyToken(token)) {
             session.close(CloseStatus.POLICY_VIOLATION.withReason("Invalid connector token"));

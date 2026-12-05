@@ -1,37 +1,55 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type {
-  ChatMessageDto,
-  FlowProgressCharacterDto,
-  FlowProgressEnvironmentDto,
-  FlowProgressPartDto,
-  FlowProgressSceneDto,
-  FlowProgressSnapshotDto,
-  FlowProgressStatus,
-  FlowProgressStepDto,
+import {
+  conversationsApi,
+  type ChatMessageDto,
+  type FlowProgressCharacterDto,
+  type FlowProgressEnvironmentDto,
+  type FlowProgressPartDto,
+  type FlowProgressQaSheetDto,
+  type FlowProgressSceneDto,
+  type FlowProgressSnapshotDto,
+  type FlowProgressStatus,
+  type FlowProgressStepDto,
 } from "@/lib/api";
 import {
   AlertCircle,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Circle,
   Copy,
+  ExternalLink,
   Film,
+  Images,
   Layers,
   Loader2,
   MapPin,
+  Maximize2,
   Mic,
+  Pencil,
   Play,
   Sparkles,
   Users,
   Volume2,
+  X,
   Zap,
 } from "lucide-react";
 
 type PartFilter = "all" | "done" | "pending" | "narrator" | "dialogue";
+type SheetGalleryTab = "characters" | "environments" | "qa";
+
+interface LightboxImageItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  description?: string;
+  url: string;
+  fixPrompt?: string;
+}
 
 interface ParsedScriptData {
   titleHi: string;
@@ -347,12 +365,14 @@ function buildNextBatchRecommendations(
 }
 
 export function FlowProgressPanel({
+  conversationId = null,
   progress,
   messages,
   extraScriptMessages = [],
   isRunning,
   onQuickPrompt,
 }: {
+  conversationId?: string | null;
   progress: FlowProgressSnapshotDto | null;
   messages: ChatMessageDto[];
   extraScriptMessages?: ChatMessageDto[];
@@ -366,6 +386,10 @@ export function FlowProgressPanel({
   const [expandedParts, setExpandedParts] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState<PartFilter>("all");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [sheetsOpen, setSheetsOpen] = useState(false);
+  const [sheetsTab, setSheetsTab] = useState<SheetGalleryTab>("characters");
+  const [lightboxList, setLightboxList] = useState<LightboxImageItem[]>([]);
+  const [lightboxIdx, setLightboxIdx] = useState<number>(0);
 
   const merged = useMemo(() => {
     const allMsgs = [...extraScriptMessages, ...messages];
@@ -460,6 +484,7 @@ export function FlowProgressPanel({
 
     const characters: FlowProgressCharacterDto[] = progress?.characters || [];
     const environments: FlowProgressEnvironmentDto[] = progress?.environments || [];
+    const qaSheets: FlowProgressQaSheetDto[] = progress?.qaSheets || [];
 
     const fallbackSteps: FlowProgressStepDto[] = [
       {
@@ -579,12 +604,89 @@ export function FlowProgressPanel({
       activeStep,
       characters,
       environments,
+      qaSheets,
       scenes,
       hasManifest: Boolean(progress),
     };
   }, [progress, messages, extraScriptMessages, isRunning]);
 
+  const assetUrl = (relPath?: string | null, mtimeMs?: number | null): string => {
+    if (!conversationId || !relPath) return "";
+    return conversationsApi.flowAssetUrl(conversationId, relPath, mtimeMs);
+  };
+
   if (!merged) return null;
+
+  const charItems: LightboxImageItem[] = merged.characters
+    .filter((ch) => Boolean(ch.imageRelPath))
+    .map((ch) => ({
+      id: ch.id,
+      title: ch.nameHi,
+      subtitle: ch.nameEn && ch.nameEn !== ch.nameHi ? `${ch.nameEn}${ch.role ? ` • ${ch.role}` : ""}` : ch.role || ch.id,
+      description: [ch.faceHairLock, ch.wardrobeLock].filter(Boolean).join(" — "),
+      url: assetUrl(ch.imageRelPath, ch.imageMtimeMs),
+      fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY character sheet "${ch.id}" (${ch.nameHi} / ${ch.nameEn}) for 0 credits (keep all other character/environment sheets untouched). Fix needed: `,
+    }));
+
+  const envItems: LightboxImageItem[] = merged.environments
+    .filter((env) => Boolean(env.imageRelPath))
+    .map((env) => ({
+      id: env.id,
+      title: env.nameHi,
+      subtitle: env.nameEn && env.nameEn !== env.nameHi ? env.nameEn : env.id,
+      description: env.description || "",
+      url: assetUrl(env.imageRelPath, env.imageMtimeMs),
+      fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY environment sheet "${env.id}" (${env.nameHi}) for 0 credits (keep all other sheets untouched). Fix needed: `,
+    }));
+
+  const startFrameItems: LightboxImageItem[] = [];
+  for (const sc of merged.scenes) {
+    for (const pt of sc.parts) {
+      if (!pt.startFrameRelPath) continue;
+      startFrameItems.push({
+        id: pt.partKey,
+        title: `Scene ${String(sc.sceneNumber).padStart(2, "0")} • ${pt.label} (${pt.timeRange})`,
+        subtitle: `${pt.speakerKind === "DIALOGUE" ? pt.speakerName : "Narrator"} • ${sc.title}`,
+        description: pt.spokenHindi || "",
+        url: assetUrl(pt.startFrameRelPath, pt.startFrameMtimeMs),
+        fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY start-frame image for ${pt.label} (${pt.partKey}) for 0 credits (reuse locked @char_* & @env_* sheets). Fix needed: `,
+      });
+    }
+  }
+
+  const qaSheetItems: LightboxImageItem[] = merged.qaSheets.map((q) => ({
+    id: q.id,
+    title: q.title,
+    subtitle:
+      q.kind === "characters_env"
+        ? "Character & Environment Overview QA"
+        : q.kind === "scene_starts"
+        ? "Scene Start-Frames QA Contact Sheet"
+        : q.kind === "scene_videos"
+        ? "Scene Video 8-Frame QA Contact Sheet"
+        : "Project QA Contact Sheet",
+    url: assetUrl(q.relPath, q.mtimeMs),
+  }));
+
+  const totalRefSheetsCount = merged.characters.length + merged.environments.length;
+  const totalVisualAssetsCount =
+    charItems.length + envItems.length + qaSheetItems.length + startFrameItems.length;
+  const canOpenSheets = Boolean(
+    conversationId && (totalVisualAssetsCount > 0 || totalRefSheetsCount > 0)
+  );
+
+  function openLightbox(items: LightboxImageItem[], startIndex: number) {
+    if (!items.length) return;
+    setLightboxList(items);
+    setLightboxIdx(Math.max(0, Math.min(startIndex, items.length - 1)));
+  }
+
+  function openSheetsGallery(initialTab: SheetGalleryTab = "characters") {
+    setSheetsTab(initialTab);
+    setSheetsOpen(true);
+  }
+
+  const activeLightbox = lightboxList.length > 0 ? lightboxList[lightboxIdx] : null;
 
   const recs = buildNextBatchRecommendations(
     merged.titleHi,
@@ -623,42 +725,62 @@ export function FlowProgressPanel({
   return (
     <div className="shrink-0 overflow-hidden rounded-2xl border border-cyan-500/30 bg-zinc-950/95 shadow-lg shadow-cyan-950/20">
       {/* Compact Always-Visible Antigravity Header Bar */}
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition hover:bg-zinc-900/70"
-      >
-        <StatusCircle status={merged.liveActive ? "in_progress" : merged.overallStatus} size="md" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-[11px] font-bold text-white">
-              {merged.titleHi}
-            </span>
-            <span className="shrink-0 whitespace-nowrap rounded-md border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
-              Step {merged.activeStep?.id || merged.doneStepsCount}/{merged.steps.length}
-            </span>
-          </div>
-          <div className="mt-1 flex items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <MiniProgressBar
-                pct={merged.overallPct}
-                status={merged.liveActive ? "in_progress" : merged.overallStatus}
-              />
+      <div className="flex w-full items-center gap-1.5 px-3 py-2 transition hover:bg-zinc-900/60">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+        >
+          <StatusCircle status={merged.liveActive ? "in_progress" : merged.overallStatus} size="md" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[11px] font-bold text-white">
+                {merged.titleHi}
+              </span>
+              <span className="shrink-0 whitespace-nowrap rounded-md border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
+                Step {merged.activeStep?.id || merged.doneStepsCount}/{merged.steps.length}
+              </span>
             </div>
-            <span className="shrink-0 whitespace-nowrap font-mono text-[10px] font-semibold text-zinc-300">
-              {merged.completedParts}/{merged.totalPartsPlanned} parts • {merged.overallPct}%
-            </span>
+            <div className="mt-1 flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <MiniProgressBar
+                  pct={merged.overallPct}
+                  status={merged.liveActive ? "in_progress" : merged.overallStatus}
+                />
+              </div>
+              <span className="shrink-0 whitespace-nowrap font-mono text-[10px] font-semibold text-zinc-300">
+                {merged.completedParts}/{merged.totalPartsPlanned} • {merged.overallPct}%
+              </span>
+            </div>
           </div>
-        </div>
-        <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-zinc-800 bg-zinc-900/90 px-2 py-1 text-[10px] font-medium text-zinc-300">
+        </button>
+        {canOpenSheets && (
+          <button
+            type="button"
+            onClick={() => openSheetsGallery(charItems.length > 0 ? "characters" : envItems.length > 0 ? "environments" : "qa")}
+            title="View Character Sheets, Environment Plates & QA Images"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/45 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
+          >
+            <Images className="h-3 w-3 shrink-0" />
+            <span>Sheets</span>
+            <span className="rounded bg-black/30 px-1 font-mono text-[9px] text-amber-100">
+              {charItems.length + envItems.length || totalRefSheetsCount}
+            </span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-zinc-800 bg-zinc-900/90 px-2 py-1 text-[10px] font-medium text-zinc-300 hover:bg-zinc-800"
+        >
           <span>{expanded ? "Hide" : "Steps"}</span>
           {expanded ? (
             <ChevronDown className="h-3 w-3" />
           ) : (
             <ChevronRight className="h-3 w-3" />
           )}
-        </span>
-      </button>
+        </button>
+      </div>
 
       {/* Expanded Antigravity Hierarchical Progress Tree */}
       {expanded && (
@@ -748,15 +870,15 @@ export function FlowProgressPanel({
             )}
           </div>
 
-          {/* 2. Locked Characters & Environments Bible */}
+          {/* 2. Locked Characters & Environments Bible (With Visual 16:9 Sheet Previews!) */}
           {(merged.characters.length > 0 || merged.environments.length > 0) && (
             <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/50">
-              <button
-                type="button"
-                onClick={() => setBibleExpanded((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[10px] font-bold uppercase tracking-wider text-zinc-400 hover:text-zinc-200"
-              >
-                <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBibleExpanded((v) => !v)}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left text-[10px] font-bold uppercase tracking-wider text-zinc-400 hover:text-zinc-200"
+                >
                   {bibleExpanded ? (
                     <ChevronDown className="h-3 w-3 shrink-0" />
                   ) : (
@@ -764,89 +886,183 @@ export function FlowProgressPanel({
                   )}
                   <Users className="h-3 w-3 shrink-0 text-amber-400" />
                   <span className="truncate">
-                    Character & Environment Bible ({merged.characters.length} Chars • {merged.environments.length} Envs)
+                    Character & Environment Sheets ({merged.characters.length} Chars • {merged.environments.length} Envs)
                   </span>
-                </span>
-                <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold text-emerald-300">
-                  Locked
-                </span>
-              </button>
+                </button>
+                {canOpenSheets && (
+                  <button
+                    type="button"
+                    onClick={() => openSheetsGallery("characters")}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                  >
+                    <Images className="h-3 w-3 shrink-0" />
+                    <span>Open Gallery</span>
+                  </button>
+                )}
+              </div>
               {bibleExpanded && (
-                <div className="space-y-2 border-t border-zinc-800/70 px-2.5 py-2 text-[11px]">
+                <div className="space-y-3 border-t border-zinc-800/70 px-2.5 py-2.5 text-[11px]">
                   {merged.characters.length > 0 && (
-                    <div className="space-y-1">
-                      <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-300/90">
-                        Characters ({merged.characters.length})
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-300/90">
+                          Character Sheets ({merged.characters.length})
+                        </span>
+                        {qaSheetItems.some((q) => q.id.toLowerCase().includes("char")) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const idx = qaSheetItems.findIndex((q) =>
+                                q.id.toLowerCase().includes("char")
+                              );
+                              if (idx >= 0) openLightbox(qaSheetItems, idx);
+                            }}
+                            className="whitespace-nowrap text-[10px] font-semibold text-cyan-300 hover:text-cyan-200"
+                          >
+                            View Combined QA Sheet →
+                          </button>
+                        )}
                       </div>
-                      {merged.characters.map((ch) => (
-                        <div
-                          key={ch.id}
-                          className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 p-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <StatusCircle status={ch.status} size="xs" />
-                              <span className="truncate font-semibold text-white">
-                                {ch.nameHi}
-                              </span>
-                              {ch.role && (
-                                <span className="truncate text-[10px] text-zinc-400">
-                                  ({ch.role})
-                                </span>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {merged.characters.map((ch) => {
+                          const imgUrl = assetUrl(ch.imageRelPath, ch.imageMtimeMs);
+                          const lbIdx = charItems.findIndex((it) => it.id === ch.id);
+                          return (
+                            <div
+                              key={ch.id}
+                              className="overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/85"
+                            >
+                              {imgUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => lbIdx >= 0 && openLightbox(charItems, lbIdx)}
+                                  className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800/80 bg-black"
+                                >
+                                  <img
+                                    src={imgUrl}
+                                    alt={ch.nameHi}
+                                    loading="lazy"
+                                    className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                                  />
+                                  <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-white backdrop-blur-sm">
+                                    <Maximize2 className="h-2.5 w-2.5" />
+                                    Zoom
+                                  </span>
+                                </button>
                               )}
+                              <div className="p-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <StatusCircle status={ch.status} size="xs" />
+                                    <span className="truncate font-semibold text-white">
+                                      {ch.nameHi}
+                                    </span>
+                                  </div>
+                                  {ch.qaPassed && (
+                                    <span className="shrink-0 whitespace-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                                      QA OK
+                                    </span>
+                                  )}
+                                </div>
+                                {ch.role && (
+                                  <div className="mt-0.5 truncate text-[10px] text-amber-200/80">
+                                    {ch.role}
+                                  </div>
+                                )}
+                                {ch.wardrobeLock && (
+                                  <p className="mt-1 line-clamp-2 break-words text-[10px] leading-relaxed text-zinc-400">
+                                    {ch.wardrobeLock}
+                                  </p>
+                                )}
+                                <div className="mt-1.5 flex items-center justify-between gap-2">
+                                  {ch.voiceProfile ? (
+                                    <div className="flex min-w-0 items-center gap-1 text-[9px] text-cyan-300/90">
+                                      <Volume2 className="h-3 w-3 shrink-0" />
+                                      <span className="truncate">{ch.voiceProfile}</span>
+                                    </div>
+                                  ) : (
+                                    <span />
+                                  )}
+                                  {onQuickPrompt && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onQuickPrompt(
+                                          `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY character sheet "${ch.id}" (${ch.nameHi}) for 0 credits (keep all other sheets untouched). Change needed: `,
+                                          `Loaded fix prompt for ${ch.nameHi} — type what to change & tap Send!`
+                                        )
+                                      }
+                                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[9px] font-semibold text-zinc-200 hover:border-amber-500/50 hover:text-amber-200"
+                                    >
+                                      <Pencil className="h-2.5 w-2.5" />
+                                      Fix
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
                             </div>
-                            {ch.qaPassed && (
-                              <span className="shrink-0 whitespace-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
-                                QA OK
-                              </span>
-                            )}
-                          </div>
-                          {ch.wardrobeLock && (
-                            <p className="mt-1 break-words text-[10px] leading-relaxed text-zinc-400">
-                              {ch.wardrobeLock}
-                            </p>
-                          )}
-                          {ch.voiceProfile && (
-                            <div className="mt-1 flex items-center gap-1 text-[10px] text-cyan-300/90">
-                              <Volume2 className="h-3 w-3 shrink-0" />
-                              <span className="truncate">{ch.voiceProfile}</span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                   {merged.environments.length > 0 && (
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <div className="text-[10px] font-semibold uppercase tracking-wide text-cyan-300/90">
-                        Environments ({merged.environments.length})
+                        Environment Plates ({merged.environments.length})
                       </div>
-                      {merged.environments.map((env) => (
-                        <div
-                          key={env.id}
-                          className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 p-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <StatusCircle status={env.status} size="xs" />
-                              <MapPin className="h-3 w-3 shrink-0 text-cyan-400" />
-                              <span className="truncate font-semibold text-white">
-                                {env.nameHi}
-                              </span>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {merged.environments.map((env) => {
+                          const imgUrl = assetUrl(env.imageRelPath, env.imageMtimeMs);
+                          const lbIdx = envItems.findIndex((it) => it.id === env.id);
+                          return (
+                            <div
+                              key={env.id}
+                              className="overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/85"
+                            >
+                              {imgUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => lbIdx >= 0 && openLightbox(envItems, lbIdx)}
+                                  className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800/80 bg-black"
+                                >
+                                  <img
+                                    src={imgUrl}
+                                    alt={env.nameHi}
+                                    loading="lazy"
+                                    className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                                  />
+                                  <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-white backdrop-blur-sm">
+                                    <Maximize2 className="h-2.5 w-2.5" />
+                                    Zoom
+                                  </span>
+                                </button>
+                              )}
+                              <div className="p-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <StatusCircle status={env.status} size="xs" />
+                                    <MapPin className="h-3 w-3 shrink-0 text-cyan-400" />
+                                    <span className="truncate font-semibold text-white">
+                                      {env.nameHi}
+                                    </span>
+                                  </div>
+                                  {env.qaPassed && (
+                                    <span className="shrink-0 whitespace-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                                      Plate OK
+                                    </span>
+                                  )}
+                                </div>
+                                {env.description && (
+                                  <p className="mt-1 line-clamp-2 break-words text-[10px] leading-relaxed text-zinc-400">
+                                    {env.description}
+                                  </p>
+                                )}
+                              </div>
                             </div>
-                            {env.qaPassed && (
-                              <span className="shrink-0 whitespace-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
-                                Plate OK
-                              </span>
-                            )}
-                          </div>
-                          {env.description && (
-                            <p className="mt-1 break-words text-[10px] leading-relaxed text-zinc-400">
-                              {env.description}
-                            </p>
-                          )}
-                        </div>
-                      ))}
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1024,6 +1240,33 @@ export function FlowProgressPanel({
                             {/* Expandable Line-by-Line Part Data Inspector */}
                             {isPartOpen && (
                               <div className="space-y-2 border-t border-zinc-800/80 bg-zinc-950/90 px-2.5 py-2 text-[10px]">
+                                {/* Inline Start-Frame Image Preview (when generated in Stage 2) */}
+                                {part.startFrameRelPath && conversationId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const idx = startFrameItems.findIndex(
+                                        (it) => it.id === part.partKey
+                                      );
+                                      if (idx >= 0) openLightbox(startFrameItems, idx);
+                                    }}
+                                    className="group relative block aspect-video w-full overflow-hidden rounded-lg border border-zinc-800 bg-black"
+                                  >
+                                    <img
+                                      src={assetUrl(part.startFrameRelPath, part.startFrameMtimeMs)}
+                                      alt={`${part.label} Start Frame`}
+                                      loading="lazy"
+                                      className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
+                                    />
+                                    <span className="absolute left-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                                      Start Frame
+                                    </span>
+                                    <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                                      <Maximize2 className="h-2.5 w-2.5" />
+                                      Zoom
+                                    </span>
+                                  </button>
+                                )}
                                 {/* Full Spoken Script Line + Copy */}
                                 <div className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-2">
                                   <div className="mb-1 flex items-center justify-between gap-2">
@@ -1172,6 +1415,487 @@ export function FlowProgressPanel({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Visual Character, Environment & Start-Frame Sheets Gallery Modal */}
+      {sheetsOpen && (
+        <div
+          onClick={() => setSheetsOpen(false)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl"
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Images className="h-4 w-4 shrink-0 text-amber-400" />
+                  <h3 className="truncate text-sm font-bold text-white">
+                    Character & Scene Sheets
+                  </h3>
+                </div>
+                <p className="truncate text-[11px] text-zinc-400">
+                  {merged.titleHi}
+                  {merged.titleEn ? ` • ${merged.titleEn}` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSheetsOpen(false)}
+                className="shrink-0 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* 3-Tab Switcher (Mobile-Safe) */}
+            <div className="grid grid-cols-3 gap-1.5 border-b border-zinc-800/80 bg-zinc-900/50 p-2">
+              <button
+                type="button"
+                onClick={() => setSheetsTab("characters")}
+                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+                  sheetsTab === "characters"
+                    ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/45"
+                    : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                }`}
+              >
+                <Users className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Chars ({merged.characters.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSheetsTab("environments")}
+                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+                  sheetsTab === "environments"
+                    ? "bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/45"
+                    : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                }`}
+              >
+                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Envs ({merged.environments.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSheetsTab("qa")}
+                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+                  sheetsTab === "qa"
+                    ? "bg-violet-500/20 text-violet-200 ring-1 ring-violet-500/45"
+                    : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  Frames & QA ({qaSheetItems.length + startFrameItems.length})
+                </span>
+              </button>
+            </div>
+
+            {/* Scrollable Gallery Grid */}
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5">
+              {sheetsTab === "characters" && (
+                <>
+                  {merged.characters.length === 0 ? (
+                    <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
+                      No character sheets generated yet for this story.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {merged.characters.map((ch) => {
+                        const imgUrl = assetUrl(ch.imageRelPath, ch.imageMtimeMs);
+                        const lbIdx = charItems.findIndex((it) => it.id === ch.id);
+                        return (
+                          <div
+                            key={ch.id}
+                            className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75"
+                          >
+                            {imgUrl ? (
+                              <button
+                                type="button"
+                                onClick={() => lbIdx >= 0 && openLightbox(charItems, lbIdx)}
+                                className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black"
+                              >
+                                <img
+                                  src={imgUrl}
+                                  alt={ch.nameHi}
+                                  className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                                />
+                                <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-sm">
+                                  <Maximize2 className="h-3 w-3" />
+                                  Zoom
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="flex aspect-video w-full items-center justify-center border-b border-zinc-800 bg-zinc-950 text-xs text-zinc-500">
+                                Image pending...
+                              </div>
+                            )}
+                            <div className="space-y-1.5 p-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="truncate text-xs font-bold text-white">
+                                    {ch.nameHi}
+                                  </div>
+                                  {ch.nameEn && ch.nameEn !== ch.nameHi && (
+                                    <div className="truncate text-[10px] text-amber-200/80">
+                                      {ch.nameEn}
+                                    </div>
+                                  )}
+                                </div>
+                                {ch.qaPassed && (
+                                  <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                    QA OK
+                                  </span>
+                                )}
+                              </div>
+                              {ch.role && (
+                                <p className="text-[10px] text-zinc-300">{ch.role}</p>
+                              )}
+                              {ch.faceHairLock && (
+                                <p className="line-clamp-2 text-[10px] leading-relaxed text-zinc-400">
+                                  <strong className="text-zinc-300">Face/Hair:</strong>{" "}
+                                  {ch.faceHairLock}
+                                </p>
+                              )}
+                              {ch.wardrobeLock && (
+                                <p className="line-clamp-2 text-[10px] leading-relaxed text-zinc-400">
+                                  <strong className="text-zinc-300">Outfit:</strong>{" "}
+                                  {ch.wardrobeLock}
+                                </p>
+                              )}
+                              {onQuickPrompt && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSheetsOpen(false);
+                                    onQuickPrompt(
+                                      `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY character sheet "${ch.id}" (${ch.nameHi}) for 0 credits (keep all other character/environment sheets untouched). Fix needed: `,
+                                      `Loaded fix prompt for ${ch.nameHi} — type your change & tap Send!`
+                                    );
+                                  }}
+                                  className="mt-1 inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  <span>Request Fix (0 cr)</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {sheetsTab === "environments" && (
+                <>
+                  {merged.environments.length === 0 ? (
+                    <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
+                      No environment plates generated yet for this story.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {merged.environments.map((env) => {
+                        const imgUrl = assetUrl(env.imageRelPath, env.imageMtimeMs);
+                        const lbIdx = envItems.findIndex((it) => it.id === env.id);
+                        return (
+                          <div
+                            key={env.id}
+                            className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75"
+                          >
+                            {imgUrl ? (
+                              <button
+                                type="button"
+                                onClick={() => lbIdx >= 0 && openLightbox(envItems, lbIdx)}
+                                className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black"
+                              >
+                                <img
+                                  src={imgUrl}
+                                  alt={env.nameHi}
+                                  className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                                />
+                                <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-sm">
+                                  <Maximize2 className="h-3 w-3" />
+                                  Zoom
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="flex aspect-video w-full items-center justify-center border-b border-zinc-800 bg-zinc-950 text-xs text-zinc-500">
+                                Image pending...
+                              </div>
+                            )}
+                            <div className="space-y-1.5 p-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="truncate text-xs font-bold text-white">
+                                    {env.nameHi}
+                                  </div>
+                                  {env.nameEn && env.nameEn !== env.nameHi && (
+                                    <div className="truncate text-[10px] text-cyan-200/80">
+                                      {env.nameEn}
+                                    </div>
+                                  )}
+                                </div>
+                                {env.qaPassed && (
+                                  <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                    Plate OK
+                                  </span>
+                                )}
+                              </div>
+                              {env.description && (
+                                <p className="line-clamp-3 text-[10px] leading-relaxed text-zinc-400">
+                                  {env.description}
+                                </p>
+                              )}
+                              {onQuickPrompt && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSheetsOpen(false);
+                                    onQuickPrompt(
+                                      `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY environment sheet "${env.id}" (${env.nameHi}) for 0 credits (keep all other sheets untouched). Fix needed: `,
+                                      `Loaded fix prompt for ${env.nameHi} — type your change & tap Send!`
+                                    );
+                                  }}
+                                  className="mt-1 inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  <span>Request Fix (0 cr)</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {sheetsTab === "qa" && (
+                <div className="space-y-4">
+                  {qaSheetItems.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-violet-300">
+                        QA Contact Sheets ({qaSheetItems.length})
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {qaSheetItems.map((q, idx) => (
+                          <button
+                            key={q.id}
+                            type="button"
+                            onClick={() => openLightbox(qaSheetItems, idx)}
+                            className="group overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75 text-left transition hover:border-violet-500/50"
+                          >
+                            <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black">
+                              <img
+                                src={q.url}
+                                alt={q.title}
+                                loading="lazy"
+                                className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
+                              />
+                              <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-[10px] font-semibold text-white">
+                                <Maximize2 className="h-3 w-3" />
+                                Zoom
+                              </span>
+                            </div>
+                            <div className="p-2.5">
+                              <div className="truncate text-xs font-semibold text-white">
+                                {q.title}
+                              </div>
+                              <div className="truncate text-[10px] text-zinc-400">
+                                {q.subtitle}
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {startFrameItems.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                        Scene Start Frames ({startFrameItems.length})
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                        {startFrameItems.map((sf, idx) => (
+                          <button
+                            key={sf.id}
+                            type="button"
+                            onClick={() => openLightbox(startFrameItems, idx)}
+                            className="group overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/75 text-left transition hover:border-emerald-500/50"
+                          >
+                            <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black">
+                              <img
+                                src={sf.url}
+                                alt={sf.title}
+                                loading="lazy"
+                                className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                              />
+                            </div>
+                            <div className="p-2">
+                              <div className="truncate text-[10px] font-bold text-white">
+                                {sf.title}
+                              </div>
+                              <div className="mt-0.5 line-clamp-2 text-[9px] leading-snug text-zinc-400">
+                                {sf.description || sf.subtitle}
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {qaSheetItems.length === 0 && startFrameItems.length === 0 && (
+                    <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
+                      No QA contact sheets or start-frame images saved yet.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Approve / Close Footer */}
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-900/80 px-4 py-2.5">
+              <span className="truncate text-[10px] text-zinc-400">
+                Tap any sheet to inspect full screen
+              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                {onQuickPrompt && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSheetsOpen(false);
+                      onQuickPrompt(
+                        `Approved all character, environment, and start-frame sheets for "${merged.titleHi}" (${merged.storySlug || "active workspace"}). Proceed to the next stage now!`,
+                        "Loaded approval message — review or tap Send!"
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:brightness-110"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>Approve Sheets</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSheetsOpen(false)}
+                  className="whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Zoom Lightbox */}
+      {activeLightbox && (
+        <div
+          onClick={() => setLightboxList([])}
+          className="fixed inset-0 z-[60] flex flex-col bg-black/95 p-3 backdrop-blur-md sm:p-5"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="mx-auto flex w-full max-w-5xl flex-1 flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-4 py-2.5">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-bold text-white sm:text-sm">
+                  {activeLightbox.title}
+                  {lightboxList.length > 1
+                    ? ` (${lightboxIdx + 1}/${lightboxList.length})`
+                    : ""}
+                </div>
+                {activeLightbox.subtitle && (
+                  <div className="truncate text-[10px] text-zinc-400">
+                    {activeLightbox.subtitle}
+                  </div>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <a
+                  href={activeLightbox.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-zinc-800"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  <span>Full Res</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setLightboxList([])}
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="relative flex min-h-0 flex-1 items-center justify-center bg-black p-2">
+              <img
+                src={activeLightbox.url}
+                alt={activeLightbox.title}
+                className="max-h-full max-w-full object-contain"
+              />
+              {lightboxList.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightboxIdx((i) => (i - 1 + lightboxList.length) % lightboxList.length)
+                    }
+                    className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full border border-zinc-700 bg-black/75 p-2 text-white hover:bg-zinc-800"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxIdx((i) => (i + 1) % lightboxList.length)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full border border-zinc-700 bg-black/75 p-2 text-white hover:bg-zinc-800"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {(activeLightbox.description || (activeLightbox.fixPrompt && onQuickPrompt)) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-900/80 px-4 py-2.5">
+                {activeLightbox.description && (
+                  <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-zinc-300">
+                    {activeLightbox.description}
+                  </p>
+                )}
+                {activeLightbox.fixPrompt && onQuickPrompt && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const promptText = activeLightbox.fixPrompt!;
+                      const title = activeLightbox.title;
+                      setLightboxList([]);
+                      setSheetsOpen(false);
+                      onQuickPrompt(
+                        promptText,
+                        `Loaded 0-credit fix prompt for ${title} — type your change & tap Send!`
+                      );
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    <span>Request Fix (0 cr)</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
