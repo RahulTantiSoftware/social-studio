@@ -647,6 +647,25 @@ public class ConversationController {
         }
     }
 
+    /**
+     * Direct HTTP binary callback used by pc-connector to deliver requested Flow sheet images
+     * without ever pushing large binary/base64 payloads across the control WebSocket frame.
+     */
+    @PostMapping("/connector/flow-asset/{requestId}")
+    public Map<String, Object> receiveConnectorFlowAsset(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String requestId,
+            @RequestHeader(value = "Content-Type", required = false) String contentType,
+            @RequestParam(value = "error", required = false) String error,
+            @RequestBody(required = false) byte[] body
+    ) {
+        if (currentUser == null || currentUser.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Connector access required");
+        }
+        boolean matched = connectorHubService.completeWorkspaceImageUpload(requestId, body, contentType, error);
+        return Map.of("ok", matched);
+    }
+
     @PostMapping(value = "/conversations/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public AttachmentUploadResponse uploadAttachment(

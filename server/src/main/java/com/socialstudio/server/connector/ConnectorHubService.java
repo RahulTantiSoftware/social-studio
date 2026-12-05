@@ -97,6 +97,10 @@ public class ConnectorHubService {
 
     private static final int ASSET_CACHE_MAX = 80;
     private static final long ASSET_CACHE_TTL_MS = 5L * 60L * 1000L;
+    private static final java.util.regex.Pattern SAFE_IMAGE_REL_PATH = java.util.regex.Pattern.compile(
+            "^[\\p{L}\\p{N}._/\\- ()]+\\.(jpg|jpeg|png|webp)$",
+            java.util.regex.Pattern.CASE_INSENSITIVE
+    );
 
     private final AtomicReference<WebSocketSession> activeSession = new AtomicReference<>();
     private final AtomicReference<String> activePcName = new AtomicReference<>("Main-PC");
@@ -457,9 +461,28 @@ public class ConnectorHubService {
         }
     }
 
+    public boolean completeWorkspaceImageUpload(String requestId, byte[] bytes, String contentType, String error) {
+        if (requestId == null || requestId.isBlank()) return false;
+        CompletableFuture<WorkspaceImageAsset> fut = pendingAssetReads.remove(requestId);
+        if (fut == null) return false;
+        if (error != null && !error.isBlank()) {
+            fut.completeExceptionally(new IllegalStateException(error));
+            return true;
+        }
+        if (bytes == null || bytes.length == 0) {
+            fut.completeExceptionally(new IllegalStateException("Empty workspace image"));
+            return true;
+        }
+        String safeMime = (contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("image/"))
+                ? contentType.split(";")[0].trim()
+                : "image/jpeg";
+        fut.complete(new WorkspaceImageAsset(bytes, safeMime, System.currentTimeMillis()));
+        return true;
+    }
+
     /**
      * Fetches a workspace-relative image (Character Sheet, Environment Plate, QA Sheet, or Start Frame)
-     * from the connected PC worker over WebSocket with short-lived LRU caching.
+     * from the connected PC worker via tiny WS trigger + direct HTTP binary callback with LRU caching.
      */
     public WorkspaceImageAsset fetchWorkspaceImage(String agyConversationId, String relPath, String cacheBust) {
         String baseId = normalizeBaseConversationId(agyConversationId);
@@ -470,7 +493,7 @@ public class ConnectorHubService {
         while (normalized.startsWith("/")) normalized = normalized.substring(1);
         if (normalized.isBlank()
                 || normalized.contains("..")
-                || !normalized.matches("^[a-zA-Z0-9._/\\- ()]+\\.(?i)(jpg|jpeg|png|webp)$")) {
+                || !SAFE_IMAGE_REL_PATH.matcher(normalized).matches()) {
             throw new IllegalArgumentException("Invalid image path");
         }
 
@@ -497,7 +520,7 @@ public class ConnectorHubService {
             if (!sent) {
                 throw new IllegalStateException("Failed to reach studio worker");
             }
-            WorkspaceImageAsset asset = fut.get(15, TimeUnit.SECONDS);
+            WorkspaceImageAsset asset = fut.get(20, TimeUnit.SECONDS);
             workspaceAssetCache.put(cacheKey, asset);
             return asset;
         } catch (IllegalArgumentException | IllegalStateException e) {

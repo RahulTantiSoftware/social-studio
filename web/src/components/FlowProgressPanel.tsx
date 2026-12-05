@@ -364,6 +364,62 @@ function buildNextBatchRecommendations(
   return { primary, secondary };
 }
 
+function SheetImage({
+  src,
+  alt,
+  className = "h-full w-full object-cover",
+}: {
+  src: string;
+  alt: string;
+  className?: string;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const effectiveSrc = attempt === 0 ? src : `${src}${src.includes("?") ? "&" : "?"}r=${attempt}`;
+
+  return (
+    <div className="relative h-full w-full bg-zinc-950">
+      {!loaded && !failed && (
+        <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/90">
+          <Loader2 className="h-4 w-4 animate-spin text-amber-400/80" />
+        </div>
+      )}
+      {failed ? (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            setFailed(false);
+            setLoaded(false);
+            setAttempt((a) => a + 1);
+          }}
+          className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-zinc-950 text-[10px] text-zinc-400 hover:text-amber-200"
+        >
+          <AlertCircle className="h-4 w-4 text-amber-400" />
+          <span>Tap to reload image</span>
+        </div>
+      ) : (
+        <img
+          key={attempt}
+          src={effectiveSrc}
+          alt={alt}
+          loading="lazy"
+          onLoad={() => setLoaded(true)}
+          onError={() => {
+            if (attempt < 1) {
+              setTimeout(() => setAttempt((a) => a + 1), 1200);
+            } else {
+              setFailed(true);
+            }
+          }}
+          className={`${className} transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"}`}
+        />
+      )}
+    </div>
+  );
+}
+
 export function FlowProgressPanel({
   conversationId = null,
   progress,
@@ -938,10 +994,9 @@ export function FlowProgressPanel({
                                   onClick={() => lbIdx >= 0 && openLightbox(charItems, lbIdx)}
                                   className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800/80 bg-black"
                                 >
-                                  <img
+                                  <SheetImage
                                     src={imgUrl}
                                     alt={ch.nameHi}
-                                    loading="lazy"
                                     className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
                                   />
                                   <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-white backdrop-blur-sm">
@@ -1026,10 +1081,9 @@ export function FlowProgressPanel({
                                   onClick={() => lbIdx >= 0 && openLightbox(envItems, lbIdx)}
                                   className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800/80 bg-black"
                                 >
-                                  <img
+                                  <SheetImage
                                     src={imgUrl}
                                     alt={env.nameHi}
-                                    loading="lazy"
                                     className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
                                   />
                                   <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-white backdrop-blur-sm">
@@ -1252,10 +1306,9 @@ export function FlowProgressPanel({
                                     }}
                                     className="group relative block aspect-video w-full overflow-hidden rounded-lg border border-zinc-800 bg-black"
                                   >
-                                    <img
+                                    <SheetImage
                                       src={assetUrl(part.startFrameRelPath, part.startFrameMtimeMs)}
                                       alt={`${part.label} Start Frame`}
-                                      loading="lazy"
                                       className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
                                     />
                                     <span className="absolute left-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
@@ -1517,7 +1570,7 @@ export function FlowProgressPanel({
                                 onClick={() => lbIdx >= 0 && openLightbox(charItems, lbIdx)}
                                 className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black"
                               >
-                                <img
+                                <SheetImage
                                   src={imgUrl}
                                   alt={ch.nameHi}
                                   className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
@@ -1612,7 +1665,7 @@ export function FlowProgressPanel({
                                 onClick={() => lbIdx >= 0 && openLightbox(envItems, lbIdx)}
                                 className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black"
                               >
-                                <img
+                                <SheetImage
                                   src={imgUrl}
                                   alt={env.nameHi}
                                   className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
@@ -1691,10 +1744,9 @@ export function FlowProgressPanel({
                             className="group overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75 text-left transition hover:border-violet-500/50"
                           >
                             <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black">
-                              <img
+                              <SheetImage
                                 src={q.url}
                                 alt={q.title}
-                                loading="lazy"
                                 className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
                               />
                               <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-[10px] font-semibold text-white">
@@ -1730,10 +1782,9 @@ export function FlowProgressPanel({
                             className="group overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/75 text-left transition hover:border-emerald-500/50"
                           >
                             <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black">
-                              <img
+                              <SheetImage
                                 src={sf.url}
                                 alt={sf.title}
-                                loading="lazy"
                                 className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
                               />
                             </div>

@@ -83,6 +83,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 path.matches("^/api/media/[^/]+/publish$")
                 || path.equals("/api/youtube/thumbnail")
                 || path.matches("^/api/publish-jobs/[^/]+/thumbnail$")
+                || path.matches("^/api/connector/flow-asset/[^/]+$")
         )) {
             return true;
         }
