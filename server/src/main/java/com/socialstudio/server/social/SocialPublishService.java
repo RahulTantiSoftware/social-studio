@@ -20,18 +20,27 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -42,6 +51,19 @@ import java.util.regex.Pattern;
 public class SocialPublishService {
 
     private static final Logger log = LoggerFactory.getLogger(SocialPublishService.class);
+    static final int YOUTUBE_RESUMABLE_CHUNK_BYTES = 16 * 1024 * 1024; // 16 MiB (multiple of 256 KiB)
+    private static final Pattern WIDESCREEN_FILENAME_PATTERN = Pattern.compile(
+            "(?:^|[_\\-\\s])(16x9|1920x1080|1280x720|landscape|widescreen)(?:[_\\-\\s.]|$)",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern RESOLUTION_PATTERN = Pattern.compile("^(\\d+)\\s*[xX]\\s*(\\d+)$");
+    private static final Pattern SHORTS_HASHTAG_PATTERN = Pattern.compile(
+            "(?i)(?:^|[ \\t])#(?:shorts?|ytshorts|youtubeshorts)\\b"
+    );
+    private static final Pattern RANGE_END_PATTERN = Pattern.compile("bytes=0-(\\d+)");
+    private static final Set<String> SHORTS_ONLY_TAGS = Set.of(
+            "shorts", "short", "ytshorts", "ytshort", "youtubeshorts", "youtubeshort"
+    );
 
     private final PublishJobRepository publishJobRepository;
     private final ChatMessageRepository chatMessageRepository;
@@ -97,122 +119,327 @@ public class SocialPublishService {
         }
     }
 
-    private byte[] loadVideoBytes(MediaAsset media) throws Exception {
-        if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
-            String fileId = GoogleDriveStorageService.extractFileId(media.getR2VideoKey());
-            var drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(media);
-            if (drives.isEmpty()) {
-                throw new IllegalStateException("Google Drive account is not connected for this user");
+    /**
+     * Returns true when a MediaAsset is a widescreen (16:9 / landscape) or long-form (>3 min) video
+     * that must be published as a standard YouTube/Facebook long video (NEVER as YouTube Shorts).
+     */
+    public static boolean isLongFormVideo(MediaAsset media) {
+        if (media == null) return false;
+        String ar = media.getAspectRatio() != null ? media.getAspectRatio().trim() : "";
+        if ("16:9".equals(ar) || "16:10".equals(ar) || "21:9".equals(ar) || "4:3".equals(ar)) {
+            return true;
+        }
+        String res = media.getResolution() != null ? media.getResolution().trim() : "";
+        Matcher rm = RESOLUTION_PATTERN.matcher(res);
+        if (rm.matches()) {
+            try {
+                int w = Integer.parseInt(rm.group(1));
+                int h = Integer.parseInt(rm.group(2));
+                if (w > 0 && h > 0 && w > h) return true;
+            } catch (NumberFormatException ignored) {}
+        }
+        String fileName = media.getLocalFilePath() != null ? media.getLocalFilePath() : "";
+        if (WIDESCREEN_FILENAME_PATTERN.matcher(fileName).find()) {
+            return true;
+        }
+        Integer dur = media.getDurationSec();
+        if (dur != null && dur > 180) {
+            return true;
+        }
+        return SocialAccount.SCOPE_FLOW.equals(media.resolveStudioScope())
+                && !"9:16".equals(ar)
+                && (dur == null || dur > 60);
+    }
+
+    public static boolean isShortFormVideo(MediaAsset media) {
+        if (media == null || isLongFormVideo(media)) return false;
+        String ar = media.getAspectRatio() != null ? media.getAspectRatio().trim() : "";
+        if ("9:16".equals(ar)) return true;
+        Integer dur = media.getDurationSec();
+        return dur != null && dur > 0 && dur <= 60;
+    }
+
+    /**
+     * Strips YouTube Shorts hashtags (#shorts, #short, #ytshorts, #youtubeshorts) cleanly
+     * without collapsing line breaks or paragraphs.
+     */
+    public static String stripShortsHashtags(String input) {
+        if (input == null || input.isBlank()) return input == null ? "" : "";
+        String cleaned = SHORTS_HASHTAG_PATTERN.matcher(input).replaceAll(" ");
+        cleaned = cleaned.replaceAll("[ \\t]{2,}", " ");
+        cleaned = cleaned.replaceAll("[ \\t]+\\r?\\n", "\n");
+        cleaned = cleaned.replaceAll("\\r?\\n[ \\t]+", "\n");
+        cleaned = cleaned.replaceAll("\\n{3,}", "\n\n");
+        return cleaned.trim();
+    }
+
+    private Path downloadVideoToTempFile(MediaAsset media, String prefix) throws Exception {
+        Path tempFile = Files.createTempFile(prefix, ".mp4");
+        try {
+            if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
+                String fileId = GoogleDriveStorageService.extractFileId(media.getR2VideoKey());
+                var drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(media);
+                if (drives.isEmpty()) {
+                    throw new IllegalStateException("Google Drive account is not connected for this user");
+                }
+                googleDriveStorageService.downloadToFileWithFallback(drives, fileId, tempFile);
+                return tempFile;
             }
-            return googleDriveStorageService.downloadBytesWithFallback(drives, fileId);
+            if (!r2StorageService.isConfigured() || media.getR2VideoKey() == null) {
+                throw new IllegalStateException("Video storage is not ready");
+            }
+            try (InputStream in = r2StorageService.getS3Client().getObject(
+                    GetObjectRequest.builder()
+                            .bucket(r2StorageService.getBucket())
+                            .key(media.getR2VideoKey())
+                            .build()
+            )) {
+                Files.copy(in, tempFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return tempFile;
+        } catch (Exception e) {
+            Files.deleteIfExists(tempFile);
+            throw e;
         }
-        if (!r2StorageService.isConfigured() || media.getR2VideoKey() == null) {
-            throw new IllegalStateException("Video storage is not ready");
-        }
-        return r2StorageService.getS3Client().getObjectAsBytes(
-                GetObjectRequest.builder()
-                        .bucket(r2StorageService.getBucket())
-                        .key(media.getR2VideoKey())
-                        .build()
-        ).asByteArray();
     }
 
     private void publishToYouTube(PublishJob job, MediaAsset media, String accessToken) throws Exception {
-        byte[] videoBytes = loadVideoBytes(media);
+        Path tempFile = downloadVideoToTempFile(media, "social-studio-yt-");
+        try {
+            long fileSize = Files.size(tempFile);
+            if (fileSize <= 0) {
+                throw new IllegalStateException("Downloaded video file is empty");
+            }
 
-        String privacy = job.getVisibility().name().toLowerCase();
-        boolean isShort = "9:16".equals(media.getAspectRatio())
-                || (media.getDurationSec() != null && media.getDurationSec() > 0 && media.getDurationSec() <= 60);
+            String privacy = job.getVisibility().name().toLowerCase();
+            boolean isShort = isShortFormVideo(media);
 
-        String cleanTitle = sanitizeYouTubeText(
-                job.getTitle() != null && !job.getTitle().isBlank() ? job.getTitle() : "New Video",
-                100
-        );
-        String cleanDesc = sanitizeYouTubeText(job.getCaption() != null ? job.getCaption() : "", 4900);
-        if (isShort && !cleanDesc.toLowerCase().contains("#shorts")) {
-            cleanDesc = (cleanDesc.isBlank() ? "" : cleanDesc + "\n\n") + "#shorts";
-        }
-        List<String> ytTags = buildYouTubeTags(job.getTags(), cleanDesc, isShort);
-        String categoryId = job.getCategoryId() != null && !job.getCategoryId().isBlank()
-                ? job.getCategoryId().trim() : "27";
-        String lang = job.getDefaultLanguage() != null && !job.getDefaultLanguage().isBlank()
-                ? job.getDefaultLanguage().trim() : "hi";
-        boolean madeForKids = Boolean.TRUE.equals(job.getMadeForKids());
+            String rawTitle = job.getTitle() != null && !job.getTitle().isBlank() ? job.getTitle() : "New Video";
+            String rawDesc = job.getCaption() != null ? job.getCaption() : "";
+            if (!isShort) {
+                rawTitle = stripShortsHashtags(rawTitle);
+                if (rawTitle.isBlank()) rawTitle = "New Video";
+                rawDesc = stripShortsHashtags(rawDesc);
+            }
 
-        Map<String, Object> snippet = new LinkedHashMap<>();
-        snippet.put("title", cleanTitle);
-        snippet.put("description", cleanDesc);
-        snippet.put("categoryId", categoryId);
-        snippet.put("defaultLanguage", lang);
-        snippet.put("defaultAudioLanguage", lang);
-        if (!ytTags.isEmpty()) {
-            snippet.put("tags", ytTags);
-        }
+            String cleanTitle = sanitizeYouTubeText(rawTitle, 100);
+            String cleanDesc = sanitizeYouTubeText(rawDesc, 4900);
+            if (isShort && !cleanDesc.toLowerCase(Locale.ROOT).contains("#shorts")) {
+                cleanDesc = (cleanDesc.isBlank() ? "" : cleanDesc + "\n\n") + "#shorts";
+            }
+            List<String> ytTags = buildYouTubeTags(job.getTags(), cleanDesc, isShort);
+            String defaultCat = (SocialAccount.SCOPE_FLOW.equals(media.resolveStudioScope()) && !isShort) ? "1" : "27";
+            String categoryId = job.getCategoryId() != null && !job.getCategoryId().isBlank()
+                    ? job.getCategoryId().trim() : defaultCat;
+            String lang = job.getDefaultLanguage() != null && !job.getDefaultLanguage().isBlank()
+                    ? job.getDefaultLanguage().trim() : "hi";
+            boolean madeForKids = Boolean.TRUE.equals(job.getMadeForKids());
 
-        Map<String, Object> statusMap = new LinkedHashMap<>();
-        boolean isScheduled = job.getScheduledAt() != null && job.getScheduledAt().isAfter(Instant.now().plusSeconds(60));
-        if (isScheduled) {
-            // YouTube Data API v3 requires privacyStatus="private" when publishAt is set
-            statusMap.put("privacyStatus", "private");
-            statusMap.put("publishAt", job.getScheduledAt().toString());
-        } else {
-            statusMap.put("privacyStatus", privacy);
-        }
-        statusMap.put("selfDeclaredMadeForKids", madeForKids);
-        statusMap.put("embeddable", true);
-        statusMap.put("publicStatsViewable", true);
+            Map<String, Object> snippet = new LinkedHashMap<>();
+            snippet.put("title", cleanTitle);
+            snippet.put("description", cleanDesc);
+            snippet.put("categoryId", categoryId);
+            snippet.put("defaultLanguage", lang);
+            snippet.put("defaultAudioLanguage", lang);
+            if (!ytTags.isEmpty()) {
+                snippet.put("tags", ytTags);
+            }
 
-        Map<String, Object> metadata = Map.of("snippet", snippet, "status", statusMap);
-        String metaJson = objectMapper.writeValueAsString(metadata);
+            Map<String, Object> statusMap = new LinkedHashMap<>();
+            boolean isScheduled = job.getScheduledAt() != null && job.getScheduledAt().isAfter(Instant.now().plusSeconds(60));
+            if (isScheduled) {
+                // YouTube Data API v3 requires privacyStatus="private" when publishAt is set
+                statusMap.put("privacyStatus", "private");
+                statusMap.put("publishAt", job.getScheduledAt().toString());
+            } else {
+                statusMap.put("privacyStatus", privacy);
+            }
+            statusMap.put("selfDeclaredMadeForKids", madeForKids);
+            statusMap.put("embeddable", true);
+            statusMap.put("publicStatsViewable", true);
 
-        // Step 1: Initiate YouTube Resumable Upload session
-        HttpResponse<String> initRes = initYouTubeResumable(accessToken, videoBytes.length, metadata);
-        // Auto-fallback if YouTube rejects tags (400 invalidTags): retry with safe ASCII tags
-        if (initRes.statusCode() == 400 && initRes.body() != null && initRes.body().contains("invalidTags")) {
-            log.warn("YouTube rejected tags for job {}; retrying with simplified ASCII tags", job.getId());
-            snippet.put("tags", ytTags.stream()
-                    .map(t -> t.replaceAll("[^a-zA-Z0-9 ]", "").replaceAll("\\s+", " ").trim())
-                    .filter(t -> t.length() >= 2 && t.length() <= 30)
-                    .distinct()
-                    .limit(12)
-                    .toList());
-            initRes = initYouTubeResumable(accessToken, videoBytes.length, Map.of("snippet", snippet, "status", statusMap));
+            Map<String, Object> metadata = Map.of("snippet", snippet, "status", statusMap);
+
+            // Step 1: Initiate YouTube Resumable Upload session
+            HttpResponse<String> initRes = initYouTubeResumable(accessToken, fileSize, metadata);
+            // Auto-fallback if YouTube rejects tags (400 invalidTags): retry with safe ASCII tags
             if (initRes.statusCode() == 400 && initRes.body() != null && initRes.body().contains("invalidTags")) {
-                snippet.remove("tags");
-                initRes = initYouTubeResumable(accessToken, videoBytes.length, Map.of("snippet", snippet, "status", statusMap));
+                log.warn("YouTube rejected tags for job {}; retrying with simplified ASCII tags", job.getId());
+                snippet.put("tags", ytTags.stream()
+                        .map(t -> t.replaceAll("[^a-zA-Z0-9 ]", "").replaceAll("\\s+", " ").trim())
+                        .filter(t -> t.length() >= 2 && t.length() <= 30)
+                        .distinct()
+                        .limit(12)
+                        .toList());
+                initRes = initYouTubeResumable(accessToken, fileSize, Map.of("snippet", snippet, "status", statusMap));
+                if (initRes.statusCode() == 400 && initRes.body() != null && initRes.body().contains("invalidTags")) {
+                    snippet.remove("tags");
+                    initRes = initYouTubeResumable(accessToken, fileSize, Map.of("snippet", snippet, "status", statusMap));
+                }
+            }
+            if (initRes.statusCode() < 200 || initRes.statusCode() >= 300) {
+                throw new IllegalStateException("YouTube upload init failed (" + initRes.statusCode() + "): " + initRes.body());
+            }
+            String uploadUrl = initRes.headers().firstValue("location")
+                    .orElseThrow(() -> new IllegalStateException("YouTube did not return resumable upload Location"));
+
+            // Step 2: Stream MP4 in 16 MiB resumable chunks (constant ~16 MiB RAM even for 2 GB 16:9 movies!)
+            updateStatus(job, PublishJob.Status.PROCESSING, null, null, null);
+            log.info("Uploading {} ({} MB) to YouTube in {} MiB resumable chunks (job={}, isShort={})",
+                    media.getLocalFilePath(), fileSize / (1024 * 1024),
+                    YOUTUBE_RESUMABLE_CHUNK_BYTES / (1024 * 1024), job.getId(), isShort);
+            String finalBody = uploadFileChunkedResumable(uploadUrl, tempFile, fileSize, YOUTUBE_RESUMABLE_CHUNK_BYTES);
+
+            JsonNode body = objectMapper.readTree(finalBody);
+            String videoId = body.path("id").asString("");
+            if (videoId.isBlank()) {
+                throw new IllegalStateException("YouTube response missing video id");
+            }
+
+            // Step 3: Best-effort custom thumbnail upload from Drive (especially helpful for 16:9 videos)
+            tryUploadYouTubeThumbnail(media, videoId, accessToken);
+
+            String postUrl = isShort
+                    ? "https://www.youtube.com/shorts/" + videoId
+                    : "https://www.youtube.com/watch?v=" + videoId;
+            updateStatus(job, PublishJob.Status.PUBLISHED, videoId, postUrl, null);
+        } finally {
+            Files.deleteIfExists(tempFile);
+        }
+    }
+
+    /**
+     * Uploads a local file to a Google/YouTube resumable session URI in chunkSizeBytes slices
+     * (must be a multiple of 256 KiB). Handles 308 Resume Incomplete, Range offset progression,
+     * and transient 408/429/5xx/IOException retries with automatic offset probing (bytes *&#47;total).
+     */
+    String uploadFileChunkedResumable(
+            String uploadUrl,
+            Path filePath,
+            long fileSize,
+            int chunkSizeBytes
+    ) throws Exception {
+        if (fileSize <= 0) {
+            throw new IllegalStateException("Cannot upload empty video file");
+        }
+        int effectiveChunk = Math.max(256 * 1024, chunkSizeBytes);
+        long offset = 0;
+        long lastLoggedMb = -1;
+
+        try (FileChannel channel = FileChannel.open(filePath, StandardOpenOption.READ)) {
+            while (offset < fileSize) {
+                int len = (int) Math.min(effectiveChunk, fileSize - offset);
+                byte[] chunk = readExactBytes(channel, offset, len);
+                long end = offset + len - 1;
+                String contentRange = "bytes " + offset + "-" + end + "/" + fileSize;
+
+                boolean advanced = false;
+                Exception lastErr = null;
+                for (int attempt = 0; attempt < 6; attempt++) {
+                    try {
+                        HttpRequest putReq = HttpRequest.newBuilder(URI.create(uploadUrl))
+                                .timeout(Duration.ofMinutes(3))
+                                .header("Content-Type", "video/mp4")
+                                .header("Content-Range", contentRange)
+                                .PUT(HttpRequest.BodyPublishers.ofByteArray(chunk))
+                                .build();
+                        HttpResponse<String> putRes = httpClient.send(putReq, HttpResponse.BodyHandlers.ofString());
+                        int status = putRes.statusCode();
+
+                        if (status == 200 || status == 201) {
+                            return putRes.body();
+                        }
+                        if (status == 308) {
+                            offset = parseResumeOffset(putRes.headers().firstValue("range").orElse(null), end + 1);
+                            long uploadedMb = offset / (1024 * 1024);
+                            if (uploadedMb - lastLoggedMb >= 64 || offset >= fileSize) {
+                                log.info("YouTube resumable upload progress: {}/{} MB ({}%)",
+                                        uploadedMb, Math.max(1, fileSize / (1024 * 1024)),
+                                        Math.min(100, (int) ((offset * 100) / fileSize)));
+                                lastLoggedMb = uploadedMb;
+                            }
+                            advanced = true;
+                            break;
+                        }
+                        if (status == 408 || status == 429 || (status >= 500 && status < 600)) {
+                            lastErr = new IllegalStateException("YouTube transient upload HTTP " + status + ": " + putRes.body());
+                            log.warn("YouTube chunk retry {}/6 at offset {} (HTTP {})", attempt + 1, offset, status);
+                        } else {
+                            throw new IllegalStateException("YouTube video upload failed (" + status + "): " + putRes.body());
+                        }
+                    } catch (IOException ioEx) {
+                        lastErr = ioEx;
+                        log.warn("YouTube chunk network error retry {}/6 at offset {}: {}",
+                                attempt + 1, offset, ioEx.getMessage());
+                    }
+
+                    // Backoff and probe exact server offset before resending
+                    Thread.sleep(Math.min(15_000L, 1_000L * (1L << Math.min(attempt, 4))));
+                    HttpResponse<String> probeRes = probeYouTubeResumableOffset(uploadUrl, fileSize);
+                    if (probeRes != null) {
+                        int pStatus = probeRes.statusCode();
+                        if (pStatus == 200 || pStatus == 201) {
+                            return probeRes.body();
+                        }
+                        if (pStatus == 308) {
+                            long serverOffset = parseResumeOffset(probeRes.headers().firstValue("range").orElse(null), 0L);
+                            if (serverOffset != offset) {
+                                offset = serverOffset;
+                                advanced = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (!advanced) {
+                    throw new IllegalStateException(
+                            "YouTube chunked upload failed at offset " + offset + "/" + fileSize
+                                    + (lastErr != null ? ": " + lastErr.getMessage() : ""),
+                            lastErr
+                    );
+                }
             }
         }
-        if (initRes.statusCode() < 200 || initRes.statusCode() >= 300) {
-            throw new IllegalStateException("YouTube upload init failed (" + initRes.statusCode() + "): " + initRes.body());
+        throw new IllegalStateException("YouTube resumable upload reached EOF without final response");
+    }
+
+    private HttpResponse<String> probeYouTubeResumableOffset(String uploadUrl, long fileSize) {
+        try {
+            HttpRequest probeReq = HttpRequest.newBuilder(URI.create(uploadUrl))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("Content-Range", "bytes */" + fileSize)
+                    .PUT(HttpRequest.BodyPublishers.noBody())
+                    .build();
+            return httpClient.send(probeReq, HttpResponse.BodyHandlers.ofString());
+        } catch (Exception e) {
+            log.debug("YouTube offset probe failed: {}", e.getMessage());
+            return null;
         }
-        String uploadUrl = initRes.headers().firstValue("location")
-                .orElseThrow(() -> new IllegalStateException("YouTube did not return resumable upload Location"));
+    }
 
-        // Step 2: Upload MP4 bytes
-        updateStatus(job, PublishJob.Status.PROCESSING, null, null, null);
-        HttpRequest putReq = HttpRequest.newBuilder(URI.create(uploadUrl))
-                .header("Content-Type", "video/mp4")
-                .PUT(HttpRequest.BodyPublishers.ofByteArray(videoBytes))
-                .build();
-
-        HttpResponse<String> putRes = httpClient.send(putReq, HttpResponse.BodyHandlers.ofString());
-        if (putRes.statusCode() < 200 || putRes.statusCode() >= 300) {
-            throw new IllegalStateException("YouTube video upload failed (" + putRes.statusCode() + "): " + putRes.body());
+    private static long parseResumeOffset(String rangeHeader, long fallbackOffset) {
+        if (rangeHeader != null && !rangeHeader.isBlank()) {
+            Matcher m = RANGE_END_PATTERN.matcher(rangeHeader);
+            if (m.find()) {
+                return Long.parseLong(m.group(1)) + 1L;
+            }
         }
+        return fallbackOffset;
+    }
 
-        JsonNode body = objectMapper.readTree(putRes.body());
-        String videoId = body.path("id").asString("");
-        if (videoId.isBlank()) {
-            throw new IllegalStateException("YouTube response missing video id");
+    private static byte[] readExactBytes(FileChannel channel, long position, int length) throws IOException {
+        byte[] data = new byte[length];
+        ByteBuffer buf = ByteBuffer.wrap(data);
+        long pos = position;
+        while (buf.hasRemaining()) {
+            int n = channel.read(buf, pos);
+            if (n < 0) {
+                throw new IOException("Unexpected EOF while reading video chunk at offset " + pos);
+            }
+            pos += n;
         }
-
-        // Step 3: Best-effort custom thumbnail upload from Drive (especially helpful for 16:9 videos)
-        tryUploadYouTubeThumbnail(media, videoId, accessToken);
-
-        String postUrl = isShort
-                ? "https://www.youtube.com/shorts/" + videoId
-                : "https://www.youtube.com/watch?v=" + videoId;
-        updateStatus(job, PublishJob.Status.PUBLISHED, videoId, postUrl, null);
+        return data;
     }
 
     private void tryUploadYouTubeThumbnail(MediaAsset media, String videoId, String accessToken) {
@@ -267,12 +494,13 @@ public class SocialPublishService {
         return httpClient.send(initReq, HttpResponse.BodyHandlers.ofString());
     }
 
-    private static List<String> buildYouTubeTags(String csvTags, String description, boolean isShort) {
+    public static List<String> buildYouTubeTags(String csvTags, String description, boolean isShort) {
         Set<String> set = new LinkedHashSet<>();
         if (isShort) set.add("shorts");
         if (csvTags != null && !csvTags.isBlank()) {
             for (String raw : csvTags.split(",")) {
                 String t = cleanTag(raw);
+                if (!isShort && SHORTS_ONLY_TAGS.contains(t.toLowerCase(Locale.ROOT))) continue;
                 if (t.length() >= 2 && t.length() <= 40) set.add(t);
             }
         }
@@ -280,6 +508,7 @@ public class SocialPublishService {
             Matcher m = HASHTAG_PATTERN.matcher(description);
             while (m.find()) {
                 String t = cleanTag(m.group(1));
+                if (!isShort && SHORTS_ONLY_TAGS.contains(t.toLowerCase(Locale.ROOT))) continue;
                 if (t.length() >= 2 && t.length() <= 40) set.add(t);
             }
         }
@@ -345,29 +574,34 @@ public class SocialPublishService {
             }
         }
 
-        // Tier 2 (Fallback for localhost dev or if async URL fetch couldn't initialize): Direct Resumable Binary Upload (HTTP/1.1)
+        // Tier 2 (Fallback for localhost dev or if async URL fetch couldn't initialize): Direct Resumable File Upload (HTTP/1.1)
         if (creationId == null || creationId.isBlank()) {
-            byte[] videoBytes = loadVideoBytes(media);
-            JsonNode container = createInstagramResumableContainer(
-                    graphBase, igUserId, caption, thumbOffsetMs, audioName, accessToken
-            );
-            creationId = container.path("id").asString("");
-            String uploadUri = container.path("uri").asString("https://rupload.facebook.com/ig-api-upload/v21.0/" + creationId);
-            if (creationId.isBlank()) {
-                throw new IllegalStateException("Instagram resumable container creation failed: " + extractMetaError(container));
-            }
-            HttpRequest uploadReq = HttpRequest.newBuilder(URI.create(uploadUri))
-                    .version(HttpClient.Version.HTTP_1_1)
-                    .timeout(Duration.ofMinutes(5))
-                    .header("Authorization", "OAuth " + accessToken)
-                    .header("offset", "0")
-                    .header("file_size", String.valueOf(videoBytes.length))
-                    .header("Content-Type", "application/octet-stream")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(videoBytes))
-                    .build();
-            HttpResponse<String> uploadRes = httpClient.send(uploadReq, HttpResponse.BodyHandlers.ofString());
-            if (uploadRes.statusCode() >= 300) {
-                throw new IllegalStateException("Instagram video upload failed (" + uploadRes.statusCode() + "): " + uploadRes.body());
+            Path tempFile = downloadVideoToTempFile(media, "social-studio-ig-");
+            try {
+                long fileSize = Files.size(tempFile);
+                JsonNode container = createInstagramResumableContainer(
+                        graphBase, igUserId, caption, thumbOffsetMs, audioName, accessToken
+                );
+                creationId = container.path("id").asString("");
+                String uploadUri = container.path("uri").asString("https://rupload.facebook.com/ig-api-upload/v21.0/" + creationId);
+                if (creationId.isBlank()) {
+                    throw new IllegalStateException("Instagram resumable container creation failed: " + extractMetaError(container));
+                }
+                HttpRequest uploadReq = HttpRequest.newBuilder(URI.create(uploadUri))
+                        .version(HttpClient.Version.HTTP_1_1)
+                        .timeout(Duration.ofMinutes(10))
+                        .header("Authorization", "OAuth " + accessToken)
+                        .header("offset", "0")
+                        .header("file_size", String.valueOf(fileSize))
+                        .header("Content-Type", "application/octet-stream")
+                        .POST(HttpRequest.BodyPublishers.ofFile(tempFile))
+                        .build();
+                HttpResponse<String> uploadRes = httpClient.send(uploadReq, HttpResponse.BodyHandlers.ofString());
+                if (uploadRes.statusCode() >= 300) {
+                    throw new IllegalStateException("Instagram video upload failed (" + uploadRes.statusCode() + "): " + uploadRes.body());
+                }
+            } finally {
+                Files.deleteIfExists(tempFile);
             }
         }
 
@@ -563,48 +797,21 @@ public class SocialPublishService {
     }
 
     private void publishToFacebook(PublishJob job, MediaAsset media, String pageId, String accessToken) throws Exception {
-        String title = job.getTitle() != null ? job.getTitle() : "New Video";
-        String description = job.getCaption() != null ? job.getCaption() : "";
+        String title = stripShortsHashtags(job.getTitle() != null ? job.getTitle() : "New Video");
+        if (title.isBlank()) title = "New Video";
+        String description = stripShortsHashtags(job.getCaption() != null ? job.getCaption() : "");
         boolean isScheduled = job.getScheduledAt() != null && job.getScheduledAt().isAfter(Instant.now().plusSeconds(600));
 
-        JsonNode res;
-        if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
-            // Direct multipart binary upload from Google Drive bytes to graph-video.facebook.com
-            byte[] videoBytes = loadVideoBytes(media);
+        JsonNode res = null;
+        // Tier 1 (Zero VM RAM/Disk): Let Meta pull directly via signed HTTPS stream URL
+        String pullVideoUrl = GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())
+                ? oauthService.buildSignedMetaMediaUrl(media.getId(), "video", 3600)
+                : (r2StorageService.isConfigured() && media.getR2VideoKey() != null
+                        ? r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(1))
+                        : null);
+        if (pullVideoUrl != null && !pullVideoUrl.isBlank()) {
             updateStatus(job, PublishJob.Status.PROCESSING, null, null, null);
-
-            String boundary = "----SocialStudioFB" + UUID.randomUUID().toString().replace("-", "");
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            writeFormField(baos, boundary, "access_token", accessToken);
-            writeFormField(baos, boundary, "title", title);
-            writeFormField(baos, boundary, "description", description);
-            if (isScheduled) {
-                writeFormField(baos, boundary, "published", "false");
-                writeFormField(baos, boundary, "scheduled_publish_time", String.valueOf(job.getScheduledAt().getEpochSecond()));
-            }
-            String fileName = media.getDisplayTitle() != null && !media.getDisplayTitle().isBlank()
-                    ? media.getDisplayTitle().replaceAll("[^a-zA-Z0-9._-]", "_") + ".mp4"
-                    : "video.mp4";
-            baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
-            baos.write(("Content-Disposition: form-data; name=\"source\"; filename=\"" + fileName + "\"\r\n").getBytes(StandardCharsets.UTF_8));
-            baos.write("Content-Type: video/mp4\r\n\r\n".getBytes(StandardCharsets.UTF_8));
-            baos.write(videoBytes);
-            baos.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
-
-            HttpRequest req = HttpRequest.newBuilder(
-                            URI.create("https://graph-video.facebook.com/v21.0/" + pageId + "/videos"))
-                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                    .timeout(Duration.ofMinutes(5))
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))
-                    .build();
-            HttpResponse<String> httpRes = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
-            res = objectMapper.readTree(httpRes.body());
-        } else {
-            String signedVideoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(1));
-            if (signedVideoUrl == null) {
-                throw new IllegalStateException("Could not generate video URL for Facebook");
-            }
-            String form = "file_url=" + enc(signedVideoUrl)
+            String form = "file_url=" + enc(pullVideoUrl)
                     + "&title=" + enc(title)
                     + "&description=" + enc(description)
                     + "&access_token=" + enc(accessToken);
@@ -612,13 +819,86 @@ public class SocialPublishService {
                 form += "&published=false&scheduled_publish_time=" + job.getScheduledAt().getEpochSecond();
             }
             res = postForm("https://graph.facebook.com/v21.0/" + pageId + "/videos", form);
+            if (!res.path("id").asString("").isBlank()) {
+                String videoId = res.path("id").asString("");
+                updateStatus(job, PublishJob.Status.PUBLISHED, videoId, "https://www.facebook.com/watch/?v=" + videoId, null);
+                return;
+            }
+            log.warn("Facebook file_url pull failed for job {}: {} — falling back to chunked resumable upload",
+                    job.getId(), res);
         }
 
-        String videoId = res.path("id").asString("");
-        if (videoId.isBlank()) {
-            throw new IllegalStateException("Facebook video upload failed: " + res);
+        // Tier 2 (Fallback — Zero OOM): Facebook Graph Video 3-phase Resumable Chunked Upload
+        Path tempFile = downloadVideoToTempFile(media, "social-studio-fb-");
+        try {
+            long fileSize = Files.size(tempFile);
+            updateStatus(job, PublishJob.Status.PROCESSING, null, null, null);
+            String uploadEndpoint = "https://graph-video.facebook.com/v21.0/" + pageId + "/videos";
+
+            JsonNode startRes = postForm(uploadEndpoint,
+                    "upload_phase=start&file_size=" + fileSize + "&access_token=" + enc(accessToken));
+            String sessionId = startRes.path("upload_session_id").asString("");
+            String videoId = startRes.path("video_id").asString("");
+            long startOffset = startRes.path("start_offset").asLong(0);
+            long endOffset = startRes.path("end_offset").asLong(0);
+            if (sessionId.isBlank()) {
+                throw new IllegalStateException("Facebook resumable upload start failed: " + extractMetaError(startRes));
+            }
+
+            try (FileChannel channel = FileChannel.open(tempFile, StandardOpenOption.READ)) {
+                while (startOffset < fileSize && endOffset > startOffset) {
+                    int chunkLen = (int) Math.min(endOffset - startOffset, fileSize - startOffset);
+                    byte[] chunk = readExactBytes(channel, startOffset, chunkLen);
+                    String boundary = "----SocialStudioFB" + UUID.randomUUID().toString().replace("-", "");
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream(chunkLen + 1024);
+                    writeFormField(baos, boundary, "access_token", accessToken);
+                    writeFormField(baos, boundary, "upload_phase", "transfer");
+                    writeFormField(baos, boundary, "upload_session_id", sessionId);
+                    writeFormField(baos, boundary, "start_offset", String.valueOf(startOffset));
+                    baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+                    baos.write("Content-Disposition: form-data; name=\"video_file_chunk\"; filename=\"chunk.mp4\"\r\n".getBytes(StandardCharsets.UTF_8));
+                    baos.write("Content-Type: application/octet-stream\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                    baos.write(chunk);
+                    baos.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+                    HttpRequest chunkReq = HttpRequest.newBuilder(URI.create(uploadEndpoint))
+                            .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                            .timeout(Duration.ofMinutes(3))
+                            .POST(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))
+                            .build();
+                    HttpResponse<String> chunkHttp = httpClient.send(chunkReq, HttpResponse.BodyHandlers.ofString());
+                    JsonNode chunkRes = objectMapper.readTree(chunkHttp.body());
+                    if (chunkHttp.statusCode() >= 300 || !chunkRes.path("error").isMissingNode()) {
+                        throw new IllegalStateException("Facebook chunk transfer failed: " + extractMetaError(chunkRes));
+                    }
+                    long nextStart = chunkRes.path("start_offset").asLong(fileSize);
+                    long nextEnd = chunkRes.path("end_offset").asLong(fileSize);
+                    if (nextStart <= startOffset) break;
+                    startOffset = nextStart;
+                    endOffset = nextEnd;
+                }
+            }
+
+            String finishForm = "upload_phase=finish"
+                    + "&upload_session_id=" + enc(sessionId)
+                    + "&title=" + enc(title)
+                    + "&description=" + enc(description)
+                    + "&access_token=" + enc(accessToken);
+            if (isScheduled) {
+                finishForm += "&published=false&scheduled_publish_time=" + job.getScheduledAt().getEpochSecond();
+            }
+            JsonNode finishRes = postForm(uploadEndpoint, finishForm);
+            if (!finishRes.path("success").asBoolean(false) && finishRes.path("id").asString("").isBlank()) {
+                throw new IllegalStateException("Facebook upload finish failed: " + extractMetaError(finishRes));
+            }
+            String finalVideoId = !videoId.isBlank() ? videoId : finishRes.path("id").asString("");
+            if (finalVideoId.isBlank()) {
+                throw new IllegalStateException("Facebook video upload succeeded without video id: " + finishRes);
+            }
+            updateStatus(job, PublishJob.Status.PUBLISHED, finalVideoId, "https://www.facebook.com/watch/?v=" + finalVideoId, null);
+        } finally {
+            Files.deleteIfExists(tempFile);
         }
-        updateStatus(job, PublishJob.Status.PUBLISHED, videoId, "https://www.facebook.com/watch/?v=" + videoId, null);
     }
 
     private static void writeFormField(ByteArrayOutputStream out, String boundary, String name, String value) throws Exception {
@@ -672,9 +952,16 @@ public class SocialPublishService {
             List<UserConversation> targets = new ArrayList<>();
             targets.add(conv);
             String agyId = conv.getAgyConversationId();
-            if (agyId != null && !agyId.startsWith("prompt-eng-") && !agyId.startsWith("analyze-")) {
-                conversationRepository.findByAgyConversationId("prompt-eng-" + agyId)
-                        .ifPresent(targets::add);
+            if (agyId != null) {
+                if (agyId.startsWith("flow-video-")) {
+                    String rawBase = agyId.substring("flow-video-".length());
+                    conversationRepository.findByAgyConversationId("flow-prompt-" + rawBase)
+                            .ifPresent(targets::add);
+                } else if (!agyId.startsWith("prompt-eng-") && !agyId.startsWith("analyze-")
+                        && !agyId.startsWith("flow-prompt-") && !agyId.startsWith("flow-analyze-")) {
+                    conversationRepository.findByAgyConversationId("prompt-eng-" + agyId)
+                            .ifPresent(targets::add);
+                }
             }
 
             for (UserConversation targetConv : targets) {

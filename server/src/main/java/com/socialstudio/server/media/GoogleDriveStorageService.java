@@ -18,6 +18,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -239,6 +242,47 @@ public class GoogleDriveStorageService {
             break;
         }
         throw new IllegalStateException("Google Drive download failed (" + lastStatus + ")");
+    }
+
+    /**
+     * Streams a Google Drive file directly to a local file on disk using constant ~64 KB RAM
+     * (safe for 500 MB - 2 GB+ 16:9 long-form videos on small VMs), with automatic 404/403
+     * fallback across all connected Drive accounts of the user.
+     */
+    public SocialAccount downloadToFileWithFallback(
+            List<SocialAccount> driveAccounts,
+            String fileId,
+            Path destPath
+    ) throws Exception {
+        if (driveAccounts == null || driveAccounts.isEmpty()) {
+            throw new IllegalStateException("Google Drive account is not connected for this user");
+        }
+        int lastStatus = 404;
+        for (int i = 0; i < driveAccounts.size(); i++) {
+            SocialAccount driveAcc = driveAccounts.get(i);
+            String accessToken = oauthService.getValidAccessToken(driveAcc);
+            HttpRequest req = HttpRequest.newBuilder(
+                            URI.create("https://www.googleapis.com/drive/v3/files/" + fileId + "?alt=media"))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .timeout(Duration.ofMinutes(15))
+                    .GET()
+                    .build();
+            HttpResponse<InputStream> res = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            lastStatus = res.statusCode();
+            try (InputStream in = res.body()) {
+                if (lastStatus < 300) {
+                    Files.copy(in, destPath, StandardCopyOption.REPLACE_EXISTING);
+                    return driveAcc;
+                }
+            }
+            if ((lastStatus == 404 || lastStatus == 403) && i + 1 < driveAccounts.size()) {
+                log.debug("Drive {} returned {} streaming {} to disk; trying next connected Drive",
+                        driveAcc.getAccountName(), lastStatus, fileId);
+                continue;
+            }
+            break;
+        }
+        throw new IllegalStateException("Google Drive streaming download failed (" + lastStatus + ")");
     }
 
     public void streamToResponse(

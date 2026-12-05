@@ -280,18 +280,32 @@ public class PublishController {
         emitChatMessage(conv, savedUserMsg);
 
         // 2. Dispatch structured upload task to the linked Antigravity Chat over WebSocket
+        boolean isLongVideo = SocialPublishService.isLongFormVideo(media);
         boolean onlyInstagram = targetPlatforms.size() == 1 && targetPlatforms.contains("INSTAGRAM");
         boolean includesInstagram = targetPlatforms.contains("INSTAGRAM");
         String scheduleField = scheduledIso != null ? ", scheduledAt:\"" + scheduledIso + "\"" : "";
-        String seoChecklist = onlyInstagram
-                ? "1) Punchy Instagram Reels Hook Line (<=70 chars, curiosity/value, NO #shorts, NO < or >)\n"
-                  + "2) Mobile-Style Instagram Reels Caption (<=1,800 chars: 2-line scroll-stopping hook, bulleted key insight, Save + Share + Comment + Follow CTA — never 'Subscribe' — and 5-8 laser-targeted niche hashtags)\n"
-                  + "3) Keep language clean Hindi/Hinglish matching the voiceover (Social Studio publishes to BOTH Reels tab + Main Grid with share_to_feed=true & hero cover frame automatically)\n"
-                : "1) High-CTR curiosity/hook Title (<=70 chars, NO '<' or '>', include #shorts if 9:16 for YouTube — Instagram auto-strips #shorts)\n"
-                  + "2) Viral SEO Description/Caption (strong 2-line hook, key points, Comment/Save/Share CTA"
-                  + (includesInstagram ? ", <=1,900 chars total so it fits Instagram Reels cleanly, and 5-8 high-signal niche #hashtags" : ", Subscribe CTA, and 10-15 niche #hashtags") + ")\n"
-                  + "3) 15-20 high-search YouTube SEO `tags` (mix of Hindi, Hinglish, and English keywords without '#')\n"
-                  + "4) Best YouTube `categoryId` ('27' Education, '28' Science & Tech, '24' Entertainment), `defaultLanguage` ('hi' or 'en'), and `madeForKids`: false\n";
+        String seoChecklist;
+        if (onlyInstagram) {
+            seoChecklist = "1) Punchy Instagram Hook Line (<=70 chars, curiosity/value, NO #shorts, NO < or >)\n"
+                    + "2) Mobile-Style Instagram Caption (<=1,800 chars: 2-line scroll-stopping hook, key highlights, Save + Share + Comment + Follow CTA — never 'Subscribe' — and 5-8 laser-targeted niche hashtags)\n"
+                    + "3) Keep language clean Hindi/Hinglish matching the voiceover (Social Studio publishes to BOTH Reels tab + Main Grid with share_to_feed=true & hero cover frame automatically)\n";
+        } else if (isLongVideo) {
+            seoChecklist = "1) High-CTR YouTube Long-Form Title (<=90 chars, compelling story/topic curiosity hook, NO '<' or '>', STRICTLY NO #shorts / #short)\n"
+                    + "2) Full YouTube Long-Form SEO Description (strong 2-line curiosity hook, brief story/video summary, Chapter Timestamps starting at 00:00 if multi-scene, Like + Comment + Subscribe CTA"
+                    + (includesInstagram ? ", <=1,900 chars total so it fits Instagram cleanly, and 5-8 focused niche #hashtags" : ", and 5-10 relevant niche #hashtags")
+                    + " — STRICTLY NO #shorts / #short)\n"
+                    + "3) 15-20 high-search YouTube SEO `tags` (mix of Hindi, Hinglish, and English keywords without '#', NO 'shorts' tag)\n"
+                    + "4) Best YouTube `categoryId` ('1' Film & Animation or '24' Entertainment for animated stories, '27' Education for tutorials/exams, '28' Science & Tech), `defaultLanguage` ('hi' or 'en'), and `madeForKids`: false\n";
+        } else {
+            seoChecklist = "1) High-CTR curiosity/hook Title (<=70 chars, NO '<' or '>', include #shorts if 9:16 for YouTube — Instagram auto-strips #shorts)\n"
+                    + "2) Viral SEO Description/Caption (strong 2-line hook, key points, Comment/Save/Share CTA"
+                    + (includesInstagram ? ", <=1,900 chars total so it fits Instagram Reels cleanly, and 5-8 high-signal niche #hashtags" : ", Subscribe CTA, and 10-15 niche #hashtags") + ")\n"
+                    + "3) 15-20 high-search YouTube SEO `tags` (mix of Hindi, Hinglish, and English keywords without '#')\n"
+                    + "4) Best YouTube `categoryId` ('27' Education, '24' Entertainment, '1' Film & Animation, '28' Science & Tech), `defaultLanguage` ('hi' or 'en'), and `madeForKids`: false\n";
+        }
+        String linkReminder = isLongVideo
+                ? "Reply ONLY with the final Title, Description/Caption, Tags, Category, and live video link(s) (youtube.com/watch?v=... — NOT a Shorts link)."
+                : "Reply ONLY with the final Title, Description/Caption, Tags, Category, and live post link(s).";
         String publishAction = validAccountIds.isEmpty()
                 ? "Prepare a FULL viral SEO package for " + String.join(", ", targetPlatforms) + ":\n"
                   + seoChecklist
@@ -302,11 +316,12 @@ public class PublishController {
                   + "/publish with header 'Authorization: Bearer $CONNECTOR_TOKEN' and JSON body "
                   + "{socialAccountIds:" + validAccountIds + ", title, caption, tags, categoryId, defaultLanguage, madeForKids:false"
                   + scheduleField + ", visibility:\"" + visibility
-                  + "\"}. Reply ONLY with the final Title, Description/Caption, Tags, Category, and live post link(s).";
+                  + "\"}. " + linkReminder;
 
         String chatPrompt = promptSafetyService.wrapForSafeExecution(
                 "UPLOAD VIDEO TASK:\n"
                         + "- Media ID: " + media.getId() + "\n"
+                        + "- Video Format: " + (isLongVideo ? "LONG-FORM WIDESCREEN VIDEO (16:9 / >3m — NEVER treat as YouTube Shorts, ZERO #shorts)" : "SHORT-FORM VERTICAL REEL/SHORT (9:16)") + "\n"
                         + "- File: " + media.getLocalFilePath() + " (" + media.getResolution() + ", " + media.getDurationSec() + "s)\n"
                         + "- Google Drive Review URL: " + (videoUrl != null ? videoUrl : "N/A") + "\n"
                         + "- Selected Platforms: " + String.join(", ", targetPlatforms) + "\n"
@@ -414,7 +429,11 @@ public class PublishController {
                     .reduce((a, b) -> a + "," + b)
                     .orElse(null);
             job.setTags(cleanTagsCsv);
-            job.setCategoryId(req.categoryId() != null && !req.categoryId().isBlank() ? req.categoryId().trim() : "27");
+            String defaultCategoryId = (SocialAccount.SCOPE_FLOW.equals(media.resolveStudioScope())
+                    && SocialPublishService.isLongFormVideo(media)) ? "1" : "27";
+            job.setCategoryId(req.categoryId() != null && !req.categoryId().isBlank()
+                    ? req.categoryId().trim()
+                    : defaultCategoryId);
             job.setDefaultLanguage(req.defaultLanguage() != null && !req.defaultLanguage().isBlank() ? req.defaultLanguage().trim() : "hi");
             job.setMadeForKids(req.madeForKids() != null ? req.madeForKids() : Boolean.FALSE);
             job.setScheduledAt(req.scheduledAt());

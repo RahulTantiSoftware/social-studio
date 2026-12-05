@@ -68,20 +68,56 @@ const PLATFORM_OPTIONS: {
   },
 ];
 
+function isWidescreenVideo(v: MediaAssetDto): boolean {
+  const ar = (v.aspectRatio || "").trim();
+  if (ar === "16:9" || ar === "16:10" || ar === "21:9" || ar === "4:3") {
+    return true;
+  }
+  const resMatch = (v.resolution || "").match(/^(\d+)\s*[xX]\s*(\d+)$/);
+  if (resMatch) {
+    const w = Number(resMatch[1]);
+    const h = Number(resMatch[2]);
+    if (w > 0 && h > 0 && w > h) return true;
+  }
+  if (
+    /(?:^|[_\-\s])(16x9|1920x1080|1280x720|landscape|widescreen)(?:[_\-\s.]|$)/i.test(
+      v.fileName || ""
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isLongFormVideo(v: MediaAssetDto): boolean {
+  if (isWidescreenVideo(v)) return true;
+  if (typeof v.durationSec === "number" && v.durationSec > 180) return true;
+  if (
+    v.studioScope === "FLOW" &&
+    v.aspectRatio !== "9:16" &&
+    (v.durationSec == null || v.durationSec > 60)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function buildUploadPromptTemplate(
-  fileName: string,
+  video: MediaAssetDto,
   platforms: SocialPlatform[],
   visibility: "PUBLIC" | "UNLISTED" | "PRIVATE",
   scheduledLocal?: string | null
 ): string {
+  const fileName = video.fileName;
+  const isLong = isLongFormVideo(video);
   const hasYT = platforms.includes("YOUTUBE");
   const hasFB = platforms.includes("FACEBOOK");
   const hasIG = platforms.includes("INSTAGRAM");
 
   const targets: string[] = [];
-  if (hasYT) targets.push("YouTube Shorts");
-  if (hasFB) targets.push("Facebook Reels");
-  if (hasIG) targets.push("Instagram Reels");
+  if (hasYT) targets.push(isLong ? "YouTube" : "YouTube Shorts");
+  if (hasFB) targets.push(isLong ? "Facebook Video" : "Facebook Reels");
+  if (hasIG) targets.push(isLong ? "Instagram" : "Instagram Reels");
 
   if (targets.length === 0) {
     return `Upload video "${fileName}". Select at least one platform above.`;
@@ -106,16 +142,34 @@ function buildUploadPromptTemplate(
 
   if (targets.length === 1) {
     if (hasYT) {
+      if (isLong) {
+        return [
+          `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" as a YouTube Long Video (16:9) with a FULL YouTube SEO package:`,
+          `- High-CTR YouTube Title (<=90 chars, compelling curiosity/story hook, STRICTLY NO #shorts, NO < or >).`,
+          `- Full Long-Form SEO Description (2-line curiosity hook, story/topic summary, Chapter Timestamps starting at 00:00 if multi-scene, Like + Comment + Subscribe CTA, and 5-10 relevant #hashtags — STRICTLY NO #shorts).`,
+          `- 15-20 high-search YouTube SEO tags (Hindi + Hinglish + English keywords, NO "shorts" tag), best categoryId (1=Film & Animation or 24=Entertainment for animated stories, 27=Education for study/tutorials, 28=Science & Tech), defaultLanguage (hi), madeForKids=false.`,
+          ...(scheduleLine ? [scheduleLine] : [`- Visibility: ${visibility}.`]),
+          `- ${scheduledLocal ? "Schedule on YouTube now" : "Upload to YouTube now"} and reply with the final Title, Description, Tags, Category, and live YouTube video link (youtube.com/watch?v=...).`,
+        ].join("\n");
+      }
       return [
         `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to YouTube Shorts with a FULL viral SEO package:`,
         `- High-CTR Hook Title (<=70 chars, curiosity/power words, #shorts, NO < or >).`,
-        `- Viral SEO Description (2-line hook, key takeaways, Comment/Homework CTA, Subscribe CTA, and 10-15 niche #hashtags).`,
-        `- 15-20 high-search YouTube SEO tags (Hindi + Hinglish + English keywords), best categoryId (27=Education), defaultLanguage (hi), madeForKids=false.`,
+        `- Viral SEO Description (2-line hook, key takeaways, Comment CTA, Subscribe CTA, and 10-15 niche #hashtags).`,
+        `- 15-20 high-search YouTube SEO tags (Hindi + Hinglish + English keywords), best categoryId (27=Education, 24=Entertainment, 1=Film & Animation, or 28=Science & Tech), defaultLanguage (hi), madeForKids=false.`,
         ...(scheduleLine ? [scheduleLine] : [`- Visibility: ${visibility}.`]),
         `- ${scheduledLocal ? "Schedule on YouTube now" : "Upload to YouTube now"} and reply with the final Title, Description, Tags, and live YouTube Shorts link.`,
       ].join("\n");
     }
     if (hasFB) {
+      if (isLong) {
+        return [
+          `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" as a Facebook Video (16:9).`,
+          `- Create an engaging Facebook Video Title & Caption with a strong story/topic hook, Comment + Share CTA, and 5-8 relevant #hashtags (NO #shorts, NO #reels).`,
+          ...(scheduleLine ? [scheduleLine] : []),
+          `- ${scheduledLocal ? "Schedule on Facebook Page now" : "Upload to Facebook Page now"} and reply with the final Title, Caption, and live Facebook video link.`,
+        ].join("\n");
+      }
       return [
         `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to Facebook Reels.`,
         `- Create a viral Facebook Reels Caption with a strong hook, Comment CTA, and 10+ trending Hashtags.`,
@@ -124,26 +178,42 @@ function buildUploadPromptTemplate(
       ].join("\n");
     }
     return [
-      `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to Instagram Reels (mobile-grade best practices):`,
-      `- Create a scroll-stopping Hindi/Hinglish Instagram Reels Caption (<=1,800 chars, NO #shorts, NO "Subscribe"): 2-line curiosity hook, key takeaways, Save + Share + Comment + Follow CTA, and 5-8 laser-targeted niche hashtags.`,
+      `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to ${isLong ? "Instagram" : "Instagram Reels"} (mobile-grade best practices):`,
+      `- Create a scroll-stopping Hindi/Hinglish Instagram Caption (<=1,800 chars, NO #shorts, NO "Subscribe"): 2-line curiosity hook, key takeaways, Save + Share + Comment + Follow CTA, and 5-8 laser-targeted niche hashtags.`,
       ...(scheduleLine ? [scheduleLine] : []),
-      `- Upload to Instagram Reels now (published to Reels + Main Grid automatically) and reply with the final Caption and live Instagram Reel link.`,
+      `- Upload to Instagram now (published to Reels + Main Grid automatically) and reply with the final Caption and live Instagram link.`,
     ].join("\n");
   }
 
-  const lines = [`${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to ${targetPhrase} with FULL viral SEO:`];
+  const lines = [
+    `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}"${isLong ? " (16:9 Long Video)" : ""} to ${targetPhrase} with FULL viral SEO:`,
+  ];
   if (hasYT) {
-    lines.push(
-      `- YouTube: High-CTR Hook Title (<=70 chars, no < or >), Viral SEO Description + Comment CTA, 15-20 Hindi/English search tags, categoryId=27, defaultLanguage=hi, madeForKids=false${
-        scheduledLocal ? "" : `, Visibility: ${visibility}`
-      }.`
-    );
+    if (isLong) {
+      lines.push(
+        `- YouTube Long Video: High-CTR Title (<=90 chars, STRICTLY NO #shorts, no < or >), Long-Form SEO Description (with 00:00 chapter timestamps if multi-scene, Like/Comment/Subscribe CTA, 5-10 #hashtags, NO #shorts), 15-20 Hindi/Hinglish/English tags (NO "shorts" tag), best categoryId (1=Film & Animation, 24=Entertainment, 27=Education, or 28=Science & Tech), defaultLanguage=hi, madeForKids=false${
+          scheduledLocal ? "" : `, Visibility: ${visibility}`
+        }.`
+      );
+    } else {
+      lines.push(
+        `- YouTube Shorts: High-CTR Hook Title (<=70 chars, #shorts, no < or >), Viral SEO Description + Comment/Subscribe CTA, 15-20 Hindi/English search tags, best categoryId (27=Education, 24=Entertainment, 1=Film & Animation, or 28=Science & Tech), defaultLanguage=hi, madeForKids=false${
+          scheduledLocal ? "" : `, Visibility: ${visibility}`
+        }.`
+      );
+    }
   }
   if (hasFB) {
-    lines.push(`- Facebook: Viral Reels Caption with hook, CTA & trending hashtags.`);
+    lines.push(
+      isLong
+        ? `- Facebook Video: Engaging Title & Caption with hook, Comment/Share CTA & 5-8 relevant hashtags (NO #shorts, NO #reels).`
+        : `- Facebook Reels: Viral Reels Caption with hook, Comment CTA & trending hashtags.`
+    );
   }
   if (hasIG) {
-    lines.push(`- Instagram: Mobile-grade Reels Caption (<=1,800 chars, Save/Share/Follow CTA, 5-8 focused niche hashtags — #shorts auto-stripped).`);
+    lines.push(
+      `- Instagram: Mobile-grade Caption (<=1,800 chars, Save/Share/Follow CTA, 5-8 focused niche hashtags — #shorts auto-stripped).`
+    );
   }
   if (scheduleLine) {
     lines.push(scheduleLine);
@@ -298,8 +368,13 @@ export function VideosPanel({
     setError(null);
     setChatNotice(null);
 
-    const title = (v.displayTitle || v.fileName || "3D Reel").replace(/\.mp4$/i, "").trim();
-    const caption = `${title}\n\nSave & share this Reel! Comment below what topic you want next.\n\n#reels #reelsindia #3danimation #hindi #education`;
+    const isLong = isLongFormVideo(v);
+    const title = (v.displayTitle || v.fileName || (isLong ? "Video" : "3D Reel"))
+      .replace(/\.mp4$/i, "")
+      .trim();
+    const caption = isLong
+      ? `${title}\n\nWatch till the end & share your thoughts in the comments!`
+      : `${title}\n\nSave & share this Reel! Comment below what topic you want next.\n\n#reels #reelsindia #hindi`;
 
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -317,9 +392,10 @@ export function VideosPanel({
         const resp = await fetch(url);
         if (!resp.ok) throw new Error(`Could not load video (${resp.status})`);
         const blob = await resp.blob();
-        const safeName = (v.fileName || "reel.mp4").endsWith(".mp4")
+        const fallbackName = isLong ? "video.mp4" : "reel.mp4";
+        const safeName = (v.fileName || fallbackName).endsWith(".mp4")
           ? v.fileName
-          : `${v.fileName || "reel"}.mp4`;
+          : `${v.fileName || (isLong ? "video" : "reel")}.mp4`;
         const file = new File([blob], safeName, { type: "video/mp4" });
         if (navigator.canShare({ files: [file] })) {
           await navigator.share({
@@ -328,7 +404,9 @@ export function VideosPanel({
             text: caption,
           });
           setChatNotice(
-            "Caption copied & native Share Sheet opened — pick Instagram Reels for Drafts or Meta AI Voice Translate!"
+            isLong
+              ? "Caption copied & native Share Sheet opened — pick any app to share your video!"
+              : "Caption copied & native Share Sheet opened — pick Instagram Reels for Drafts or Meta AI Voice Translate!"
           );
           return;
         }
@@ -337,12 +415,14 @@ export function VideosPanel({
       // Desktop / unsupported browser fallback: direct download + copied caption
       const link = document.createElement("a");
       link.href = url;
-      link.download = v.fileName || "reel.mp4";
+      link.download = v.fileName || (isLong ? "video.mp4" : "reel.mp4");
       document.body.appendChild(link);
       link.click();
       link.remove();
       setChatNotice(
-        "Video downloaded & Instagram caption copied — open Instagram Reels to upload or save as Draft!"
+        isLong
+          ? "Video downloaded & caption copied — ready to upload or share!"
+          : "Video downloaded & Instagram caption copied — open Instagram Reels to upload or save as Draft!"
       );
     } catch (err) {
       // Ignore user-cancelled share sheet silently
@@ -547,7 +627,7 @@ export function VideosPanel({
         .map((a) => a.id);
 
       const basePrompt = buildUploadPromptTemplate(
-        publishingVideo.fileName,
+        publishingVideo,
         selectedPlatforms,
         visibility,
         scheduleEnabled ? scheduledLocal : null
@@ -1144,7 +1224,11 @@ export function VideosPanel({
                     type="button"
                     disabled={sharingVideoId === latestVideo.id}
                     onClick={(e) => handleShareToInstaApp(latestVideo, e)}
-                    title="Share video to Instagram app (supports Drafts & Meta AI Translate) + copy caption"
+                    title={
+                      isLongFormVideo(latestVideo)
+                        ? "Share video + copy caption"
+                        : "Share video to Instagram app (supports Drafts & Meta AI Translate) + copy caption"
+                    }
                     className="inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-pink-500/45 bg-pink-500/15 px-3 py-2.5 text-xs font-semibold text-pink-100 transition hover:bg-pink-500/25 disabled:opacity-50"
                   >
                     {sharingVideoId === latestVideo.id ? (
@@ -1152,7 +1236,9 @@ export function VideosPanel({
                     ) : (
                       <Share2 className="h-3.5 w-3.5 shrink-0" />
                     )}
-                    <span>Share Reel</span>
+                    <span>
+                      {isLongFormVideo(latestVideo) ? "Share Video" : "Share Reel"}
+                    </span>
                   </button>
                 )}
               </div>
@@ -1289,7 +1375,11 @@ export function VideosPanel({
                             type="button"
                             disabled={sharingVideoId === v.id}
                             onClick={(e) => handleShareToInstaApp(v, e)}
-                            title="Share to Instagram app (Drafts & Meta AI Translate) + copy caption"
+                            title={
+                              isLongFormVideo(v)
+                                ? "Share video + copy caption"
+                                : "Share to Instagram app (Drafts & Meta AI Translate) + copy caption"
+                            }
                             className="inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-pink-500/45 bg-pink-500/15 px-3 py-2 text-xs font-semibold text-pink-100 hover:bg-pink-500/25 disabled:opacity-50"
                           >
                             {sharingVideoId === v.id ? (
@@ -1297,7 +1387,9 @@ export function VideosPanel({
                             ) : (
                               <Share2 className="h-3.5 w-3.5 shrink-0" />
                             )}
-                            <span>Share Reel</span>
+                            <span>
+                              {isLongFormVideo(v) ? "Share Video" : "Share Reel"}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -1415,7 +1507,9 @@ export function VideosPanel({
                     ) : (
                       <Share2 className="h-3.5 w-3.5 shrink-0" />
                     )}
-                    <span>Share Reel</span>
+                    <span>
+                      {isLongFormVideo(playingVideo) ? "Share Video" : "Share Reel"}
+                    </span>
                   </button>
                 )}
               </div>
@@ -1575,9 +1669,22 @@ export function VideosPanel({
           <div className="w-full max-w-md rounded-3xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <h3 className="truncate text-sm font-bold text-white">
-                  Upload Now
-                </h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="truncate text-sm font-bold text-white">
+                    Upload Now
+                  </h3>
+                  <span
+                    className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      isLongFormVideo(publishingVideo)
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                        : "border-sky-500/40 bg-sky-500/15 text-sky-200"
+                    }`}
+                  >
+                    {isLongFormVideo(publishingVideo)
+                      ? "16:9 Long Video"
+                      : "9:16 Short / Reel"}
+                  </span>
+                </div>
                 <p className="truncate text-[11px] text-zinc-400">
                   {publishingVideo.displayTitle || publishingVideo.fileName}
                 </p>
@@ -1682,7 +1789,11 @@ export function VideosPanel({
                   type="text"
                   value={extraUploadNote}
                   onChange={(e) => setExtraUploadNote(e.target.value)}
-                  placeholder="e.g. Hinglish title, add exam date, custom hashtags..."
+                  placeholder={
+                    isLongFormVideo(publishingVideo)
+                      ? "e.g. Hindi story title, chapter timestamps, custom hashtags..."
+                      : "e.g. Hinglish title, custom hook, niche hashtags..."
+                  }
                   className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-600 focus:border-indigo-500/60 focus:outline-none"
                 />
               </div>
