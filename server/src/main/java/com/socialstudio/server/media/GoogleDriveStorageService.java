@@ -492,6 +492,61 @@ public class GoogleDriveStorageService {
         return null;
     }
 
+    public record DownloadedDriveAsset(byte[] bytes, String contentType) {}
+
+    public DownloadedDriveAsset downloadAssetWithFallback(
+            List<SocialAccount> driveAccounts,
+            String fileId,
+            String defaultContentType
+    ) throws Exception {
+        if (driveAccounts == null || driveAccounts.isEmpty()) {
+            throw new IllegalStateException("Google Drive account is not connected for this user");
+        }
+        int lastStatus = 404;
+        Exception lastErr = null;
+        for (int i = 0; i < driveAccounts.size(); i++) {
+            SocialAccount driveAcc = driveAccounts.get(i);
+            boolean hasNext = (i + 1) < driveAccounts.size();
+            String accessToken;
+            try {
+                accessToken = oauthService.getValidAccessToken(driveAcc);
+            } catch (Exception e) {
+                lastErr = e;
+                if (hasNext) {
+                    log.debug("Drive {} token failed for {}: {}; trying next connected Drive",
+                            driveAcc.getAccountName(), fileId, e.getMessage());
+                    continue;
+                }
+                throw e;
+            }
+            HttpRequest req = HttpRequest.newBuilder(
+                            URI.create("https://www.googleapis.com/drive/v3/files/" + fileId + "?alt=media"))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .timeout(Duration.ofSeconds(30))
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> res = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            lastStatus = res.statusCode();
+            if (lastStatus < 300) {
+                String ct = res.headers().firstValue("content-type").orElse("");
+                if (ct.isBlank() || "application/octet-stream".equalsIgnoreCase(ct)) {
+                    ct = defaultContentType != null && !defaultContentType.isBlank() ? defaultContentType : "image/jpeg";
+                }
+                return new DownloadedDriveAsset(res.body(), ct);
+            }
+            if ((lastStatus == 404 || lastStatus == 403 || lastStatus == 401) && hasNext) {
+                log.debug("Drive {} returned {} downloading asset {}; trying next connected Drive",
+                        driveAcc.getAccountName(), lastStatus, fileId);
+                continue;
+            }
+            break;
+        }
+        if (lastErr != null && lastStatus == 404) {
+            throw lastErr;
+        }
+        throw new IllegalStateException("Google Drive image fetch failed (" + lastStatus + ")");
+    }
+
     public byte[] downloadBytes(SocialAccount driveAcc, String fileId) throws Exception {
         return downloadBytesWithFallback(List.of(driveAcc), fileId);
     }
@@ -607,7 +662,17 @@ public class GoogleDriveStorageService {
         for (int i = 0; i < driveAccounts.size(); i++) {
             SocialAccount driveAcc = driveAccounts.get(i);
             boolean hasNext = (i + 1) < driveAccounts.size();
-            String accessToken = oauthService.getValidAccessToken(driveAcc);
+            String accessToken;
+            try {
+                accessToken = oauthService.getValidAccessToken(driveAcc);
+            } catch (Exception tokenErr) {
+                if (hasNext) {
+                    log.debug("Drive {} token refresh failed for {}: {}; trying next connected Drive",
+                            driveAcc.getAccountName(), fileId, tokenErr.getMessage());
+                    continue;
+                }
+                throw tokenErr;
+            }
 
             if (headOnly) {
                 HttpRequest metaReq = HttpRequest.newBuilder(
@@ -617,7 +682,7 @@ public class GoogleDriveStorageService {
                         .build();
                 HttpResponse<String> metaRes = httpClient.send(metaReq, HttpResponse.BodyHandlers.ofString());
                 int status = metaRes.statusCode();
-                if ((status == 404 || status == 403) && hasNext) {
+                if ((status == 404 || status == 403 || status == 401) && hasNext) {
                     log.debug("Drive {} returned {} on HEAD {}; trying next connected Drive",
                             driveAcc.getAccountName(), status, fileId);
                     continue;
@@ -652,7 +717,7 @@ public class GoogleDriveStorageService {
 
             HttpResponse<InputStream> res = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
             int status = res.statusCode();
-            if ((status == 404 || status == 403) && hasNext) {
+            if ((status == 404 || status == 403 || status == 401) && hasNext) {
                 try (InputStream ignored = res.body()) {
                     // close upstream stream cleanly before trying next Drive
                 } catch (Exception ignored) {

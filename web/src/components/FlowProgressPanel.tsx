@@ -50,6 +50,8 @@ interface LightboxImageItem {
   subtitle?: string;
   description?: string;
   url: string;
+  fallbackUrl?: string;
+  driveViewUrl?: string;
   fixPrompt?: string;
 }
 
@@ -368,18 +370,22 @@ function buildNextBatchRecommendations(
 
 function SheetImage({
   src,
+  fallbackSrc,
   alt,
   className = "h-full w-full object-cover",
 }: {
   src: string;
+  fallbackSrc?: string;
   alt: string;
   className?: string;
 }) {
   const [attempt, setAttempt] = useState(0);
+  const [useFallback, setUseFallback] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const effectiveSrc = attempt === 0 ? src : `${src}${src.includes("?") ? "&" : "?"}r=${attempt}`;
+  const baseSrc = useFallback && fallbackSrc ? fallbackSrc : src;
+  const effectiveSrc = attempt === 0 ? baseSrc : `${baseSrc}${baseSrc.includes("?") ? "&" : "?"}r=${attempt}`;
 
   return (
     <div className="relative h-full w-full bg-zinc-950">
@@ -394,6 +400,7 @@ function SheetImage({
             e.stopPropagation();
             setFailed(false);
             setLoaded(false);
+            setUseFallback(false);
             setAttempt((a) => a + 1);
           }}
           className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-zinc-950 text-[10px] text-zinc-400 hover:text-amber-200"
@@ -403,14 +410,18 @@ function SheetImage({
         </div>
       ) : (
         <img
-          key={attempt}
+          key={`${useFallback ? "fb" : "pri"}-${attempt}-${baseSrc}`}
           src={effectiveSrc}
           alt={alt}
           loading="lazy"
+          decoding="async"
           onLoad={() => setLoaded(true)}
           onError={() => {
-            if (attempt < 1) {
-              setTimeout(() => setAttempt((a) => a + 1), 1200);
+            if (!useFallback && fallbackSrc && fallbackSrc !== src) {
+              setUseFallback(true);
+              setAttempt(0);
+            } else if (attempt < 1) {
+              setTimeout(() => setAttempt((a) => a + 1), 1000);
             } else {
               setFailed(true);
             }
@@ -688,63 +699,96 @@ export function FlowProgressPanel({
     };
   }, [progress, messages, extraScriptMessages, isRunning]);
 
-  const assetUrl = (relPath?: string | null, mtimeMs?: number | null): string => {
-    if (!conversationId || !relPath) return "";
-    return conversationsApi.flowAssetUrl(conversationId, relPath, mtimeMs);
+  // Prefer fast Google Drive preview URL (direct GCP -> Drive fiber + RAM/browser cache)
+  // whenever synced, with automatic fallback to local worker flow-asset endpoint.
+  const resolveImageUrls = (
+    relPath?: string | null,
+    mtimeMs?: number | null,
+    driveFileId?: string | null
+  ): { primary: string; fallback: string; driveViewUrl?: string } => {
+    if (!conversationId) return { primary: "", fallback: "" };
+    const workerUrl = relPath ? conversationsApi.flowAssetUrl(conversationId, relPath, mtimeMs) : "";
+    const cleanDriveId = (driveFileId || "").trim();
+    if (cleanDriveId) {
+      return {
+        primary: conversationsApi.flowDriveImageUrl(conversationId, cleanDriveId, mtimeMs),
+        fallback: workerUrl,
+        driveViewUrl: `https://drive.google.com/file/d/${encodeURIComponent(cleanDriveId)}/view`,
+      };
+    }
+    return { primary: workerUrl, fallback: "" };
   };
 
   if (!merged) return null;
 
   const charItems: LightboxImageItem[] = merged.characters
-    .filter((ch) => Boolean(ch.imageRelPath))
-    .map((ch) => ({
-      id: ch.id,
-      title: ch.nameHi,
-      subtitle: ch.nameEn && ch.nameEn !== ch.nameHi ? `${ch.nameEn}${ch.role ? ` • ${ch.role}` : ""}` : ch.role || ch.id,
-      description: [ch.faceHairLock, ch.wardrobeLock].filter(Boolean).join(" — "),
-      url: assetUrl(ch.imageRelPath, ch.imageMtimeMs),
-      fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY character sheet "${ch.id}" (${ch.nameHi} / ${ch.nameEn}) for 0 credits (keep all other character/environment sheets untouched). Fix needed: `,
-    }));
+    .filter((ch) => Boolean(ch.imageRelPath || ch.driveFileId))
+    .map((ch) => {
+      const urls = resolveImageUrls(ch.imageRelPath, ch.imageMtimeMs, ch.driveFileId);
+      return {
+        id: ch.id,
+        title: ch.nameHi,
+        subtitle: ch.nameEn && ch.nameEn !== ch.nameHi ? `${ch.nameEn}${ch.role ? ` • ${ch.role}` : ""}` : ch.role || ch.id,
+        description: [ch.faceHairLock, ch.wardrobeLock].filter(Boolean).join(" — "),
+        url: urls.primary,
+        fallbackUrl: urls.fallback,
+        driveViewUrl: urls.driveViewUrl,
+        fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY character sheet "${ch.id}" (${ch.nameHi} / ${ch.nameEn}) for 0 credits (keep all other character/environment sheets untouched). Fix needed: `,
+      };
+    });
 
   const envItems: LightboxImageItem[] = merged.environments
-    .filter((env) => Boolean(env.imageRelPath))
-    .map((env) => ({
-      id: env.id,
-      title: env.nameHi,
-      subtitle: env.nameEn && env.nameEn !== env.nameHi ? env.nameEn : env.id,
-      description: env.description || "",
-      url: assetUrl(env.imageRelPath, env.imageMtimeMs),
-      fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY environment sheet "${env.id}" (${env.nameHi}) for 0 credits (keep all other sheets untouched). Fix needed: `,
-    }));
+    .filter((env) => Boolean(env.imageRelPath || env.driveFileId))
+    .map((env) => {
+      const urls = resolveImageUrls(env.imageRelPath, env.imageMtimeMs, env.driveFileId);
+      return {
+        id: env.id,
+        title: env.nameHi,
+        subtitle: env.nameEn && env.nameEn !== env.nameHi ? env.nameEn : env.id,
+        description: env.description || "",
+        url: urls.primary,
+        fallbackUrl: urls.fallback,
+        driveViewUrl: urls.driveViewUrl,
+        fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY environment sheet "${env.id}" (${env.nameHi}) for 0 credits (keep all other sheets untouched). Fix needed: `,
+      };
+    });
 
   const startFrameItems: LightboxImageItem[] = [];
   for (const sc of merged.scenes) {
     for (const pt of sc.parts) {
-      if (!pt.startFrameRelPath) continue;
+      if (!pt.startFrameRelPath && !pt.startFrameDriveFileId) continue;
+      const urls = resolveImageUrls(pt.startFrameRelPath, pt.startFrameMtimeMs, pt.startFrameDriveFileId);
       startFrameItems.push({
         id: pt.partKey,
         title: `Scene ${String(sc.sceneNumber).padStart(2, "0")} • ${pt.label} (${pt.timeRange})`,
         subtitle: `${pt.speakerKind === "DIALOGUE" ? pt.speakerName : "Narrator"} • ${sc.title}`,
         description: pt.spokenHindi || "",
-        url: assetUrl(pt.startFrameRelPath, pt.startFrameMtimeMs),
+        url: urls.primary,
+        fallbackUrl: urls.fallback,
+        driveViewUrl: urls.driveViewUrl,
         fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY start-frame image for ${pt.label} (${pt.partKey}) for 0 credits (reuse locked @char_* & @env_* sheets). Fix needed: `,
       });
     }
   }
 
-  const qaSheetItems: LightboxImageItem[] = merged.qaSheets.map((q) => ({
-    id: q.id,
-    title: q.title,
-    subtitle:
-      q.kind === "characters_env"
-        ? "Character & Environment Overview QA"
-        : q.kind === "scene_starts"
-        ? "Scene Start-Frames QA Contact Sheet"
-        : q.kind === "scene_videos"
-        ? "Scene Video 8-Frame QA Contact Sheet"
-        : "Project QA Contact Sheet",
-    url: assetUrl(q.relPath, q.mtimeMs),
-  }));
+  const qaSheetItems: LightboxImageItem[] = merged.qaSheets.map((q) => {
+    const urls = resolveImageUrls(q.relPath, q.mtimeMs, q.driveFileId);
+    return {
+      id: q.id,
+      title: q.title,
+      subtitle:
+        q.kind === "characters_env"
+          ? "Character & Environment Overview QA"
+          : q.kind === "scene_starts"
+          ? "Scene Start-Frames QA Contact Sheet"
+          : q.kind === "scene_videos"
+          ? "Scene Video 8-Frame QA Contact Sheet"
+          : "Project QA Contact Sheet",
+      url: urls.primary,
+      fallbackUrl: urls.fallback,
+      driveViewUrl: urls.driveViewUrl,
+    };
+  });
 
   const totalRefSheetsCount = merged.characters.length + merged.environments.length;
   const totalVisualAssetsCount =
@@ -1053,21 +1097,22 @@ export function FlowProgressPanel({
                       </div>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {merged.characters.map((ch) => {
-                          const imgUrl = assetUrl(ch.imageRelPath, ch.imageMtimeMs);
+                          const imgUrls = resolveImageUrls(ch.imageRelPath, ch.imageMtimeMs, ch.driveFileId);
                           const lbIdx = charItems.findIndex((it) => it.id === ch.id);
                           return (
                             <div
                               key={ch.id}
                               className="overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/85"
                             >
-                              {imgUrl && (
+                              {imgUrls.primary && (
                                 <button
                                   type="button"
                                   onClick={() => lbIdx >= 0 && openLightbox(charItems, lbIdx)}
                                   className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800/80 bg-black"
                                 >
                                   <SheetImage
-                                    src={imgUrl}
+                                    src={imgUrls.primary}
+                                    fallbackSrc={imgUrls.fallback}
                                     alt={ch.nameHi}
                                     className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
                                   />
@@ -1140,21 +1185,22 @@ export function FlowProgressPanel({
                       </div>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {merged.environments.map((env) => {
-                          const imgUrl = assetUrl(env.imageRelPath, env.imageMtimeMs);
+                          const imgUrls = resolveImageUrls(env.imageRelPath, env.imageMtimeMs, env.driveFileId);
                           const lbIdx = envItems.findIndex((it) => it.id === env.id);
                           return (
                             <div
                               key={env.id}
                               className="overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/85"
                             >
-                              {imgUrl && (
+                              {imgUrls.primary && (
                                 <button
                                   type="button"
                                   onClick={() => lbIdx >= 0 && openLightbox(envItems, lbIdx)}
                                   className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800/80 bg-black"
                                 >
                                   <SheetImage
-                                    src={imgUrl}
+                                    src={imgUrls.primary}
+                                    fallbackSrc={imgUrls.fallback}
                                     alt={env.nameHi}
                                     className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
                                   />
@@ -1265,13 +1311,13 @@ export function FlowProgressPanel({
                         </div>
                       </div>
                     </button>
-                    {scene.qaStartsRelPath && conversationId && (
+                    {(scene.qaStartsRelPath || scene.qaStartsDriveFileId) && conversationId && (
                       <button
                         type="button"
                         onClick={() => {
-                          const qaUrl = assetUrl(scene.qaStartsRelPath);
+                          const qaUrls = resolveImageUrls(scene.qaStartsRelPath, null, scene.qaStartsDriveFileId);
                           const matchIdx = qaSheetItems.findIndex(
-                            (q) => q.url === qaUrl || q.id.includes(`s${String(scene.sceneNumber).padStart(2, "0")}`)
+                            (q) => q.url === qaUrls.primary || q.id.includes(`s${String(scene.sceneNumber).padStart(2, "0")}`)
                           );
                           if (matchIdx >= 0) {
                             openLightbox(qaSheetItems, matchIdx);
@@ -1282,7 +1328,9 @@ export function FlowProgressPanel({
                                   id: `qa-s${scene.sceneNumber}`,
                                   title: `Scene ${String(scene.sceneNumber).padStart(2, "0")} QA Sheet`,
                                   subtitle: scene.title,
-                                  url: qaUrl,
+                                  url: qaUrls.primary,
+                                  fallbackUrl: qaUrls.fallback,
+                                  driveViewUrl: qaUrls.driveViewUrl,
                                 },
                               ],
                               0
@@ -1411,11 +1459,21 @@ export function FlowProgressPanel({
                                     }}
                                     className="group relative block aspect-video w-full overflow-hidden rounded-lg border border-zinc-800 bg-black"
                                   >
-                                    <SheetImage
-                                      src={assetUrl(part.startFrameRelPath, part.startFrameMtimeMs)}
-                                      alt={`${part.label} Start Frame`}
-                                      className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
-                                    />
+                                    {(() => {
+                                      const sfUrls = resolveImageUrls(
+                                        part.startFrameRelPath,
+                                        part.startFrameMtimeMs,
+                                        part.startFrameDriveFileId
+                                      );
+                                      return (
+                                        <SheetImage
+                                          src={sfUrls.primary}
+                                          fallbackSrc={sfUrls.fallback}
+                                          alt={`${part.label} Start Frame`}
+                                          className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
+                                        />
+                                      );
+                                    })()}
                                     <span className="absolute left-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
                                       Start Frame
                                     </span>
@@ -1715,21 +1773,22 @@ export function FlowProgressPanel({
                   ) : (
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {merged.characters.map((ch) => {
-                        const imgUrl = assetUrl(ch.imageRelPath, ch.imageMtimeMs);
+                        const imgUrls = resolveImageUrls(ch.imageRelPath, ch.imageMtimeMs, ch.driveFileId);
                         const lbIdx = charItems.findIndex((it) => it.id === ch.id);
                         return (
                           <div
                             key={ch.id}
                             className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75"
                           >
-                            {imgUrl ? (
+                            {imgUrls.primary ? (
                               <button
                                 type="button"
                                 onClick={() => lbIdx >= 0 && openLightbox(charItems, lbIdx)}
                                 className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black"
                               >
                                 <SheetImage
-                                  src={imgUrl}
+                                  src={imgUrls.primary}
+                                  fallbackSrc={imgUrls.fallback}
                                   alt={ch.nameHi}
                                   className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
                                 />
@@ -1810,21 +1869,22 @@ export function FlowProgressPanel({
                   ) : (
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {merged.environments.map((env) => {
-                        const imgUrl = assetUrl(env.imageRelPath, env.imageMtimeMs);
+                        const imgUrls = resolveImageUrls(env.imageRelPath, env.imageMtimeMs, env.driveFileId);
                         const lbIdx = envItems.findIndex((it) => it.id === env.id);
                         return (
                           <div
                             key={env.id}
                             className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75"
                           >
-                            {imgUrl ? (
+                            {imgUrls.primary ? (
                               <button
                                 type="button"
                                 onClick={() => lbIdx >= 0 && openLightbox(envItems, lbIdx)}
                                 className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black"
                               >
                                 <SheetImage
-                                  src={imgUrl}
+                                  src={imgUrls.primary}
+                                  fallbackSrc={imgUrls.fallback}
                                   alt={env.nameHi}
                                   className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
                                 />
@@ -1904,6 +1964,7 @@ export function FlowProgressPanel({
                           <div className="relative aspect-[16/8] w-full overflow-hidden border-b border-zinc-800 bg-black">
                             <SheetImage
                               src={q.url}
+                              fallbackSrc={q.fallbackUrl}
                               alt={q.title}
                               className="h-full w-full object-contain transition duration-200 group-hover:scale-[1.01]"
                             />
@@ -1950,6 +2011,7 @@ export function FlowProgressPanel({
                           <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black">
                             <SheetImage
                               src={sf.url}
+                              fallbackSrc={sf.fallbackUrl}
                               alt={sf.title}
                               className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
                             />
@@ -2030,6 +2092,17 @@ export function FlowProgressPanel({
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
+                {activeLightbox.driveViewUrl && (
+                  <a
+                    href={activeLightbox.driveViewUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    <span>Open in Drive</span>
+                  </a>
+                )}
                 <a
                   href={activeLightbox.url}
                   target="_blank"
@@ -2050,10 +2123,12 @@ export function FlowProgressPanel({
             </div>
 
             <div className="relative flex min-h-0 flex-1 items-center justify-center bg-black p-2">
-              <img
+              <SheetImage
+                key={activeLightbox.id + activeLightbox.url}
                 src={activeLightbox.url}
+                fallbackSrc={activeLightbox.fallbackUrl}
                 alt={activeLightbox.title}
-                className="max-h-full max-w-full object-contain"
+                className="h-full w-full object-contain"
               />
               {lightboxList.length > 1 && (
                 <>

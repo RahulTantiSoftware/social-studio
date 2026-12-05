@@ -648,6 +648,37 @@ public class ConversationController {
     }
 
     /**
+     * Fast Google Drive preview endpoint for Character, Environment, QA, and Start-Frame sheets.
+     * Streams directly from the owner's connected Google Drive (with in-memory LRU cache & 24h
+     * browser cache) so galleries load instantly even when the PC/Docker worker is busy or offline.
+     */
+    @GetMapping("/conversations/{id}/flow-drive-image/{fileId}")
+    public org.springframework.http.ResponseEntity<byte[]> getFlowDriveImagePreview(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id,
+            @PathVariable String fileId,
+            @RequestParam(value = "v", required = false) String version
+    ) {
+        UserConversation conv = requireAccess(currentUser, id);
+        try {
+            ConnectorHubService.WorkspaceImageAsset asset =
+                    connectorHubService.fetchDriveImageCached(conv, fileId, version);
+            return org.springframework.http.ResponseEntity.ok()
+                    .contentType(MediaType.parseMediaType(asset.contentType()))
+                    .header("Cache-Control", "private, max-age=86400")
+                    .body(asset.bytes());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        } catch (IllegalStateException e) {
+            String msg = e.getMessage() != null ? e.getMessage() : "Google Drive image unavailable";
+            HttpStatus status = msg.contains("(404)") || msg.toLowerCase().contains("not found")
+                    ? HttpStatus.NOT_FOUND
+                    : HttpStatus.BAD_GATEWAY;
+            throw new ResponseStatusException(status, msg);
+        }
+    }
+
+    /**
      * Direct HTTP binary callback used by pc-connector to deliver requested Flow sheet images
      * without ever pushing large binary/base64 payloads across the control WebSocket frame.
      */

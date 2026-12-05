@@ -165,8 +165,10 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
   const qaDir = path.join(manifestDir, "qa");
   const clipsDir = path.join(manifestDir, "clips");
   const audioDir = path.join(manifestDir, "audio");
+  const driveStatePath = path.join(manifestDir, ".drive-sync-state.json");
+  const driveStateMtimeMs = statMtimeMsSafe(driveStatePath);
 
-  // Fast 5-stat mtime fingerprint check: returns cached snapshot in ~5ms on WSL2 9p if nothing changed!
+  // Fast 6-stat mtime fingerprint check: returns cached snapshot in ~5ms on WSL2 9p if nothing changed!
   const baseId = String(flowConversationId || "").replace(/^(?:flow-video-|flow-prompt-|flow-analyze-)/, "");
   const fingerprint = [
     found.manifestPath,
@@ -175,6 +177,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     statMtimeMsSafe(qaDir),
     statMtimeMsSafe(clipsDir),
     statMtimeMsSafe(audioDir),
+    driveStateMtimeMs,
     isTurnRunning ? "1" : "0",
     baseId,
   ].join("|");
@@ -185,6 +188,23 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
 
   const manifest = readJsonSafe(found.manifestPath);
   if (!manifest || typeof manifest !== "object") return null;
+
+  const driveState = driveStateMtimeMs > 0 ? readJsonSafe(driveStatePath) : null;
+  const driveFilesByStoryRel = new Map();
+  if (driveState?.files && typeof driveState.files === "object") {
+    for (const [relKey, entry] of Object.entries(driveState.files)) {
+      const fid = String(entry?.fileId || "").trim();
+      if (fid && fid !== "ok") {
+        driveFilesByStoryRel.set(relKey.replace(/\\/g, "/").toLowerCase(), fid);
+      }
+    }
+  }
+  const resolvedManifestDir = path.resolve(manifestDir);
+  const lookupDriveFileId = (absPath) => {
+    if (!absPath || driveFilesByStoryRel.size === 0) return null;
+    const relFromStory = path.relative(resolvedManifestDir, path.resolve(absPath)).split(path.sep).join("/").toLowerCase();
+    return driveFilesByStoryRel.get(relFromStory) || null;
+  };
 
   const resolvedCwd = path.resolve(cwd);
   const ingredientsIdx = indexDirFiles(ingredientsDir);
@@ -272,6 +292,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         refPath,
         imageRelPath,
         imageMtimeMs,
+        driveFileId: imgInfo ? lookupDriveFileId(imgInfo.absPath) : null,
         status,
         qaPassed: Boolean(sheet?.qa_passed ?? refExists),
       });
@@ -294,6 +315,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         refPath: s?.path || "",
         imageRelPath,
         imageMtimeMs: imgInfo ? imgInfo.mtimeMs : null,
+        driveFileId: imgInfo ? lookupDriveFileId(imgInfo.absPath) : null,
         status: normalizeStatus(s?.status),
         qaPassed: Boolean(s?.qa_passed ?? Boolean(imageRelPath)),
       });
@@ -320,6 +342,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       refPath: `ingredients/${info.name}`,
       imageRelPath,
       imageMtimeMs: info.mtimeMs,
+      driveFileId: lookupDriveFileId(info.absPath),
       status: "done",
       qaPassed: true,
     });
@@ -353,6 +376,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         refPath,
         imageRelPath,
         imageMtimeMs,
+        driveFileId: imgInfo ? lookupDriveFileId(imgInfo.absPath) : null,
         status,
         qaPassed: Boolean(sheet?.qa_passed ?? refExists),
       });
@@ -371,6 +395,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         refPath: s?.path || "",
         imageRelPath,
         imageMtimeMs: imgInfo ? imgInfo.mtimeMs : null,
+        driveFileId: imgInfo ? lookupDriveFileId(imgInfo.absPath) : null,
         status: normalizeStatus(s?.status),
         qaPassed: Boolean(s?.qa_passed ?? Boolean(imageRelPath)),
       });
@@ -393,6 +418,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       refPath: `ingredients/${info.name}`,
       imageRelPath,
       imageMtimeMs: info.mtimeMs,
+      driveFileId: lookupDriveFileId(info.absPath),
       status: "done",
       qaPassed: true,
     });
@@ -421,6 +447,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       title,
       relPath,
       mtimeMs: info.mtimeMs,
+      driveFileId: lookupDriveFileId(info.absPath),
       kind,
     });
   }
@@ -520,6 +547,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         nativeDialoguePreserved: Boolean(p?.native_flow_dialogue_preserved),
         startFrameRelPath,
         startFrameMtimeMs,
+        startFrameDriveFileId: sfInfo ? lookupDriveFileId(sfInfo.absPath) : null,
         stages: {
           script: "done",
           startFrame: startFrameDone ? "done" : activeStage === "start_frame" ? "in_progress" : "pending",
@@ -559,6 +587,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       progressPct: totalSceneParts > 0 ? Math.round((sceneDone / totalSceneParts) * 100) : 0,
       qaPassed: Boolean(sc?.qa_sheet && sceneDone > 0),
       qaStartsRelPath,
+      qaStartsDriveFileId: qaStartsInfo ? lookupDriveFileId(qaStartsInfo.absPath) : null,
       startFramesReady: startFramesReadyInScene,
       previewOutput: sc?.final_preview_mp4 || null,
       parts,
@@ -705,6 +734,18 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     qaSheets.length +
     startFramesDone;
 
+  const persistedDriveSync = driveState?.videoFolderUrl
+    ? {
+        videoFolderName: path.basename(manifestDir),
+        videoFolderUrl: driveState.videoFolderUrl,
+        syncedCount: driveFilesByStoryRel.size,
+        totalCount: driveFilesByStoryRel.size,
+        syncing: false,
+        lastSyncedAt: driveStateMtimeMs > 0 ? new Date(driveStateMtimeMs).toISOString() : null,
+        error: null,
+      }
+    : null;
+
   const snapshot = {
     conversationId: `flow-video-${baseId}`,
     baseConversationId: baseId,
@@ -732,6 +773,8 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     environments,
     qaSheets,
     assetCount,
+    driveSyncedCount: driveFilesByStoryRel.size,
+    driveSync: persistedDriveSync,
     steps,
     scenes,
     finalPreviewOutput: manifest.final_preview_output || null,
@@ -775,7 +818,7 @@ export function scanLinkedFlowProgress(
     const snapshot = buildFlowProgressSnapshot(cwd, `flow-video-${baseId}`, busy);
     if (!snapshot) continue;
 
-    const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.assetCount}|${snapshot.status}|${busy}`;
+    const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.assetCount}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}`;
     if (lastSignatureByConv.get(baseId) === sig) continue;
     lastSignatureByConv.set(baseId, sig);
 

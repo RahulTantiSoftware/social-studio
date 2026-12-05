@@ -95,8 +95,8 @@ public class ConnectorHubService {
     public record LiveTurnState(String status, String text, long startedAt) {}
     public record WorkspaceImageAsset(byte[] bytes, String contentType, long cachedAtMs) {}
 
-    private static final int ASSET_CACHE_MAX = 80;
-    private static final long ASSET_CACHE_TTL_MS = 5L * 60L * 1000L;
+    private static final int ASSET_CACHE_MAX = 140;
+    private static final long ASSET_CACHE_TTL_MS = 15L * 60L * 1000L;
     private static final java.util.regex.Pattern SAFE_IMAGE_REL_PATH = java.util.regex.Pattern.compile(
             "^[\\p{L}\\p{N}._/\\- ()]+\\.(jpg|jpeg|png|webp)$",
             java.util.regex.Pattern.CASE_INSENSITIVE
@@ -530,6 +530,53 @@ public class ConnectorHubService {
                 "conversationId", "flow-video-" + baseId,
                 "force", force
         ));
+    }
+
+    /**
+     * Fetches a Google Flow sheet/frame image directly from the owner's connected Google Drive
+     * over GCP's fast internal network (zero hop to the home PC worker) and caches it in RAM
+     * for instant repeat viewing across Character, Environment, QA, and Start-Frame galleries.
+     */
+    public WorkspaceImageAsset fetchDriveImageCached(UserConversation conv, String fileId, String version) {
+        if (conv == null || conv.getUser() == null) {
+            throw new IllegalStateException("Conversation owner not found");
+        }
+        if (fileId == null || !fileId.matches("^[a-zA-Z0-9_-]{8,128}$")) {
+            throw new IllegalArgumentException("Invalid Google Drive file ID");
+        }
+        String cacheKey = "drive::" + conv.getUser().getId() + "::" + fileId + "::" + (version != null ? version : "");
+        WorkspaceImageAsset cached = workspaceAssetCache.get(cacheKey);
+        if (cached != null && (System.currentTimeMillis() - cached.cachedAtMs()) < ASSET_CACHE_TTL_MS) {
+            return cached;
+        }
+
+        List<SocialAccount> ordered = new ArrayList<>();
+        googleDriveStorageService.findDriveAccount(conv.getUser().getId(), SocialAccount.SCOPE_FLOW)
+                .ifPresent(ordered::add);
+        for (SocialAccount acc : googleDriveStorageService.findAllDriveAccounts(conv.getUser().getId())) {
+            if (ordered.stream().noneMatch(d -> d.getId().equals(acc.getId()))) {
+                ordered.add(acc);
+            }
+        }
+        if (ordered.isEmpty()) {
+            throw new IllegalStateException("Google Drive not connected");
+        }
+
+        try {
+            GoogleDriveStorageService.DownloadedDriveAsset dl =
+                    googleDriveStorageService.downloadAssetWithFallback(ordered, fileId, "image/jpeg");
+            WorkspaceImageAsset asset = new WorkspaceImageAsset(
+                    dl.bytes(),
+                    dl.contentType(),
+                    System.currentTimeMillis()
+            );
+            if (dl.bytes() != null && dl.bytes().length > 0 && dl.bytes().length <= 5 * 1024 * 1024) {
+                workspaceAssetCache.put(cacheKey, asset);
+            }
+            return asset;
+        } catch (Exception e) {
+            throw new IllegalStateException(e.getMessage() != null ? e.getMessage() : "Google Drive image unavailable", e);
+        }
     }
 
     public Map<String, Object> getFlowProgress(String agyConversationId) {

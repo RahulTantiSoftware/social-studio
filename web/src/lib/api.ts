@@ -343,6 +343,7 @@ export interface FlowProgressPartDto {
   nativeDialoguePreserved?: boolean;
   startFrameRelPath?: string;
   startFrameMtimeMs?: number | null;
+  startFrameDriveFileId?: string | null;
   stages: FlowProgressPartStagesDto;
 }
 
@@ -356,6 +357,7 @@ export interface FlowProgressSceneDto {
   progressPct: number;
   qaPassed?: boolean;
   qaStartsRelPath?: string;
+  qaStartsDriveFileId?: string | null;
   startFramesReady?: number;
   previewOutput?: string | null;
   parts: FlowProgressPartDto[];
@@ -373,6 +375,7 @@ export interface FlowProgressCharacterDto {
   refPath: string;
   imageRelPath?: string;
   imageMtimeMs?: number | null;
+  driveFileId?: string | null;
   status: FlowProgressStatus;
   qaPassed: boolean;
 }
@@ -385,6 +388,7 @@ export interface FlowProgressEnvironmentDto {
   refPath: string;
   imageRelPath?: string;
   imageMtimeMs?: number | null;
+  driveFileId?: string | null;
   status: FlowProgressStatus;
   qaPassed: boolean;
 }
@@ -394,6 +398,7 @@ export interface FlowProgressQaSheetDto {
   title: string;
   relPath: string;
   mtimeMs?: number | null;
+  driveFileId?: string | null;
   kind: "characters_env" | "scene_starts" | "scene_videos" | "other" | string;
 }
 
@@ -951,6 +956,14 @@ export const conversationsApi = {
     if (mtimeMs) qs.set("v", String(mtimeMs));
     if (token) qs.set("access_token", token);
     return `${API_BASE}/api/conversations/${encodeURIComponent(id)}/flow-asset?${qs.toString()}`;
+  },
+  flowDriveImageUrl: (id: string, fileId: string, mtimeMs?: number | null) => {
+    const token = getToken();
+    const qs = new URLSearchParams();
+    if (mtimeMs) qs.set("v", String(mtimeMs));
+    if (token) qs.set("access_token", token);
+    const query = qs.toString();
+    return `${API_BASE}/api/conversations/${encodeURIComponent(id)}/flow-drive-image/${encodeURIComponent(fileId)}${query ? `?${query}` : ""}`;
   },
   syncFlowDrive: (id: string, force = true) =>
     apiFetch<{ ok: boolean; status: string }>(
