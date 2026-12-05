@@ -1662,6 +1662,51 @@ export function ChatsPanel({
     return () => clearInterval(poll);
   }, [isStreamingHere, selected?.id, isAdmin, viewingUserId, user?.id]);
 
+  // If a Google Flow chat is open while live workspace progress is still warming up
+  // (e.g. immediately after a server restart), retry on-demand pull until synced.
+  useEffect(() => {
+    if (!selected?.chatType?.startsWith("FLOW_")) return;
+    const baseId = (selected.agyConversationId || "").replace(
+      /^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/,
+      ""
+    );
+    if (fetchedFlowProgress || (baseId && flowProgressByBaseId[baseId])) return;
+    const convId = selected.id;
+    let cancelled = false;
+    let attempts = 0;
+    const timer = setInterval(async () => {
+      attempts += 1;
+      if (cancelled || attempts > 5) {
+        clearInterval(timer);
+        return;
+      }
+      try {
+        const res = await conversationsApi.flowProgress(convId);
+        if (
+          !cancelled &&
+          activeConvIdRef.current === convId &&
+          res?.available &&
+          res.progress
+        ) {
+          setFetchedFlowProgress(res.progress);
+          clearInterval(timer);
+        }
+      } catch {
+        // ignore transient errors
+      }
+    }, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [
+    selected?.id,
+    selected?.chatType,
+    selected?.agyConversationId,
+    fetchedFlowProgress,
+    flowProgressByBaseId,
+  ]);
+
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;

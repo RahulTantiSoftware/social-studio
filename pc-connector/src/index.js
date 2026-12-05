@@ -380,6 +380,45 @@ function syncAllLinkedTranscripts() {
   }
 }
 
+function getServerHttpBase() {
+  return SERVER_WS_URL
+    .replace(/^wss:\/\//i, "https://")
+    .replace(/^ws:\/\//i, "http://")
+    .replace(/\/ws\/connector\/?$/i, "")
+    .replace(/\/+$/, "");
+}
+
+function sendFlowProgressPayload(payload) {
+  if (!payload || payload.type !== "flow.progress") return sendJson(payload);
+  const url = `${getServerHttpBase()}/api/connector/flow-progress`;
+  const body = JSON.stringify(payload);
+  fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Connector-Token": CONNECTOR_TOKEN,
+    },
+    body,
+    signal: AbortSignal.timeout(15_000),
+  })
+    .then((res) => {
+      if (res.ok) {
+        const p = payload.progress || {};
+        console.log(
+          `[flow-progress] Synced ${p.storySlug || payload.baseConversationId} (${(p.characters || []).length} chars, ${(p.environments || []).length} envs, ${(p.qaSheets || []).length} QA, ${p.startFramesDone || 0} frames, ${Math.round(Buffer.byteLength(body, "utf8") / 1024)} KB)`
+        );
+      } else {
+        console.warn(`[flow-progress] HTTP push returned ${res.status} — falling back to WS`);
+        sendJson(payload);
+      }
+    })
+    .catch((err) => {
+      console.warn(`[flow-progress] HTTP push error (${err?.message || "err"}) — falling back to WS`);
+      sendJson(payload);
+    });
+  return true;
+}
+
 function connect() {
   const url = `${SERVER_WS_URL}?token=${encodeURIComponent(CONNECTOR_TOKEN)}`;
   console.log(`[connector] Connecting to ${SERVER_WS_URL} as ${PC_NAME}...`);
@@ -424,8 +463,10 @@ function connect() {
         isChannelBusy
       ).catch(() => {});
       try {
-        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendJson);
-      } catch {}
+        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
+      } catch (err) {
+        console.warn("[flow-progress] Scan error:", err?.message || err);
+      }
     }, 3000);
 
     // Push live ElevenLabs remaining quota + voice catalog immediately on connect + refresh quota every 5 min
@@ -499,6 +540,22 @@ function connect() {
         getMappedCliSession,
         isChannelBusy
       ).catch(() => {});
+      // Immediately push Flow progress (characters, envs, QA sheets, start frames) on sync.config
+      try {
+        resetReportedFlowProgress();
+        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
+      } catch (err) {
+        console.warn("[flow-progress] Initial sync error:", err?.message || err);
+      }
+    }
+
+    if (msg.type === "flow.progress.request") {
+      try {
+        resetReportedFlowProgress();
+        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
+      } catch (err) {
+        console.warn("[flow-progress] On-demand sync error:", err?.message || err);
+      }
     }
 
     if (msg.type === "transcript.replay" && msg.conversationId) {
@@ -516,6 +573,22 @@ function connect() {
         getMappedCliSession,
         isChannelBusy
       ).catch(() => {});
+      // Immediately push Flow progress (characters, envs, QA sheets, start frames) on sync.config
+      try {
+        resetReportedFlowProgress();
+        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
+      } catch (err) {
+        console.warn("[flow-progress] Initial sync error:", err?.message || err);
+      }
+    }
+
+    if (msg.type === "flow.progress.request") {
+      try {
+        resetReportedFlowProgress();
+        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
+      } catch (err) {
+        console.warn("[flow-progress] On-demand sync error:", err?.message || err);
+      }
     }
 
     if (msg.type === "tts.quota_request") {

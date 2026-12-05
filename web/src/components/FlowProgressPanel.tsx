@@ -40,7 +40,7 @@ import {
 } from "lucide-react";
 
 type PartFilter = "all" | "done" | "pending" | "narrator" | "dialogue";
-type SheetGalleryTab = "characters" | "environments" | "qa";
+type SheetGalleryTab = "characters" | "environments" | "qa" | "frames";
 
 interface LightboxImageItem {
   id: string;
@@ -814,13 +814,27 @@ export function FlowProgressPanel({
           <button
             type="button"
             onClick={() => openSheetsGallery(charItems.length > 0 ? "characters" : envItems.length > 0 ? "environments" : "qa")}
-            title="View Character Sheets, Environment Plates & QA Images"
+            title="View Character Sheets & Environment Plates"
             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/45 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
           >
             <Images className="h-3 w-3 shrink-0" />
             <span>Sheets</span>
             <span className="rounded bg-black/30 px-1 font-mono text-[9px] text-amber-100">
               {charItems.length + envItems.length || totalRefSheetsCount}
+            </span>
+          </button>
+        )}
+        {conversationId && qaSheetItems.length > 0 && (
+          <button
+            type="button"
+            onClick={() => openSheetsGallery("qa")}
+            title="View Saved QA Contact Sheets"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-violet-500/45 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 transition hover:bg-violet-500/25"
+          >
+            <Layers className="h-3 w-3 shrink-0" />
+            <span>QA</span>
+            <span className="rounded bg-black/30 px-1 font-mono text-[9px] text-violet-100">
+              {qaSheetItems.length}
             </span>
           </button>
         )}
@@ -1167,31 +1181,64 @@ export function FlowProgressPanel({
                   className="overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-900/50"
                 >
                   {/* Scene Header Row */}
-                  <button
-                    type="button"
-                    onClick={() => toggleScene(scene.sceneNumber)}
-                    className="flex w-full items-center gap-2 px-2.5 py-2 text-left transition hover:bg-zinc-800/50"
-                  >
-                    {isOpen ? (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  <div className="flex w-full items-center gap-1.5 px-2.5 py-2 transition hover:bg-zinc-800/50">
+                    <button
+                      type="button"
+                      onClick={() => toggleScene(scene.sceneNumber)}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      {isOpen ? (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      )}
+                      <StatusCircle status={scene.status} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[11px] font-semibold text-white">
+                            Scene {String(scene.sceneNumber).padStart(2, "0")} — {scene.title}
+                          </span>
+                          <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-zinc-400">
+                            {scene.doneParts}/{scene.totalParts}
+                          </span>
+                        </div>
+                        <div className="mt-1">
+                          <MiniProgressBar pct={scene.progressPct} status={scene.status} />
+                        </div>
+                      </div>
+                    </button>
+                    {scene.qaStartsRelPath && conversationId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const qaUrl = assetUrl(scene.qaStartsRelPath);
+                          const matchIdx = qaSheetItems.findIndex(
+                            (q) => q.url === qaUrl || q.id.includes(`s${String(scene.sceneNumber).padStart(2, "0")}`)
+                          );
+                          if (matchIdx >= 0) {
+                            openLightbox(qaSheetItems, matchIdx);
+                          } else {
+                            openLightbox(
+                              [
+                                {
+                                  id: `qa-s${scene.sceneNumber}`,
+                                  title: `Scene ${String(scene.sceneNumber).padStart(2, "0")} QA Sheet`,
+                                  subtitle: scene.title,
+                                  url: qaUrl,
+                                },
+                              ],
+                              0
+                            );
+                          }
+                        }}
+                        title={`View Scene ${String(scene.sceneNumber).padStart(2, "0")} QA contact sheet`}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-violet-200 hover:bg-violet-500/25"
+                      >
+                        <Layers className="h-2.5 w-2.5" />
+                        <span>QA Sheet</span>
+                      </button>
                     )}
-                    <StatusCircle status={scene.status} size="sm" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[11px] font-semibold text-white">
-                          Scene {String(scene.sceneNumber).padStart(2, "0")} — {scene.title}
-                        </span>
-                        <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-zinc-400">
-                          {scene.doneParts}/{scene.totalParts}
-                        </span>
-                      </div>
-                      <div className="mt-1">
-                        <MiniProgressBar pct={scene.progressPct} status={scene.status} />
-                      </div>
-                    </div>
-                  </button>
+                  </div>
 
                   {/* Nested 8s Parts Tree */}
                   {isOpen && (
@@ -1504,45 +1551,55 @@ export function FlowProgressPanel({
               </button>
             </div>
 
-            {/* 3-Tab Switcher (Mobile-Safe) */}
-            <div className="grid grid-cols-3 gap-1.5 border-b border-zinc-800/80 bg-zinc-900/50 p-2">
+            {/* 4-Tab Switcher (Mobile-Safe: Chars | Envs | QA Sheets | Frames) */}
+            <div className="grid grid-cols-4 gap-1 border-b border-zinc-800/80 bg-zinc-900/50 p-2">
               <button
                 type="button"
                 onClick={() => setSheetsTab("characters")}
-                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "characters"
                     ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/45"
                     : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
                 }`}
               >
-                <Users className="h-3.5 w-3.5 shrink-0" />
+                <Users className="h-3 w-3 shrink-0" />
                 <span className="truncate">Chars ({merged.characters.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSheetsTab("environments")}
-                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "environments"
                     ? "bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/45"
                     : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
                 }`}
               >
-                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                <MapPin className="h-3 w-3 shrink-0" />
                 <span className="truncate">Envs ({merged.environments.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSheetsTab("qa")}
-                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "qa"
                     ? "bg-violet-500/20 text-violet-200 ring-1 ring-violet-500/45"
                     : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
                 }`}
               >
-                <Layers className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">
-                  Frames & QA ({qaSheetItems.length + startFrameItems.length})
-                </span>
+                <Layers className="h-3 w-3 shrink-0" />
+                <span className="truncate">QA ({qaSheetItems.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSheetsTab("frames")}
+                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
+                  sheetsTab === "frames"
+                    ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/45"
+                    : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                }`}
+              >
+                <Images className="h-3 w-3 shrink-0" />
+                <span className="truncate">Frames ({startFrameItems.length})</span>
               </button>
             </div>
 
@@ -1729,82 +1786,83 @@ export function FlowProgressPanel({
               )}
 
               {sheetsTab === "qa" && (
-                <div className="space-y-4">
-                  {qaSheetItems.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-violet-300">
-                        QA Contact Sheets ({qaSheetItems.length})
-                      </div>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        {qaSheetItems.map((q, idx) => (
-                          <button
-                            key={q.id}
-                            type="button"
-                            onClick={() => openLightbox(qaSheetItems, idx)}
-                            className="group overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75 text-left transition hover:border-violet-500/50"
-                          >
-                            <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black">
-                              <SheetImage
-                                src={q.url}
-                                alt={q.title}
-                                className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
-                              />
-                              <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-[10px] font-semibold text-white">
-                                <Maximize2 className="h-3 w-3" />
-                                Zoom
-                              </span>
-                            </div>
-                            <div className="p-2.5">
-                              <div className="truncate text-xs font-semibold text-white">
+                <div className="space-y-3">
+                  {qaSheetItems.length === 0 ? (
+                    <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
+                      No QA contact sheets saved in <code className="text-zinc-300">qa/</code> yet for this story.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {qaSheetItems.map((q, idx) => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => openLightbox(qaSheetItems, idx)}
+                          className="group block w-full overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75 text-left transition hover:border-violet-500/50"
+                        >
+                          <div className="relative aspect-[16/8] w-full overflow-hidden border-b border-zinc-800 bg-black">
+                            <SheetImage
+                              src={q.url}
+                              alt={q.title}
+                              className="h-full w-full object-contain transition duration-200 group-hover:scale-[1.01]"
+                            />
+                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-black/80 px-2 py-1 text-[10px] font-semibold text-white">
+                              <Maximize2 className="h-3 w-3" />
+                              Full Screen Zoom
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 p-3">
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-bold text-white">
                                 {q.title}
                               </div>
                               <div className="truncate text-[10px] text-zinc-400">
                                 {q.subtitle}
                               </div>
                             </div>
-                          </button>
-                        ))}
-                      </div>
+                            <span className="shrink-0 whitespace-nowrap rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-200">
+                              QA Sheet
+                            </span>
+                          </div>
+                        </button>
+                      ))}
                     </div>
                   )}
+                </div>
+              )}
 
-                  {startFrameItems.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                        Scene Start Frames ({startFrameItems.length})
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                        {startFrameItems.map((sf, idx) => (
-                          <button
-                            key={sf.id}
-                            type="button"
-                            onClick={() => openLightbox(startFrameItems, idx)}
-                            className="group overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/75 text-left transition hover:border-emerald-500/50"
-                          >
-                            <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black">
-                              <SheetImage
-                                src={sf.url}
-                                alt={sf.title}
-                                className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
-                              />
-                            </div>
-                            <div className="p-2">
-                              <div className="truncate text-[10px] font-bold text-white">
-                                {sf.title}
-                              </div>
-                              <div className="mt-0.5 line-clamp-2 text-[9px] leading-snug text-zinc-400">
-                                {sf.description || sf.subtitle}
-                              </div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {qaSheetItems.length === 0 && startFrameItems.length === 0 && (
+              {sheetsTab === "frames" && (
+                <div className="space-y-3">
+                  {startFrameItems.length === 0 ? (
                     <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
-                      No QA contact sheets or start-frame images saved yet.
+                      No Scene → Part start-frame images saved yet.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                      {startFrameItems.map((sf, idx) => (
+                        <button
+                          key={sf.id}
+                          type="button"
+                          onClick={() => openLightbox(startFrameItems, idx)}
+                          className="group overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/75 text-left transition hover:border-emerald-500/50"
+                        >
+                          <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black">
+                            <SheetImage
+                              src={sf.url}
+                              alt={sf.title}
+                              className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                            />
+                          </div>
+                          <div className="p-2">
+                            <div className="truncate text-[10px] font-bold text-white">
+                              {sf.title}
+                            </div>
+                            <div className="mt-0.5 line-clamp-2 text-[9px] leading-snug text-zinc-400">
+                              {sf.description || sf.subtitle}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>

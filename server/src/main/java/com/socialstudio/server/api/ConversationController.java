@@ -614,7 +614,7 @@ public class ConversationController {
     @GetMapping("/conversations/{id}/flow-progress")
     public Map<String, Object> getFlowProgress(@AuthenticationPrincipal User currentUser, @PathVariable String id) {
         UserConversation conv = requireAccess(currentUser, id);
-        Map<String, Object> progress = connectorHubService.getFlowProgress(conv.getAgyConversationId());
+        Map<String, Object> progress = connectorHubService.getOrFetchFlowProgress(conv.getAgyConversationId());
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("available", progress != null);
         res.put("progress", progress);
@@ -664,6 +664,31 @@ public class ConversationController {
         }
         boolean matched = connectorHubService.completeWorkspaceImageUpload(requestId, body, contentType, error);
         return Map.of("ok", matched);
+    }
+
+    /**
+     * Direct HTTPS ingestion for large Flow progress snapshots (manifest + characters + QA sheets)
+     * so 90+ KB manifests never risk WebSocket frame size limits or drops.
+     */
+    @PostMapping("/connector/flow-progress")
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> receiveConnectorFlowProgress(
+            @AuthenticationPrincipal User currentUser,
+            @RequestBody Map<String, Object> payload
+    ) {
+        if (currentUser == null || currentUser.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Connector access required");
+        }
+        Object rawBase = payload.get("baseConversationId");
+        String convId = rawBase != null && !String.valueOf(rawBase).isBlank()
+                ? String.valueOf(rawBase)
+                : String.valueOf(payload.getOrDefault("conversationId", ""));
+        Object rawProgress = payload.get("progress");
+        if (convId.isBlank() || !(rawProgress instanceof Map<?, ?> map)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid flow.progress payload");
+        }
+        connectorHubService.updateFlowProgress(convId, (Map<String, Object>) map);
+        return Map.of("ok", true);
     }
 
     @PostMapping(value = "/conversations/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

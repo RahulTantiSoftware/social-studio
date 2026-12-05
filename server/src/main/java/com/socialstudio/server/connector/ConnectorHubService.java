@@ -112,6 +112,7 @@ public class ConnectorHubService {
     private final List<DiscoveredConversation> discoveredConversations = new CopyOnWriteArrayList<>();
     private final Map<String, LiveTurnState> liveTurns = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Object>> flowProgressByBaseId = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<Map<String, Object>>> pendingProgressReads = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<WorkspaceImageAsset>> pendingAssetReads = new ConcurrentHashMap<>();
     private final Map<String, WorkspaceImageAsset> workspaceAssetCache = Collections.synchronizedMap(
             new LinkedHashMap<>(ASSET_CACHE_MAX + 1, 0.75f, true) {
@@ -417,6 +418,10 @@ public class ConnectorHubService {
         String baseId = normalizeBaseConversationId(rawConversationId);
         if (baseId.isBlank() || progressMap == null) return;
         flowProgressByBaseId.put(baseId, progressMap);
+        CompletableFuture<Map<String, Object>> waiting = pendingProgressReads.remove(baseId);
+        if (waiting != null) {
+            waiting.complete(progressMap);
+        }
 
         UserConversation conv = conversationRepository.findByAgyConversationId("flow-video-" + baseId)
                 .or(() -> conversationRepository.findByAgyConversationId("flow-prompt-" + baseId))
@@ -435,6 +440,33 @@ public class ConnectorHubService {
         String baseId = normalizeBaseConversationId(agyConversationId);
         if (baseId.isBlank()) return null;
         return flowProgressByBaseId.get(baseId);
+    }
+
+    /**
+     * Returns cached live Flow progress immediately, or triggers an on-demand worker sync
+     * (`flow.progress.request`) when cache is cold (e.g. right after backend restart).
+     */
+    public Map<String, Object> getOrFetchFlowProgress(String agyConversationId) {
+        String baseId = normalizeBaseConversationId(agyConversationId);
+        if (baseId.isBlank()) return null;
+        Map<String, Object> existing = flowProgressByBaseId.get(baseId);
+        if (existing != null) return existing;
+        if (!getStatus().online()) return null;
+
+        CompletableFuture<Map<String, Object>> fut = pendingProgressReads.computeIfAbsent(
+                baseId, k -> new CompletableFuture<>()
+        );
+        try {
+            sendToConnector(Map.of(
+                    "type", "flow.progress.request",
+                    "conversationId", "flow-video-" + baseId
+            ));
+            return fut.get(6, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+            return flowProgressByBaseId.get(baseId);
+        } finally {
+            pendingProgressReads.remove(baseId, fut);
+        }
     }
 
     private void handleFlowAssetData(JsonNode root) {
