@@ -14,13 +14,12 @@ description: >-
 - Fixing recurring character drift (disappearing mustache, morphing hair, flipped gamcha/accessories, outfit swaps, or speaker lip-sync swaps).
 - Training or re-anchoring `FLOW_PROMPT`, `FLOW_ANALYZE`, and `FLOW_VIDEO` sessions on Google Flow Agent workflows.
 
-## 1. Scalable Per-Video Folder Structure (`./google_flow/` — 30+ Videos/Month) & Canonical `@` Naming
-Isolate every new Google Flow story/video inside its own dedicated dated folder **`./google_flow/<YYYY-MM>_<video_slug>/`** (keeping reusable channel BGM/sheets in `./google_flow/_shared_assets/` and NEVER mixing with Motion Studio's `./output/`):
-- `script.md`, `bible.json`, `production_manifest.json` (live UI tracker)
-- `ingredients/` (`char_*.jpg`, `env_*.jpg`, `sXX_pYY_start.jpg` — ignored by Drive watcher)
-- `clips/` (raw 8s Flow `.mp4` clips — ignored by Drive watcher)
-- `audio/` (ElevenLabs narrator MP3s + BGM), `build/` (QA contact sheets & checkpoints), `scripts/` (ignored by Drive watcher)
-- **`final/`** (ONLY folder auto-uploaded to Google Drive!)
+## 1. Scalable Per-Video Folder Structure (`./google_flow/` — 30+ Videos/Month) & 4-Stage Human-in-the-Loop Pipeline
+Isolate every Google Flow story/video inside its own dedicated dated folder **`./google_flow/<YYYY-MM>_<video_slug>/`** (keeping reusable channel BGM/sheets in `./google_flow/_shared_assets/` and NEVER mixing with Motion Studio's `./output/`):
+- **Stage 1**: `script.md` (full script organized Scene → Part by Part for every line of dialogue/narration), `bible.json`, `production_manifest.json` (live UI tracker)
+- **Stage 2 (Parallel FREE Images + Permanent QA — NEVER DELETE!)**: `ingredients/` (`char_*.jpg`, `env_*.jpg`, `sXX_pYY_start.jpg` — kept permanently!) and **`qa/`** (`qa_characters_env.jpg`, `qa_sXX_starts.jpg`, `qa_sXX_videos.jpg` — kept permanently, NEVER deleted!)
+- **Stage 3 (Mandatory User Review Gate)**: STOP after Stage 2 images + QA are saved in `ingredients/` and `qa/` and wait for explicit user approval BEFORE launching ANY paid video generation!
+- **Stage 4 (Parallel Video Generation)**: `clips/` (raw 8s Flow `.mp4` clips), `audio/` (ElevenLabs narrator MP3s + BGM), `build/` (temp checkpoints), `scripts/`, and **`final/`** (ONLY folder auto-uploaded to Google Drive!)
 
 Before generating any scene batch inside a Google Flow project, ensure all master reference sheets are uploaded/present in the project library and cleanly named (ask Flow Agent to rename if needed) so `@` tagging works unambiguously:
 - Characters: `@char_<name>` (e.g., `@char_raghu`, `@char_meera`, `@char_seth_lalchand`, `@char_montu`)
@@ -37,7 +36,7 @@ Before generating any scene batch inside a Google Flow project, ensure all maste
    - Ordered shot list for all scene parts (`Part X.1` through `Part X.6`) with varied cinematic camera angles (`Wide Establishing`, `Medium Two-Shot`, `Over-The-Shoulder`, `Side Tracking`, `Low-Angle`, `Close-Up`).
 4. **Chunking Rule**: If Flow Agent shows `"Something went wrong"` on a 6-image batch, DO NOT spam Retry — immediately split into **2 waves of 3 images** (`Parts X.1–X.3`, then `Parts X.4–X.6`), or toggle Flow Agent OFF and queue 3 parallel direct `Image` (`x1`) calls attaching the canonical sheets.
 5. Download every start frame via `POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/collect-images-batch` (`0` cr) into `./google_flow/<YYYY-MM>_<video_slug>/ingredients/sXX_pYY_start.jpg`.
-6. **Mandatory Pre-Video Contact-Sheet QA (`0` cr)**: Stitch all 6 start frames into `./google_flow/<YYYY-MM>_<video_slug>/build/qa_sXX_starts.jpg` and inspect via `read_file` against the **6-Point Character & Word-by-Word QA Checklist** (Section 4). Regenerate any drifted start frame for FREE before animating.
+6. **Mandatory Permanent Image QA (`0` cr) & User Review Gate**: Stitch all start frames permanently into `./google_flow/<YYYY-MM>_<video_slug>/qa/qa_sXX_starts.jpg` (**NEVER delete `ingredients/` or `qa/`!**), inspect via `read_file` against the **6-Point Character & Word-by-Word QA Checklist** (Section 4), regenerate any drifted frame for FREE, and **STOP for explicit user review/approval BEFORE launching Stage 4 paid video generation!**
 
 ## 3. Phase 2 — Turbo Overlapped 2-Tab & 4-Slot Parallel Video Pipeline (Target: 7–9 min/scene)
 1. **Hard Credit & Settings Gate (NON-NEGOTIABLE)**:

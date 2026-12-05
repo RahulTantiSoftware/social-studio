@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const VIDEO_EXTS = new Set([".mp4"]);
 const IGNORED_NAME_REGEX = /^(?:ref(?:_reel)?\.mp4|recording_\d+\.mp4|s\d{2}_p\d{2}(?:[_.-]|$))|(?:backup|vo_only|partial|preview|temp|tmp|raw_scene|raw_|_subbed|silent|no_audio|unmuxed|concat|draft|test_clip|scene_\d+|part_\d+)|(?:\s*-\s*copy(?:\s*\(\d+\))?|_copy)\.mp4$|\.f\d+\.mp4$/i;
-const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|_flow_ingredients|_shared_assets|flow_scenes|ingredients|clips|audio|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|temp_refs|tmp_refs|build|temp|tmp|cache|frames|renders|staging|scripts|manim_media|videos|\.)/i;
+const IGNORED_DIR_REGEX = /^(?:_?ref|_attachments|_flow_ingredients|_shared_assets|flow_scenes|ingredients|clips|audio|qa|media|partial_movie_files|__pycache__|viral_video_analysis|scene\d+_assets|temp_refs|tmp_refs|build|temp|tmp|cache|frames|renders|staging|scripts|manim_media|videos|\.)/i;
 const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
 const MAX_VIDEOS_PER_CONV = 100;
 const FILE_SETTLE_MS = 5000;
