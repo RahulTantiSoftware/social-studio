@@ -153,7 +153,10 @@ public class SocialAccountController {
                 response.sendRedirect(frontend + "/?tab=social" + resolvedStudio + "&pick=" + URLEncoder.encode(outcome.pendingPickId(), StandardCharsets.UTF_8));
             } else {
                 if (p == SocialAccount.Platform.GOOGLE_DRIVE) {
-                    connectorHubService.requestMediaRescan();
+                    String ownerId = outcome.connectedAccount() != null && outcome.connectedAccount().getUser() != null
+                            ? outcome.connectedAccount().getUser().getId()
+                            : null;
+                    connectorHubService.requestMediaRescanForUser(ownerId);
                 }
                 response.sendRedirect(frontend + "/?tab=social" + resolvedStudio + "&connected=" + p.name());
             }
@@ -218,7 +221,7 @@ public class SocialAccountController {
                 targetScope
         );
         if (req.platform() == SocialAccount.Platform.GOOGLE_DRIVE) {
-            connectorHubService.requestMediaRescan();
+            connectorHubService.requestMediaRescanForUser(user.getId());
         }
         return SocialAccountDto.from(saved);
     }

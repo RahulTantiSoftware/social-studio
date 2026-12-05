@@ -1,5 +1,6 @@
 package com.socialstudio.server.api;
 
+import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.MediaAsset;
 import com.socialstudio.server.domain.SocialAccount;
@@ -145,6 +146,7 @@ public class MediaController {
     private final GoogleDriveStorageService googleDriveStorageService;
     private final SocialOAuthService oauthService;
     private final SseHubService sseHubService;
+    private final ConnectorHubService connectorHubService;
     private final Map<String, Instant> lastAutoDriveSync = new ConcurrentHashMap<>();
 
     public MediaController(
@@ -155,7 +157,8 @@ public class MediaController {
             R2StorageService r2StorageService,
             GoogleDriveStorageService googleDriveStorageService,
             SocialOAuthService oauthService,
-            SseHubService sseHubService
+            SseHubService sseHubService,
+            ConnectorHubService connectorHubService
     ) {
         this.mediaAssetRepository = mediaAssetRepository;
         this.publishJobRepository = publishJobRepository;
@@ -165,6 +168,7 @@ public class MediaController {
         this.googleDriveStorageService = googleDriveStorageService;
         this.oauthService = oauthService;
         this.sseHubService = sseHubService;
+        this.connectorHubService = connectorHubService;
     }
 
     @PostMapping("/presign-upload")
@@ -489,6 +493,8 @@ public class MediaController {
         }
         lastAutoDriveSync.put(user.getId(), Instant.now());
         int imported = syncUserVideosFromDrive(user, scopeParam);
+        // Also trigger an immediate worker rescan so any local PC videos waiting for this Drive start uploading right away!
+        boolean rescanSent = connectorHubService.requestMediaRescanForUser(user.getId());
         List<MediaAssetDto> all = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId())
                 .stream()
                 .map(m -> MediaAssetDto.from(m, r2StorageService))
@@ -496,6 +502,7 @@ public class MediaController {
         return Map.of(
                 "importedCount", imported,
                 "totalVideos", all.size(),
+                "rescanTriggered", rescanSent,
                 "videos", all
         );
     }

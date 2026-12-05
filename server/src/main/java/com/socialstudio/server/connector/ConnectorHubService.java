@@ -95,6 +95,7 @@ public class ConnectorHubService {
     private final AtomicReference<WebSocketSession> activeSession = new AtomicReference<>();
     private final AtomicReference<String> activePcName = new AtomicReference<>("Main-PC");
     private final AtomicReference<Instant> lastSeenAt = new AtomicReference<>();
+    private final AtomicReference<Instant> connectedAt = new AtomicReference<>();
     private final AtomicReference<ElevenLabsQuotaDto> latestElevenLabsQuota = new AtomicReference<>();
     private final AtomicReference<List<ElevenLabsVoiceDto>> cachedElevenLabsVoices = new AtomicReference<>(List.of());
     private final AtomicReference<String> voicesFetchedAt = new AtomicReference<>(null);
@@ -146,7 +147,9 @@ public class ConnectorHubService {
 
     public void onConnected(WebSocketSession session) {
         activeSession.set(session);
-        lastSeenAt.set(Instant.now());
+        Instant now = Instant.now();
+        lastSeenAt.set(now);
+        connectedAt.set(now);
         log.info("PC Connector WebSocket connected: {}", session.getId());
     }
 
@@ -821,26 +824,36 @@ public class ConnectorHubService {
             return Map.of();
         }
         boolean alreadyInDrive = existing != null && GoogleDriveStorageService.isDriveKey(existing.getR2VideoKey());
+        String targetDriveId = driveOpt.map(SocialAccount::getId).orElse(null);
+        boolean sameDriveTarget = existing != null
+                && (targetDriveId == null || Objects.equals(existing.getDriveAccountId(), targetDriveId));
         Instant generatedAt = (fileModifiedAtMs != null && fileModifiedAtMs > 0)
                 ? Instant.ofEpochMilli(fileModifiedAtMs)
                 : Instant.now();
 
-        // Prevent duplicate concurrent Google Drive upload sessions while an identical file is already uploading
-        // (allow up to 30 min for large 500MB-2GB 15-scene long-form resumable chunked uploads!)
+        // Prevent duplicate concurrent Google Drive upload sessions while an identical file is genuinely uploading
+        // in THIS active worker session on the SAME target Drive (never let a stale UPLOADING row from a prior
+        // worker restart or an older Drive account block uploading to a newly connected Google Flow Drive!).
         long inFlightWindowSec = (fileSizeBytes != null && fileSizeBytes > 100L * 1024 * 1024) ? 1800L : 180L;
+        Instant sessionStarted = connectedAt.get();
+        boolean startedInCurrentSession = existing != null
+                && existing.getUpdatedAt() != null
+                && (sessionStarted == null || !existing.getUpdatedAt().isBefore(sessionStarted));
         if (existing != null
                 && existing.getSyncStatus() == MediaAsset.SyncStatus.UPLOADING
+                && sameDriveTarget
+                && startedInCurrentSession
                 && Objects.equals(existing.getFileSizeBytes(), fileSizeBytes)
-                && existing.getUpdatedAt() != null
                 && existing.getUpdatedAt().isAfter(Instant.now().minusSeconds(inFlightWindowSec))) {
             log.info("Skipping duplicate in-flight upload init for {} ({})", extractFileName(localFilePath), existing.getId());
             return Map.of();
         }
 
-        // If user connected Google Drive and this video was previously only in R2, re-upload to Google Drive!
+        // If user connected a new/separate Google Drive (e.g. Google Flow Drive) and this video was previously
+        // only in R2 or on a different Drive account, automatically upload it to the target Google Drive!
         if (existing != null
                 && existing.getSyncStatus() == MediaAsset.SyncStatus.READY
-                && (driveOpt.isEmpty() || alreadyInDrive)
+                && (driveOpt.isEmpty() || (alreadyInDrive && sameDriveTarget))
                 && (fileSizeBytes == null
                     || Objects.equals(existing.getFileSizeBytes(), fileSizeBytes))) {
             // Backfill missing metadata fields AND sync real file generation timestamp to DB
@@ -881,6 +894,8 @@ public class ConnectorHubService {
             String baseName = extractFileName(localFilePath);
             String thumbName = baseName.replaceAll("\\.[^.]+$", "") + "_thumb.jpg";
             try {
+                log.info("Initiating {} Google Drive upload for {} (@{}, drive={})",
+                        targetStudioScope, baseName, conv.getUser().getUsername(), driveAcc.getAccountName());
                 String videoPutUrl = googleDriveStorageService.initiateResumableUpload(driveAcc, baseName, "video/mp4");
                 String thumbPutUrl = googleDriveStorageService.initiateResumableUpload(driveAcc, thumbName, "image/jpeg");
                 asset.setStorageProvider("GOOGLE_DRIVE");
@@ -1130,6 +1145,26 @@ public class ConnectorHubService {
 
     public boolean requestMediaRescan() {
         return sendToConnector(Map.of("type", "media.rescan"));
+    }
+
+    @Transactional
+    public boolean requestMediaRescanForUser(String userId) {
+        if (userId != null && !userId.isBlank()) {
+            List<MediaAsset> assets = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(userId);
+            int resetCount = 0;
+            for (MediaAsset a : assets) {
+                if (a.getSyncStatus() == MediaAsset.SyncStatus.UPLOADING
+                        || a.getSyncStatus() == MediaAsset.SyncStatus.FAILED) {
+                    a.setSyncStatus(MediaAsset.SyncStatus.PENDING);
+                    mediaAssetRepository.save(a);
+                    resetCount++;
+                }
+            }
+            if (resetCount > 0) {
+                log.info("Reset {} pending/stuck MediaAsset(s) for user {} before triggering worker media.rescan", resetCount, userId);
+            }
+        }
+        return requestMediaRescan();
     }
 
     private String cleanUserTranscriptContent(String raw) {

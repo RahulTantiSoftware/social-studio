@@ -436,6 +436,14 @@ class FlowStudioIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reachable").value(false));
 
+        // Verify requestMediaRescanForUser resets stuck UPLOADING rows back to PENDING cleanly
+        var stuckAsset = mediaAssetRepository.findById(mediaId3).orElseThrow();
+        stuckAsset.setSyncStatus(com.socialstudio.server.domain.MediaAsset.SyncStatus.UPLOADING);
+        mediaAssetRepository.save(stuckAsset);
+        connectorHubService.requestMediaRescanForUser(userId);
+        assertThat(mediaAssetRepository.findById(mediaId3).orElseThrow().getSyncStatus())
+                .isEqualTo(com.socialstudio.server.domain.MediaAsset.SyncStatus.PENDING);
+
         // Non-Flow creator MUST receive 403 Forbidden if attempting to connect a FLOW social account
         mockMvc.perform(post("/api/admin/users")
                         .header("Authorization", "Bearer " + adminToken)
