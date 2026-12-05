@@ -807,7 +807,19 @@ public class ConnectorHubService {
                 || normIncoming.contains("/flow_videos/");
         String targetStudioScope = isFlowUpload ? SocialAccount.SCOPE_FLOW : SocialAccount.SCOPE_MOTION;
 
-        Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccount(conv.getUser().getId(), targetStudioScope);
+        // STRICT STUDIO DRIVE SEPARATION:
+        // Google Flow long videos upload strictly to the Google Flow Drive (Social -> Google Flow tab),
+        // and Motion Studio Shorts upload strictly to the Motion Studio Drive (Social -> Motion Studio tab).
+        // Never dump a 500MB-2GB Flow long video into Motion's Drive when Flow Drive isn't connected yet!
+        Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccountStrict(conv.getUser().getId(), targetStudioScope);
+        if (driveOpt.isEmpty() && !googleDriveStorageService.findAllDriveAccounts(conv.getUser().getId()).isEmpty()) {
+            log.info("Waiting for dedicated {} Google Drive (Social -> {} tab) before uploading {} for @{}",
+                    targetStudioScope,
+                    SocialAccount.SCOPE_FLOW.equals(targetStudioScope) ? "Google Flow" : "Motion Studio",
+                    extractFileName(localFilePath),
+                    conv.getUser().getUsername());
+            return Map.of();
+        }
         boolean alreadyInDrive = existing != null && GoogleDriveStorageService.isDriveKey(existing.getR2VideoKey());
         Instant generatedAt = (fileModifiedAtMs != null && fileModifiedAtMs > 0)
                 ? Instant.ofEpochMilli(fileModifiedAtMs)
@@ -1114,6 +1126,10 @@ public class ConnectorHubService {
                 "type", "transcript.replay",
                 "conversationId", agyConversationId.trim()
         ));
+    }
+
+    public boolean requestMediaRescan() {
+        return sendToConnector(Map.of("type", "media.rescan"));
     }
 
     private String cleanUserTranscriptContent(String raw) {

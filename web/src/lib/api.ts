@@ -796,7 +796,10 @@ export const mediaApi = {
         ? `/api/media/storage/status?scope=${encodeURIComponent(scope)}`
         : "/api/media/storage/status"
     ),
-  list: () => apiFetch<MediaAssetDto[]>("/api/media"),
+  list: (scope?: StudioScope) =>
+    apiFetch<MediaAssetDto[]>(
+      scope ? `/api/media?scope=${encodeURIComponent(scope)}` : "/api/media"
+    ),
   presignUpload: (payload: {
     fileName: string;
     conversationId?: string;
@@ -815,14 +818,16 @@ export const mediaApi = {
     }),
   remove: (id: string) =>
     apiFetch<void>(`/api/media/${id}`, { method: "DELETE" }),
-  cleanDrive: (keepLatest: number) =>
+  cleanDrive: (keepLatest: number, scope?: StudioScope) =>
     apiFetch<CleanDriveResultDto>("/api/media/storage/clean", {
       method: "POST",
-      body: JSON.stringify({ keepLatest }),
+      body: JSON.stringify(scope ? { keepLatest, scope } : { keepLatest }),
     }),
-  syncDrive: () =>
+  syncDrive: (scope?: StudioScope) =>
     apiFetch<{ importedCount: number; totalVideos: number; videos: MediaAssetDto[] }>(
-      "/api/media/sync-drive",
+      scope
+        ? `/api/media/sync-drive?scope=${encodeURIComponent(scope)}`
+        : "/api/media/sync-drive",
       { method: "POST" }
     ),
 };

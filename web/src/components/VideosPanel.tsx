@@ -12,6 +12,7 @@ import {
   SocialAccountDto,
   SocialPlatform,
   StorageStatusDto,
+  type StudioScope,
 } from "@/lib/api";
 import {
   Film,
@@ -249,6 +250,8 @@ export function VideosPanel({
   isAdmin?: boolean;
   flowStudioEnabled?: boolean;
 }) {
+  const [activeStudio, setActiveStudio] = useState<StudioScope>("MOTION");
+  const effectiveStudio: StudioScope = flowStudioEnabled ? activeStudio : "MOTION";
   const [videos, setVideos] = useState<MediaAssetDto[]>([]);
   const [accounts, setAccounts] = useState<SocialAccountDto[]>([]);
   const [jobs, setJobs] = useState<PublishJobDto[]>([]);
@@ -256,6 +259,12 @@ export function VideosPanel({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!flowStudioEnabled) {
+      setActiveStudio("MOTION");
+    }
+  }, [flowStudioEnabled]);
 
   // Video Player modal state
   const [playingVideo, setPlayingVideo] = useState<MediaAssetDto | null>(null);
@@ -351,14 +360,18 @@ export function VideosPanel({
     setError(null);
     setChatNotice(null);
     try {
-      const res = await mediaApi.syncDrive();
+      const res = await mediaApi.syncDrive(
+        flowStudioEnabled ? effectiveStudio : undefined
+      );
       if (Array.isArray(res.videos)) {
         setVideos(res.videos);
       }
+      const studioLabel =
+        effectiveStudio === "FLOW" ? "Google Flow Drive" : "Motion Studio Drive";
       setChatNotice(
         res.importedCount > 0
-          ? `Restored ${res.importedCount} video${res.importedCount === 1 ? "" : "s"} from Google Drive!`
-          : `Google Drive synced (${res.totalVideos} video${res.totalVideos === 1 ? "" : "s"} in library).`
+          ? `Restored ${res.importedCount} video${res.importedCount === 1 ? "" : "s"} from ${studioLabel}!`
+          : `${studioLabel} synced.`
       );
       await loadAll(true);
     } catch (err) {
@@ -368,13 +381,13 @@ export function VideosPanel({
     }
   }
 
-  async function loadAll(silent = false) {
+  async function loadAll(silent = false, targetScope: StudioScope = effectiveStudio) {
     if (!silent) setLoading(true);
     setRefreshing(true);
     setError(null);
     try {
       const [stRes, listRes, accsRes, jobRes] = await Promise.allSettled([
-        mediaApi.storageStatus(),
+        mediaApi.storageStatus(flowStudioEnabled ? targetScope : undefined),
         mediaApi.list(),
         socialApi.accounts(),
         publishApi.listJobs(),
@@ -400,18 +413,32 @@ export function VideosPanel({
   }
 
   useEffect(() => {
-    loadAll(videos.length > 0 && refreshSignal > 0);
+    loadAll(videos.length > 0 && refreshSignal > 0, effectiveStudio);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshSignal]);
+  }, [refreshSignal, effectiveStudio, flowStudioEnabled]);
 
-  // Sort strictly by real file generation timestamp (newest first)
+  const motionVideosCount = useMemo(
+    () => videos.filter((v) => (v.studioScope === "FLOW" ? "FLOW" : "MOTION") === "MOTION").length,
+    [videos]
+  );
+  const flowVideosCount = useMemo(
+    () => videos.filter((v) => v.studioScope === "FLOW").length,
+    [videos]
+  );
+
+  // Sort strictly by real file generation timestamp (newest first), filtered to active studio tab
   const sortedVideos = useMemo(() => {
-    return [...videos].sort((a, b) => {
+    const filtered = flowStudioEnabled
+      ? videos.filter(
+          (v) => (v.studioScope === "FLOW" ? "FLOW" : "MOTION") === effectiveStudio
+        )
+      : videos;
+    return [...filtered].sort((a, b) => {
       const ta = new Date(a.createdAt).getTime();
       const tb = new Date(b.createdAt).getTime();
       return tb - ta;
     });
-  }, [videos]);
+  }, [videos, flowStudioEnabled, effectiveStudio]);
 
   const latestVideo = sortedVideos[0] ?? null;
   const olderVideos = sortedVideos.slice(1);
@@ -599,11 +626,18 @@ export function VideosPanel({
     setCleaningDrive(true);
     setError(null);
     try {
-      const res = await mediaApi.cleanDrive(keepLatest);
+      const res = await mediaApi.cleanDrive(
+        keepLatest,
+        flowStudioEnabled ? effectiveStudio : undefined
+      );
       if (res.storage) setStorage(res.storage);
       setCleanModalOpen(false);
       setChatNotice(
-        `Cleaned ${res.deletedVideos} video${
+        `Cleaned ${res.deletedVideos} ${
+          flowStudioEnabled && effectiveStudio === "FLOW"
+            ? "Google Flow "
+            : ""
+        }video${
           res.deletedVideos === 1 ? "" : "s"
         } from Google Drive — freed ${formatBytesPrecise(res.freedBytes)}.`
       );
@@ -772,8 +806,62 @@ export function VideosPanel({
 
   return (
     <div className="space-y-4">
-      {/* Premium Google Drive Storage Card — Zero Text Wrapping */}
-      <div className="rounded-2xl border border-zinc-800/90 bg-gradient-to-br from-zinc-900 via-zinc-900/95 to-indigo-950/35 p-3.5 shadow-sm">
+      {/* Dual-Studio Video Library Tabs (Shown ONLY when Google Flow Studio is enabled) */}
+      {flowStudioEnabled && (
+        <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveStudio("MOTION")}
+            className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
+              effectiveStudio === "MOTION"
+                ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/30"
+                : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+            }`}
+          >
+            <Film className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Motion Studio</span>
+            <span
+              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                effectiveStudio === "MOTION"
+                  ? "bg-white/20 text-white"
+                  : "bg-zinc-800 text-zinc-400"
+              }`}
+            >
+              {motionVideosCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveStudio("FLOW")}
+            className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
+              effectiveStudio === "FLOW"
+                ? "bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-sm shadow-violet-600/30"
+                : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Google Flow</span>
+            <span
+              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                effectiveStudio === "FLOW"
+                  ? "bg-white/20 text-white"
+                  : "bg-zinc-800 text-zinc-400"
+              }`}
+            >
+              {flowVideosCount}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Premium Google Drive Storage Card — Scoped Per Studio */}
+      <div
+        className={`rounded-2xl border bg-gradient-to-br p-3.5 shadow-sm ${
+          flowStudioEnabled && effectiveStudio === "FLOW"
+            ? "border-violet-500/30 from-zinc-900 via-zinc-900/95 to-violet-950/35"
+            : "border-zinc-800/90 from-zinc-900 via-zinc-900/95 to-indigo-950/35"
+        }`}
+      >
         {/* Row 1: Drive Identity + Refresh */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -792,12 +880,19 @@ export function VideosPanel({
             </div>
             <div className="min-w-0">
               <div className="truncate text-xs font-bold text-white">
-                {storage?.provider || "Google Drive"}
+                {flowStudioEnabled
+                  ? effectiveStudio === "FLOW"
+                    ? "Google Flow • Google Drive (Long Videos)"
+                    : "Motion Studio • Google Drive"
+                  : storage?.provider || "Google Drive"}
               </div>
               <div className="truncate text-[11px] text-zinc-400">
                 {storage?.reachable
                   ? storage?.bucket || "Connected"
-                  : storage?.error || "Connect Google Drive in Social tab"}
+                  : storage?.error ||
+                    (effectiveStudio === "FLOW"
+                      ? "Connect a separate Google Drive in Social -> Google Flow tab"
+                      : "Connect Google Drive in Social tab")}
               </div>
             </div>
           </div>
@@ -926,11 +1021,16 @@ export function VideosPanel({
             <Film className="h-6 w-6" />
           </div>
           <div className="text-sm font-semibold text-white">
-            No generated videos yet
+            {flowStudioEnabled && effectiveStudio === "FLOW"
+              ? "No Google Flow long videos yet"
+              : "No generated videos yet"}
           </div>
           <p className="mx-auto mt-1.5 max-w-xs text-xs leading-relaxed text-zinc-400">
-            Generate a video in Chats — it automatically saves metadata in DB,
-            uploads to your Google Drive, and appears here.
+            {flowStudioEnabled && effectiveStudio === "FLOW"
+              ? storage?.reachable
+                ? "Generate a long video in Google Flow chat — it automatically uploads to your dedicated Google Flow Drive and appears here."
+                : "Connect a separate Google Drive under Social → Google Flow tab first so all Google Flow long videos upload to their own Drive."
+              : "Generate a video in Chats — it automatically saves metadata in DB, uploads to your Google Drive, and appears here."}
           </p>
           {storage?.reachable && (
             <button
@@ -1411,8 +1511,14 @@ export function VideosPanel({
                 },
                 {
                   keep: 0,
-                  title: "Clean All Studio Videos",
-                  desc: "Delete every synced video from Drive & DB",
+                  title:
+                    flowStudioEnabled && effectiveStudio === "FLOW"
+                      ? "Clean All Google Flow Videos"
+                      : "Clean All Studio Videos",
+                  desc:
+                    flowStudioEnabled && effectiveStudio === "FLOW"
+                      ? "Delete synced Google Flow videos from Flow Drive & DB"
+                      : "Delete every synced video from Drive & DB",
                 },
               ].map((opt) => {
                 const targetVideos = sortedVideos.slice(opt.keep);

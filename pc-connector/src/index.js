@@ -504,6 +504,19 @@ function connect() {
       replayConversationTranscript(msg.conversationId);
     }
 
+    if (msg.type === "media.rescan") {
+      console.log("[media] Server requested immediate media rescan (e.g. new Google Drive connected)");
+      resetReportedMedia();
+      scanLinkedMedia(
+        BRAIN_DIR,
+        linkedOffsets.keys(),
+        sendJson,
+        CLI_BRAIN_DIR,
+        getMappedCliSession,
+        isChannelBusy
+      ).catch(() => {});
+    }
+
     if (msg.type === "tts.quota_request") {
       pushElevenLabsQuota(true).catch(() => {});
     }

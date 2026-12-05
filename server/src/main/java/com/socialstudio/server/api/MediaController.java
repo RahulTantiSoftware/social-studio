@@ -239,11 +239,13 @@ public class MediaController {
         }
         out.put("reachable", false);
         out.put("bucket", "");
-        out.put("error", "Connect Google Drive in the Social tab to store & review videos");
+        out.put("error", SocialAccount.SCOPE_FLOW.equals(targetScope)
+                ? "Connect a separate Google Drive in Social -> Google Flow tab for long videos"
+                : "Connect Google Drive in Social -> Motion Studio tab to store & review videos");
         return out;
     }
 
-    public record CleanDriveRequest(Integer keepLatest) {}
+    public record CleanDriveRequest(Integer keepLatest, String scope) {}
 
     @PostMapping("/storage/clean")
     @Transactional
@@ -252,7 +254,15 @@ public class MediaController {
             @RequestBody(required = false) CleanDriveRequest req
     ) {
         int keepLatest = req != null && req.keepLatest() != null ? Math.max(0, req.keepLatest()) : 0;
+        String scopeParam = req != null && req.scope() != null && !req.scope().isBlank()
+                ? SocialAccount.normalizeScope(req.scope())
+                : null;
         List<MediaAsset> all = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+        if (scopeParam != null) {
+            all = all.stream()
+                    .filter(a -> scopeParam.equals(a.resolveStudioScope()))
+                    .toList();
+        }
 
         int deletedVideos = 0;
         int deletedDriveFiles = 0;
@@ -282,7 +292,7 @@ public class MediaController {
         out.put("deletedDriveFiles", deletedDriveFiles);
         out.put("freedBytes", freedBytes);
         out.put("remainingVideos", Math.min(keepLatest, all.size()));
-        out.put("storage", storageStatus(user, null));
+        out.put("storage", storageStatus(user, scopeParam));
         return out;
     }
 
@@ -428,7 +438,10 @@ public class MediaController {
     }
 
     @GetMapping
-    public List<MediaAssetDto> listMedia(@AuthenticationPrincipal User user) {
+    public List<MediaAssetDto> listMedia(
+            @AuthenticationPrincipal User user,
+            @RequestParam(required = false) String scope
+    ) {
         List<MediaAsset> list = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
         Instant staleCutoff = Instant.now().minusSeconds(60);
         boolean hasStuckUpload = list.stream().anyMatch(m ->
@@ -440,7 +453,7 @@ public class MediaController {
             if (last == null || last.isBefore(Instant.now().minusSeconds(cooldownSec))) {
                 lastAutoDriveSync.put(user.getId(), Instant.now());
                 try {
-                    int imported = syncUserVideosFromDrive(user);
+                    int imported = syncUserVideosFromDrive(user, null);
                     if (imported > 0) {
                         list = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
                     }
@@ -449,16 +462,33 @@ public class MediaController {
                 }
             }
         }
+        if (scope != null && !scope.isBlank()) {
+            String targetScope = SocialAccount.normalizeScope(scope);
+            list = list.stream().filter(m -> targetScope.equals(m.resolveStudioScope())).toList();
+        }
         return list.stream().map(m -> MediaAssetDto.from(m, r2StorageService)).toList();
     }
 
     @PostMapping("/sync-drive")
-    public Map<String, Object> syncFromDrive(@AuthenticationPrincipal User user) {
-        if (googleDriveStorageService.findAllDriveAccounts(user.getId()).isEmpty()) {
+    public Map<String, Object> syncFromDrive(
+            @AuthenticationPrincipal User user,
+            @RequestParam(required = false) String scope
+    ) {
+        String scopeParam = (scope != null && !scope.isBlank()) ? SocialAccount.normalizeScope(scope) : null;
+        if (scopeParam != null) {
+            if (googleDriveStorageService.findDriveAccountStrict(user.getId(), scopeParam).isEmpty()) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        SocialAccount.SCOPE_FLOW.equals(scopeParam)
+                                ? "Connect Google Drive in Social -> Google Flow tab first"
+                                : "Connect Google Drive in Social -> Motion Studio tab first"
+                );
+            }
+        } else if (googleDriveStorageService.findAllDriveAccounts(user.getId()).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Connect Google Drive in the Social tab first");
         }
         lastAutoDriveSync.put(user.getId(), Instant.now());
-        int imported = syncUserVideosFromDrive(user);
+        int imported = syncUserVideosFromDrive(user, scopeParam);
         List<MediaAssetDto> all = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId())
                 .stream()
                 .map(m -> MediaAssetDto.from(m, r2StorageService))
@@ -470,8 +500,10 @@ public class MediaController {
         );
     }
 
-    private int syncUserVideosFromDrive(User user) {
-        List<SocialAccount> driveAccounts = googleDriveStorageService.findAllDriveAccounts(user.getId());
+    private int syncUserVideosFromDrive(User user, String scopeOrNull) {
+        List<SocialAccount> driveAccounts = scopeOrNull != null
+                ? googleDriveStorageService.findDriveAccountStrict(user.getId(), scopeOrNull).map(List::of).orElse(List.of())
+                : googleDriveStorageService.findAllDriveAccounts(user.getId());
         if (driveAccounts.isEmpty()) return 0;
 
         List<MediaAsset> existing = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());

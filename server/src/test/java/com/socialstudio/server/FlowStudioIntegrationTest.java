@@ -376,6 +376,66 @@ class FlowStudioIntegrationTest {
         assertThat(googleDriveStorageService.findDriveAccount(userId, "MOTION").orElseThrow().getAccountName())
                 .isEqualTo("motion@gmail.com");
 
+        // Scoped storage status & scoped media listing strictly separate Motion Drive vs Google Flow Drive!
+        mockMvc.perform(get("/api/media/storage/status?scope=MOTION")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.studioScope").value("MOTION"))
+                .andExpect(jsonPath("$.reachable").value(true))
+                .andExpect(jsonPath("$.bucket").value("motion@gmail.com"));
+        mockMvc.perform(get("/api/media/storage/status?scope=FLOW")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.studioScope").value("FLOW"))
+                .andExpect(jsonPath("$.reachable").value(true))
+                .andExpect(jsonPath("$.bucket").value("flowstories@gmail.com"));
+        mockMvc.perform(get("/api/media?scope=FLOW")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].studioScope").value("FLOW"));
+        mockMvc.perform(get("/api/media?scope=MOTION")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        // Strict separate-Drive upload protection: if a creator has ONLY Motion Drive connected (no Flow Drive yet),
+        // a Flow long video MUST NOT leak into Motion Drive (waits until Flow Drive is connected!)
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"strict_drive_user\",\"password\":\"secret123\",\"channelName\":\"StrictDrive\"}"))
+                .andExpect(status().isCreated());
+        String strictUserId = userRepository.findByUsername("strict_drive_user").orElseThrow().getId();
+        mockMvc.perform(patch("/api/admin/users/" + strictUserId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"flowStudioEnabled\":true}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/conversations/link")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agyConversationId\":\"strict-base-99\",\"title\":\"Strict Video\",\"userId\":\"" + strictUserId + "\"}"))
+                .andExpect(status().isCreated());
+        String strictToken = login("strict_drive_user", "secret123");
+        // Connect ONLY Motion Drive (no Flow Drive yet)
+        mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + strictToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"GOOGLE_DRIVE\",\"platformAccountId\":\"drv-s-m\",\"accountName\":\"strictmotion@gmail.com\",\"accessToken\":\"tok-sm\",\"studioScope\":\"MOTION\"}"))
+                .andExpect(status().isCreated());
+        // Flow long video MUST wait (empty map) rather than dumping into Motion Drive!
+        Map<String, Object> blockedFlowUp = connectorHubService.registerDetectedMedia(
+                "flow-video-strict-base-99", "/workspace/StrictDrive/google_flow/2026-12_long_film/final/Long_Film_16x9.mp4",
+                780, "1920x1080", "16:9", 450_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
+        );
+        assertThat(blockedFlowUp).isEmpty();
+        // Flow storage status cleanly reports not reachable until Flow Drive is connected
+        mockMvc.perform(get("/api/media/storage/status?scope=FLOW")
+                        .header("Authorization", "Bearer " + strictToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reachable").value(false));
+
         // Non-Flow creator MUST receive 403 Forbidden if attempting to connect a FLOW social account
         mockMvc.perform(post("/api/admin/users")
                         .header("Authorization", "Bearer " + adminToken)

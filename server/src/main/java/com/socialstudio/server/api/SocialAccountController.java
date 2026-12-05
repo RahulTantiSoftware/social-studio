@@ -1,5 +1,6 @@
 package com.socialstudio.server.api;
 
+import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.SocialAccountRepository;
@@ -61,13 +62,16 @@ public class SocialAccountController {
 
     private final SocialAccountRepository socialAccountRepository;
     private final SocialOAuthService oauthService;
+    private final ConnectorHubService connectorHubService;
 
     public SocialAccountController(
             SocialAccountRepository socialAccountRepository,
-            SocialOAuthService oauthService
+            SocialOAuthService oauthService,
+            ConnectorHubService connectorHubService
     ) {
         this.socialAccountRepository = socialAccountRepository;
         this.oauthService = oauthService;
+        this.connectorHubService = connectorHubService;
     }
 
     @GetMapping("/social/providers")
@@ -148,6 +152,9 @@ public class SocialAccountController {
             if (outcome.pendingPickId() != null) {
                 response.sendRedirect(frontend + "/?tab=social" + resolvedStudio + "&pick=" + URLEncoder.encode(outcome.pendingPickId(), StandardCharsets.UTF_8));
             } else {
+                if (p == SocialAccount.Platform.GOOGLE_DRIVE) {
+                    connectorHubService.requestMediaRescan();
+                }
                 response.sendRedirect(frontend + "/?tab=social" + resolvedStudio + "&connected=" + p.name());
             }
         } catch (Exception e) {
@@ -210,6 +217,9 @@ public class SocialAccountController {
                 Instant.now().plusSeconds(60L * 24 * 3600),
                 targetScope
         );
+        if (req.platform() == SocialAccount.Platform.GOOGLE_DRIVE) {
+            connectorHubService.requestMediaRescan();
+        }
         return SocialAccountDto.from(saved);
     }
 
