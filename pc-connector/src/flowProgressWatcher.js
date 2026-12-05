@@ -8,9 +8,53 @@ import path from "node:path";
  */
 
 const lastSignatureByConv = new Map();
+const manifestDiscoveryCacheByCwd = new Map(); // cwd -> { manifestPath, scannedAt }
+const snapshotCacheByCwd = new Map(); // cwd -> { fingerprint, snapshot }
+const MANIFEST_DISCOVERY_TTL_MS = 30_000;
 
-export function resetReportedFlowProgress() {
-  lastSignatureByConv.clear();
+export function resetReportedFlowProgress(onlyBaseId = null) {
+  if (onlyBaseId) {
+    lastSignatureByConv.delete(onlyBaseId);
+  } else {
+    lastSignatureByConv.clear();
+  }
+}
+
+function statMtimeMsSafe(filePath) {
+  if (!filePath) return 0;
+  try {
+    return Math.floor(fs.statSync(filePath).mtimeMs);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Indexes a single directory in ONE readdirSync + 1 statSync per present file,
+ * eliminating hundreds of redundant 9p/NTFS existsSync/statSync calls on missing parts.
+ */
+function indexDirFiles(dirPath) {
+  const byLowerName = new Map(); // lower filename -> { name, absPath, mtimeMs }
+  const byBaseNoExt = new Map(); // lower basename without ext -> { name, absPath, mtimeMs }
+  const entries = [];
+  if (!dirPath) return { byLowerName, byBaseNoExt, entries };
+  try {
+    for (const dirent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      if (!dirent.isFile()) continue;
+      const absPath = path.join(dirPath, dirent.name);
+      const mtimeMs = statMtimeMsSafe(absPath);
+      const info = { name: dirent.name, absPath, mtimeMs };
+      entries.push(info);
+      const lower = dirent.name.toLowerCase();
+      byLowerName.set(lower, info);
+      const dot = lower.lastIndexOf(".");
+      const stem = dot > 0 ? lower.slice(0, dot) : lower;
+      if (!byBaseNoExt.has(stem)) byBaseNoExt.set(stem, info);
+    }
+  } catch {
+    // directory does not exist yet
+  }
+  return { byLowerName, byBaseNoExt, entries };
 }
 
 function readJsonSafe(filePath) {
@@ -59,13 +103,23 @@ function formatTimeSec(sec) {
 const FLOW_ROOT_DIR_NAMES = new Set(["google_flow", "flow_projects", "flow_stories"]);
 
 function findNewestManifestInWorkspace(cwd) {
-  if (!cwd || !fs.existsSync(cwd)) return null;
+  if (!cwd) return null;
+  const now = Date.now();
+  const cached = manifestDiscoveryCacheByCwd.get(cwd);
+  if (cached && now - cached.scannedAt < MANIFEST_DISCOVERY_TTL_MS) {
+    if (!cached.manifestPath) return null;
+    const mtimeMs = statMtimeMsSafe(cached.manifestPath);
+    if (mtimeMs > 0) return { manifestPath: cached.manifestPath, mtimeMs };
+  }
+  if (!fs.existsSync(cwd)) {
+    manifestDiscoveryCacheByCwd.set(cwd, { manifestPath: null, scannedAt: now });
+    return null;
+  }
   let best = null;
   const considerManifest = (manifestPath) => {
-    if (!fs.existsSync(manifestPath)) return;
-    const st = fs.statSync(manifestPath);
-    if (!best || st.mtimeMs > best.mtimeMs) {
-      best = { manifestPath, mtimeMs: st.mtimeMs };
+    const mtimeMs = statMtimeMsSafe(manifestPath);
+    if (mtimeMs > 0 && (!best || mtimeMs > best.mtimeMs)) {
+      best = { manifestPath, mtimeMs };
     }
   };
   try {
@@ -95,59 +149,91 @@ function findNewestManifestInWorkspace(cwd) {
   } catch {
     return null;
   }
+  manifestDiscoveryCacheByCwd.set(cwd, {
+    manifestPath: best ? best.manifestPath : null,
+    scannedAt: now,
+  });
   return best;
 }
 
 export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning = false) {
   const found = findNewestManifestInWorkspace(cwd);
   if (!found) return null;
+
+  const manifestDir = path.dirname(found.manifestPath);
+  const ingredientsDir = path.join(manifestDir, "ingredients");
+  const qaDir = path.join(manifestDir, "qa");
+  const clipsDir = path.join(manifestDir, "clips");
+  const audioDir = path.join(manifestDir, "audio");
+
+  // Fast 5-stat mtime fingerprint check: returns cached snapshot in ~5ms on WSL2 9p if nothing changed!
+  const baseId = String(flowConversationId || "").replace(/^(?:flow-video-|flow-prompt-|flow-analyze-)/, "");
+  const fingerprint = [
+    found.manifestPath,
+    found.mtimeMs,
+    statMtimeMsSafe(ingredientsDir),
+    statMtimeMsSafe(qaDir),
+    statMtimeMsSafe(clipsDir),
+    statMtimeMsSafe(audioDir),
+    isTurnRunning ? "1" : "0",
+    baseId,
+  ].join("|");
+  const cachedSnap = snapshotCacheByCwd.get(cwd);
+  if (cachedSnap && cachedSnap.fingerprint === fingerprint) {
+    return cachedSnap.snapshot;
+  }
+
   const manifest = readJsonSafe(found.manifestPath);
   if (!manifest || typeof manifest !== "object") return null;
 
-  const manifestDir = path.dirname(found.manifestPath);
-  const resolveAssetPath = (relOrAbs) => {
-    const raw = String(relOrAbs || "").trim();
-    if (!raw) return "";
-    if (path.isAbsolute(raw)) return raw;
-    const fromManifest = path.resolve(manifestDir, raw);
-    if (fs.existsSync(fromManifest)) return fromManifest;
-    return path.resolve(cwd, raw);
-  };
-  const toWorkspaceRelPath = (absPath) => {
-    if (!absPath || !cwd || !fs.existsSync(absPath)) return "";
-    const resolvedCwd = path.resolve(cwd);
+  const resolvedCwd = path.resolve(cwd);
+  const ingredientsIdx = indexDirFiles(ingredientsDir);
+  const qaIdx = indexDirFiles(qaDir);
+  const clipsIdx = indexDirFiles(clipsDir);
+  const audioIdx = indexDirFiles(audioDir);
+
+  const toRelNoStat = (absPath) => {
+    if (!absPath || !cwd) return "";
     const resolvedFile = path.resolve(absPath);
     const rel = path.relative(resolvedCwd, resolvedFile);
     if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return "";
     return rel.split(path.sep).join("/");
   };
-  const getFileMtimeMs = (absPath) => {
-    try {
-      return absPath && fs.existsSync(absPath) ? Math.floor(fs.statSync(absPath).mtimeMs) : null;
-    } catch {
-      return null;
-    }
-  };
-  const findIngredientImage = (explicitRef, fallbackBaseName) => {
-    if (explicitRef) {
-      const resolved = resolveAssetPath(explicitRef);
-      if (resolved && fs.existsSync(resolved)) return resolved;
-    }
-    if (fallbackBaseName) {
-      for (const ext of [".jpg", ".jpeg", ".png", ".webp"]) {
-        const candidate = path.join(manifestDir, "ingredients", `${fallbackBaseName}${ext}`);
-        if (fs.existsSync(candidate)) return candidate;
+
+  const resolveIndexedFile = (relOrAbs, fallbackBaseName, preferIdx = ingredientsIdx) => {
+    const raw = String(relOrAbs || "").trim();
+    if (raw) {
+      const baseLower = path.basename(raw).toLowerCase();
+      if (preferIdx?.byLowerName.has(baseLower)) {
+        return preferIdx.byLowerName.get(baseLower);
+      }
+      if (qaIdx.byLowerName.has(baseLower)) return qaIdx.byLowerName.get(baseLower);
+      if (clipsIdx.byLowerName.has(baseLower)) return clipsIdx.byLowerName.get(baseLower);
+      if (audioIdx.byLowerName.has(baseLower)) return audioIdx.byLowerName.get(baseLower);
+      // Fallback only for non-standard paths outside ingredients/qa/clips/audio
+      if (!/^(?:ingredients|qa|clips|audio)[/\\]/i.test(raw)) {
+        const candidate = path.isAbsolute(raw) ? raw : path.resolve(manifestDir, raw);
+        const mt = statMtimeMsSafe(candidate);
+        if (mt > 0) return { name: path.basename(candidate), absPath: candidate, mtimeMs: mt };
       }
     }
-    return "";
+    if (fallbackBaseName && preferIdx) {
+      const hit = preferIdx.byBaseNoExt.get(String(fallbackBaseName).toLowerCase());
+      if (hit) return hit;
+    }
+    return null;
   };
 
-  const projectRelDir = toWorkspaceRelPath(manifestDir);
+  const projectRelDir = toRelNoStat(manifestDir);
   const bibleRel = manifest.bible_path || manifest.biblePath || "";
-  let biblePath = bibleRel ? resolveAssetPath(bibleRel) : "";
-  if (!biblePath || !fs.existsSync(biblePath)) {
+  let biblePath = bibleRel
+    ? path.isAbsolute(bibleRel)
+      ? bibleRel
+      : path.resolve(manifestDir, bibleRel)
+    : "";
+  if (!biblePath || statMtimeMsSafe(biblePath) === 0) {
     const localBible = path.join(manifestDir, "bible.json");
-    if (fs.existsSync(localBible)) biblePath = localBible;
+    if (statMtimeMsSafe(localBible) > 0) biblePath = localBible;
   }
   const bible = readJsonSafe(biblePath);
 
@@ -169,9 +255,9 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       seenCharIds.add(sheetKey.toLowerCase());
       const sheet = refSheetsObj[sheetKey] || refSheetsObj[k] || null;
       const refPath = sheet?.path || c.reference_sheet || "";
-      const absImg = findIngredientImage(refPath, sheetKey);
-      const imageRelPath = toWorkspaceRelPath(absImg);
-      const imageMtimeMs = getFileMtimeMs(absImg);
+      const imgInfo = resolveIndexedFile(refPath, sheetKey, ingredientsIdx);
+      const imageRelPath = imgInfo ? toRelNoStat(imgInfo.absPath) : "";
+      const imageMtimeMs = imgInfo ? imgInfo.mtimeMs : null;
       const refExists = Boolean(imageRelPath);
       const status = sheet ? normalizeStatus(sheet.status) : refExists ? "done" : "pending";
       characters.push({
@@ -194,8 +280,8 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     for (const [k, s] of Object.entries(refSheetsObj)) {
       if (!k.toLowerCase().startsWith("char_")) continue;
       seenCharIds.add(k.toLowerCase());
-      const absImg = findIngredientImage(s?.path || "", k);
-      const imageRelPath = toWorkspaceRelPath(absImg);
+      const imgInfo = resolveIndexedFile(s?.path || "", k, ingredientsIdx);
+      const imageRelPath = imgInfo ? toRelNoStat(imgInfo.absPath) : "";
       characters.push({
         id: k,
         nameHi: String(s?.name_hi || s?.name_en || k.replace(/^char_/i, "").replace(/_/g, " ")),
@@ -207,42 +293,36 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         forbiddenDrift: [],
         refPath: s?.path || "",
         imageRelPath,
-        imageMtimeMs: getFileMtimeMs(absImg),
+        imageMtimeMs: imgInfo ? imgInfo.mtimeMs : null,
         status: normalizeStatus(s?.status),
         qaPassed: Boolean(s?.qa_passed ?? Boolean(imageRelPath)),
       });
     }
   }
   // Also auto-discover any char_*.jpg/png in ingredients/ not listed in bible.json
-  const ingredientsDir = path.join(manifestDir, "ingredients");
-  if (fs.existsSync(ingredientsDir)) {
-    try {
-      for (const entry of fs.readdirSync(ingredientsDir, { withFileTypes: true })) {
-        if (!entry.isFile() || !/^char_.*\.(jpg|jpeg|png|webp)$/i.test(entry.name)) continue;
-        const baseId = entry.name.replace(/\.[^.]+$/, "");
-        if (seenCharIds.has(baseId.toLowerCase())) continue;
-        seenCharIds.add(baseId.toLowerCase());
-        const absImg = path.join(ingredientsDir, entry.name);
-        const imageRelPath = toWorkspaceRelPath(absImg);
-        if (!imageRelPath) continue;
-        const label = baseId.replace(/^char_/i, "").replace(/_/g, " ");
-        characters.push({
-          id: baseId,
-          nameHi: label,
-          nameEn: label,
-          role: "Character Sheet",
-          faceHairLock: "",
-          wardrobeLock: "",
-          voiceProfile: "",
-          forbiddenDrift: [],
-          refPath: `ingredients/${entry.name}`,
-          imageRelPath,
-          imageMtimeMs: getFileMtimeMs(absImg),
-          status: "done",
-          qaPassed: true,
-        });
-      }
-    } catch {}
+  for (const info of ingredientsIdx.entries) {
+    if (!/^char_.*\.(jpg|jpeg|png|webp)$/i.test(info.name)) continue;
+    const baseIdChar = info.name.replace(/\.[^.]+$/, "");
+    if (seenCharIds.has(baseIdChar.toLowerCase())) continue;
+    seenCharIds.add(baseIdChar.toLowerCase());
+    const imageRelPath = toRelNoStat(info.absPath);
+    if (!imageRelPath) continue;
+    const label = baseIdChar.replace(/^char_/i, "").replace(/_/g, " ");
+    characters.push({
+      id: baseIdChar,
+      nameHi: label,
+      nameEn: label,
+      role: "Character Sheet",
+      faceHairLock: "",
+      wardrobeLock: "",
+      voiceProfile: "",
+      forbiddenDrift: [],
+      refPath: `ingredients/${info.name}`,
+      imageRelPath,
+      imageMtimeMs: info.mtimeMs,
+      status: "done",
+      qaPassed: true,
+    });
   }
 
   // Build normalized environments list
@@ -258,9 +338,9 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
       seenEnvIds.add(sheetKey.toLowerCase());
       const sheet = refSheetsObj[sheetKey] || refSheetsObj[k] || null;
       const refPath = sheet?.path || e.reference_plate || e.reference_sheet || "";
-      const absImg = findIngredientImage(refPath, sheetKey);
-      const imageRelPath = toWorkspaceRelPath(absImg);
-      const imageMtimeMs = getFileMtimeMs(absImg);
+      const imgInfo = resolveIndexedFile(refPath, sheetKey, ingredientsIdx);
+      const imageRelPath = imgInfo ? toRelNoStat(imgInfo.absPath) : "";
+      const imageMtimeMs = imgInfo ? imgInfo.mtimeMs : null;
       const refExists = Boolean(imageRelPath);
       const status = sheet ? normalizeStatus(sheet.status) : refExists ? "done" : "pending";
       environments.push({
@@ -281,8 +361,8 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     for (const [k, s] of Object.entries(refSheetsObj)) {
       if (!k.toLowerCase().startsWith("env_")) continue;
       seenEnvIds.add(k.toLowerCase());
-      const absImg = findIngredientImage(s?.path || "", k);
-      const imageRelPath = toWorkspaceRelPath(absImg);
+      const imgInfo = resolveIndexedFile(s?.path || "", k, ingredientsIdx);
+      const imageRelPath = imgInfo ? toRelNoStat(imgInfo.absPath) : "";
       environments.push({
         id: k,
         nameHi: String(s?.name_hi || s?.name_en || k.replace(/^env_/i, "").replace(/_/g, " ")),
@@ -290,75 +370,64 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         description: "",
         refPath: s?.path || "",
         imageRelPath,
-        imageMtimeMs: getFileMtimeMs(absImg),
+        imageMtimeMs: imgInfo ? imgInfo.mtimeMs : null,
         status: normalizeStatus(s?.status),
         qaPassed: Boolean(s?.qa_passed ?? Boolean(imageRelPath)),
       });
     }
   }
   // Auto-discover any env_*.jpg/png in ingredients/
-  if (fs.existsSync(ingredientsDir)) {
-    try {
-      for (const entry of fs.readdirSync(ingredientsDir, { withFileTypes: true })) {
-        if (!entry.isFile() || !/^env_.*\.(jpg|jpeg|png|webp)$/i.test(entry.name)) continue;
-        const baseId = entry.name.replace(/\.[^.]+$/, "");
-        if (seenEnvIds.has(baseId.toLowerCase())) continue;
-        seenEnvIds.add(baseId.toLowerCase());
-        const absImg = path.join(ingredientsDir, entry.name);
-        const imageRelPath = toWorkspaceRelPath(absImg);
-        if (!imageRelPath) continue;
-        const label = baseId.replace(/^env_/i, "").replace(/_/g, " ");
-        environments.push({
-          id: baseId,
-          nameHi: label,
-          nameEn: label,
-          description: "",
-          refPath: `ingredients/${entry.name}`,
-          imageRelPath,
-          imageMtimeMs: getFileMtimeMs(absImg),
-          status: "done",
-          qaPassed: true,
-        });
-      }
-    } catch {}
+  for (const info of ingredientsIdx.entries) {
+    if (!/^env_.*\.(jpg|jpeg|png|webp)$/i.test(info.name)) continue;
+    const baseIdEnv = info.name.replace(/\.[^.]+$/, "");
+    if (seenEnvIds.has(baseIdEnv.toLowerCase())) continue;
+    seenEnvIds.add(baseIdEnv.toLowerCase());
+    const imageRelPath = toRelNoStat(info.absPath);
+    if (!imageRelPath) continue;
+    const label = baseIdEnv.replace(/^env_/i, "").replace(/_/g, " ");
+    environments.push({
+      id: baseIdEnv,
+      nameHi: label,
+      nameEn: label,
+      description: "",
+      refPath: `ingredients/${info.name}`,
+      imageRelPath,
+      imageMtimeMs: info.mtimeMs,
+      status: "done",
+      qaPassed: true,
+    });
   }
 
   // Scan permanent QA contact sheets inside ./qa/ (qa_characters_env.jpg, qa_s01_starts.jpg, etc.)
   const qaSheets = [];
-  const qaDir = path.join(manifestDir, "qa");
-  if (fs.existsSync(qaDir)) {
-    try {
-      for (const entry of fs.readdirSync(qaDir, { withFileTypes: true })) {
-        if (!entry.isFile() || !/\.(jpg|jpeg|png|webp)$/i.test(entry.name)) continue;
-        const absImg = path.join(qaDir, entry.name);
-        const relPath = toWorkspaceRelPath(absImg);
-        if (!relPath) continue;
-        const lower = entry.name.toLowerCase();
-        const kind = /char|env|bible/i.test(lower)
-          ? "characters_env"
-          : /start/i.test(lower)
-          ? "scene_starts"
-          : /video|clip/i.test(lower)
-          ? "scene_videos"
-          : "other";
-        const title = entry.name
-          .replace(/\.[^.]+$/, "")
-          .replace(/^qa_/i, "QA: ")
-          .replace(/_/g, " ");
-        qaSheets.push({
-          id: entry.name.replace(/\.[^.]+$/, ""),
-          title,
-          relPath,
-          mtimeMs: getFileMtimeMs(absImg),
-          kind,
-        });
-      }
-      qaSheets.sort((a, b) => {
-        const order = { characters_env: 0, scene_starts: 1, scene_videos: 2, other: 3 };
-        return (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || a.id.localeCompare(b.id);
-      });
-    } catch {}
+  for (const info of qaIdx.entries) {
+    if (!/\.(jpg|jpeg|png|webp)$/i.test(info.name)) continue;
+    const relPath = toRelNoStat(info.absPath);
+    if (!relPath) continue;
+    const lower = info.name.toLowerCase();
+    const kind = /char|env|bible/i.test(lower)
+      ? "characters_env"
+      : /start/i.test(lower)
+      ? "scene_starts"
+      : /video|clip/i.test(lower)
+      ? "scene_videos"
+      : "other";
+    const title = info.name
+      .replace(/\.[^.]+$/, "")
+      .replace(/^qa_/i, "QA: ")
+      .replace(/_/g, " ");
+    qaSheets.push({
+      id: info.name.replace(/\.[^.]+$/, ""),
+      title,
+      relPath,
+      mtimeMs: info.mtimeMs,
+      kind,
+    });
   }
+  qaSheets.sort((a, b) => {
+    const order = { characters_env: 0, scene_starts: 1, scene_videos: 2, other: 3 };
+    return (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || a.id.localeCompare(b.id);
+  });
 
   // Normalize scenes -> parts hierarchy
   const rawScenes = manifest.scenes;
@@ -396,20 +465,21 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
         ? rawType.replace(/^dialogue\s*:?\s*/i, "").trim() || "Character"
         : "Narrator (Female)";
 
-      const startFrameAbs = findIngredientImage(
+      const sfInfo = resolveIndexedFile(
         p?.start_frame || "",
-        `s${String(nums.sceneNumber).padStart(2, "0")}_p${String(nums.partNumber).padStart(2, "0")}_start`
+        `s${String(nums.sceneNumber).padStart(2, "0")}_p${String(nums.partNumber).padStart(2, "0")}_start`,
+        ingredientsIdx
       );
-      const startFrameRelPath = toWorkspaceRelPath(startFrameAbs);
-      const startFrameMtimeMs = getFileMtimeMs(startFrameAbs);
+      const startFrameRelPath = sfInfo ? toRelNoStat(sfInfo.absPath) : "";
+      const startFrameMtimeMs = sfInfo ? sfInfo.mtimeMs : null;
       const startFrameDone = Boolean(startFrameRelPath || partStatus === "done");
       const flowClipDone = Boolean(
         partStatus === "done" ||
-          (p?.flow_clip && fs.existsSync(resolveAssetPath(p.flow_clip)))
+          (p?.flow_clip && resolveIndexedFile(p.flow_clip, "", clipsIdx))
       );
       const audioDone = Boolean(
         partStatus === "done" ||
-          (isDialogue ? p?.native_flow_dialogue_preserved : p?.narrator_audio && fs.existsSync(resolveAssetPath(p.narrator_audio)))
+          (isDialogue ? p?.native_flow_dialogue_preserved : p?.narrator_audio && resolveIndexedFile(p.narrator_audio, "", audioIdx))
       );
       const qaDone = Boolean(p?.qa_passed);
 
@@ -461,10 +531,12 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     });
 
     const sPad = String(sceneNumber).padStart(2, "0");
-    const qaStartsAbs = sc?.qa_starts_sheet
-      ? resolveAssetPath(sc.qa_starts_sheet)
-      : path.join(manifestDir, "qa", `qa_s${sPad}_starts.jpg`);
-    const qaStartsRelPath = toWorkspaceRelPath(qaStartsAbs);
+    const qaStartsInfo = resolveIndexedFile(
+      sc?.qa_starts_sheet || "",
+      `qa_s${sPad}_starts`,
+      qaIdx
+    );
+    const qaStartsRelPath = qaStartsInfo ? toRelNoStat(qaStartsInfo.absPath) : "";
     const startFramesReadyInScene = parts.filter((pt) => Boolean(pt.startFrameRelPath)).length;
 
     const totalSceneParts = Math.max(parts.length, Number(sc?.total_scene_parts || 0));
@@ -627,15 +699,13 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     },
   ];
 
-  const baseId = String(flowConversationId || "").replace(/^(?:flow-video-|flow-prompt-|flow-analyze-)/, "");
-
   const assetCount =
     characters.filter((c) => Boolean(c.imageRelPath)).length +
     environments.filter((e) => Boolean(e.imageRelPath)).length +
     qaSheets.length +
     startFramesDone;
 
-  return {
+  const snapshot = {
     conversationId: `flow-video-${baseId}`,
     baseConversationId: baseId,
     projectRelDir,
@@ -667,18 +737,30 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     finalPreviewOutput: manifest.final_preview_output || null,
     finalPreviewQa: manifest.final_preview_qa || null,
   };
+  snapshotCacheByCwd.set(cwd, { fingerprint, snapshot });
+  return snapshot;
 }
 
-export function scanLinkedFlowProgress(linkedConvIds, getMappedCliSession, isChannelBusy, sendJson) {
+export function scanLinkedFlowProgress(
+  linkedConvIds,
+  getMappedCliSession,
+  isChannelBusy,
+  sendJson,
+  { onlyConversationId = null } = {}
+) {
   if (!linkedConvIds || typeof getMappedCliSession !== "function" || typeof sendJson !== "function") {
     return;
   }
+  const targetBaseId = onlyConversationId
+    ? String(onlyConversationId).replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "")
+    : null;
   const seenBaseIds = new Set();
   for (const convId of linkedConvIds) {
     const raw = String(convId || "");
     if (!raw.startsWith("flow-")) continue;
     const baseId = raw.replace(/^(?:flow-video-|flow-prompt-|flow-analyze-)/, "");
     if (!baseId || seenBaseIds.has(baseId)) continue;
+    if (targetBaseId && baseId !== targetBaseId) continue;
     seenBaseIds.add(baseId);
 
     const session =

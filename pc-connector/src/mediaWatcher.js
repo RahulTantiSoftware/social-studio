@@ -514,6 +514,8 @@ export async function scanLinkedMedia(
   };
 
   for (const cidStr of linkedList) {
+    // Yield between conversations so local proxies (flowProxy/ttsProxy) & WebSocket frames never starve on 9p I/O
+    await new Promise((r) => setImmediate(r));
     const convId = cidStr;
     // Only scan primary VIDEO & FLOW_VIDEO chats — never scan analyze-*, prompt-eng-*, flow-analyze-*, or flow-prompt-* aliases
     if (

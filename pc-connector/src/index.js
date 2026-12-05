@@ -388,8 +388,14 @@ function getServerHttpBase() {
     .replace(/\/+$/, "");
 }
 
+const flowProgressPushInFlight = new Set();
+const lastFlowProgressPushAt = new Map();
+
 function sendFlowProgressPayload(payload) {
   if (!payload || payload.type !== "flow.progress") return sendJson(payload);
+  const key = String(payload.baseConversationId || payload.conversationId || "default");
+  if (flowProgressPushInFlight.has(key)) return true;
+  flowProgressPushInFlight.add(key);
   const url = `${getServerHttpBase()}/api/connector/flow-progress`;
   const body = JSON.stringify(payload);
   fetch(url, {
@@ -403,9 +409,10 @@ function sendFlowProgressPayload(payload) {
   })
     .then((res) => {
       if (res.ok) {
+        lastFlowProgressPushAt.set(key, Date.now());
         const p = payload.progress || {};
         console.log(
-          `[flow-progress] Synced ${p.storySlug || payload.baseConversationId} (${(p.characters || []).length} chars, ${(p.environments || []).length} envs, ${(p.qaSheets || []).length} QA, ${p.startFramesDone || 0} frames, ${Math.round(Buffer.byteLength(body, "utf8") / 1024)} KB)`
+          `[flow-progress] Synced ${p.storySlug || key} (${(p.characters || []).length} chars, ${(p.environments || []).length} envs, ${(p.qaSheets || []).length} QA, ${p.startFramesDone || 0} frames, ${Math.round(Buffer.byteLength(body, "utf8") / 1024)} KB)`
         );
       } else {
         console.warn(`[flow-progress] HTTP push returned ${res.status} — falling back to WS`);
@@ -415,6 +422,9 @@ function sendFlowProgressPayload(payload) {
     .catch((err) => {
       console.warn(`[flow-progress] HTTP push error (${err?.message || "err"}) — falling back to WS`);
       sendJson(payload);
+    })
+    .finally(() => {
+      flowProgressPushInFlight.delete(key);
     });
   return true;
 }
@@ -451,23 +461,56 @@ function connect() {
       sendJson({ type: "heartbeat" });
     }, 15000);
 
-    // Poll linked transcripts & videos every 3s (reliable across Windows NTFS)
-    syncTimer = setInterval(() => {
-      syncAllLinkedTranscripts();
-      scanLinkedMedia(
-        BRAIN_DIR,
-        linkedOffsets.keys(),
-        sendJson,
-        CLI_BRAIN_DIR,
-        getMappedCliSession,
-        isChannelBusy
-      ).catch(() => {});
+    // Non-overlapping sync loop: keeps Node's event loop responsive for flowProxy/ttsProxy/WS
+    // on WSL2 9p mounts (fast local transcript sync every 3s; Flow progress every 8s; full media scan every 20s).
+    let lastFlowScanAt = 0;
+    let lastMediaScanAt = 0;
+    let syncLoopStopped = false;
+    const runSyncTick = async () => {
+      if (syncLoopStopped || !ws || ws.readyState !== WebSocket.OPEN) return;
       try {
-        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
+        syncAllLinkedTranscripts();
       } catch (err) {
-        console.warn("[flow-progress] Scan error:", err?.message || err);
+        console.warn("[sync] Transcript tick error:", err?.message || err);
       }
-    }, 3000);
+      const now = Date.now();
+      if (now - lastFlowScanAt >= 8000) {
+        lastFlowScanAt = now;
+        try {
+          scanLinkedFlowProgress(
+            linkedOffsets.keys(),
+            getMappedCliSession,
+            isChannelBusy,
+            sendFlowProgressPayload
+          );
+        } catch (err) {
+          console.warn("[flow-progress] Scan error:", err?.message || err);
+        }
+      }
+      if (now - lastMediaScanAt >= 20000) {
+        lastMediaScanAt = now;
+        await new Promise((r) => setImmediate(r));
+        try {
+          await scanLinkedMedia(
+            BRAIN_DIR,
+            linkedOffsets.keys(),
+            sendJson,
+            CLI_BRAIN_DIR,
+            getMappedCliSession,
+            isChannelBusy
+          );
+        } catch {
+          // ignore
+        }
+      }
+      if (!syncLoopStopped && ws && ws.readyState === WebSocket.OPEN) {
+        syncTimer = setTimeout(runSyncTick, 3000);
+      }
+    };
+    syncTimer = setTimeout(runSyncTick, 3000);
+    ws.once("close", () => {
+      syncLoopStopped = true;
+    });
 
     // Push live ElevenLabs remaining quota + voice catalog immediately on connect + refresh quota every 5 min
     pushElevenLabsQuota(true).catch(() => {});
@@ -532,29 +575,47 @@ function connect() {
         replayConversationTranscript(emptyId);
       }
       syncAllLinkedTranscripts();
-      scanLinkedMedia(
-        BRAIN_DIR,
-        linkedOffsets.keys(),
-        sendJson,
-        CLI_BRAIN_DIR,
-        getMappedCliSession,
-        isChannelBusy
-      ).catch(() => {});
-      // Immediately push Flow progress (characters, envs, QA sheets, start frames) on sync.config
-      try {
-        resetReportedFlowProgress();
-        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
-      } catch (err) {
-        console.warn("[flow-progress] Initial sync error:", err?.message || err);
-      }
+      // Yield off the WS message handler before running 9p workspace scans so heartbeats & proxies stay instant
+      setImmediate(() => {
+        try {
+          resetReportedFlowProgress();
+          scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
+        } catch (err) {
+          console.warn("[flow-progress] Initial sync error:", err?.message || err);
+        }
+        setTimeout(() => {
+          scanLinkedMedia(
+            BRAIN_DIR,
+            linkedOffsets.keys(),
+            sendJson,
+            CLI_BRAIN_DIR,
+            getMappedCliSession,
+            isChannelBusy
+          ).catch(() => {});
+        }, 250);
+      });
     }
 
     if (msg.type === "flow.progress.request") {
-      try {
-        resetReportedFlowProgress();
-        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
-      } catch (err) {
-        console.warn("[flow-progress] On-demand sync error:", err?.message || err);
+      const targetBaseId = msg.conversationId
+        ? String(msg.conversationId).replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "")
+        : null;
+      const lastPush = targetBaseId ? lastFlowProgressPushAt.get(targetBaseId) || 0 : 0;
+      if (!targetBaseId || Date.now() - lastPush >= 2000) {
+        setImmediate(() => {
+          try {
+            resetReportedFlowProgress(targetBaseId);
+            scanLinkedFlowProgress(
+              linkedOffsets.keys(),
+              getMappedCliSession,
+              isChannelBusy,
+              sendFlowProgressPayload,
+              { onlyConversationId: msg.conversationId || null }
+            );
+          } catch (err) {
+            console.warn("[flow-progress] On-demand sync error:", err?.message || err);
+          }
+        });
       }
     }
 
@@ -565,30 +626,22 @@ function connect() {
     if (msg.type === "media.rescan") {
       console.log("[media] Server requested immediate media rescan (e.g. new Google Drive connected)");
       resetReportedMedia();
-      scanLinkedMedia(
-        BRAIN_DIR,
-        linkedOffsets.keys(),
-        sendJson,
-        CLI_BRAIN_DIR,
-        getMappedCliSession,
-        isChannelBusy
-      ).catch(() => {});
-      // Immediately push Flow progress (characters, envs, QA sheets, start frames) on sync.config
-      try {
-        resetReportedFlowProgress();
-        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
-      } catch (err) {
-        console.warn("[flow-progress] Initial sync error:", err?.message || err);
-      }
-    }
-
-    if (msg.type === "flow.progress.request") {
-      try {
-        resetReportedFlowProgress();
-        scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
-      } catch (err) {
-        console.warn("[flow-progress] On-demand sync error:", err?.message || err);
-      }
+      setImmediate(() => {
+        scanLinkedMedia(
+          BRAIN_DIR,
+          linkedOffsets.keys(),
+          sendJson,
+          CLI_BRAIN_DIR,
+          getMappedCliSession,
+          isChannelBusy
+        ).catch(() => {});
+        try {
+          resetReportedFlowProgress();
+          scanLinkedFlowProgress(linkedOffsets.keys(), getMappedCliSession, isChannelBusy, sendFlowProgressPayload);
+        } catch (err) {
+          console.warn("[flow-progress] Rescan sync error:", err?.message || err);
+        }
+      });
     }
 
     if (msg.type === "tts.quota_request") {
@@ -944,6 +997,15 @@ function connect() {
             });
             setTimeout(() => {
               syncAllLinkedTranscripts();
+              try {
+                scanLinkedFlowProgress(
+                  linkedOffsets.keys(),
+                  getMappedCliSession,
+                  isChannelBusy,
+                  sendFlowProgressPayload,
+                  { onlyConversationId: conversationId }
+                );
+              } catch {}
               scanLinkedMedia(
                 BRAIN_DIR,
                 linkedOffsets.keys(),
@@ -952,7 +1014,7 @@ function connect() {
                 getMappedCliSession,
                 isChannelBusy
               ).catch(() => {});
-            }, 5500);
+            }, 3000);
           },
           onError: (error, meta = {}) => {
             sendReliable({
@@ -984,7 +1046,7 @@ function connect() {
 
 function cleanupTimers() {
   if (heartbeatTimer) clearInterval(heartbeatTimer);
-  if (syncTimer) clearInterval(syncTimer);
+  if (syncTimer) clearTimeout(syncTimer);
   if (quotaTimer) clearInterval(quotaTimer);
   if (pendingQuotaDebounce) clearTimeout(pendingQuotaDebounce);
   heartbeatTimer = null;
