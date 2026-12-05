@@ -36,6 +36,7 @@ import {
   resetReportedFlowProgress,
   scanLinkedFlowProgress,
 } from "./flowProgressWatcher.js";
+import { scanLinkedFlowDriveSync } from "./flowDriveSync.js";
 
 const SERVER_WS_URL =
   process.env.SERVER_WS_URL || "ws://localhost:8080/ws/connector";
@@ -462,9 +463,10 @@ function connect() {
     }, 15000);
 
     // Non-overlapping sync loop: keeps Node's event loop responsive for flowProxy/ttsProxy/WS
-    // on WSL2 9p mounts (fast local transcript sync every 3s; Flow progress every 8s; full media scan every 20s).
+    // on WSL2 9p mounts (fast local transcript sync every 3s; Flow progress every 8s; full media scan every 20s; organized Drive asset sync every 30s).
     let lastFlowScanAt = 0;
     let lastMediaScanAt = 0;
+    let lastFlowDriveSyncAt = 0;
     let syncLoopStopped = false;
     const runSyncTick = async () => {
       if (syncLoopStopped || !ws || ws.readyState !== WebSocket.OPEN) return;
@@ -502,6 +504,17 @@ function connect() {
         } catch {
           // ignore
         }
+      }
+      if (now - lastFlowDriveSyncAt >= 30000) {
+        lastFlowDriveSyncAt = now;
+        // Fire-and-forget async background upload (internally single-flight guarded per channel)
+        scanLinkedFlowDriveSync({
+          linkedConvIds: linkedOffsets.keys(),
+          getMappedCliSession,
+          serverHttpBase: getServerHttpBase(),
+          connectorToken: CONNECTOR_TOKEN,
+          force: false,
+        }).catch(() => {});
       }
       if (!syncLoopStopped && ws && ws.readyState === WebSocket.OPEN) {
         syncTimer = setTimeout(runSyncTick, 3000);
@@ -593,6 +606,29 @@ function connect() {
             isChannelBusy
           ).catch(() => {});
         }, 250);
+        setTimeout(() => {
+          scanLinkedFlowDriveSync({
+            linkedConvIds: linkedOffsets.keys(),
+            getMappedCliSession,
+            serverHttpBase: getServerHttpBase(),
+            connectorToken: CONNECTOR_TOKEN,
+            force: false,
+          }).catch(() => {});
+        }, 1500);
+      });
+    }
+
+    if (msg.type === "flow.drive_sync") {
+      console.log(`[flow-drive] Manual Drive sync requested for ${msg.conversationId || "all"}`);
+      setImmediate(() => {
+        scanLinkedFlowDriveSync({
+          linkedConvIds: linkedOffsets.keys(),
+          getMappedCliSession,
+          serverHttpBase: getServerHttpBase(),
+          connectorToken: CONNECTOR_TOKEN,
+          onlyConversationId: msg.conversationId || null,
+          force: Boolean(msg.force),
+        }).catch(() => {});
       });
     }
 
@@ -641,6 +677,13 @@ function connect() {
         } catch (err) {
           console.warn("[flow-progress] Rescan sync error:", err?.message || err);
         }
+        scanLinkedFlowDriveSync({
+          linkedConvIds: linkedOffsets.keys(),
+          getMappedCliSession,
+          serverHttpBase: getServerHttpBase(),
+          connectorToken: CONNECTOR_TOKEN,
+          force: true,
+        }).catch(() => {});
       });
     }
 
@@ -1014,6 +1057,14 @@ function connect() {
                 getMappedCliSession,
                 isChannelBusy
               ).catch(() => {});
+              scanLinkedFlowDriveSync({
+                linkedConvIds: linkedOffsets.keys(),
+                getMappedCliSession,
+                serverHttpBase: getServerHttpBase(),
+                connectorToken: CONNECTOR_TOKEN,
+                onlyConversationId: conversationId,
+                force: false,
+              }).catch(() => {});
             }, 3000);
           },
           onError: (error, meta = {}) => {

@@ -691,6 +691,75 @@ public class ConversationController {
         return Map.of("ok", true);
     }
 
+    /**
+     * Trigger immediate organized Google Drive sync of all story images, QA sheets,
+     * and scripts/bible into a dedicated per-video folder on the creator's connected Drive.
+     */
+    @PostMapping("/conversations/{id}/flow-drive-sync")
+    public Map<String, Object> triggerFlowDriveSync(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id,
+            @RequestParam(value = "force", defaultValue = "true") boolean force
+    ) {
+        UserConversation conv = requireAccess(currentUser, id);
+        if (!connectorHubService.getStatus().online()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PC/Docker Connector is offline");
+        }
+        boolean sent = connectorHubService.requestFlowDriveSync(conv.getAgyConversationId(), force);
+        return Map.of("ok", sent, "status", sent ? "syncing" : "offline");
+    }
+
+    /**
+     * Direct binary asset upload from pc-connector into an organized per-video folder
+     * on the conversation owner's connected Google Drive (01_Characters, 02_Environments,
+     * 03_QA_Sheets, 04_Start_Frames/Scene_XX, 05_Script_&_Bible, 06_Final_Video).
+     */
+    @PostMapping("/connector/flow-asset-upload")
+    public Map<String, Object> uploadConnectorFlowAssetToDrive(
+            @AuthenticationPrincipal User currentUser,
+            @RequestParam("conversationId") String conversationId,
+            @RequestParam("videoFolder") String videoFolder,
+            @RequestParam(value = "subPath", required = false, defaultValue = "") String subPath,
+            @RequestParam("fileName") String fileName,
+            @RequestHeader(value = "Content-Type", required = false) String contentType,
+            @RequestBody(required = false) byte[] body
+    ) {
+        if (currentUser == null || currentUser.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Connector access required");
+        }
+        if (body == null || body.length == 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Empty file body");
+        }
+        if (body.length > 25 * 1024 * 1024) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Asset exceeds 25 MB limit");
+        }
+        return connectorHubService.uploadFlowAssetToDrive(
+                conversationId, videoFolder, subPath, fileName, contentType, body);
+    }
+
+    /**
+     * Receives live organized Drive sync progress & folder URL from pc-connector
+     * so the UI displays a direct "Drive Folder" link + live synced asset counts.
+     */
+    @PostMapping("/connector/flow-drive-status")
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> receiveConnectorFlowDriveStatus(
+            @AuthenticationPrincipal User currentUser,
+            @RequestBody Map<String, Object> payload
+    ) {
+        if (currentUser == null || currentUser.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Connector access required");
+        }
+        String convId = String.valueOf(payload.getOrDefault("baseConversationId",
+                payload.getOrDefault("conversationId", "")));
+        Object rawStatus = payload.get("driveSync");
+        if (convId.isBlank() || !(rawStatus instanceof Map<?, ?> map)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid driveSync payload");
+        }
+        connectorHubService.updateFlowDriveSyncStatus(convId, (Map<String, Object>) map);
+        return Map.of("ok", true);
+    }
+
     @PostMapping(value = "/conversations/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public AttachmentUploadResponse uploadAttachment(

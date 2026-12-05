@@ -112,6 +112,7 @@ public class ConnectorHubService {
     private final List<DiscoveredConversation> discoveredConversations = new CopyOnWriteArrayList<>();
     private final Map<String, LiveTurnState> liveTurns = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Object>> flowProgressByBaseId = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, Object>> flowDriveSyncByBaseId = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<Map<String, Object>>> pendingProgressReads = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<WorkspaceImageAsset>> pendingAssetReads = new ConcurrentHashMap<>();
     private final Map<String, WorkspaceImageAsset> workspaceAssetCache = Collections.synchronizedMap(
@@ -417,10 +418,15 @@ public class ConnectorHubService {
     public void updateFlowProgress(String rawConversationId, Map<String, Object> progressMap) {
         String baseId = normalizeBaseConversationId(rawConversationId);
         if (baseId.isBlank() || progressMap == null) return;
-        flowProgressByBaseId.put(baseId, progressMap);
+        Map<String, Object> merged = new LinkedHashMap<>(progressMap);
+        Map<String, Object> driveSync = flowDriveSyncByBaseId.get(baseId);
+        if (driveSync != null) {
+            merged.put("driveSync", driveSync);
+        }
+        flowProgressByBaseId.put(baseId, merged);
         CompletableFuture<Map<String, Object>> waiting = pendingProgressReads.remove(baseId);
         if (waiting != null) {
-            waiting.complete(progressMap);
+            waiting.complete(merged);
         }
 
         UserConversation conv = conversationRepository.findByAgyConversationId("flow-video-" + baseId)
@@ -431,9 +437,99 @@ public class ConnectorHubService {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("baseConversationId", baseId);
             payload.put("conversationId", "flow-video-" + baseId);
-            payload.put("progress", progressMap);
+            payload.put("progress", merged);
             sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "flow.progress", payload);
         }
+    }
+
+    public Map<String, Object> uploadFlowAssetToDrive(
+            String rawConversationId,
+            String videoFolder,
+            String subPath,
+            String fileName,
+            String mimeType,
+            byte[] bytes
+    ) {
+        String baseId = normalizeBaseConversationId(rawConversationId);
+        if (baseId.isBlank()) {
+            return Map.of("ok", false, "driveConnected", false, "error", "Invalid conversationId");
+        }
+        UserConversation conv = conversationRepository.findByAgyConversationId("flow-video-" + baseId)
+                .or(() -> conversationRepository.findByAgyConversationId("flow-prompt-" + baseId))
+                .or(() -> conversationRepository.findByAgyConversationId(baseId))
+                .orElse(null);
+        if (conv == null || conv.getUser() == null) {
+            return Map.of("ok", false, "driveConnected", false, "error", "Conversation not found");
+        }
+        Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccount(
+                conv.getUser().getId(), SocialAccount.SCOPE_FLOW);
+        if (driveOpt.isEmpty()) {
+            return Map.of("ok", false, "driveConnected", false, "error", "Google Drive is not connected for this user");
+        }
+
+        List<String> segments = new ArrayList<>();
+        String cleanVideoFolder = GoogleDriveStorageService.sanitizeFolderSegment(videoFolder);
+        if (cleanVideoFolder.isBlank()) cleanVideoFolder = "Story_" + baseId.substring(0, Math.min(8, baseId.length()));
+        segments.add(cleanVideoFolder);
+        if (subPath != null && !subPath.isBlank()) {
+            for (String part : subPath.replace('\\', '/').split("/")) {
+                String cleanPart = GoogleDriveStorageService.sanitizeFolderSegment(part);
+                if (!cleanPart.isBlank() && !"..".equals(cleanPart) && !".".equals(cleanPart)) {
+                    segments.add(cleanPart);
+                }
+            }
+        }
+
+        try {
+            GoogleDriveStorageService.DriveFileUploadResult res = googleDriveStorageService.upsertFileInFolder(
+                    driveOpt.get(), segments, fileName, mimeType, bytes);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("driveConnected", true);
+            out.put("fileId", res.fileId());
+            out.put("fileUrl", res.fileUrl());
+            out.put("videoFolderId", res.videoFolderId());
+            out.put("videoFolderUrl", res.videoFolderUrl());
+            out.put("updated", res.updated());
+            return out;
+        } catch (Exception e) {
+            log.warn("Failed organized Drive asset upload {}/{}: {}", cleanVideoFolder, fileName, e.getMessage());
+            return Map.of("ok", false, "driveConnected", true, "error", e.getMessage() != null ? e.getMessage() : "Upload failed");
+        }
+    }
+
+    public void updateFlowDriveSyncStatus(String rawConversationId, Map<String, Object> statusMap) {
+        String baseId = normalizeBaseConversationId(rawConversationId);
+        if (baseId.isBlank() || statusMap == null) return;
+        Map<String, Object> copy = new LinkedHashMap<>(statusMap);
+        flowDriveSyncByBaseId.put(baseId, copy);
+        Map<String, Object> existingProgress = flowProgressByBaseId.get(baseId);
+        if (existingProgress != null) {
+            Map<String, Object> updated = new LinkedHashMap<>(existingProgress);
+            updated.put("driveSync", copy);
+            flowProgressByBaseId.put(baseId, updated);
+            UserConversation conv = conversationRepository.findByAgyConversationId("flow-video-" + baseId)
+                    .or(() -> conversationRepository.findByAgyConversationId("flow-prompt-" + baseId))
+                    .or(() -> conversationRepository.findByAgyConversationId(baseId))
+                    .orElse(null);
+            if (conv != null && conv.getUser() != null) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("baseConversationId", baseId);
+                payload.put("conversationId", "flow-video-" + baseId);
+                payload.put("progress", updated);
+                sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "flow.progress", payload);
+            }
+        }
+    }
+
+    public boolean requestFlowDriveSync(String agyConversationId, boolean force) {
+        String baseId = normalizeBaseConversationId(agyConversationId);
+        if (baseId.isBlank() || !getStatus().online()) return false;
+        return sendToConnector(Map.of(
+                "type", "flow.drive_sync",
+                "conversationId", "flow-video-" + baseId,
+                "force", force
+        ));
     }
 
     public Map<String, Object> getFlowProgress(String agyConversationId) {
@@ -1041,11 +1137,16 @@ public class ConnectorHubService {
             SocialAccount driveAcc = driveOpt.get();
             String baseName = extractFileName(localFilePath);
             String thumbName = baseName.replaceAll("\\.[^.]+$", "") + "_thumb.jpg";
+            List<String> videoFolderSegments = GoogleDriveStorageService.extractVideoFolderSegments(
+                    localFilePath, targetStudioScope);
             try {
-                log.info("Initiating {} Google Drive upload for {} (@{}, drive={})",
-                        targetStudioScope, baseName, conv.getUser().getUsername(), driveAcc.getAccountName());
-                String videoPutUrl = googleDriveStorageService.initiateResumableUpload(driveAcc, baseName, "video/mp4");
-                String thumbPutUrl = googleDriveStorageService.initiateResumableUpload(driveAcc, thumbName, "image/jpeg");
+                log.info("Initiating {} Google Drive upload for {} into folder {} (@{}, drive={})",
+                        targetStudioScope, baseName, String.join("/", videoFolderSegments),
+                        conv.getUser().getUsername(), driveAcc.getAccountName());
+                String videoPutUrl = googleDriveStorageService.initiateResumableUploadInFolder(
+                        driveAcc, videoFolderSegments, baseName, "video/mp4");
+                String thumbPutUrl = googleDriveStorageService.initiateResumableUploadInFolder(
+                        driveAcc, videoFolderSegments, thumbName, "image/jpeg");
                 asset.setStorageProvider("GOOGLE_DRIVE");
                 asset.setDriveAccountId(driveAcc.getId());
                 MediaAsset saved = mediaAssetRepository.save(asset);

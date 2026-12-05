@@ -21,9 +21,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  CloudUpload,
   Copy,
   ExternalLink,
   Film,
+  FolderOpen,
   Images,
   Layers,
   Loader2,
@@ -446,6 +448,26 @@ export function FlowProgressPanel({
   const [sheetsTab, setSheetsTab] = useState<SheetGalleryTab>("characters");
   const [lightboxList, setLightboxList] = useState<LightboxImageItem[]>([]);
   const [lightboxIdx, setLightboxIdx] = useState<number>(0);
+  const [triggeringDriveSync, setTriggeringDriveSync] = useState(false);
+  const [driveSyncMsg, setDriveSyncMsg] = useState<string | null>(null);
+
+  const driveSync = progress?.driveSync ?? null;
+  const isDriveSyncing = Boolean(triggeringDriveSync || driveSync?.syncing);
+
+  async function handleTriggerDriveSync() {
+    if (!conversationId || isDriveSyncing) return;
+    setTriggeringDriveSync(true);
+    setDriveSyncMsg(null);
+    try {
+      await conversationsApi.syncFlowDrive(conversationId, true);
+      setDriveSyncMsg("Syncing organized folder to Google Drive...");
+      setTimeout(() => setDriveSyncMsg(null), 5000);
+    } catch (err) {
+      setDriveSyncMsg(err instanceof Error ? err.message : "Could not trigger Drive sync");
+    } finally {
+      setTriggeringDriveSync(false);
+    }
+  }
 
   const merged = useMemo(() => {
     const allMsgs = [...extraScriptMessages, ...messages];
@@ -874,6 +896,42 @@ export function FlowProgressPanel({
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
                 <span>Live Sync</span>
               </span>
+            )}
+            {driveSync?.videoFolderUrl && (
+              <a
+                href={driveSync.videoFolderUrl}
+                target="_blank"
+                rel="noreferrer"
+                title={`Open ${driveSync.videoFolderName || "video"} folder on Google Drive`}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-200 hover:bg-emerald-500/25"
+              >
+                <FolderOpen className="h-3 w-3 shrink-0" />
+                <span>
+                  Drive Folder
+                  {driveSync.totalCount > 0 ? ` (${driveSync.syncedCount}/${driveSync.totalCount})` : ""}
+                </span>
+              </a>
+            )}
+            {conversationId && merged.hasManifest && (
+              <button
+                type="button"
+                disabled={isDriveSyncing}
+                onClick={handleTriggerDriveSync}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-60"
+              >
+                {isDriveSyncing ? (
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                ) : (
+                  <CloudUpload className="h-3 w-3 shrink-0" />
+                )}
+                <span>
+                  {driveSync?.syncing && driveSync.totalCount > 0
+                    ? `Syncing ${driveSync.syncedCount}/${driveSync.totalCount}`
+                    : isDriveSyncing
+                    ? "Syncing Drive..."
+                    : "Sync to Drive"}
+                </span>
+              </button>
             )}
           </div>
 
@@ -1530,7 +1588,7 @@ export function FlowProgressPanel({
           >
             {/* Modal Header */}
             <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <Images className="h-4 w-4 shrink-0 text-amber-400" />
                   <h3 className="truncate text-sm font-bold text-white">
@@ -1542,14 +1600,57 @@ export function FlowProgressPanel({
                   {merged.titleEn ? ` • ${merged.titleEn}` : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSheetsOpen(false)}
-                className="shrink-0 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {driveSync?.videoFolderUrl && (
+                  <a
+                    href={driveSync.videoFolderUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`Open ${driveSync.videoFolderName || "video"} folder in Google Drive`}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                  >
+                    <FolderOpen className="h-3 w-3 shrink-0" />
+                    <span>
+                      Drive{driveSync.totalCount > 0 ? ` (${driveSync.syncedCount}/${driveSync.totalCount})` : ""}
+                    </span>
+                  </a>
+                )}
+                {conversationId && (
+                  <button
+                    type="button"
+                    disabled={isDriveSyncing}
+                    onClick={handleTriggerDriveSync}
+                    title="Upload all character sheets, environments, QA sheets, start frames & script into a dedicated folder on your connected Google Drive"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-60"
+                  >
+                    {isDriveSyncing ? (
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                    ) : (
+                      <CloudUpload className="h-3 w-3 shrink-0" />
+                    )}
+                    <span>
+                      {driveSync?.syncing && driveSync.totalCount > 0
+                        ? `Syncing ${driveSync.syncedCount}/${driveSync.totalCount}`
+                        : isDriveSyncing
+                        ? "Syncing..."
+                        : "Sync Drive"}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSheetsOpen(false)}
+                  className="shrink-0 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
+            {(driveSyncMsg || driveSync?.error) && (
+              <div className="border-b border-zinc-800/80 bg-zinc-900/80 px-4 py-1.5 text-[10px] text-cyan-200">
+                {driveSyncMsg || driveSync?.error}
+              </div>
+            )}
 
             {/* 4-Tab Switcher (Mobile-Safe: Chars | Envs | QA Sheets | Frames) */}
             <div className="grid grid-cols-4 gap-1 border-b border-zinc-800/80 bg-zinc-900/50 p-2">

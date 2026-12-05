@@ -397,6 +397,16 @@ export interface FlowProgressQaSheetDto {
   kind: "characters_env" | "scene_starts" | "scene_videos" | "other" | string;
 }
 
+export interface FlowDriveSyncStatusDto {
+  videoFolderName?: string | null;
+  videoFolderUrl?: string | null;
+  syncedCount: number;
+  totalCount: number;
+  syncing: boolean;
+  lastSyncedAt?: string | null;
+  error?: string | null;
+}
+
 export interface FlowProgressSnapshotDto {
   conversationId: string;
   baseConversationId: string;
@@ -427,6 +437,7 @@ export interface FlowProgressSnapshotDto {
   scenes: FlowProgressSceneDto[];
   finalPreviewOutput?: string | null;
   finalPreviewQa?: Record<string, unknown> | null;
+  driveSync?: FlowDriveSyncStatusDto | null;
 }
 
 export interface ElevenLabsVoiceConfigDto {
@@ -941,6 +952,11 @@ export const conversationsApi = {
     if (token) qs.set("access_token", token);
     return `${API_BASE}/api/conversations/${encodeURIComponent(id)}/flow-asset?${qs.toString()}`;
   },
+  syncFlowDrive: (id: string, force = true) =>
+    apiFetch<{ ok: boolean; status: string }>(
+      `/api/conversations/${encodeURIComponent(id)}/flow-drive-sync?force=${force ? "true" : "false"}`,
+      { method: "POST" }
+    ),
   uploadAttachment: async (id: string, file: File): Promise<ChatAttachmentRef> => {
     const token = getToken();
     const form = new FormData();

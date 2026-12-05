@@ -1,0 +1,24 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { classifyStoryAssetSubPath } from "../src/flowDriveSync.js";
+
+test("classifyStoryAssetSubPath organizes all story assets into clean per-video folders", () => {
+  assert.equal(classifyStoryAssetSubPath("ingredients/char_ramesh.jpg"), "01_Characters");
+  assert.equal(classifyStoryAssetSubPath("ingredients/char_dadi_kamla_judge.png"), "01_Characters");
+  assert.equal(classifyStoryAssetSubPath("ingredients/env_ramesh_dhaba.jpg"), "02_Environments");
+  assert.equal(classifyStoryAssetSubPath("qa/qa_characters_env.jpg"), "03_QA_Sheets");
+  assert.equal(classifyStoryAssetSubPath("qa/qa_s01_starts.jpg"), "03_QA_Sheets");
+  assert.equal(classifyStoryAssetSubPath("ingredients/s01_p01_start.jpg"), "04_Start_Frames/Scene_01");
+  assert.equal(classifyStoryAssetSubPath("ingredients/s12_p06_start.jpg"), "04_Start_Frames/Scene_12");
+  assert.equal(classifyStoryAssetSubPath("ingredients/extra_prop_ref.jpg"), "04_Start_Frames");
+  assert.equal(classifyStoryAssetSubPath("script.md"), "05_Script_&_Bible");
+  assert.equal(classifyStoryAssetSubPath("bible.json"), "05_Script_&_Bible");
+  assert.equal(classifyStoryAssetSubPath("production_manifest.json"), "05_Script_&_Bible");
+  assert.equal(classifyStoryAssetSubPath("final/Brainora_Thumbnail_16x9.jpg"), "06_Final_Video");
+
+  // Non-deliverable/temp/dot files must be ignored
+  assert.equal(classifyStoryAssetSubPath(".drive-sync-state.json"), null);
+  assert.equal(classifyStoryAssetSubPath("clips/s01_p01.mp4"), null);
+  assert.equal(classifyStoryAssetSubPath("build/scene01_tmp.mp4"), null);
+  assert.equal(classifyStoryAssetSubPath("final/Master_Video.mp4"), null);
+});

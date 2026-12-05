@@ -42,6 +42,7 @@ public class GoogleDriveStorageService {
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final Map<String, String> folderCache = new ConcurrentHashMap<>();
+    private final Map<String, Object> folderLocks = new ConcurrentHashMap<>();
 
     public GoogleDriveStorageService(
             SocialAccountRepository socialAccountRepository,
@@ -66,6 +67,74 @@ public class GoogleDriveStorageService {
         return fileId == null || fileId.isBlank()
                 ? null
                 : "https://drive.google.com/file/d/" + fileId + "/view";
+    }
+
+    public static String folderUrl(String folderId) {
+        return folderId == null || folderId.isBlank()
+                ? null
+                : "https://drive.google.com/drive/folders/" + folderId;
+    }
+
+    public record NestedFolderResult(String leafFolderId, String videoRootFolderId, String videoRootFolderUrl) {}
+
+    public record DriveFileUploadResult(
+            String fileId,
+            String fileUrl,
+            String videoFolderId,
+            String videoFolderUrl,
+            boolean updated
+    ) {}
+
+    public static String sanitizeFolderSegment(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.trim()
+                .replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]+", "_")
+                .replaceAll("\\s+", " ")
+                .replaceAll("^\\.+|\\.+$", "")
+                .trim();
+        if (cleaned.length() > 96) {
+            cleaned = cleaned.substring(0, 96).trim();
+        }
+        return cleaned;
+    }
+
+    /**
+     * Derives the organized Google Drive folder path segments beneath the Studio root folder
+     * so EVERY video (and all its related assets) gets its own dedicated folder:
+     *   - Google Flow story (`.../google_flow/<story_folder>/final/Video.mp4`)
+     *       -> [<story_folder>, "06_Final_Video"]
+     *   - Motion Studio / standalone video (`.../output/My_Topic_v2.mp4`)
+     *       -> [<clean_video_stem>]
+     */
+    public static List<String> extractVideoFolderSegments(String localFilePath, String studioScope) {
+        if (localFilePath == null || localFilePath.isBlank()) return List.of();
+        String norm = localFilePath.replace('\\', '/');
+        String[] parts = norm.split("/");
+        for (int i = 0; i < parts.length - 1; i++) {
+            String seg = parts[i].trim().toLowerCase();
+            if ("google_flow".equals(seg) || "flow_projects".equals(seg) || "flow_stories".equals(seg)) {
+                if (i + 1 < parts.length - 1) {
+                    String storyFolder = sanitizeFolderSegment(parts[i + 1]);
+                    if (!storyFolder.isBlank() && !storyFolder.startsWith("_")) {
+                        return List.of(storyFolder, "06_Final_Video");
+                    }
+                }
+            }
+        }
+        String fileName = parts[parts.length - 1].trim();
+        String stem = fileName.replaceAll("\\.[^.]+$", "");
+        String cleanVideoFolder = sanitizeFolderSegment(stem);
+        if (cleanVideoFolder.isBlank()) {
+            cleanVideoFolder = "Video_" + Instant.now().getEpochSecond();
+        }
+        if (SocialAccount.SCOPE_FLOW.equals(SocialAccount.normalizeScope(studioScope))) {
+            return List.of(cleanVideoFolder, "06_Final_Video");
+        }
+        return List.of(cleanVideoFolder);
+    }
+
+    private static String escapeDriveQueryLiteral(String value) {
+        return value.replace("\\", "\\\\").replace("'", "\\'");
     }
 
     public List<SocialAccount> findAllDriveAccounts(String userId) {
@@ -183,13 +252,111 @@ public class GoogleDriveStorageService {
     }
 
     /**
+     * Finds or creates a single child folder inside parentFolderId, synchronized per key
+     * so concurrent image uploads never create duplicate Drive folders.
+     */
+    public String ensureChildFolder(
+            SocialAccount driveAcc,
+            String accessToken,
+            String parentFolderId,
+            String rawChildName
+    ) throws Exception {
+        String childName = sanitizeFolderSegment(rawChildName);
+        if (childName.isBlank()) return parentFolderId;
+        String cacheKey = driveAcc.getId() + "::" + parentFolderId + "::" + childName.toLowerCase();
+        String cached = folderCache.get(cacheKey);
+        if (cached != null) return cached;
+
+        Object lock = folderLocks.computeIfAbsent(cacheKey, k -> new Object());
+        synchronized (lock) {
+            cached = folderCache.get(cacheKey);
+            if (cached != null) return cached;
+
+            String q = "name='" + escapeDriveQueryLiteral(childName)
+                    + "' and '" + escapeDriveQueryLiteral(parentFolderId)
+                    + "' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false";
+            String searchUrl = "https://www.googleapis.com/drive/v3/files?q="
+                    + URLEncoder.encode(q, StandardCharsets.UTF_8)
+                    + "&fields=files(id,name)&pageSize=5";
+            HttpRequest searchReq = HttpRequest.newBuilder(URI.create(searchUrl))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            HttpResponse<String> searchRes = httpClient.send(searchReq, HttpResponse.BodyHandlers.ofString());
+            if (searchRes.statusCode() < 300) {
+                JsonNode files = objectMapper.readTree(searchRes.body()).path("files");
+                if (files.isArray() && !files.isEmpty()) {
+                    String id = files.get(0).path("id").asString("");
+                    if (!id.isBlank()) {
+                        folderCache.put(cacheKey, id);
+                        return id;
+                    }
+                }
+            }
+
+            String metaJson = objectMapper.writeValueAsString(Map.of(
+                    "name", childName,
+                    "mimeType", "application/vnd.google-apps.folder",
+                    "parents", List.of(parentFolderId)
+            ));
+            HttpRequest createReq = HttpRequest.newBuilder(URI.create("https://www.googleapis.com/drive/v3/files?fields=id"))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(metaJson))
+                    .build();
+            HttpResponse<String> createRes = httpClient.send(createReq, HttpResponse.BodyHandlers.ofString());
+            if (createRes.statusCode() >= 300) {
+                throw new IllegalStateException("Failed to create folder '" + childName + "' in Drive (" + createRes.statusCode() + ")");
+            }
+            String folderId = objectMapper.readTree(createRes.body()).path("id").asString("");
+            if (folderId.isBlank()) {
+                throw new IllegalStateException("Google Drive returned blank id creating folder '" + childName + "'");
+            }
+            folderCache.put(cacheKey, folderId);
+            return folderId;
+        }
+    }
+
+    public NestedFolderResult ensureNestedFolderPath(
+            SocialAccount driveAcc,
+            String accessToken,
+            List<String> segments
+    ) throws Exception {
+        String currentId = ensureStudioFolder(driveAcc, accessToken);
+        String videoRootId = currentId;
+        int depth = 0;
+        if (segments != null) {
+            for (String rawSeg : segments) {
+                String seg = sanitizeFolderSegment(rawSeg);
+                if (seg.isBlank()) continue;
+                currentId = ensureChildFolder(driveAcc, accessToken, currentId, seg);
+                if (depth == 0) {
+                    videoRootId = currentId;
+                }
+                depth++;
+            }
+        }
+        return new NestedFolderResult(currentId, videoRootId, folderUrl(videoRootId));
+    }
+
+    /**
      * Initiates a Google Drive Resumable Upload session so pc-connector can PUT
      * the video/thumbnail directly to the user's Google Drive without sending
      * OAuth tokens to the PC or buffering large files on the GCP VM.
      */
     public String initiateResumableUpload(SocialAccount driveAcc, String fileName, String mimeType) throws Exception {
+        return initiateResumableUploadInFolder(driveAcc, List.of(), fileName, mimeType);
+    }
+
+    public String initiateResumableUploadInFolder(
+            SocialAccount driveAcc,
+            List<String> subFolders,
+            String fileName,
+            String mimeType
+    ) throws Exception {
         String accessToken = oauthService.getValidAccessToken(driveAcc);
-        String folderId = ensureStudioFolder(driveAcc, accessToken);
+        NestedFolderResult folderRes = ensureNestedFolderPath(driveAcc, accessToken, subFolders);
+        String folderId = folderRes.leafFolderId();
 
         Map<String, Object> metadata = folderId != null && !folderId.isBlank()
                 ? Map.of("name", fileName, "mimeType", mimeType, "parents", List.of(folderId))
@@ -210,6 +377,119 @@ public class GoogleDriveStorageService {
         }
         return res.headers().firstValue("location")
                 .orElseThrow(() -> new IllegalStateException("Google Drive did not return resumable upload Location"));
+    }
+
+    /**
+     * Uploads or updates-in-place a story asset (character sheet, environment plate, QA sheet,
+     * start frame, script, bible, or manifest) inside its organized per-video folder on Drive.
+     * Re-uploading a regenerated sheet replaces the existing file in place (zero duplicates).
+     */
+    public DriveFileUploadResult upsertFileInFolder(
+            SocialAccount driveAcc,
+            List<String> subFolders,
+            String rawFileName,
+            String mimeType,
+            byte[] bytes
+    ) throws Exception {
+        String fileName = sanitizeFolderSegment(rawFileName);
+        if (fileName.isBlank()) {
+            throw new IllegalArgumentException("fileName is required");
+        }
+        String ct = (mimeType != null && !mimeType.isBlank()) ? mimeType : "application/octet-stream";
+        String accessToken = oauthService.getValidAccessToken(driveAcc);
+        NestedFolderResult folderRes = ensureNestedFolderPath(driveAcc, accessToken, subFolders);
+        String leafFolderId = folderRes.leafFolderId();
+
+        // Check if this exact filename already exists in this organized subfolder -> update in place!
+        String existingId = findFileInFolder(accessToken, leafFolderId, fileName);
+        if (existingId != null && !existingId.isBlank()) {
+            HttpRequest patchReq = HttpRequest.newBuilder(
+                            URI.create("https://www.googleapis.com/upload/drive/v3/files/"
+                                    + URLEncoder.encode(existingId, StandardCharsets.UTF_8)
+                                    + "?uploadType=media&fields=id"))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Content-Type", ct)
+                    .timeout(Duration.ofSeconds(60))
+                    .method("PATCH", HttpRequest.BodyPublishers.ofByteArray(bytes != null ? bytes : new byte[0]))
+                    .build();
+            HttpResponse<String> patchRes = httpClient.send(patchReq, HttpResponse.BodyHandlers.ofString());
+            if (patchRes.statusCode() < 300) {
+                String updatedId = objectMapper.readTree(patchRes.body()).path("id").asString(existingId);
+                return new DriveFileUploadResult(
+                        updatedId,
+                        viewUrl(updatedId),
+                        folderRes.videoRootFolderId(),
+                        folderRes.videoRootFolderUrl(),
+                        true
+                );
+            }
+            log.warn("Drive PATCH update for {} returned {}; falling back to multipart create", fileName, patchRes.statusCode());
+        }
+
+        // Create new file inside leafFolderId via multipart/related upload
+        String boundary = "socialstudio_" + java.util.UUID.randomUUID().toString().replace("-", "");
+        String metaJson = objectMapper.writeValueAsString(Map.of(
+                "name", fileName,
+                "mimeType", ct,
+                "parents", List.of(leafFolderId)
+        ));
+        byte[] headBytes = ("--" + boundary + "\r\n"
+                + "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+                + metaJson + "\r\n"
+                + "--" + boundary + "\r\n"
+                + "Content-Type: " + ct + "\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] payloadBytes = bytes != null ? bytes : new byte[0];
+        byte[] tailBytes = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+
+        byte[] multipartBody = new byte[headBytes.length + payloadBytes.length + tailBytes.length];
+        System.arraycopy(headBytes, 0, multipartBody, 0, headBytes.length);
+        System.arraycopy(payloadBytes, 0, multipartBody, headBytes.length, payloadBytes.length);
+        System.arraycopy(tailBytes, 0, multipartBody, headBytes.length + payloadBytes.length, tailBytes.length);
+
+        HttpRequest createReq = HttpRequest.newBuilder(
+                        URI.create("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id"))
+                .header("Authorization", "Bearer " + accessToken)
+                .header("Content-Type", "multipart/related; boundary=" + boundary)
+                .timeout(Duration.ofSeconds(60))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(multipartBody))
+                .build();
+        HttpResponse<String> createRes = httpClient.send(createReq, HttpResponse.BodyHandlers.ofString());
+        if (createRes.statusCode() >= 300) {
+            throw new IllegalStateException("Google Drive upload failed for " + fileName + " (" + createRes.statusCode() + "): " + createRes.body());
+        }
+        String fileId = objectMapper.readTree(createRes.body()).path("id").asString("");
+        return new DriveFileUploadResult(
+                fileId,
+                viewUrl(fileId),
+                folderRes.videoRootFolderId(),
+                folderRes.videoRootFolderUrl(),
+                false
+        );
+    }
+
+    private String findFileInFolder(String accessToken, String parentFolderId, String fileName) {
+        try {
+            String q = "name='" + escapeDriveQueryLiteral(fileName)
+                    + "' and '" + escapeDriveQueryLiteral(parentFolderId)
+                    + "' in parents and mimeType!='application/vnd.google-apps.folder' and trashed=false";
+            String searchUrl = "https://www.googleapis.com/drive/v3/files?q="
+                    + URLEncoder.encode(q, StandardCharsets.UTF_8)
+                    + "&fields=files(id)&pageSize=1";
+            HttpRequest req = HttpRequest.newBuilder(URI.create(searchUrl))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() < 300) {
+                JsonNode files = objectMapper.readTree(res.body()).path("files");
+                if (files.isArray() && !files.isEmpty()) {
+                    return files.get(0).path("id").asString("");
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Drive findFileInFolder lookup failed for {}: {}", fileName, e.getMessage());
+        }
+        return null;
     }
 
     public byte[] downloadBytes(SocialAccount driveAcc, String fileId) throws Exception {
@@ -484,9 +764,11 @@ public class GoogleDriveStorageService {
         try {
             String accessToken = oauthService.getValidAccessToken(driveAcc);
             // With drive.file scope, Drive already restricts results to Social Studio-created files.
-            // Avoid fragile `mimeType contains 'video/'` filters in `q` so `.mp4` files saved as
-            // application/octet-stream are never silently excluded by Drive before local filtering.
-            String q = "trashed=false and mimeType!='application/vnd.google-apps.folder'";
+            // Filter to videos & *_thumb.* so organized per-video story images/QA sheets never push
+            // videos off paginated results.
+            String q = "trashed=false and mimeType!='application/vnd.google-apps.folder'"
+                    + " and (mimeType contains 'video/' or name contains '.mp4' or name contains '.mov'"
+                    + " or name contains '.webm' or name contains '.mkv' or name contains '_thumb.')";
             String pageToken = null;
             for (int page = 0; page < 5; page++) {
                 String url = "https://www.googleapis.com/drive/v3/files?q="

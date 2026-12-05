@@ -1,0 +1,493 @@
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+
+/**
+ * Automatically uploads all related assets of every Google Flow video/story into a
+ * dedicated organized folder on the creator's connected Google Drive:
+ *
+ *   Social Studio - Google Flow/
+ *     └── <YYYY-MM>_<video_slug>/
+ *           ├── 01_Characters/            (ingredients/char_*.jpg|png|webp)
+ *           ├── 02_Environments/          (ingredients/env_*.jpg|png|webp)
+ *           ├── 03_QA_Sheets/             (qa/*.jpg|png|webp)
+ *           ├── 04_Start_Frames/
+ *           │     ├── Scene_01/           (ingredients/s01_p01_start.jpg..)
+ *           │     ├── Scene_02/           (ingredients/s02_p01_start.jpg..)
+ *           │     └── ...
+ *           ├── 05_Script_&_Bible/        (script.md, bible.json, production_manifest.json)
+ *           └── 06_Final_Video/           (final/* thumbnail images; .mp4 uploads here too!)
+ *
+ * Persists per-video sync state in `<storyDir>/.drive-sync-state.json` (never deletes any
+ * local ingredients/ or qa/ file!), updates regenerated images in place on Drive, and runs
+ * asynchronously with gentle concurrency so it never blocks Node's event loop.
+ */
+
+const FLOW_ROOT_DIR_NAMES = ["google_flow", "flow_projects", "flow_stories"];
+const IMAGE_EXT_RE = /\.(jpg|jpeg|png|webp)$/i;
+const STATE_FILENAME = ".drive-sync-state.json";
+const MAX_ASSET_BYTES = 24 * 1024 * 1024;
+const NO_DRIVE_BACKOFF_MS = 5 * 60 * 1000;
+const UPLOAD_CONCURRENCY = 2;
+
+const activeSyncByBaseId = new Set();
+const noDriveUntilByBaseId = new Map();
+const lastDriveStatusByBaseId = new Map();
+
+function mimeTypeForFile(fileName) {
+  const lower = String(fileName || "").toLowerCase();
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".json")) return "application/json";
+  if (lower.endsWith(".md")) return "text/markdown";
+  if (lower.endsWith(".txt")) return "text/plain";
+  return "application/octet-stream";
+}
+
+/**
+ * Classifies a file inside a story folder into its organized Google Drive subfolder path.
+ * Returns null for temporary/non-deliverable files (e.g. build/, clips/, raw dotfiles).
+ */
+export function classifyStoryAssetSubPath(relPathFromStoryDir) {
+  const norm = String(relPathFromStoryDir || "")
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "");
+  if (!norm || norm.includes("..")) return null;
+  const parts = norm.split("/");
+  const fileName = parts[parts.length - 1];
+  if (!fileName || fileName.startsWith(".")) return null;
+  const lowerFile = fileName.toLowerCase();
+
+  // Root story docs (script, bible, manifest)
+  if (parts.length === 1) {
+    if (
+      lowerFile === "script.md" ||
+      lowerFile === "bible.json" ||
+      lowerFile === "production_manifest.json" ||
+      lowerFile.endsWith("_bible.json")
+    ) {
+      return "05_Script_&_Bible";
+    }
+    return null;
+  }
+
+  const topDir = parts[0].toLowerCase();
+  if (topDir === "ingredients") {
+    if (!IMAGE_EXT_RE.test(lowerFile)) return null;
+    if (lowerFile.startsWith("char_")) return "01_Characters";
+    if (lowerFile.startsWith("env_")) return "02_Environments";
+    const sceneMatch = lowerFile.match(/^s(\d{1,2})[_\-. ]*p\d+/i);
+    if (sceneMatch) {
+      const sPad = String(Number.parseInt(sceneMatch[1], 10)).padStart(2, "0");
+      return `04_Start_Frames/Scene_${sPad}`;
+    }
+    return "04_Start_Frames";
+  }
+
+  if (topDir === "qa") {
+    if (!IMAGE_EXT_RE.test(lowerFile)) return null;
+    return "03_QA_Sheets";
+  }
+
+  if (topDir === "final") {
+    // Upload custom thumbnails / posters inside final/ alongside the final .mp4 in 06_Final_Video
+    if (IMAGE_EXT_RE.test(lowerFile)) return "06_Final_Video";
+    return null;
+  }
+
+  return null;
+}
+
+async function discoverStoryFolders(cwd) {
+  const found = [];
+  if (!cwd) return found;
+  for (const rootName of FLOW_ROOT_DIR_NAMES) {
+    const flowRoot = path.join(cwd, rootName);
+    let entries;
+    try {
+      entries = await fsp.readdir(flowRoot, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory() || ent.name.startsWith(".") || ent.name.startsWith("_")) continue;
+      const storyDir = path.join(flowRoot, ent.name);
+      const manifestPath = path.join(storyDir, "production_manifest.json");
+      let sortMs = 0;
+      try {
+        const st = await fsp.stat(manifestPath);
+        sortMs = st.mtimeMs;
+      } catch {
+        try {
+          const st = await fsp.stat(storyDir);
+          sortMs = st.mtimeMs;
+        } catch {
+          continue;
+        }
+      }
+      found.push({
+        videoFolder: ent.name,
+        storyDir,
+        sortMs,
+      });
+    }
+  }
+  // Newest active story first so the creator's current video syncs immediately
+  found.sort((a, b) => b.sortMs - a.sortMs);
+  return found;
+}
+
+async function collectStoryAssets(storyDir) {
+  const assets = [];
+  const tryAddFile = async (relPath) => {
+    const subPath = classifyStoryAssetSubPath(relPath);
+    if (!subPath) return;
+    const absPath = path.join(storyDir, relPath);
+    try {
+      const st = await fsp.stat(absPath);
+      if (!st.isFile() || st.size <= 0 || st.size > MAX_ASSET_BYTES) return;
+      assets.push({
+        relPath: relPath.replace(/\\/g, "/"),
+        absPath,
+        subPath,
+        fileName: path.basename(absPath),
+        mimeType: mimeTypeForFile(absPath),
+        mtimeMs: Math.floor(st.mtimeMs),
+        size: st.size,
+      });
+    } catch {
+      // ignore missing/vanished file
+    }
+  };
+
+  // Root docs
+  for (const docName of ["script.md", "bible.json", "production_manifest.json"]) {
+    await tryAddFile(docName);
+  }
+
+  // Organized subdirectories
+  for (const dirName of ["ingredients", "qa", "final"]) {
+    const subDir = path.join(storyDir, dirName);
+    let entries;
+    try {
+      entries = await fsp.readdir(subDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isFile() || ent.name.startsWith(".")) continue;
+      await tryAddFile(`${dirName}/${ent.name}`);
+    }
+    await new Promise((r) => setImmediate(r));
+  }
+
+  // Upload Characters -> Environments -> QA Sheets -> Start Frames -> Docs -> Final Thumbnails
+  assets.sort(
+    (a, b) => a.subPath.localeCompare(b.subPath) || a.fileName.localeCompare(b.fileName)
+  );
+  return assets;
+}
+
+async function readSyncState(storyDir) {
+  const statePath = path.join(storyDir, STATE_FILENAME);
+  try {
+    const raw = await fsp.readFile(statePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      return {
+        videoFolderId: parsed.videoFolderId || null,
+        videoFolderUrl: parsed.videoFolderUrl || null,
+        files: parsed.files && typeof parsed.files === "object" ? parsed.files : {},
+      };
+    }
+  } catch {
+    // first sync for this story
+  }
+  return { videoFolderId: null, videoFolderUrl: null, files: {} };
+}
+
+async function writeSyncState(storyDir, state) {
+  const statePath = path.join(storyDir, STATE_FILENAME);
+  try {
+    await fsp.writeFile(statePath, JSON.stringify(state, null, 2), "utf8");
+  } catch (err) {
+    console.warn(`[flow-drive] Could not persist sync state in ${storyDir}:`, err?.message || err);
+  }
+}
+
+async function pushDriveStatus(serverHttpBase, connectorToken, baseId, driveSync) {
+  if (!serverHttpBase || !connectorToken || !baseId || !driveSync) return;
+  const sig = JSON.stringify(driveSync);
+  if (lastDriveStatusByBaseId.get(baseId) === sig) return;
+  lastDriveStatusByBaseId.set(baseId, sig);
+  try {
+    await fetch(`${serverHttpBase}/api/connector/flow-drive-status`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Connector-Token": connectorToken,
+      },
+      body: JSON.stringify({
+        baseConversationId: baseId,
+        conversationId: `flow-video-${baseId}`,
+        driveSync,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    // non-fatal status push
+  }
+}
+
+async function uploadSingleAsset({
+  serverHttpBase,
+  connectorToken,
+  baseId,
+  videoFolder,
+  asset,
+}) {
+  const buf = await fsp.readFile(asset.absPath);
+  const qs = new URLSearchParams({
+    conversationId: `flow-video-${baseId}`,
+    videoFolder,
+    subPath: asset.subPath,
+    fileName: asset.fileName,
+  });
+  const res = await fetch(`${serverHttpBase}/api/connector/flow-asset-upload?${qs.toString()}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": asset.mimeType,
+      "X-Connector-Token": connectorToken,
+    },
+    body: buf,
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status} ${text.slice(0, 120)}`);
+  }
+  return await res.json();
+}
+
+/**
+ * Syncs all stories in a single Flow workspace into dedicated organized folders on the
+ * creator's connected Google Drive. Safe to call periodically or on-demand (`force=true`).
+ */
+export async function syncWorkspaceFlowDrive({
+  cwd,
+  baseId,
+  serverHttpBase,
+  connectorToken,
+  force = false,
+}) {
+  if (!cwd || !baseId || !serverHttpBase || !connectorToken) return;
+  if (activeSyncByBaseId.has(baseId)) return;
+
+  const backoffUntil = noDriveUntilByBaseId.get(baseId) || 0;
+  if (!force && Date.now() < backoffUntil) return;
+
+  activeSyncByBaseId.add(baseId);
+  try {
+    const stories = await discoverStoryFolders(cwd);
+    if (stories.length === 0) return;
+
+    let driveDisconnected = false;
+    for (let sIdx = 0; sIdx < stories.length; sIdx++) {
+      const { videoFolder, storyDir } = stories[sIdx];
+      const isPrimaryStory = sIdx === 0;
+      const assets = await collectStoryAssets(storyDir);
+      if (assets.length === 0) continue;
+
+      const state = await readSyncState(storyDir);
+      const pending = assets.filter((a) => {
+        if (force) {
+          const prev = state.files[a.relPath];
+          // Even on force, skip unchanged if already verified with fileId AND mtime+size match,
+          // UNLESS we still don't have a videoFolderUrl recorded.
+          if (
+            prev &&
+            prev.fileId &&
+            prev.mtimeMs === a.mtimeMs &&
+            prev.size === a.size &&
+            prev.subPath === a.subPath &&
+            state.videoFolderUrl
+          ) {
+            return false;
+          }
+          return true;
+        }
+        const prev = state.files[a.relPath];
+        return (
+          !prev ||
+          !prev.fileId ||
+          prev.mtimeMs !== a.mtimeMs ||
+          prev.size !== a.size ||
+          prev.subPath !== a.subPath
+        );
+      });
+
+      const alreadySyncedCount = assets.length - pending.length;
+
+      // Always report the primary story's Drive folder link/count even when already up-to-date
+      if (pending.length === 0) {
+        if (isPrimaryStory && state.videoFolderUrl) {
+          await pushDriveStatus(serverHttpBase, connectorToken, baseId, {
+            videoFolderName: videoFolder,
+            videoFolderUrl: state.videoFolderUrl,
+            syncedCount: assets.length,
+            totalCount: assets.length,
+            syncing: false,
+            lastSyncedAt: new Date().toISOString(),
+            error: null,
+          });
+        }
+        continue;
+      }
+
+      if (isPrimaryStory) {
+        await pushDriveStatus(serverHttpBase, connectorToken, baseId, {
+          videoFolderName: videoFolder,
+          videoFolderUrl: state.videoFolderUrl,
+          syncedCount: alreadySyncedCount,
+          totalCount: assets.length,
+          syncing: true,
+          lastSyncedAt: null,
+          error: null,
+        });
+      }
+
+      let syncedSoFar = alreadySyncedCount;
+      let uploadedNow = 0;
+      let lastError = null;
+      let nextIdx = 0;
+
+      const worker = async () => {
+        while (!driveDisconnected) {
+          const myIdx = nextIdx++;
+          if (myIdx >= pending.length) break;
+          const asset = pending[myIdx];
+          try {
+            const resp = await uploadSingleAsset({
+              serverHttpBase,
+              connectorToken,
+              baseId,
+              videoFolder,
+              asset,
+            });
+            if (resp && resp.driveConnected === false) {
+              driveDisconnected = true;
+              noDriveUntilByBaseId.set(baseId, Date.now() + NO_DRIVE_BACKOFF_MS);
+              lastError = resp.error || "Google Drive not connected";
+              break;
+            }
+            if (resp && resp.ok) {
+              if (resp.videoFolderId) state.videoFolderId = resp.videoFolderId;
+              if (resp.videoFolderUrl) state.videoFolderUrl = resp.videoFolderUrl;
+              state.files[asset.relPath] = {
+                fileId: resp.fileId || "ok",
+                subPath: asset.subPath,
+                mtimeMs: asset.mtimeMs,
+                size: asset.size,
+                syncedAt: new Date().toISOString(),
+              };
+              syncedSoFar += 1;
+              uploadedNow += 1;
+              if (uploadedNow % 4 === 0) {
+                await writeSyncState(storyDir, state);
+                if (isPrimaryStory) {
+                  await pushDriveStatus(serverHttpBase, connectorToken, baseId, {
+                    videoFolderName: videoFolder,
+                    videoFolderUrl: state.videoFolderUrl,
+                    syncedCount: syncedSoFar,
+                    totalCount: assets.length,
+                    syncing: true,
+                    lastSyncedAt: null,
+                    error: null,
+                  });
+                }
+              }
+            } else {
+              lastError = resp?.error || "Drive upload error";
+            }
+          } catch (err) {
+            lastError = err?.message || "Drive upload failed";
+            console.warn(
+              `[flow-drive] Upload failed for ${videoFolder}/${asset.relPath}: ${lastError}`
+            );
+          }
+          await new Promise((r) => setImmediate(r));
+        }
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(UPLOAD_CONCURRENCY, pending.length) }, () => worker())
+      );
+
+      if (uploadedNow > 0) {
+        await writeSyncState(storyDir, state);
+        console.log(
+          `[flow-drive] Synced ${uploadedNow} asset(s) -> ${videoFolder} (${syncedSoFar}/${assets.length} in Google Drive${state.videoFolderUrl ? ` • ${state.videoFolderUrl}` : ""})`
+        );
+      }
+
+      if (isPrimaryStory) {
+        await pushDriveStatus(serverHttpBase, connectorToken, baseId, {
+          videoFolderName: videoFolder,
+          videoFolderUrl: state.videoFolderUrl,
+          syncedCount: syncedSoFar,
+          totalCount: assets.length,
+          syncing: false,
+          lastSyncedAt: new Date().toISOString(),
+          error: driveDisconnected ? lastError : lastError && syncedSoFar < assets.length ? lastError : null,
+        });
+      }
+
+      if (driveDisconnected) break;
+    }
+  } finally {
+    activeSyncByBaseId.delete(baseId);
+  }
+}
+
+export async function scanLinkedFlowDriveSync({
+  linkedConvIds,
+  getMappedCliSession,
+  serverHttpBase,
+  connectorToken,
+  onlyConversationId = null,
+  force = false,
+}) {
+  if (!linkedConvIds || typeof getMappedCliSession !== "function") return;
+  const targetBaseId = onlyConversationId
+    ? String(onlyConversationId).replace(
+        /^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/,
+        ""
+      )
+    : null;
+  const seen = new Set();
+  for (const convId of linkedConvIds) {
+    const raw = String(convId || "");
+    if (!raw.startsWith("flow-")) continue;
+    const baseId = raw.replace(/^(?:flow-video-|flow-prompt-|flow-analyze-)/, "");
+    if (!baseId || seen.has(baseId)) continue;
+    if (targetBaseId && baseId !== targetBaseId) continue;
+    seen.add(baseId);
+
+    const sess =
+      getMappedCliSession(`flow-video-${baseId}`) ||
+      getMappedCliSession(`flow-prompt-${baseId}`) ||
+      getMappedCliSession(baseId);
+    if (!sess?.cwd || !fs.existsSync(sess.cwd)) continue;
+
+    await syncWorkspaceFlowDrive({
+      cwd: sess.cwd,
+      baseId,
+      serverHttpBase,
+      connectorToken,
+      force,
+    }).catch((err) => {
+      console.warn(`[flow-drive] Sync error for ${baseId}:`, err?.message || err);
+    });
+  }
+}
