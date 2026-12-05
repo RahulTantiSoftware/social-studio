@@ -940,6 +940,7 @@ async function spawnAgyProcess({
     conversationId: ttsConversationId || linkedConversationId,
     requestId,
     elevenLabsConfig,
+    cwd,
   });
 
   const flowSessionToken =

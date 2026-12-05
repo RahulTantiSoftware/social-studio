@@ -831,8 +831,14 @@ if (!fs.existsSync(BRAIN_DIR)) {
 }
 
 if (process.env.ENABLE_TTS_PROXY !== "false") {
+  const serverHttpUrl = SERVER_WS_URL
+    .replace(/^wss:\/\//i, "https://")
+    .replace(/^ws:\/\//i, "http://")
+    .replace(/\/ws\/connector\/?$/i, "");
   startTtsProxy({
     port: Number.parseInt(process.env.TTS_PROXY_PORT || "4545", 10) || 4545,
+    serverHttpUrl,
+    connectorToken: CONNECTOR_TOKEN,
     onUsage: (usage) => {
       if (usage?.conversationId && usage.credits > 0) {
         sendReliable({

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 /**
  * Per-turn ElevenLabs TTS budgets keyed by cryptographic turnToken.
@@ -277,6 +278,7 @@ export function registerTtsTurnBudget(
     conversationId = "",
     requestId = "",
     elevenLabsConfig = null,
+    cwd = "",
   } = {}
 ) {
   if (!turnToken) return;
@@ -289,6 +291,7 @@ export function registerTtsTurnBudget(
     turnToken,
     conversationId,
     requestId,
+    cwd: cwd ? path.resolve(cwd) : "",
     maxVideoMinutes: mins,
     maxAllowedSeconds: mins > 0 ? mins * 60 + DURATION_TOLERANCE_SEC : 0,
     remainingCredits: credits,
@@ -512,13 +515,84 @@ function sendCreditsBlockedResponse(res, budget, estCredits) {
   );
 }
 
+function isPathStrictlyInsideDir(childPath, parentDir) {
+  if (!childPath || !parentDir) return false;
+  const resolvedChild = path.resolve(String(childPath));
+  const resolvedParent = path.resolve(String(parentDir));
+  const rel = path.relative(resolvedParent, resolvedChild);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+function deriveServerHttpBase(explicitUrl) {
+  if (explicitUrl && /^https?:\/\//i.test(explicitUrl)) {
+    return explicitUrl.replace(/\/+$/, "");
+  }
+  const ws = String(process.env.SERVER_WS_URL || "ws://localhost:8080/ws/connector").trim();
+  return ws
+    .replace(/^wss:\/\//i, "https://")
+    .replace(/^ws:\/\//i, "http://")
+    .replace(/\/ws\/connector\/?$/i, "")
+    .replace(/\/+$/, "");
+}
+
+function prepareYouTubeThumbnailBytes(resolvedPath) {
+  const ext = path.extname(resolvedPath).toLowerCase();
+  if (![".jpg", ".jpeg", ".png", ".webp"].includes(ext)) {
+    throw new Error("Thumbnail must be a .jpg, .jpeg, .png, or .webp image");
+  }
+  const MAX_YT_BYTES = 2 * 1024 * 1024;
+  const rawBuf = fs.readFileSync(resolvedPath);
+  if (rawBuf.length === 0) {
+    throw new Error("Thumbnail image file is empty");
+  }
+  if ((ext === ".jpg" || ext === ".jpeg" || ext === ".png") && rawBuf.length <= MAX_YT_BYTES) {
+    return {
+      bytes: rawBuf,
+      contentType: ext === ".png" ? "image/png" : "image/jpeg",
+    };
+  }
+  // Auto-convert .webp or compress >2 MB image cleanly to <=2 MB JPEG via ffmpeg
+  const tmpOut = path.join(os.tmpdir(), `ss-yt-thumb-${Date.now()}-${Math.random().toString(16).slice(2)}.jpg`);
+  try {
+    for (const q of ["3", "5", "8", "12"]) {
+      execFileSync(
+        "ffmpeg",
+        ["-y", "-i", resolvedPath, "-vf", "scale='min(1920,iw)':-2", "-q:v", q, "-frames:v", "1", tmpOut],
+        { stdio: "ignore", timeout: 20_000 }
+      );
+      if (fs.existsSync(tmpOut)) {
+        const compressed = fs.readFileSync(tmpOut);
+        if (compressed.length > 0 && compressed.length <= MAX_YT_BYTES) {
+          return { bytes: compressed, contentType: "image/jpeg" };
+        }
+      }
+    }
+    throw new Error("Thumbnail exceeds YouTube's 2 MB limit even after JPEG compression");
+  } finally {
+    try {
+      if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+    } catch {}
+  }
+}
+
 /**
- * Lightweight loopback-only ElevenLabs TTS proxy with real-time credit & duration enforcement.
+ * Lightweight loopback-only ElevenLabs TTS + Sanctioned YouTube Thumbnail proxy
+ * with per-turn cryptographic session isolation & workspace jail.
  * Supports:
  *   POST /session/<turnToken>/v1/text-to-speech/<voiceId>[?...]
- *   POST /v1/text-to-speech/<voiceId>[?...]
+ *   GET  /session/<turnToken>/api/youtube/jobs
+ *   POST /session/<turnToken>/api/youtube/thumbnail
  */
-export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null } = {}) {
+export function startTtsProxy({
+  port = 4545,
+  host = "127.0.0.1",
+  onUsage = null,
+  serverHttpUrl = "",
+  connectorToken = "",
+} = {}) {
+  const apiBase = deriveServerHttpBase(serverHttpUrl);
+  const effectiveConnectorToken = (connectorToken || process.env.CONNECTOR_TOKEN || "").trim();
+
   const server = http.createServer(async (req, res) => {
     try {
       const normalizedUrl = String(req.url || "").replace(/\/{2,}/g, "/");
@@ -530,6 +604,7 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
             ok: true,
             hasKey: Boolean(getActiveElevenLabsApiKey()),
             activeBudgets: turnBudgets.size,
+            youtubeThumbnailProxy: Boolean(apiBase && effectiveConnectorToken),
           })
         );
         return;
@@ -537,10 +612,142 @@ export function startTtsProxy({ port = 4545, host = "127.0.0.1", onUsage = null 
 
       let turnToken = null;
       let upstreamPath = normalizedUrl;
-      const sessionMatch = normalizedUrl.match(/^\/session\/([a-zA-Z0-9_-]+)(\/v1\/text-to-speech\/.*)$/);
+      const sessionMatch = normalizedUrl.match(/^\/session\/([a-zA-Z0-9_-]+)(\/.*)$/);
       if (sessionMatch) {
         turnToken = sessionMatch[1];
         upstreamPath = sessionMatch[2];
+      }
+
+      // Sanctioned per-user YouTube Jobs & Custom Thumbnail Proxy (workspace-jailed, 0 credits)
+      if (upstreamPath === "/api/youtube/jobs" && req.method === "GET") {
+        const budget = turnToken ? turnBudgets.get(turnToken) : null;
+        if (!budget?.conversationId) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Valid session token required for YouTube jobs" }));
+          return;
+        }
+        const upstream = await fetch(
+          `${apiBase}/api/publish-jobs?conversationId=${encodeURIComponent(budget.conversationId)}`,
+          {
+            method: "GET",
+            headers: { "X-Connector-Token": effectiveConnectorToken },
+            signal: AbortSignal.timeout(20_000),
+          }
+        );
+        const text = await upstream.text();
+        if (!upstream.ok) {
+          res.writeHead(upstream.status, { "Content-Type": "application/json" });
+          res.end(text || JSON.stringify({ ok: false, error: `Upstream HTTP ${upstream.status}` }));
+          return;
+        }
+        let allJobs = [];
+        try {
+          allJobs = JSON.parse(text);
+        } catch {}
+        const ytJobs = (Array.isArray(allJobs) ? allJobs : [])
+          .filter((j) => j?.platform === "YOUTUBE")
+          .slice(0, 15)
+          .map((j) => ({
+            publishJobId: j.id,
+            mediaAssetId: j.mediaAssetId,
+            youtubeVideoId: j.platformPostId,
+            accountName: j.accountName,
+            title: j.title,
+            status: j.status,
+            scheduledAt: j.scheduledAt || null,
+            publishedAt: j.publishedAt || null,
+            platformPostUrl: j.platformPostUrl || null,
+          }));
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            studioScope: String(budget.conversationId).startsWith("flow-") ? "FLOW" : "MOTION",
+            jobs: ytJobs,
+          })
+        );
+        return;
+      }
+
+      if (upstreamPath === "/api/youtube/thumbnail" && req.method === "POST") {
+        const budget = turnToken ? turnBudgets.get(turnToken) : null;
+        if (!budget?.conversationId || !budget?.cwd) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Valid session token & workspace required for YouTube thumbnail upload" }));
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        for await (const c of req) {
+          total += c.length;
+          if (total > MAX_BODY_BYTES) {
+            res.writeHead(413, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: "Request JSON too large (pass workspace filePath, not raw bytes)" }));
+            return;
+          }
+          chunks.push(c);
+        }
+        let payload;
+        try {
+          payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } catch {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Invalid JSON body" }));
+          return;
+        }
+        const rawPath = String(payload?.filePath || payload?.thumbnailPath || "").trim();
+        if (!rawPath) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "filePath is required (path to JPG/PNG thumbnail inside your workspace)" }));
+          return;
+        }
+        const resolvedThumb = path.isAbsolute(rawPath)
+          ? path.resolve(rawPath)
+          : path.resolve(budget.cwd, rawPath);
+        if (!isPathStrictlyInsideDir(resolvedThumb, budget.cwd)) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Thumbnail filePath must be inside your current studio workspace" }));
+          return;
+        }
+        if (!fs.existsSync(resolvedThumb) || !fs.statSync(resolvedThumb).isFile()) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: `Thumbnail file not found in workspace: ${rawPath}` }));
+          return;
+        }
+
+        let prepared;
+        try {
+          prepared = prepareYouTubeThumbnailBytes(resolvedThumb);
+        } catch (prepErr) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: prepErr.message }));
+          return;
+        }
+
+        const studioScope = String(budget.conversationId).startsWith("flow-") ? "FLOW" : "MOTION";
+        const upstream = await fetch(`${apiBase}/api/youtube/thumbnail`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Connector-Token": effectiveConnectorToken,
+          },
+          body: JSON.stringify({
+            conversationId: budget.conversationId,
+            studioScope,
+            publishJobId: payload?.publishJobId || null,
+            youtubeVideoId: payload?.youtubeVideoId || payload?.videoId || null,
+            imageBase64: prepared.bytes.toString("base64"),
+            contentType: prepared.contentType,
+          }),
+          signal: AbortSignal.timeout(60_000),
+        });
+        const respText = await upstream.text();
+        console.log(
+          `[yt-thumb-proxy] ${upstream.ok ? "Updated" : "Failed (" + upstream.status + ")"} YouTube thumbnail for ${budget.conversationId} (${path.basename(resolvedThumb)}, ${(prepared.bytes.length / 1024).toFixed(0)} KB)`
+        );
+        res.writeHead(upstream.status, { "Content-Type": "application/json" });
+        res.end(respText || JSON.stringify({ ok: upstream.ok }));
+        return;
       }
 
       if (req.method !== "POST" || !upstreamPath.startsWith("/v1/text-to-speech/")) {

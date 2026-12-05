@@ -179,4 +179,29 @@ class SocialPublishLongVideoTest {
             Files.deleteIfExists(tempFile);
         }
     }
+
+    @Test
+    void detectsJpegAndPngThumbnailMagicBytesAndRejectsOversizedThumbnails() {
+        byte[] jpegHeader = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00};
+        byte[] pngHeader = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+
+        assertThat(SocialPublishService.detectImageContentType(jpegHeader, null)).isEqualTo("image/jpeg");
+        assertThat(SocialPublishService.detectImageContentType(pngHeader, "image/jpeg")).isEqualTo("image/png");
+
+        SocialAccount yt = new SocialAccount();
+        yt.setPlatform(SocialAccount.Platform.YOUTUBE);
+        yt.setAccountName("Brainora");
+        SocialPublishService service = new SocialPublishService(
+                null, null, null, null, null, null, null, new ObjectMapper()
+        );
+
+        byte[] tooBig = new byte[(2 * 1024 * 1024) + 10];
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                service.uploadCustomYouTubeThumbnail(yt, "dQw4w9WgXcQ", null, tooBig, "image/jpeg")
+        ).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("2 MB");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                service.uploadCustomYouTubeThumbnail(yt, "bad id!", null, jpegHeader, "image/jpeg")
+        ).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Invalid YouTube video ID");
+    }
 }

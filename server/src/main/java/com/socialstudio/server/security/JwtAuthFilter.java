@@ -79,7 +79,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         if (path == null) return false;
         String method = request.getMethod();
-        if ("POST".equalsIgnoreCase(method) && path.matches("^/api/media/[^/]+/publish$")) {
+        if ("POST".equalsIgnoreCase(method) && (
+                path.matches("^/api/media/[^/]+/publish$")
+                || path.equals("/api/youtube/thumbnail")
+                || path.matches("^/api/publish-jobs/[^/]+/thumbnail$")
+        )) {
             return true;
         }
         return "GET".equalsIgnoreCase(method) && path.startsWith("/api/publish-jobs");

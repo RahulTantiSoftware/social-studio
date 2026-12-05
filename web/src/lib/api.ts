@@ -787,6 +787,38 @@ export const publishApi = {
     apiFetch<PublishJobDto>(`/api/publish-jobs/${jobId}/retry`, {
       method: "POST",
     }),
+  uploadThumbnail: async (jobId: string, file: File) => {
+    const token = getToken();
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${API_BASE}/api/publish-jobs/${jobId}/thumbnail`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    const text = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      // ignore non-json
+    }
+    if (!res.ok) {
+      const msg =
+        (typeof parsed.message === "string" && parsed.message) ||
+        (typeof parsed.error === "string" && parsed.error) ||
+        text ||
+        `Thumbnail upload failed (${res.status})`;
+      throw new Error(msg);
+    }
+    return parsed as {
+      ok: boolean;
+      youtubeVideoId: string;
+      accountName: string;
+      postUrl: string;
+      thumbnailUrl: string;
+    };
+  },
 };
 
 export const mediaApi = {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   API_BASE,
   getToken,
@@ -40,6 +40,7 @@ import {
   Download,
   Share2,
   Loader2,
+  ImagePlus,
 } from "lucide-react";
 
 const PLATFORM_OPTIONS: {
@@ -360,6 +361,44 @@ export function VideosPanel({
   const [cleaningDrive, setCleaningDrive] = useState(false);
   const [syncingDrive, setSyncingDrive] = useState(false);
   const [sharingVideoId, setSharingVideoId] = useState<string | null>(null);
+  const [uploadingThumbJobId, setUploadingThumbJobId] = useState<string | null>(null);
+  const thumbInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingThumbJobRef = useRef<PublishJobDto | null>(null);
+
+  function triggerThumbnailPicker(job: PublishJobDto, e: React.MouseEvent) {
+    e.stopPropagation();
+    pendingThumbJobRef.current = job;
+    if (thumbInputRef.current) {
+      thumbInputRef.current.value = "";
+      thumbInputRef.current.click();
+    }
+  }
+
+  async function handleThumbnailFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    const job = pendingThumbJobRef.current;
+    pendingThumbJobRef.current = null;
+    if (!file || !job) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setError("YouTube custom thumbnails must be <= 2 MB (JPG or PNG).");
+      return;
+    }
+    setUploadingThumbJobId(job.id);
+    setError(null);
+    setChatNotice(null);
+    try {
+      const res = await publishApi.uploadThumbnail(job.id, file);
+      setChatNotice(
+        `Custom YouTube thumbnail updated for ${res.accountName || job.accountName}!`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to upload custom YouTube thumbnail"
+      );
+    } finally {
+      setUploadingThumbJobId(null);
+    }
+  }
 
   async function handleShareToInstaApp(v: MediaAssetDto, e: React.MouseEvent) {
     e.stopPropagation();
@@ -847,6 +886,22 @@ export function VideosPanel({
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              {j.platform === "YOUTUBE" && j.status === "PUBLISHED" && j.platformPostId && (
+                <button
+                  type="button"
+                  disabled={uploadingThumbJobId === j.id}
+                  onClick={(e) => triggerThumbnailPicker(j, e)}
+                  title="Upload custom YouTube thumbnail (JPG/PNG <= 2 MB)"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-red-500/35 bg-red-500/10 px-2 py-0.5 text-[10px] font-semibold text-red-200 transition hover:bg-red-500/20 disabled:opacity-50"
+                >
+                  {uploadingThumbJobId === j.id ? (
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                  ) : (
+                    <ImagePlus className="h-3 w-3 shrink-0" />
+                  )}
+                  <span>Thumb</span>
+                </button>
+              )}
               {j.platformPostUrl && (
                 <a
                   href={j.platformPostUrl}
@@ -886,6 +941,13 @@ export function VideosPanel({
 
   return (
     <div className="space-y-4">
+      <input
+        ref={thumbInputRef}
+        type="file"
+        accept="image/jpeg,image/png"
+        className="hidden"
+        onChange={handleThumbnailFilePicked}
+      />
       {/* Dual-Studio Video Library Tabs (Shown ONLY when Google Flow Studio is enabled) */}
       {flowStudioEnabled && (
         <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5">

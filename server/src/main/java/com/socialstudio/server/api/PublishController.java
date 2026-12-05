@@ -20,13 +20,16 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -56,6 +59,15 @@ public class PublishController {
             String conversationId,
             Instant scheduledAt,
             PublishJob.Visibility visibility
+    ) {}
+
+    public record YouTubeThumbnailRequest(
+            String conversationId,
+            String publishJobId,
+            String youtubeVideoId,
+            String studioScope,
+            @NotBlank String imageBase64,
+            String contentType
     ) {}
 
     public record PublishJobDto(
@@ -448,9 +460,190 @@ public class PublishController {
     }
 
     @GetMapping("/publish-jobs")
-    public List<PublishJobDto> listJobs(@AuthenticationPrincipal User user) {
-        List<PublishJob> jobs = publishJobRepository.findBySocialAccountUserIdOrderByCreatedAtDesc(user.getId());
+    public List<PublishJobDto> listJobs(
+            @AuthenticationPrincipal User user,
+            @RequestParam(required = false) String conversationId
+    ) {
+        String targetUserId = user.getId();
+        if (conversationId != null && !conversationId.isBlank()) {
+            UserConversation conv = resolveConversationByAgyOrDbId(conversationId.trim());
+            if (conv == null) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found");
+            }
+            if (!conv.getUser().getId().equals(user.getId()) && user.getRole() != User.Role.ADMIN) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+            }
+            targetUserId = conv.getUser().getId();
+        }
+        List<PublishJob> jobs = publishJobRepository.findBySocialAccountUserIdOrderByCreatedAtDesc(targetUserId);
         return jobs.stream().map(PublishJobDto::from).toList();
+    }
+
+    /**
+     * 1-click Web UI endpoint to upload/update a custom YouTube thumbnail (JPEG/PNG <= 2 MB)
+     * on any live or scheduled YouTube PublishJob.
+     */
+    @PostMapping(value = "/publish-jobs/{id}/thumbnail", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, Object> uploadPublishJobThumbnail(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id,
+            @RequestParam("file") MultipartFile file
+    ) {
+        PublishJob job = publishJobRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Publish job not found"));
+        if (!job.getSocialAccount().getUser().getId().equals(user.getId()) && user.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+        if (job.getSocialAccount().getPlatform() != SocialAccount.Platform.YOUTUBE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Custom thumbnail upload is supported for YouTube jobs only");
+        }
+        if (job.getPlatformPostId() == null || job.getPlatformPostId().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Video does not have a YouTube video ID yet");
+        }
+        if (file == null || file.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please select a JPG or PNG thumbnail image");
+        }
+        try {
+            return publishService.uploadCustomYouTubeThumbnail(
+                    job.getSocialAccount(),
+                    job.getPlatformPostId(),
+                    job,
+                    file.getBytes(),
+                    file.getContentType()
+            );
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, e.getMessage());
+        }
+    }
+
+    /**
+     * Sanctioned JSON endpoint (used by the workspace-jailed local worker proxy and direct API callers)
+     * to upload/replace a custom YouTube thumbnail (JPEG/PNG <= 2 MB) on an existing live or scheduled
+     * YouTube video. Strictly isolates each user/studioScope to their own connected YouTube channel.
+     */
+    @PostMapping("/youtube/thumbnail")
+    public Map<String, Object> uploadYouTubeThumbnailJson(
+            @AuthenticationPrincipal User user,
+            @Valid @RequestBody YouTubeThumbnailRequest req
+    ) {
+        byte[] imageBytes;
+        try {
+            String rawB64 = req.imageBase64().trim();
+            int commaIdx = rawB64.indexOf(',');
+            if (rawB64.startsWith("data:") && commaIdx > 0) {
+                rawB64 = rawB64.substring(commaIdx + 1);
+            }
+            imageBytes = Base64.getDecoder().decode(rawB64.replaceAll("\\s+", ""));
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid base64 image data");
+        }
+
+        PublishJob matchedJob = null;
+        SocialAccount ytAccount = null;
+        String youtubeVideoId = req.youtubeVideoId() != null ? req.youtubeVideoId().trim() : "";
+
+        if (req.publishJobId() != null && !req.publishJobId().isBlank()) {
+            matchedJob = publishJobRepository.findById(req.publishJobId().trim())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Publish job not found"));
+            if (!matchedJob.getSocialAccount().getUser().getId().equals(user.getId()) && user.getRole() != User.Role.ADMIN) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+            }
+            ytAccount = matchedJob.getSocialAccount();
+            if (youtubeVideoId.isBlank() && matchedJob.getPlatformPostId() != null) {
+                youtubeVideoId = matchedJob.getPlatformPostId().trim();
+            }
+        } else {
+            User targetOwner = user;
+            String inferredScope = null;
+            if (req.conversationId() != null && !req.conversationId().isBlank()) {
+                UserConversation conv = resolveConversationByAgyOrDbId(req.conversationId().trim());
+                if (conv == null) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found");
+                }
+                if (!conv.getUser().getId().equals(user.getId()) && user.getRole() != User.Role.ADMIN) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+                }
+                targetOwner = conv.getUser();
+                String agyId = conv.getAgyConversationId();
+                if (agyId != null && agyId.startsWith("flow-")) {
+                    inferredScope = SocialAccount.SCOPE_FLOW;
+                } else {
+                    inferredScope = SocialAccount.SCOPE_MOTION;
+                }
+            }
+            String targetScope = (req.studioScope() != null && !req.studioScope().isBlank())
+                    ? SocialAccount.normalizeScope(req.studioScope())
+                    : (inferredScope != null ? inferredScope : SocialAccount.SCOPE_MOTION);
+
+            List<PublishJob> userJobs = publishJobRepository.findBySocialAccountUserIdOrderByCreatedAtDesc(targetOwner.getId());
+            if (!youtubeVideoId.isBlank()) {
+                final String targetVid = youtubeVideoId;
+                matchedJob = userJobs.stream()
+                        .filter(j -> j.getSocialAccount().getPlatform() == SocialAccount.Platform.YOUTUBE
+                                && targetVid.equals(j.getPlatformPostId()))
+                        .findFirst()
+                        .orElse(null);
+            } else {
+                // Auto-pick the latest PUBLISHED/SCHEDULED YouTube job matching this studioScope (fallback: latest YT job)
+                matchedJob = userJobs.stream()
+                        .filter(j -> j.getSocialAccount().getPlatform() == SocialAccount.Platform.YOUTUBE
+                                && j.getStatus() == PublishJob.Status.PUBLISHED
+                                && j.getPlatformPostId() != null && !j.getPlatformPostId().isBlank()
+                                && targetScope.equals(j.getSocialAccount().getStudioScope()))
+                        .findFirst()
+                        .orElseGet(() -> userJobs.stream()
+                                .filter(j -> j.getSocialAccount().getPlatform() == SocialAccount.Platform.YOUTUBE
+                                        && j.getStatus() == PublishJob.Status.PUBLISHED
+                                        && j.getPlatformPostId() != null && !j.getPlatformPostId().isBlank())
+                                .findFirst()
+                                .orElse(null));
+                if (matchedJob != null) {
+                    youtubeVideoId = matchedJob.getPlatformPostId().trim();
+                }
+            }
+
+            if (matchedJob != null) {
+                ytAccount = matchedJob.getSocialAccount();
+            } else if (!youtubeVideoId.isBlank()) {
+                List<SocialAccount> accounts = socialAccountRepository.findByUserId(targetOwner.getId());
+                ytAccount = accounts.stream()
+                        .filter(a -> a.getPlatform() == SocialAccount.Platform.YOUTUBE
+                                && targetScope.equals(a.getStudioScope()))
+                        .findFirst()
+                        .orElseGet(() -> accounts.stream()
+                                .filter(a -> a.getPlatform() == SocialAccount.Platform.YOUTUBE)
+                                .findFirst()
+                                .orElse(null));
+            }
+        }
+
+        if (ytAccount == null || youtubeVideoId.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "No published or scheduled YouTube video found for this channel. Upload or schedule the video on YouTube first, or pass youtubeVideoId."
+            );
+        }
+
+        try {
+            return publishService.uploadCustomYouTubeThumbnail(
+                    ytAccount,
+                    youtubeVideoId,
+                    matchedJob,
+                    imageBytes,
+                    req.contentType()
+            );
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, e.getMessage());
+        }
+    }
+
+    private UserConversation resolveConversationByAgyOrDbId(String idOrAgyId) {
+        return conversationRepository.findByAgyConversationId(idOrAgyId)
+                .orElseGet(() -> conversationRepository.findById(idOrAgyId).orElse(null));
     }
 
     @PostMapping("/publish-jobs/{id}/retry")

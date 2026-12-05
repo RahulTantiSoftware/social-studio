@@ -820,6 +820,30 @@ export async function uploadFileResumableToGoogleDrive(
   }
 }
 
+function findCustomThumbnailNearVideo(localFilePath) {
+  try {
+    const dir = path.dirname(localFilePath);
+    if (!fs.existsSync(dir)) return null;
+    const MAX_YT_THUMB = 2 * 1024 * 1024;
+    let best = null;
+    let bestMtime = -1;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || entry.name.startsWith(".")) continue;
+      if (!/\.(jpg|jpeg|png)$/i.test(entry.name)) continue;
+      if (!/(thumb|thumbnail|poster|cover)/i.test(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      const st = fs.statSync(full);
+      if (st.size > 0 && st.size <= MAX_YT_THUMB && st.mtimeMs > bestMtime) {
+        best = full;
+        bestMtime = st.mtimeMs;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
 export async function uploadMediaToR2(msg, sendJson) {
   const { mediaId, localFilePath, videoPutUrl, thumbPutUrl, storage } = msg;
   if (!mediaId || !localFilePath || !videoPutUrl) return;
@@ -841,6 +865,7 @@ export async function uploadMediaToR2(msg, sendJson) {
 
   const label = storage === "GOOGLE_DRIVE" ? "Google Drive" : "Cloud Storage";
   let thumbPath = null;
+  let thumbIsTemp = false;
   let driveVideoId = null;
   let driveThumbId = null;
   try {
@@ -864,16 +889,25 @@ export async function uploadMediaToR2(msg, sendJson) {
     }
 
     if (thumbPutUrl) {
-      thumbPath = await generateThumbnail(localFilePath);
+      const customThumb = findCustomThumbnailNearVideo(localFilePath);
+      if (customThumb) {
+        thumbPath = customThumb;
+        thumbIsTemp = false;
+        console.log(`[media] Using custom designer thumbnail: ${path.basename(customThumb)}`);
+      } else {
+        thumbPath = await generateThumbnail(localFilePath);
+        thumbIsTemp = Boolean(thumbPath);
+      }
       if (thumbPath) {
+        const thumbMime = /\.png$/i.test(thumbPath) ? "image/png" : "image/jpeg";
         if (storage === "GOOGLE_DRIVE") {
-          driveThumbId = await uploadFileResumableToGoogleDrive(thumbPutUrl, thumbPath, "image/jpeg");
+          driveThumbId = await uploadFileResumableToGoogleDrive(thumbPutUrl, thumbPath, thumbMime);
         } else {
           const thumbBuf = fs.readFileSync(thumbPath);
           const putThumb = await fetch(thumbPutUrl, {
             method: "PUT",
             headers: {
-              "Content-Type": "image/jpeg",
+              "Content-Type": thumbMime,
               "Content-Length": String(thumbBuf.length),
             },
             body: thumbBuf,
@@ -909,7 +943,7 @@ export async function uploadMediaToR2(msg, sendJson) {
   } finally {
     inFlightUploads.delete(mediaId);
     inFlightPaths.delete(normPath);
-    if (thumbPath && fs.existsSync(thumbPath)) {
+    if (thumbIsTemp && thumbPath && fs.existsSync(thumbPath)) {
       fs.unlinkSync(thumbPath);
     }
   }

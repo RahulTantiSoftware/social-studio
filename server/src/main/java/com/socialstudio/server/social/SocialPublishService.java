@@ -442,6 +442,115 @@ public class SocialPublishService {
         return data;
     }
 
+    private static final int YOUTUBE_MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
+    private static final Pattern YOUTUBE_VIDEO_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{6,20}$");
+
+    /**
+     * Uploads a custom thumbnail (JPEG or PNG, <= 2 MB) directly to an existing live or scheduled
+     * YouTube video via YouTube Data API v3 (`thumbnails.set`), automatically refreshing OAuth tokens
+     * and mirroring a clean confirmation into the creator's video + Prompt Hub chats.
+     */
+    public Map<String, Object> uploadCustomYouTubeThumbnail(
+            SocialAccount ytAccount,
+            String youtubeVideoId,
+            PublishJob job,
+            byte[] imageBytes,
+            String contentType
+    ) throws Exception {
+        if (ytAccount == null || ytAccount.getPlatform() != SocialAccount.Platform.YOUTUBE) {
+            throw new IllegalStateException("Connected YouTube account is required to upload a thumbnail");
+        }
+        String cleanVideoId = youtubeVideoId != null ? youtubeVideoId.trim() : "";
+        if (!YOUTUBE_VIDEO_ID_PATTERN.matcher(cleanVideoId).matches()) {
+            throw new IllegalArgumentException("Invalid YouTube video ID: " + cleanVideoId);
+        }
+        if (imageBytes == null || imageBytes.length == 0) {
+            throw new IllegalArgumentException("Thumbnail image is empty");
+        }
+        if (imageBytes.length > YOUTUBE_MAX_THUMBNAIL_BYTES) {
+            throw new IllegalArgumentException(
+                    "Thumbnail exceeds YouTube's 2 MB limit (" + (imageBytes.length / 1024) + " KB). Please compress under 2 MB."
+            );
+        }
+
+        String resolvedContentType = detectImageContentType(imageBytes, contentType);
+        String accessToken = oauthService.getValidAccessToken(ytAccount);
+        String endpoint = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId="
+                + enc(cleanVideoId) + "&uploadType=media";
+
+        HttpRequest thumbReq = HttpRequest.newBuilder(URI.create(endpoint))
+                .timeout(Duration.ofSeconds(60))
+                .header("Authorization", "Bearer " + accessToken)
+                .header("Content-Type", resolvedContentType)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(imageBytes))
+                .build();
+        HttpResponse<String> thumbRes = httpClient.send(thumbReq, HttpResponse.BodyHandlers.ofString());
+        if (thumbRes.statusCode() == 403) {
+            throw new IllegalStateException(
+                    "YouTube rejected custom thumbnail (403): please verify your YouTube channel phone number at https://www.youtube.com/verify to enable custom thumbnails. Details: "
+                            + thumbRes.body()
+            );
+        }
+        if (thumbRes.statusCode() < 200 || thumbRes.statusCode() >= 300) {
+            throw new IllegalStateException(
+                    "YouTube custom thumbnail upload failed (" + thumbRes.statusCode() + "): " + thumbRes.body()
+            );
+        }
+
+        String thumbnailUrl = "";
+        try {
+            JsonNode root = objectMapper.readTree(thumbRes.body());
+            JsonNode item = root.path("items").isArray() && !root.path("items").isEmpty()
+                    ? root.path("items").get(0)
+                    : null;
+            if (item != null) {
+                for (String key : List.of("maxres", "standard", "high", "medium", "default")) {
+                    String candidate = item.path(key).path("url").asString("");
+                    if (!candidate.isBlank()) {
+                        thumbnailUrl = candidate;
+                        break;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        String postUrl = (job != null && job.getPlatformPostUrl() != null && !job.getPlatformPostUrl().isBlank())
+                ? job.getPlatformPostUrl()
+                : "https://www.youtube.com/watch?v=" + cleanVideoId;
+
+        if (job != null && job.getMediaAsset() != null && job.getMediaAsset().getConversation() != null) {
+            String note = "🖼️ Custom YouTube thumbnail updated for " + postUrl
+                    + " (" + ytAccount.getAccountName() + ")";
+            postAssistantUpdateToVideoAndHub(job.getMediaAsset().getConversation(), job.getMediaAsset().getId(), note);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ok", true);
+        result.put("youtubeVideoId", cleanVideoId);
+        result.put("publishJobId", job != null ? job.getId() : "");
+        result.put("accountName", ytAccount.getAccountName());
+        result.put("postUrl", postUrl);
+        result.put("thumbnailUrl", thumbnailUrl);
+        result.put("contentType", resolvedContentType);
+        result.put("sizeBytes", imageBytes.length);
+        return result;
+    }
+
+    public static String detectImageContentType(byte[] bytes, String hintedType) {
+        if (bytes != null && bytes.length >= 8
+                && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) {
+            return "image/png";
+        }
+        if (bytes != null && bytes.length >= 3
+                && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF) {
+            return "image/jpeg";
+        }
+        String hint = hintedType != null ? hintedType.trim().toLowerCase(Locale.ROOT) : "";
+        if (hint.contains("png")) return "image/png";
+        return "image/jpeg";
+    }
+
     private void tryUploadYouTubeThumbnail(MediaAsset media, String videoId, String accessToken) {
         if (!GoogleDriveStorageService.isDriveKey(media.getR2ThumbKey())) return;
         try {
@@ -449,12 +558,13 @@ public class SocialPublishService {
             var drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(media);
             if (drives.isEmpty() || thumbFileId == null) return;
             byte[] thumbBytes = googleDriveStorageService.downloadBytesWithFallback(drives, thumbFileId);
-            if (thumbBytes == null || thumbBytes.length == 0) return;
+            if (thumbBytes == null || thumbBytes.length == 0 || thumbBytes.length > YOUTUBE_MAX_THUMBNAIL_BYTES) return;
+            String mime = detectImageContentType(thumbBytes, "image/jpeg");
 
             HttpRequest thumbReq = HttpRequest.newBuilder(
                             URI.create("https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=" + enc(videoId) + "&uploadType=media"))
                     .header("Authorization", "Bearer " + accessToken)
-                    .header("Content-Type", "image/jpeg")
+                    .header("Content-Type", mime)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(thumbBytes))
                     .build();
             HttpResponse<String> thumbRes = httpClient.send(thumbReq, HttpResponse.BodyHandlers.ofString());
@@ -949,38 +1059,42 @@ public class SocialPublishService {
                         + " failed: " + (saved.getErrorMessage() != null ? saved.getErrorMessage() : "Unknown error");
             }
 
-            List<UserConversation> targets = new ArrayList<>();
-            targets.add(conv);
-            String agyId = conv.getAgyConversationId();
-            if (agyId != null) {
-                if (agyId.startsWith("flow-video-")) {
-                    String rawBase = agyId.substring("flow-video-".length());
-                    conversationRepository.findByAgyConversationId("flow-prompt-" + rawBase)
-                            .ifPresent(targets::add);
-                } else if (!agyId.startsWith("prompt-eng-") && !agyId.startsWith("analyze-")
-                        && !agyId.startsWith("flow-prompt-") && !agyId.startsWith("flow-analyze-")) {
-                    conversationRepository.findByAgyConversationId("prompt-eng-" + agyId)
-                            .ifPresent(targets::add);
-                }
-            }
+            postAssistantUpdateToVideoAndHub(conv, saved.getMediaAsset().getId(), statusText);
+        }
+    }
 
-            for (UserConversation targetConv : targets) {
-                ChatMessage updateMsg = new ChatMessage();
-                updateMsg.setConversation(targetConv);
-                updateMsg.setRole(ChatMessage.Role.ASSISTANT);
-                updateMsg.setMediaAssetId(saved.getMediaAsset().getId());
-                updateMsg.setContent(statusText);
-                ChatMessage savedMsg = chatMessageRepository.save(updateMsg);
-                sseHubService.sendToUserOrAdmin(targetConv.getUser().getId(), "chat.message", Map.of(
-                        "conversationId", targetConv.getId(),
-                        "agyConversationId", targetConv.getAgyConversationId(),
-                        "id", savedMsg.getId(),
-                        "role", savedMsg.getRole().name(),
-                        "content", savedMsg.getContent(),
-                        "mediaAssetId", saved.getMediaAsset().getId(),
-                        "createdAt", savedMsg.getCreatedAt().toString()
-                ));
+    private void postAssistantUpdateToVideoAndHub(UserConversation conv, String mediaAssetId, String text) {
+        List<UserConversation> targets = new ArrayList<>();
+        targets.add(conv);
+        String agyId = conv.getAgyConversationId();
+        if (agyId != null) {
+            if (agyId.startsWith("flow-video-")) {
+                String rawBase = agyId.substring("flow-video-".length());
+                conversationRepository.findByAgyConversationId("flow-prompt-" + rawBase)
+                        .ifPresent(targets::add);
+            } else if (!agyId.startsWith("prompt-eng-") && !agyId.startsWith("analyze-")
+                    && !agyId.startsWith("flow-prompt-") && !agyId.startsWith("flow-analyze-")) {
+                conversationRepository.findByAgyConversationId("prompt-eng-" + agyId)
+                        .ifPresent(targets::add);
             }
+        }
+
+        for (UserConversation targetConv : targets) {
+            ChatMessage updateMsg = new ChatMessage();
+            updateMsg.setConversation(targetConv);
+            updateMsg.setRole(ChatMessage.Role.ASSISTANT);
+            updateMsg.setMediaAssetId(mediaAssetId);
+            updateMsg.setContent(text);
+            ChatMessage savedMsg = chatMessageRepository.save(updateMsg);
+            sseHubService.sendToUserOrAdmin(targetConv.getUser().getId(), "chat.message", Map.of(
+                    "conversationId", targetConv.getId(),
+                    "agyConversationId", targetConv.getAgyConversationId(),
+                    "id", savedMsg.getId(),
+                    "role", savedMsg.getRole().name(),
+                    "content", savedMsg.getContent(),
+                    "mediaAssetId", mediaAssetId != null ? mediaAssetId : "",
+                    "createdAt", savedMsg.getCreatedAt().toString()
+            ));
         }
     }
 
