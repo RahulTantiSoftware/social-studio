@@ -103,7 +103,9 @@ public class GoogleDriveStorageService {
      * so EVERY video (and all its related assets) gets its own dedicated folder:
      *   - Google Flow story (`.../google_flow/<story_folder>/final/Video.mp4`)
      *       -> [<story_folder>, "06_Final_Video"]
-     *   - Motion Studio / standalone video (`.../output/My_Topic_v2.mp4`)
+     *   - Motion Studio project (`.../motion_studio/<video_slug>/output/Video.mp4`)
+     *       -> [<video_slug>, "06_Final_Video"]
+     *   - Standalone legacy Motion output (`.../output/My_Topic_v2.mp4`)
      *       -> [<clean_video_stem>]
      */
     public static List<String> extractVideoFolderSegments(String localFilePath, String studioScope) {
@@ -112,7 +114,11 @@ public class GoogleDriveStorageService {
         String[] parts = norm.split("/");
         for (int i = 0; i < parts.length - 1; i++) {
             String seg = parts[i].trim().toLowerCase();
-            if ("google_flow".equals(seg) || "flow_projects".equals(seg) || "flow_stories".equals(seg)) {
+            if ("google_flow".equals(seg)
+                    || "flow_projects".equals(seg)
+                    || "flow_stories".equals(seg)
+                    || "motion_studio".equals(seg)
+                    || "motion_projects".equals(seg)) {
                 if (i + 1 < parts.length - 1) {
                     String storyFolder = sanitizeFolderSegment(parts[i + 1]);
                     if (!storyFolder.isBlank() && !storyFolder.startsWith("_")) {

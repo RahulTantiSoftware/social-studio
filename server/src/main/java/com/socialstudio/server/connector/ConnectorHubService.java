@@ -400,43 +400,84 @@ public class ConnectorHubService {
         return rawId.trim().replaceFirst("^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)", "");
     }
 
+    private String resolveStudioScope(String rawConversationId, String explicitScope) {
+        if (explicitScope != null && !explicitScope.isBlank()) {
+            return "MOTION".equalsIgnoreCase(explicitScope.trim()) ? "MOTION" : "FLOW";
+        }
+        String raw = rawConversationId != null ? rawConversationId.trim() : "";
+        return raw.startsWith("flow-") ? "FLOW" : "MOTION";
+    }
+
+    private String progressCacheKey(String baseId, String studioScope) {
+        return "MOTION".equalsIgnoreCase(studioScope) ? ("motion:" + baseId) : baseId;
+    }
+
+    private UserConversation findConversationForScope(String baseId, String studioScope) {
+        if ("MOTION".equalsIgnoreCase(studioScope)) {
+            return conversationRepository.findByAgyConversationId(baseId)
+                    .or(() -> conversationRepository.findByAgyConversationId("prompt-eng-" + baseId))
+                    .or(() -> conversationRepository.findByAgyConversationId("analyze-" + baseId))
+                    .or(() -> conversationRepository.findByAgyConversationId("flow-video-" + baseId))
+                    .orElse(null);
+        }
+        return conversationRepository.findByAgyConversationId("flow-video-" + baseId)
+                .or(() -> conversationRepository.findByAgyConversationId("flow-prompt-" + baseId))
+                .or(() -> conversationRepository.findByAgyConversationId(baseId))
+                .orElse(null);
+    }
+
     @SuppressWarnings("unchecked")
     private void handleFlowProgress(JsonNode root) {
         JsonNode progressNode = root.path("progress");
         if (progressNode == null || progressNode.isMissingNode() || !progressNode.isObject()) return;
+        String rawConvId = root.path("conversationId").asString("");
         String rawBase = root.path("baseConversationId").asString("");
-        if (rawBase.isBlank()) {
-            rawBase = root.path("conversationId").asString("");
-        }
-        String baseId = normalizeBaseConversationId(rawBase);
-        if (baseId.isBlank()) return;
+        String effectiveRaw = !rawConvId.isBlank() ? rawConvId : rawBase;
+        if (effectiveRaw.isBlank()) return;
 
+        String explicitScope = root.path("studioScope").asString("");
+        if (explicitScope.isBlank()) {
+            explicitScope = progressNode.path("studioScope").asString("");
+        }
         Map<String, Object> progressMap = objectMapper.convertValue(progressNode, LinkedHashMap.class);
-        updateFlowProgress(baseId, progressMap);
+        updateFlowProgress(effectiveRaw, progressMap, explicitScope);
     }
 
     public void updateFlowProgress(String rawConversationId, Map<String, Object> progressMap) {
+        String explicitScope = progressMap != null && progressMap.get("studioScope") != null
+                ? String.valueOf(progressMap.get("studioScope"))
+                : null;
+        updateFlowProgress(rawConversationId, progressMap, explicitScope);
+    }
+
+    public void updateFlowProgress(String rawConversationId, Map<String, Object> progressMap, String explicitScope) {
         String baseId = normalizeBaseConversationId(rawConversationId);
         if (baseId.isBlank() || progressMap == null) return;
+        String mapScope = progressMap.get("studioScope") != null ? String.valueOf(progressMap.get("studioScope")) : null;
+        String scope = resolveStudioScope(
+                rawConversationId,
+                explicitScope != null && !explicitScope.isBlank() ? explicitScope : mapScope
+        );
+        String cacheKey = progressCacheKey(baseId, scope);
+
         Map<String, Object> merged = new LinkedHashMap<>(progressMap);
-        Map<String, Object> driveSync = flowDriveSyncByBaseId.get(baseId);
+        merged.put("studioScope", scope);
+        Map<String, Object> driveSync = flowDriveSyncByBaseId.get(cacheKey);
         if (driveSync != null) {
             merged.put("driveSync", driveSync);
         }
-        flowProgressByBaseId.put(baseId, merged);
-        CompletableFuture<Map<String, Object>> waiting = pendingProgressReads.remove(baseId);
+        flowProgressByBaseId.put(cacheKey, merged);
+        CompletableFuture<Map<String, Object>> waiting = pendingProgressReads.remove(cacheKey);
         if (waiting != null) {
             waiting.complete(merged);
         }
 
-        UserConversation conv = conversationRepository.findByAgyConversationId("flow-video-" + baseId)
-                .or(() -> conversationRepository.findByAgyConversationId("flow-prompt-" + baseId))
-                .or(() -> conversationRepository.findByAgyConversationId(baseId))
-                .orElse(null);
+        UserConversation conv = findConversationForScope(baseId, scope);
         if (conv != null && conv.getUser() != null) {
             Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("studioScope", scope);
             payload.put("baseConversationId", baseId);
-            payload.put("conversationId", "flow-video-" + baseId);
+            payload.put("conversationId", "MOTION".equals(scope) ? baseId : ("flow-video-" + baseId));
             payload.put("progress", merged);
             sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "flow.progress", payload);
         }
@@ -450,19 +491,30 @@ public class ConnectorHubService {
             String mimeType,
             byte[] bytes
     ) {
+        return uploadFlowAssetToDrive(rawConversationId, videoFolder, subPath, fileName, mimeType, bytes, null);
+    }
+
+    public Map<String, Object> uploadFlowAssetToDrive(
+            String rawConversationId,
+            String videoFolder,
+            String subPath,
+            String fileName,
+            String mimeType,
+            byte[] bytes,
+            String explicitScope
+    ) {
         String baseId = normalizeBaseConversationId(rawConversationId);
         if (baseId.isBlank()) {
             return Map.of("ok", false, "driveConnected", false, "error", "Invalid conversationId");
         }
-        UserConversation conv = conversationRepository.findByAgyConversationId("flow-video-" + baseId)
-                .or(() -> conversationRepository.findByAgyConversationId("flow-prompt-" + baseId))
-                .or(() -> conversationRepository.findByAgyConversationId(baseId))
-                .orElse(null);
+        String scope = resolveStudioScope(rawConversationId, explicitScope);
+        UserConversation conv = findConversationForScope(baseId, scope);
         if (conv == null || conv.getUser() == null) {
             return Map.of("ok", false, "driveConnected", false, "error", "Conversation not found");
         }
+        String driveScope = "MOTION".equals(scope) ? SocialAccount.SCOPE_MOTION : SocialAccount.SCOPE_FLOW;
         Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccount(
-                conv.getUser().getId(), SocialAccount.SCOPE_FLOW);
+                conv.getUser().getId(), driveScope);
         if (driveOpt.isEmpty()) {
             return Map.of("ok", false, "driveConnected", false, "error", "Google Drive is not connected for this user");
         }
@@ -499,23 +551,32 @@ public class ConnectorHubService {
     }
 
     public void updateFlowDriveSyncStatus(String rawConversationId, Map<String, Object> statusMap) {
+        updateFlowDriveSyncStatus(rawConversationId, statusMap, null);
+    }
+
+    public void updateFlowDriveSyncStatus(
+            String rawConversationId,
+            Map<String, Object> statusMap,
+            String explicitScope
+    ) {
         String baseId = normalizeBaseConversationId(rawConversationId);
         if (baseId.isBlank() || statusMap == null) return;
+        String scope = resolveStudioScope(rawConversationId, explicitScope);
+        String cacheKey = progressCacheKey(baseId, scope);
         Map<String, Object> copy = new LinkedHashMap<>(statusMap);
-        flowDriveSyncByBaseId.put(baseId, copy);
-        Map<String, Object> existingProgress = flowProgressByBaseId.get(baseId);
+        flowDriveSyncByBaseId.put(cacheKey, copy);
+        Map<String, Object> existingProgress = flowProgressByBaseId.get(cacheKey);
         if (existingProgress != null) {
             Map<String, Object> updated = new LinkedHashMap<>(existingProgress);
             updated.put("driveSync", copy);
-            flowProgressByBaseId.put(baseId, updated);
-            UserConversation conv = conversationRepository.findByAgyConversationId("flow-video-" + baseId)
-                    .or(() -> conversationRepository.findByAgyConversationId("flow-prompt-" + baseId))
-                    .or(() -> conversationRepository.findByAgyConversationId(baseId))
-                    .orElse(null);
+            updated.put("studioScope", scope);
+            flowProgressByBaseId.put(cacheKey, updated);
+            UserConversation conv = findConversationForScope(baseId, scope);
             if (conv != null && conv.getUser() != null) {
                 Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("studioScope", scope);
                 payload.put("baseConversationId", baseId);
-                payload.put("conversationId", "flow-video-" + baseId);
+                payload.put("conversationId", "MOTION".equals(scope) ? baseId : ("flow-video-" + baseId));
                 payload.put("progress", updated);
                 sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "flow.progress", payload);
             }
@@ -525,15 +586,18 @@ public class ConnectorHubService {
     public boolean requestFlowDriveSync(String agyConversationId, boolean force) {
         String baseId = normalizeBaseConversationId(agyConversationId);
         if (baseId.isBlank() || !getStatus().online()) return false;
+        String scope = resolveStudioScope(agyConversationId, null);
+        String targetConvId = "MOTION".equals(scope) ? baseId : ("flow-video-" + baseId);
         return sendToConnector(Map.of(
                 "type", "flow.drive_sync",
-                "conversationId", "flow-video-" + baseId,
+                "conversationId", targetConvId,
+                "studioScope", scope,
                 "force", force
         ));
     }
 
     /**
-     * Fetches a Google Flow sheet/frame image directly from the owner's connected Google Drive
+     * Fetches a Studio sheet/frame/QA preview image directly from the owner's connected Google Drive
      * over GCP's fast internal network (zero hop to the home PC worker) and caches it in RAM
      * for instant repeat viewing across Character, Environment, QA, and Start-Frame galleries.
      */
@@ -551,7 +615,8 @@ public class ConnectorHubService {
         }
 
         List<SocialAccount> ordered = new ArrayList<>();
-        googleDriveStorageService.findDriveAccount(conv.getUser().getId(), SocialAccount.SCOPE_FLOW)
+        String preferredScope = conv.isFlowChat() ? SocialAccount.SCOPE_FLOW : SocialAccount.SCOPE_MOTION;
+        googleDriveStorageService.findDriveAccount(conv.getUser().getId(), preferredScope)
                 .ifPresent(ordered::add);
         for (SocialAccount acc : googleDriveStorageService.findAllDriveAccounts(conv.getUser().getId())) {
             if (ordered.stream().noneMatch(d -> d.getId().equals(acc.getId()))) {
@@ -582,33 +647,38 @@ public class ConnectorHubService {
     public Map<String, Object> getFlowProgress(String agyConversationId) {
         String baseId = normalizeBaseConversationId(agyConversationId);
         if (baseId.isBlank()) return null;
-        return flowProgressByBaseId.get(baseId);
+        String scope = resolveStudioScope(agyConversationId, null);
+        return flowProgressByBaseId.get(progressCacheKey(baseId, scope));
     }
 
     /**
-     * Returns cached live Flow progress immediately, or triggers an on-demand worker sync
+     * Returns cached live Flow or Motion Studio progress immediately, or triggers an on-demand worker sync
      * (`flow.progress.request`) when cache is cold (e.g. right after backend restart).
      */
     public Map<String, Object> getOrFetchFlowProgress(String agyConversationId) {
         String baseId = normalizeBaseConversationId(agyConversationId);
         if (baseId.isBlank()) return null;
-        Map<String, Object> existing = flowProgressByBaseId.get(baseId);
+        String scope = resolveStudioScope(agyConversationId, null);
+        String cacheKey = progressCacheKey(baseId, scope);
+        Map<String, Object> existing = flowProgressByBaseId.get(cacheKey);
         if (existing != null) return existing;
         if (!getStatus().online()) return null;
 
         CompletableFuture<Map<String, Object>> fut = pendingProgressReads.computeIfAbsent(
-                baseId, k -> new CompletableFuture<>()
+                cacheKey, k -> new CompletableFuture<>()
         );
         try {
+            String targetConvId = "MOTION".equals(scope) ? baseId : ("flow-video-" + baseId);
             sendToConnector(Map.of(
                     "type", "flow.progress.request",
-                    "conversationId", "flow-video-" + baseId
+                    "conversationId", targetConvId,
+                    "studioScope", scope
             ));
             return fut.get(6, TimeUnit.SECONDS);
         } catch (Exception ignored) {
-            return flowProgressByBaseId.get(baseId);
+            return flowProgressByBaseId.get(cacheKey);
         } finally {
-            pendingProgressReads.remove(baseId, fut);
+            pendingProgressReads.remove(cacheKey, fut);
         }
     }
 
@@ -672,7 +742,8 @@ public class ConnectorHubService {
             throw new IllegalArgumentException("Invalid image path");
         }
 
-        String cacheKey = baseId + "|" + normalized + "|" + (cacheBust != null ? cacheBust : "");
+        String scope = resolveStudioScope(agyConversationId, null);
+        String cacheKey = scope + "|" + baseId + "|" + normalized + "|" + (cacheBust != null ? cacheBust : "");
         WorkspaceImageAsset cached = workspaceAssetCache.get(cacheKey);
         if (cached != null && (System.currentTimeMillis() - cached.cachedAtMs()) < ASSET_CACHE_TTL_MS) {
             return cached;
@@ -686,10 +757,11 @@ public class ConnectorHubService {
         CompletableFuture<WorkspaceImageAsset> fut = new CompletableFuture<>();
         pendingAssetReads.put(requestId, fut);
         try {
+            String targetConvId = "MOTION".equals(scope) ? baseId : ("flow-video-" + baseId);
             boolean sent = sendToConnector(Map.of(
                     "type", "flow.asset.read",
                     "requestId", requestId,
-                    "conversationId", "flow-video-" + baseId,
+                    "conversationId", targetConvId,
                     "relPath", normalized
             ));
             if (!sent) {

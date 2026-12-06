@@ -398,7 +398,8 @@ const lastFlowProgressPushAt = new Map();
 
 function sendFlowProgressPayload(payload) {
   if (!payload || payload.type !== "flow.progress") return sendJson(payload);
-  const key = String(payload.baseConversationId || payload.conversationId || "default");
+  const scope = payload.studioScope || (String(payload.conversationId || "").startsWith("flow-") ? "FLOW" : "MOTION");
+  const key = `${scope}:${String(payload.baseConversationId || payload.conversationId || "default")}`;
   if (flowProgressPushInFlight.has(key)) return true;
   flowProgressPushInFlight.add(key);
   const url = `${getServerHttpBase()}/api/connector/flow-progress`;
@@ -417,7 +418,7 @@ function sendFlowProgressPayload(payload) {
         lastFlowProgressPushAt.set(key, Date.now());
         const p = payload.progress || {};
         console.log(
-          `[flow-progress] Synced ${p.storySlug || key} (${(p.characters || []).length} chars, ${(p.environments || []).length} envs, ${(p.qaSheets || []).length} QA, ${p.startFramesDone || 0} frames, ${Math.round(Buffer.byteLength(body, "utf8") / 1024)} KB)`
+          `[studio-progress] Synced [${scope}] ${p.storySlug || key} (${(p.characters || []).length} chars, ${(p.environments || []).length} envs, ${(p.qaSheets || []).length} QA, ${p.startFramesDone || 0} frames, ${Math.round(Buffer.byteLength(body, "utf8") / 1024)} KB)`
         );
       } else {
         console.warn(`[flow-progress] HTTP push returned ${res.status} — falling back to WS`);
@@ -637,20 +638,23 @@ function connect() {
     }
 
     if (msg.type === "flow.progress.request") {
-      const targetBaseId = msg.conversationId
-        ? String(msg.conversationId).replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "")
+      const rawReq = msg.conversationId ? String(msg.conversationId).trim() : "";
+      const reqScope = rawReq ? (rawReq.startsWith("flow-") ? "FLOW" : "MOTION") : null;
+      const targetBaseId = rawReq
+        ? rawReq.replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "")
         : null;
-      const lastPush = targetBaseId ? lastFlowProgressPushAt.get(targetBaseId) || 0 : 0;
-      if (!targetBaseId || Date.now() - lastPush >= 2000) {
+      const throttleKey = targetBaseId ? `${reqScope || "FLOW"}:${targetBaseId}` : null;
+      const lastPush = throttleKey ? lastFlowProgressPushAt.get(throttleKey) || 0 : 0;
+      if (!throttleKey || Date.now() - lastPush >= 2000) {
         setImmediate(() => {
           try {
-            resetReportedFlowProgress(targetBaseId);
+            resetReportedFlowProgress(targetBaseId, reqScope);
             scanLinkedFlowProgress(
               linkedOffsets.keys(),
               getMappedCliSession,
               isChannelBusy,
               sendFlowProgressPayload,
-              { onlyConversationId: msg.conversationId || null }
+              { onlyConversationId: rawReq || null }
             );
           } catch (err) {
             console.warn("[flow-progress] On-demand sync error:", err?.message || err);
@@ -728,12 +732,18 @@ function connect() {
       (async () => {
         try {
           const rawConv = String(msg.conversationId || "").trim();
+          const isFlowReq = rawConv.startsWith("flow-");
           const baseId = rawConv.replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "");
-          const session =
-            getMappedCliSession(`flow-video-${baseId}`) ||
-            getMappedCliSession(`flow-prompt-${baseId}`) ||
-            getMappedCliSession(baseId) ||
-            getMappedCliSession(rawConv);
+          const session = isFlowReq
+            ? getMappedCliSession(`flow-video-${baseId}`) ||
+              getMappedCliSession(`flow-prompt-${baseId}`) ||
+              getMappedCliSession(baseId) ||
+              getMappedCliSession(rawConv)
+            : getMappedCliSession(baseId) ||
+              getMappedCliSession(`prompt-eng-${baseId}`) ||
+              getMappedCliSession(`analyze-${baseId}`) ||
+              getMappedCliSession(rawConv) ||
+              getMappedCliSession(`flow-video-${baseId}`);
           const cwd = session?.cwd ? path.resolve(session.cwd) : "";
           const relClean = String(msg.relPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
           if (!cwd || !relClean || relClean.includes("..")) {

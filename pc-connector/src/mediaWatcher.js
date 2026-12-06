@@ -53,6 +53,7 @@ export function isCandidateVideo(filePath) {
 
 const FLOW_OUTPUT_DIR_NAMES = new Set(["flow_output", "flow_outputs", "flow_videos"]);
 const FLOW_ROOT_DIR_NAMES = new Set(["google_flow", "flow_projects", "flow_stories"]);
+const MOTION_ROOT_DIR_NAMES = new Set(["motion_studio", "motion_projects"]);
 
 function collectWorkspaceFlowSignals(cwd) {
   const signals = {
@@ -77,6 +78,7 @@ function collectWorkspaceFlowSignals(cwd) {
     try {
       const m = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
       if (!m || typeof m !== "object") return;
+      if (String(m.studio_scope || m.studioScope || "").toUpperCase() === "MOTION") return;
       signals.manifestDirs.add(normalizePathKey(dirPath));
       const slug = String(m.story_slug || "").trim().toLowerCase();
       if (slug.length >= 6) {
@@ -112,6 +114,7 @@ function collectWorkspaceFlowSignals(cwd) {
     for (const entry of fs.readdirSync(cwd, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
       if (IGNORED_DIR_REGEX.test(entry.name)) continue;
+      if (MOTION_ROOT_DIR_NAMES.has(entry.name.toLowerCase())) continue;
       const subDir = path.join(cwd, entry.name);
       const subManifest = path.join(subDir, "production_manifest.json");
       if (fs.existsSync(subManifest)) {
@@ -164,6 +167,11 @@ export function classifyVideoStudioOwner(
     .split(/[/\\]+/)
     .filter(Boolean)
     .map((p) => p.toLowerCase());
+
+  // 0. Dedicated Motion Studio root (motion_studio/<video_slug>/...) -> 100% MOTION
+  if (parts.slice(0, -1).some((p) => MOTION_ROOT_DIR_NAMES.has(p))) {
+    return "MOTION";
+  }
 
   // 1. Dedicated Google Flow root (google_flow/<video_slug>/...) or legacy flow_output/ -> 100% FLOW
   if (
@@ -285,6 +293,29 @@ export function pickLatestVideoPerFolder(
           // ignore
         }
       }
+      for (const mRootName of MOTION_ROOT_DIR_NAMES) {
+        if (isFlowConv) continue;
+        const mRoot = path.join(rootDir, mRootName);
+        if (!fs.existsSync(mRoot)) continue;
+        try {
+          for (const videoEntry of fs.readdirSync(mRoot, { withFileTypes: true })) {
+            if (!videoEntry.isDirectory() || videoEntry.name.startsWith(".")) continue;
+            if (IGNORED_DIR_REGEX.test(videoEntry.name)) continue;
+            const videoDir = path.join(mRoot, videoEntry.name);
+            const outSub = path.join(videoDir, "output");
+            const finalSub = path.join(videoDir, "final");
+            if (fs.existsSync(outSub)) {
+              dirsToCheck.add(outSub);
+            } else if (fs.existsSync(finalSub)) {
+              dirsToCheck.add(finalSub);
+            } else {
+              dirsToCheck.add(videoDir);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
     }
     // Check direct subfolders AND <rootDir>/reels/* if present
     const scanRoots = [rootDir];
@@ -296,6 +327,7 @@ export function pickLatestVideoPerFolder(
           if (sub.isDirectory() && !sub.name.startsWith(".") && !IGNORED_DIR_REGEX.test(sub.name)) {
             const subLower = sub.name.toLowerCase();
             if (FLOW_ROOT_DIR_NAMES.has(subLower)) continue; // handled above for Flow, completely skipped for Motion
+            if (MOTION_ROOT_DIR_NAMES.has(subLower)) continue; // handled above for Motion, completely skipped for Flow
             if (!isFlowConv && FLOW_OUTPUT_DIR_NAMES.has(subLower)) continue;
             const subPath = path.join(sr, sub.name);
             // Motion Studio skips Flow story folders that have production_manifest.json

@@ -251,9 +251,17 @@ export default function HomePage() {
         const data = JSON.parse(ev.data);
         const baseId = String(data.baseConversationId || "").trim();
         if (!baseId || !data.progress) return;
+        const rawScope = String(
+          data.studioScope || data.progress?.studioScope || ""
+        ).toUpperCase();
+        const rawConvId = String(data.conversationId || "");
+        const isMotion =
+          rawScope === "MOTION" ||
+          (!rawScope && Boolean(rawConvId) && !rawConvId.startsWith("flow-"));
+        const storeKey = isMotion ? `motion:${baseId}` : baseId;
         setFlowProgressByBaseId((prev) => ({
           ...prev,
-          [baseId]: data.progress as FlowProgressSnapshotDto,
+          [storeKey]: data.progress as FlowProgressSnapshotDto,
         }));
       } catch {
         // ignore

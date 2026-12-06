@@ -1319,7 +1319,7 @@ export function ChatsPanel({
             ) || null
           : null;
       const knownAnalyzeConv =
-        isAdmin && (isHubConv || (isFlowConv && conv.chatType !== anType))
+        isAdmin && (isHubConv || conv.chatType !== anType)
           ? candidateList.find(
               (c) => c.chatType === anType && c.userId === conv.userId
             ) || null
@@ -1340,9 +1340,7 @@ export function ChatsPanel({
       const videoTracePromise = knownVideoConv
         ? conversationsApi.messages(knownVideoConv.id).catch(() => null)
         : Promise.resolve(null);
-      const flowProgressPromise = isFlowConv
-        ? conversationsApi.flowProgress(conv.id).catch(() => null)
-        : Promise.resolve(null);
+      const flowProgressPromise = conversationsApi.flowProgress(conv.id).catch(() => null);
 
       const [
         fetched,
@@ -1365,7 +1363,7 @@ export function ChatsPanel({
       if (activeConvIdRef.current === conv.id && sameChannel) {
         setMessages(fetched);
         setFetchedFlowProgress(
-          isFlowConv && flowProgressRes?.available ? flowProgressRes.progress : null
+          flowProgressRes?.available ? flowProgressRes.progress : null
         );
         if (peFetched) {
           setPromptEngMessages(peFetched);
@@ -1624,9 +1622,7 @@ export function ChatsPanel({
         const [list, latest, fpRes] = await Promise.all([
           listPromise,
           conversationsApi.messages(convId),
-          selected.chatType?.startsWith("FLOW_")
-            ? conversationsApi.flowProgress(convId).catch(() => null)
-            : Promise.resolve(null),
+          conversationsApi.flowProgress(convId).catch(() => null),
         ]);
         if (activeConvIdRef.current !== convId) return;
         if (ownerUid && viewingUserIdRef.current && viewingUserIdRef.current !== ownerUid) return;
@@ -1662,21 +1658,25 @@ export function ChatsPanel({
     return () => clearInterval(poll);
   }, [isStreamingHere, selected?.id, isAdmin, viewingUserId, user?.id]);
 
-  // If a Google Flow chat is open while live workspace progress is still warming up
+  // If a Google Flow or active Motion Studio chat is open while live workspace progress is still warming up
   // (e.g. immediately after a server restart), retry on-demand pull until synced.
   useEffect(() => {
-    if (!selected?.chatType?.startsWith("FLOW_")) return;
+    if (!selected) return;
+    const isFlowSel = Boolean(selected.chatType?.startsWith("FLOW_"));
+    if (!isFlowSel && messages.length === 0) return;
     const baseId = (selected.agyConversationId || "").replace(
       /^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/,
       ""
     );
-    if (fetchedFlowProgress || (baseId && flowProgressByBaseId[baseId])) return;
+    const storeKey = baseId ? (isFlowSel ? baseId : `motion:${baseId}`) : "";
+    if (fetchedFlowProgress || (storeKey && flowProgressByBaseId[storeKey])) return;
     const convId = selected.id;
+    const maxAttempts = isFlowSel ? 5 : 2;
     let cancelled = false;
     let attempts = 0;
     const timer = setInterval(async () => {
       attempts += 1;
-      if (cancelled || attempts > 5) {
+      if (cancelled || attempts > maxAttempts) {
         clearInterval(timer);
         return;
       }
@@ -1703,6 +1703,7 @@ export function ChatsPanel({
     selected?.id,
     selected?.chatType,
     selected?.agyConversationId,
+    messages.length,
     fetchedFlowProgress,
     flowProgressByBaseId,
   ]);
@@ -2086,17 +2087,20 @@ export function ChatsPanel({
       /^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/,
       ""
     );
-    const sseFlowProgress =
-      isFlowMode && selectedBaseAgyId
-        ? flowProgressByBaseId[selectedBaseAgyId] ?? null
-        : null;
-    const activeFlowProgress = !isFlowMode
-      ? null
-      : sseFlowProgress && fetchedFlowProgress
-      ? (sseFlowProgress.updatedAt || "") >= (fetchedFlowProgress.updatedAt || "")
-        ? sseFlowProgress
-        : fetchedFlowProgress
-      : sseFlowProgress || fetchedFlowProgress;
+    const progressStoreKey = selectedBaseAgyId
+      ? isFlowMode
+        ? selectedBaseAgyId
+        : `motion:${selectedBaseAgyId}`
+      : "";
+    const sseFlowProgress = progressStoreKey
+      ? flowProgressByBaseId[progressStoreKey] ?? null
+      : null;
+    const activeFlowProgress =
+      sseFlowProgress && fetchedFlowProgress
+        ? (sseFlowProgress.updatedAt || "") >= (fetchedFlowProgress.updatedAt || "")
+          ? sseFlowProgress
+          : fetchedFlowProgress
+        : sseFlowProgress || fetchedFlowProgress;
     const promptRewritesByMsgId = isAdmin
       ? isPromptEngTab
         ? matchHubRoutedTraces(messages, analyzeTraceMessages, videoTraceMessages)
@@ -2362,25 +2366,24 @@ export function ChatsPanel({
           </div>
         )}
 
-        {/* Antigravity-Style Live Hierarchical Step & Scene/Part Progress Panel (Google Flow Studio) */}
-        {isFlowMode && (
-          <FlowProgressPanel
-            conversationId={selected?.id || null}
-            progress={activeFlowProgress}
-            messages={visibleMessages}
-            extraScriptMessages={analyzeTraceMessages}
-            isRunning={
-              isStreamingHere ||
-              Boolean(flowVideoConv && isConversationRunning(flowVideoConv))
-            }
-            onQuickPrompt={(promptText, noticeText) => {
-              setPromptInput(promptText);
-              setHandoffNotice(noticeText);
-              setTimeout(() => setHandoffNotice(null), 5000);
-              setTimeout(() => textareaRef.current?.focus(), 60);
-            }}
-          />
-        )}
+        {/* Antigravity-Style Live Hierarchical Step & Scene/Part Progress & Preview Panel (Flow + Motion Studio) */}
+        <FlowProgressPanel
+          studioMode={isFlowMode ? "FLOW" : "MOTION"}
+          conversationId={selected?.id || null}
+          progress={activeFlowProgress}
+          messages={visibleMessages}
+          extraScriptMessages={analyzeTraceMessages}
+          isRunning={
+            isStreamingHere ||
+            Boolean(videoConv && isConversationRunning(videoConv))
+          }
+          onQuickPrompt={(promptText, noticeText) => {
+            setPromptInput(promptText);
+            setHandoffNotice(noticeText);
+            setTimeout(() => setHandoffNotice(null), 5000);
+            setTimeout(() => textareaRef.current?.focus(), 60);
+          }}
+        />
 
         {/* Independent Full-Width Scrollable Messages Feed (Reels rail floats cleanly over edge) */}
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-2">

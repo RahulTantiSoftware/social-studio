@@ -731,15 +731,19 @@ public class ConversationController {
         if (currentUser == null || currentUser.getRole() != User.Role.ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Connector access required");
         }
+        Object rawConv = payload.get("conversationId");
         Object rawBase = payload.get("baseConversationId");
-        String convId = rawBase != null && !String.valueOf(rawBase).isBlank()
-                ? String.valueOf(rawBase)
-                : String.valueOf(payload.getOrDefault("conversationId", ""));
+        String convId = rawConv != null && !String.valueOf(rawConv).isBlank()
+                ? String.valueOf(rawConv)
+                : (rawBase != null ? String.valueOf(rawBase) : "");
         Object rawProgress = payload.get("progress");
         if (convId.isBlank() || !(rawProgress instanceof Map<?, ?> map)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid flow.progress payload");
         }
-        connectorHubService.updateFlowProgress(convId, (Map<String, Object>) map);
+        String studioScope = payload.get("studioScope") != null
+                ? String.valueOf(payload.get("studioScope"))
+                : (map.get("studioScope") != null ? String.valueOf(map.get("studioScope")) : null);
+        connectorHubService.updateFlowProgress(convId, (Map<String, Object>) map, studioScope);
         return Map.of("ok", true);
     }
 
@@ -770,6 +774,7 @@ public class ConversationController {
     public Map<String, Object> uploadConnectorFlowAssetToDrive(
             @AuthenticationPrincipal User currentUser,
             @RequestParam("conversationId") String conversationId,
+            @RequestParam(value = "studioScope", required = false) String studioScope,
             @RequestParam("videoFolder") String videoFolder,
             @RequestParam(value = "subPath", required = false, defaultValue = "") String subPath,
             @RequestParam("fileName") String fileName,
@@ -786,7 +791,7 @@ public class ConversationController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Asset exceeds 25 MB limit");
         }
         return connectorHubService.uploadFlowAssetToDrive(
-                conversationId, videoFolder, subPath, fileName, contentType, body);
+                conversationId, videoFolder, subPath, fileName, contentType, body, studioScope);
     }
 
     /**
@@ -802,13 +807,19 @@ public class ConversationController {
         if (currentUser == null || currentUser.getRole() != User.Role.ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Connector access required");
         }
-        String convId = String.valueOf(payload.getOrDefault("baseConversationId",
-                payload.getOrDefault("conversationId", "")));
+        Object rawConv = payload.get("conversationId");
+        Object rawBase = payload.get("baseConversationId");
+        String convId = rawConv != null && !String.valueOf(rawConv).isBlank()
+                ? String.valueOf(rawConv)
+                : (rawBase != null ? String.valueOf(rawBase) : "");
         Object rawStatus = payload.get("driveSync");
         if (convId.isBlank() || !(rawStatus instanceof Map<?, ?> map)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid driveSync payload");
         }
-        connectorHubService.updateFlowDriveSyncStatus(convId, (Map<String, Object>) map);
+        String studioScope = payload.get("studioScope") != null
+                ? String.valueOf(payload.get("studioScope"))
+                : null;
+        connectorHubService.updateFlowDriveSyncStatus(convId, (Map<String, Object>) map, studioScope);
         return Map.of("ok", true);
     }
 

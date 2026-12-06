@@ -413,6 +413,7 @@ export interface FlowDriveSyncStatusDto {
 }
 
 export interface FlowProgressSnapshotDto {
+  studioScope?: StudioScope;
   conversationId: string;
   baseConversationId: string;
   projectRelDir?: string;

@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { buildProductionAgentsMd } from "../src/agyRunner.js";
+import { buildFlowProgressSnapshot } from "../src/flowProgressWatcher.js";
+import { classifyStoryAssetSubPath } from "../src/flowDriveSync.js";
+
+test("buildProductionAgentsMd enforces 4-stage Motion Studio pipeline, live manifest & permanent previews", () => {
+  const md = buildProductionAgentsMd({
+    brand: "RivaanshPrep Official",
+    username: "rivaanshprep",
+    contentNiche: "EdTech & Government Exam Motion Reels",
+    targetDir: "/workspace/RivaanshPrep",
+  });
+
+  assert.match(md, /RivaanshPrep Official/);
+  assert.match(md, /\.\/motion_studio\/<YYYY-MM>_<video_slug>\//);
+  assert.match(md, /"studio_scope": "MOTION"/);
+  assert.match(md, /STAGE 1 — Script, Visual Theme Bible & Live Manifest/);
+  assert.match(md, /STAGE 2 — Visual Style Sheets, Scene Preview Stills & QA Contact Sheets/);
+  assert.match(md, /STAGE 3 — Review Gate/);
+  assert.match(md, /STAGE 4 — Reusable Voiceover, Word-Synced Motion Render/);
+  assert.match(md, /audio\/voice_dry_reusable\.m4a/);
+  assert.match(md, /qa\/qa_master_12frames\.jpg/);
+  assert.match(md, /NEVER delete `ingredients\/`, `qa\/`, or `audio\/`/);
+  assert.match(md, /-16.*-14 LUFS/);
+});
+
+test("buildFlowProgressSnapshot isolates Motion Studio and Google Flow manifests inside the same workspace", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ss-motion-flow-iso-"));
+  try {
+    // 1. Create a Google Flow project inside ./google_flow/
+    const flowDir = path.join(tmpRoot, "google_flow", "2026-12_flow_story");
+    fs.mkdirSync(path.join(flowDir, "ingredients"), { recursive: true });
+    fs.mkdirSync(path.join(flowDir, "qa"), { recursive: true });
+    fs.writeFileSync(path.join(flowDir, "ingredients", "char_hero.jpg"), "fakejpg");
+    fs.writeFileSync(path.join(flowDir, "qa", "qa_s01_starts.jpg"), "fakejpg");
+    fs.writeFileSync(
+      path.join(flowDir, "production_manifest.json"),
+      JSON.stringify({
+        story_slug: "2026-12_flow_story",
+        title_hi: "Flow Story",
+        format: "16:9 (1920x1080, 30fps)",
+        model: "VEO_3_1_LITE",
+        total_scenes_planned: 2,
+        total_parts_planned: 2,
+        scenes: {
+          scene_01: {
+            title: "Opening Village",
+            parts: {
+              s01_p01: { status: "completed", spoken_hindi: "Line 1" },
+            },
+          },
+        },
+      })
+    );
+
+    // 2. Create a Motion Studio project inside ./motion_studio/ in the EXACT SAME workspace
+    const motionDir = path.join(tmpRoot, "motion_studio", "2026-12_ssc_cgl_reel");
+    fs.mkdirSync(path.join(motionDir, "ingredients"), { recursive: true });
+    fs.mkdirSync(path.join(motionDir, "qa"), { recursive: true });
+    fs.writeFileSync(path.join(motionDir, "ingredients", "char_mentor.jpg"), "fakejpg");
+    fs.writeFileSync(path.join(motionDir, "ingredients", "s01_p01_start.jpg"), "fakejpg");
+    fs.writeFileSync(path.join(motionDir, "qa", "qa_master_12frames.jpg"), "fakejpg");
+    fs.writeFileSync(
+      path.join(motionDir, ".drive-sync-state.json"),
+      JSON.stringify({
+        videoFolderId: "drvFolderMotion1",
+        videoFolderUrl: "https://drive.google.com/drive/folders/drvFolderMotion1",
+        files: {
+          "qa/qa_master_12frames.jpg": { fileId: "drvQaMaster123456" },
+        },
+      })
+    );
+    fs.writeFileSync(
+      path.join(motionDir, "production_manifest.json"),
+      JSON.stringify({
+        studio_scope: "MOTION",
+        story_slug: "2026-12_ssc_cgl_reel",
+        title_hi: "SSC CGL 2026 Strategy",
+        format: "9:16 (1080x1920, 30fps)",
+        model: "REMOTION_MANIM",
+        total_scenes_planned: 1,
+        total_parts_planned: 2,
+        scenes: {
+          scene_01: {
+            title: "Hook & Breakdown",
+            parts: {
+              s01_p01: { status: "completed", spoken_hindi: "पहली लाइन" },
+              s01_p02: { status: "in_progress", spoken_hindi: "दूसरी लाइन" },
+            },
+          },
+        },
+      })
+    );
+
+    const motionSnap = buildFlowProgressSnapshot(tmpRoot, "base123", true, "MOTION");
+    const flowSnap = buildFlowProgressSnapshot(tmpRoot, "flow-video-base123", false, "FLOW");
+
+    assert.ok(motionSnap, "Motion snapshot should be built");
+    assert.equal(motionSnap.studioScope, "MOTION");
+    assert.equal(motionSnap.conversationId, "base123");
+    assert.equal(motionSnap.storySlug, "2026-12_ssc_cgl_reel");
+    assert.equal(motionSnap.steps.length, 6);
+    assert.equal(motionSnap.completedParts, 1);
+    assert.equal(motionSnap.activeParts, 1);
+    assert.equal(motionSnap.driveSync?.videoFolderUrl, "https://drive.google.com/drive/folders/drvFolderMotion1");
+    assert.ok(
+      motionSnap.qaSheets.some((q) => q.driveFileId === "drvQaMaster123456"),
+      "Motion QA sheet should hydrate Drive file ID for fast preview"
+    );
+
+    assert.ok(flowSnap, "Flow snapshot should be built");
+    assert.equal(flowSnap.studioScope, "FLOW");
+    assert.equal(flowSnap.conversationId, "flow-video-base123");
+    assert.equal(flowSnap.storySlug, "2026-12_flow_story");
+    assert.equal(flowSnap.steps.length, 7);
+    assert.notEqual(flowSnap.storySlug, motionSnap.storySlug);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("classifyStoryAssetSubPath maps Motion Studio previews, QA sheets & thumbnails cleanly", () => {
+  assert.equal(classifyStoryAssetSubPath("ingredients/char_mentor.jpg"), "01_Characters");
+  assert.equal(classifyStoryAssetSubPath("ingredients/env_studio.png"), "02_Environments");
+  assert.equal(classifyStoryAssetSubPath("qa/qa_master_12frames.jpg"), "03_QA_Sheets");
+  assert.equal(classifyStoryAssetSubPath("ingredients/s01_p02_start.jpg"), "04_Start_Frames/Scene_01");
+  assert.equal(classifyStoryAssetSubPath("previews/scene_01_card.jpg"), "04_Start_Frames");
+  assert.equal(classifyStoryAssetSubPath("production_manifest.json"), "05_Script_&_Bible");
+  assert.equal(classifyStoryAssetSubPath("output/poster.jpg"), "06_Final_Video");
+  assert.equal(classifyStoryAssetSubPath("build/temp.jpg"), null);
+});

@@ -73,7 +73,10 @@ function cleanMd(str: string): string {
  * so all scenes & line-by-line parts appear in the hierarchical tracker immediately, even before
  * FLOW_VIDEO renders later scenes into `production_manifest.json`.
  */
-function parseStoryScriptFromMessages(messages: ChatMessageDto[]): ParsedScriptData | null {
+function parseStoryScriptFromMessages(
+  messages: ChatMessageDto[],
+  allowNumberedMotionBeats = false
+): ParsedScriptData | null {
   if (!messages || messages.length === 0) return null;
 
   const sceneMap = new Map<number, FlowProgressSceneDto>();
@@ -252,8 +255,112 @@ function parseStoryScriptFromMessages(messages: ChatMessageDto[]): ParsedScriptD
       };
     });
 
-  if (scenes.length === 0) return null;
-  return { titleHi: detectedTitle, scenes };
+  if (scenes.length > 0) {
+    return { titleHi: detectedTitle, scenes };
+  }
+
+  // Fallback parser for numbered Motion Studio scripts (e.g., "1. [HOOK] ..." or "Scene 01 — ..." + numbered beats)
+  if (!allowNumberedMotionBeats) return null;
+
+  const beatLineRe =
+    /^(\d+)\.\s*\[((?:HOOK|INTRO|SETUP|BUILD|CONFLICT|CLIMAX|TWIST|PROOF|STEP|SCENE|BODY|VALUE|SOLUTION|CTA|OUTRO|NARRATOR|DIALOGUE|VISUAL|DISCLAIMER)[^\]]*)\]\s*(.*)$/i;
+
+  for (let idx = messages.length - 1; idx >= 0; idx--) {
+    const msg = messages[idx];
+    if (msg.role !== "ASSISTANT" || !msg.content) continue;
+    const text = msg.content;
+    const lines = text.split(/\r?\n/);
+    const matchedBeats: Array<{
+      sceneNum: number;
+      sceneTitle: string;
+      beatNum: number;
+      tag: string;
+      spoken: string;
+    }> = [];
+    let curSceneNum = 1;
+    let curSceneTitle = "Motion Script Beats";
+    let localTitle = detectedTitle;
+
+    if (!localTitle) {
+      const tMatch = text.match(/(?:शीर्षक|Title|Topic|Script)\s*[:—–-]\s*\*?\*?([^\n*]{4,90})/i);
+      if (tMatch) localTitle = cleanMd(tMatch[1]);
+    }
+
+    for (const rawLine of lines) {
+      const cleanedLine = cleanMd(
+        rawLine
+          .trim()
+          .replace(/^#{1,4}\s*/, "")
+          .replace(/^[-*•]\s*/, "")
+      );
+      if (!cleanedLine) continue;
+      const scMatch = cleanedLine.match(/^Scene\s+(\d+)\s*[—–\-:]\s*(.+)$/i);
+      if (scMatch) {
+        curSceneNum = Number.parseInt(scMatch[1], 10);
+        curSceneTitle = cleanMd(scMatch[2]);
+        continue;
+      }
+      const bMatch = cleanedLine.match(beatLineRe);
+      if (bMatch) {
+        matchedBeats.push({
+          sceneNum: curSceneNum,
+          sceneTitle: curSceneTitle,
+          beatNum: Number.parseInt(bMatch[1], 10),
+          tag: bMatch[2].trim(),
+          spoken: bMatch[3].replace(/^[:—–\-]\s*/, "").trim(),
+        });
+      }
+    }
+
+    if (matchedBeats.length >= 3) {
+      const fallbackSceneMap = new Map<number, FlowProgressSceneDto>();
+      for (const b of matchedBeats) {
+        if (!fallbackSceneMap.has(b.sceneNum)) {
+          fallbackSceneMap.set(b.sceneNum, {
+            sceneKey: `scene_${String(b.sceneNum).padStart(2, "0")}`,
+            sceneNumber: b.sceneNum,
+            title: b.sceneTitle,
+            status: "pending",
+            doneParts: 0,
+            totalParts: 0,
+            progressPct: 0,
+            parts: [],
+          });
+        }
+        const sc = fallbackSceneMap.get(b.sceneNum)!;
+        const pIdx = sc.parts.length + 1;
+        const isDial = /^dialogue/i.test(b.tag);
+        sc.parts.push({
+          partKey: `s${String(b.sceneNum).padStart(2, "0")}_p${String(pIdx).padStart(2, "0")}`,
+          sceneNumber: b.sceneNum,
+          partNumber: pIdx,
+          label: `Part ${b.sceneNum}.${pIdx}`,
+          timeRange: `Beat ${b.beatNum}`,
+          type: isDial ? b.tag : "NARRATOR",
+          speakerKind: isDial ? "DIALOGUE" : "NARRATOR",
+          speakerName: isDial
+            ? b.tag.replace(/^dialogue\s*:?\s*/i, "").trim() || "Character"
+            : "Voiceover",
+          tag: isDial ? "" : b.tag.toUpperCase(),
+          spokenHindi: b.spoken,
+          status: "pending",
+          stages: {
+            script: "done",
+            startFrame: "pending",
+            flowVideo: "pending",
+            audio: "pending",
+            qa: "pending",
+          },
+        });
+      }
+      const built = Array.from(fallbackSceneMap.values())
+        .sort((a, b) => a.sceneNumber - b.sceneNumber)
+        .map((s) => ({ ...s, totalParts: s.parts.length }));
+      return { titleHi: localTitle, scenes: built };
+    }
+  }
+
+  return null;
 }
 
 function StatusCircle({
@@ -314,7 +421,8 @@ function buildNextBatchRecommendations(
   titleHi: string,
   storySlug: string,
   scenes: FlowProgressSceneDto[],
-  creditsPerPart: number
+  creditsPerPart: number,
+  isMotion = false
 ): { primary: NextBatchRecommendation | null; secondary: NextBatchRecommendation | null } {
   const incompleteScenes = scenes.filter((s) => s.doneParts < s.totalParts);
   if (incompleteScenes.length === 0) return { primary: null, secondary: null };
@@ -329,6 +437,38 @@ function buildNextBatchRecommendations(
     firstPartLabels.length === 1
       ? `Part ${firstPartLabels[0]}`
       : `Parts ${firstPartLabels[0]}–${firstPartLabels[firstPartLabels.length - 1]}`;
+
+  if (isMotion) {
+    const primaryPrompt =
+      doneInFirst.length > 0
+        ? `Continue Motion Studio project "${titleHi}" (${storySlug || "active workspace"}): REUSE locked visual theme, existing audio/voice_dry_reusable.m4a + timings.json (0 ElevenLabs credits if narration unchanged), and completed ${doneInFirst
+            .map((p) => p.partKey)
+            .join(", ")}. Render remaining Scene ${sNumStr} (${firstRange}), save permanent QA contact sheets in qa/, update production_manifest.json live after each part, and verify zero text overlap or blank frames.`
+        : `Continue Motion Studio project "${titleHi}" (${storySlug || "active workspace"}): REUSE locked bible/style sheets & preview frames inside motion_studio/${storySlug || "<slug>"}/. Render Scene ${sNumStr} — "${first.title}" (${firstRange}, ${pendingInFirst.length} parts) with high-retention kinetic motion/3D visuals, synced ElevenLabs audio & SFX/BGM, permanent qa/ contact sheets, and live production_manifest.json updates.`;
+
+    const primary: NextBatchRecommendation = {
+      label:
+        doneInFirst.length > 0
+          ? `Continue Scene ${sNumStr} (${firstRange})`
+          : `Render Scene ${sNumStr} (${firstRange})`,
+      sublabel: `${pendingInFirst.length} parts`,
+      estCredits: 0,
+      prompt: primaryPrompt,
+    };
+
+    let secondary: NextBatchRecommendation | null = null;
+    if (incompleteScenes.length > 1) {
+      const nextScene = incompleteScenes[1];
+      const nextNumStr = String(nextScene.sceneNumber).padStart(2, "0");
+      secondary = {
+        label: `Render All Remaining`,
+        sublabel: `${incompleteScenes.length} scenes`,
+        estCredits: 0,
+        prompt: `Continue Motion Studio project "${titleHi}" (${storySlug || "active workspace"}): Render all remaining scenes (starting from Scene ${sNumStr} through Scene ${String(incompleteScenes[incompleteScenes.length - 1].sceneNumber).padStart(2, "0")}) using locked visual sheets & timings, save permanent qa/ contact sheets (including qa/qa_master_12frames.jpg), update production_manifest.json live, and export final HD master to output/ for Google Drive upload (starting with Scene ${sNumStr} & Scene ${nextNumStr}).`,
+      };
+    }
+    return { primary, secondary };
+  }
 
   const primaryPrompt =
     doneInFirst.length > 0
@@ -434,6 +574,7 @@ function SheetImage({
 }
 
 export function FlowProgressPanel({
+  studioMode,
   conversationId = null,
   progress,
   messages,
@@ -441,6 +582,7 @@ export function FlowProgressPanel({
   isRunning,
   onQuickPrompt,
 }: {
+  studioMode?: "FLOW" | "MOTION";
   conversationId?: string | null;
   progress: FlowProgressSnapshotDto | null;
   messages: ChatMessageDto[];
@@ -448,6 +590,9 @@ export function FlowProgressPanel({
   isRunning: boolean;
   onQuickPrompt?: (prompt: string, notice: string) => void;
 }) {
+  const effectiveMode: "FLOW" | "MOTION" =
+    studioMode || (progress?.studioScope === "MOTION" ? "MOTION" : "FLOW");
+  const isMotion = effectiveMode === "MOTION";
   const [expanded, setExpanded] = useState(false);
   const [stepsExpanded, setStepsExpanded] = useState(true);
   const [bibleExpanded, setBibleExpanded] = useState(false);
@@ -482,7 +627,7 @@ export function FlowProgressPanel({
 
   const merged = useMemo(() => {
     const allMsgs = [...extraScriptMessages, ...messages];
-    const parsed = parseStoryScriptFromMessages(allMsgs);
+    const parsed = parseStoryScriptFromMessages(allMsgs, isMotion);
     if (!progress && !parsed) return null;
 
     // Build merged scenes map (manifest takes priority for status/telemetry; script supplies all planned scenes & Hindi lines)
@@ -575,78 +720,141 @@ export function FlowProgressPanel({
     const environments: FlowProgressEnvironmentDto[] = progress?.environments || [];
     const qaSheets: FlowProgressQaSheetDto[] = progress?.qaSheets || [];
 
-    const fallbackSteps: FlowProgressStepDto[] = [
-      {
-        id: 1,
-        key: "script",
-        title: "Story Arc & 8s-Part Script",
-        status: totalPartsPlanned > 0 ? "done" : "in_progress",
-        detail: `${totalScenesPlanned} Scenes • ${totalPartsPlanned} Parts (0 cr)`,
-        doneCount: totalPartsPlanned > 0 ? 1 : 0,
-        totalCount: 1,
-        progressPct: totalPartsPlanned > 0 ? 100 : 0,
-      },
-      {
-        id: 2,
-        key: "bible",
-        title: "Character & Environment Sheets",
-        status: "pending",
-        detail: "Waiting for Step 2 (FREE 0 cr)",
-        doneCount: 0,
-        totalCount: 1,
-        progressPct: 0,
-      },
-      {
-        id: 3,
-        key: "start_frames",
-        title: "Camera Plan & Start Frames",
-        status: "pending",
-        detail: `0/${totalPartsPlanned} Start Frames (FREE 0 cr)`,
-        doneCount: 0,
-        totalCount: totalPartsPlanned,
-        progressPct: 0,
-      },
-      {
-        id: 4,
-        key: "pilot_scene",
-        title: "Pilot Scene 01 Preview",
-        status: "pending",
-        detail: "Waiting for Scene 01",
-        doneCount: 0,
-        totalCount: scenes[0]?.totalParts || 6,
-        progressPct: 0,
-      },
-      {
-        id: 5,
-        key: "batch_scenes",
-        title: "Scene-by-Scene Generation",
-        status: "pending",
-        detail: `0/${totalPartsPlanned} clips rendered`,
-        doneCount: 0,
-        totalCount: totalPartsPlanned,
-        progressPct: 0,
-      },
-      {
-        id: 6,
-        key: "hybrid_audio",
-        title: "Hybrid Audio Mix & 16:9 Stitch",
-        status: "pending",
-        detail: "Female ElevenLabs Narrator + Native Dialogue + BGM",
-        doneCount: 0,
-        totalCount: 1,
-        progressPct: 0,
-      },
-      {
-        id: 7,
-        key: "delivery",
-        title: "Final QA, Drive & YouTube SEO",
-        status: "pending",
-        detail: "Waiting for full-film stitch",
-        doneCount: 0,
-        totalCount: 1,
-        progressPct: 0,
-      },
-    ];
+    const fallbackSteps: FlowProgressStepDto[] = isMotion
+      ? [
+          {
+            id: 1,
+            key: "script",
+            title: "Script & Visual Theme Bible",
+            status: totalPartsPlanned > 0 ? "done" : "in_progress",
+            detail: `${totalScenesPlanned} Scenes • ${totalPartsPlanned} Parts (0 cr)`,
+            doneCount: totalPartsPlanned > 0 ? 1 : 0,
+            totalCount: 1,
+            progressPct: totalPartsPlanned > 0 ? 100 : 0,
+          },
+          {
+            id: 2,
+            key: "visual_previews",
+            title: "Style Sheets & Scene Previews",
+            status: "pending",
+            detail: "Waiting for Step 2 visual previews & QA sheets (0 cr)",
+            doneCount: 0,
+            totalCount: Math.max(1, totalPartsPlanned),
+            progressPct: 0,
+          },
+          {
+            id: 3,
+            key: "review_gate",
+            title: "User QA Review Checkpoint",
+            status: "pending",
+            detail: "Inspect Sheets & Preview frames before full render",
+            doneCount: 0,
+            totalCount: 1,
+            progressPct: 0,
+          },
+          {
+            id: 4,
+            key: "voiceover",
+            title: "ElevenLabs Voiceover & Timings",
+            status: "pending",
+            detail: "Reusable voice_dry_reusable.m4a + timings.json",
+            doneCount: 0,
+            totalCount: 1,
+            progressPct: 0,
+          },
+          {
+            id: 5,
+            key: "motion_render",
+            title: "Scene-by-Scene Motion Render",
+            status: "pending",
+            detail: `0/${totalPartsPlanned} parts rendered`,
+            doneCount: 0,
+            totalCount: Math.max(1, totalPartsPlanned),
+            progressPct: 0,
+          },
+          {
+            id: 6,
+            key: "delivery",
+            title: "Audio Mix, 12-Frame QA & Drive Upload",
+            status: "pending",
+            detail: "-16 to -14 LUFS master + permanent qa/ + Drive",
+            doneCount: 0,
+            totalCount: 1,
+            progressPct: 0,
+          },
+        ]
+      : [
+          {
+            id: 1,
+            key: "script",
+            title: "Story Arc & 8s-Part Script",
+            status: totalPartsPlanned > 0 ? "done" : "in_progress",
+            detail: `${totalScenesPlanned} Scenes • ${totalPartsPlanned} Parts (0 cr)`,
+            doneCount: totalPartsPlanned > 0 ? 1 : 0,
+            totalCount: 1,
+            progressPct: totalPartsPlanned > 0 ? 100 : 0,
+          },
+          {
+            id: 2,
+            key: "bible",
+            title: "Character & Environment Sheets",
+            status: "pending",
+            detail: "Waiting for Step 2 (FREE 0 cr)",
+            doneCount: 0,
+            totalCount: 1,
+            progressPct: 0,
+          },
+          {
+            id: 3,
+            key: "start_frames",
+            title: "Camera Plan & Start Frames",
+            status: "pending",
+            detail: `0/${totalPartsPlanned} Start Frames (FREE 0 cr)`,
+            doneCount: 0,
+            totalCount: totalPartsPlanned,
+            progressPct: 0,
+          },
+          {
+            id: 4,
+            key: "pilot_scene",
+            title: "Pilot Scene 01 Preview",
+            status: "pending",
+            detail: "Waiting for Scene 01",
+            doneCount: 0,
+            totalCount: scenes[0]?.totalParts || 6,
+            progressPct: 0,
+          },
+          {
+            id: 5,
+            key: "batch_scenes",
+            title: "Scene-by-Scene Generation",
+            status: "pending",
+            detail: `0/${totalPartsPlanned} clips rendered`,
+            doneCount: 0,
+            totalCount: totalPartsPlanned,
+            progressPct: 0,
+          },
+          {
+            id: 6,
+            key: "hybrid_audio",
+            title: "Hybrid Audio Mix & 16:9 Stitch",
+            status: "pending",
+            detail: "Female ElevenLabs Narrator + Native Dialogue + BGM",
+            doneCount: 0,
+            totalCount: 1,
+            progressPct: 0,
+          },
+          {
+            id: 7,
+            key: "delivery",
+            title: "Final QA, Drive & YouTube SEO",
+            status: "pending",
+            detail: "Waiting for full-film stitch",
+            doneCount: 0,
+            totalCount: 1,
+            progressPct: 0,
+          },
+        ];
 
     const steps: FlowProgressStepDto[] =
       progress?.steps && progress.steps.length > 0 ? progress.steps : fallbackSteps;
@@ -657,11 +865,16 @@ export function FlowProgressPanel({
       steps.find((s) => s.status === "pending") ||
       steps[steps.length - 1];
 
-    const titleHi = progress?.titleHi || parsed?.titleHi || "16:9 Story Production";
+    const titleHi =
+      progress?.titleHi ||
+      parsed?.titleHi ||
+      (isMotion ? "Motion Studio Production" : "16:9 Story Production");
     const storySlug = progress?.storySlug || "";
-    const creditsPerPart = progress?.creditsPerPart || 500;
+    const creditsPerPart = isMotion
+      ? progress?.creditsPerPart || 0
+      : progress?.creditsPerPart || 500;
     const totalCreditsUsed = progress?.totalCreditsUsed || 0;
-    const model = progress?.model || "VEO_3_1_LITE";
+    const model = progress?.model || (isMotion ? "MOTION_STUDIO" : "VEO_3_1_LITE");
     const liveActive = Boolean(isRunning || progress?.isTurnRunning || activeParts > 0);
     const overallStatus: FlowProgressStatus =
       totalPartsPlanned > 0 && completedParts >= totalPartsPlanned
@@ -676,7 +889,7 @@ export function FlowProgressPanel({
       titleHi,
       titleEn: progress?.titleEn || "",
       storySlug,
-      format: progress?.format || "16:9 (1920x1080, 30fps)",
+      format: progress?.format || (isMotion ? "9:16 / 16:9 HD (30fps)" : "16:9 (1920x1080, 30fps)"),
       model,
       creditsPerPart,
       totalCreditsUsed,
@@ -697,7 +910,7 @@ export function FlowProgressPanel({
       scenes,
       hasManifest: Boolean(progress),
     };
-  }, [progress, messages, extraScriptMessages, isRunning]);
+  }, [progress, messages, extraScriptMessages, isRunning, isMotion]);
 
   // Prefer fast Google Drive preview URL (direct GCP -> Drive fiber + RAM/browser cache)
   // whenever synced, with automatic fallback to local worker flow-asset endpoint.
@@ -766,7 +979,9 @@ export function FlowProgressPanel({
         url: urls.primary,
         fallbackUrl: urls.fallback,
         driveViewUrl: urls.driveViewUrl,
-        fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY start-frame image for ${pt.label} (${pt.partKey}) for 0 credits (reuse locked @char_* & @env_* sheets). Fix needed: `,
+        fixPrompt: isMotion
+          ? `For Motion Studio project "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY visual preview/start-frame for ${pt.label} (${pt.partKey}) for 0 credits (reuse existing audio/voice_dry_reusable.m4a). Fix needed: `
+          : `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY start-frame image for ${pt.label} (${pt.partKey}) for 0 credits (reuse locked @char_* & @env_* sheets). Fix needed: `,
       });
     }
   }
@@ -814,7 +1029,8 @@ export function FlowProgressPanel({
     merged.titleHi,
     merged.storySlug,
     merged.scenes,
-    merged.creditsPerPart
+    merged.creditsPerPart,
+    isMotion
   );
 
   async function copyLine(key: string, text: string) {
@@ -931,10 +1147,12 @@ export function FlowProgressPanel({
               <Layers className="h-3 w-3 text-indigo-400" />
               <span>{merged.scenes.length}/{merged.totalScenesPlanned} Scenes</span>
             </span>
-            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-zinc-300">
-              <Zap className="h-3 w-3 text-amber-400" />
-              <span>{merged.totalCreditsUsed.toLocaleString()} cr used</span>
-            </span>
+            {(!isMotion || merged.totalCreditsUsed > 0) && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-zinc-300">
+                <Zap className="h-3 w-3 text-amber-400" />
+                <span>{merged.totalCreditsUsed.toLocaleString()} cr used</span>
+              </span>
+            )}
             {merged.hasManifest && (
               <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-300">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -1246,7 +1464,7 @@ export function FlowProgressPanel({
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                Scene & 8s-Part Hierarchy
+                {isMotion ? "Scene & Beat Hierarchy" : "Scene & 8s-Part Hierarchy"}
               </span>
               <div className="flex flex-wrap items-center gap-1">
                 {(
@@ -1352,13 +1570,21 @@ export function FlowProgressPanel({
                       {filteredParts.map((part) => {
                         const isPartOpen = Boolean(expandedParts[part.partKey]);
                         const isDialogue = part.speakerKind === "DIALOGUE";
-                        const stageList: Array<[string, FlowProgressStatus]> = [
-                          ["Script", part.stages?.script || "done"],
-                          ["Start Frame", part.stages?.startFrame || "pending"],
-                          ["Flow 8s", part.stages?.flowVideo || "pending"],
-                          [isDialogue ? "Native Audio" : "Female VO", part.stages?.audio || "pending"],
-                          ["QA", part.stages?.qa || "pending"],
-                        ];
+                        const stageList: Array<[string, FlowProgressStatus]> = isMotion
+                          ? [
+                              ["Script", part.stages?.script || "done"],
+                              ["Preview", part.stages?.startFrame || "pending"],
+                              ["Motion", part.stages?.flowVideo || "pending"],
+                              [isDialogue ? "Character VO" : "Voiceover", part.stages?.audio || "pending"],
+                              ["QA", part.stages?.qa || "pending"],
+                            ]
+                          : [
+                              ["Script", part.stages?.script || "done"],
+                              ["Start Frame", part.stages?.startFrame || "pending"],
+                              ["Flow 8s", part.stages?.flowVideo || "pending"],
+                              [isDialogue ? "Native Audio" : "Female VO", part.stages?.audio || "pending"],
+                              ["QA", part.stages?.qa || "pending"],
+                            ];
                         const stagesDone = stageList.filter(([, st]) => st === "done").length;
 
                         return (
@@ -1562,13 +1788,17 @@ export function FlowProgressPanel({
                                       type="button"
                                       onClick={() =>
                                         onQuickPrompt(
-                                          `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): ${
-                                            part.status === "done" ? "Regenerate" : "Generate"
-                                          } ${part.label} (${part.partKey}, ${part.timeRange}, [${part.type}]): "${part.spokenHindi}". Reuse locked Character/Environment sheets & smooth continuity from previous part's last frame, keep ${
-                                            isDialogue
-                                              ? "native Flow character dialogue/SFX AS-IS + ducked BGM"
-                                              : "ElevenLabs Female Narrator voiceover + ducked BGM"
-                                          }, run 4-frame QA, and update production_manifest.json.`,
+                                          isMotion
+                                            ? `For Motion Studio project "${merged.titleHi}" (${merged.storySlug || "active workspace"}): ${
+                                                part.status === "done" ? "Re-render visuals for" : "Render"
+                                              } ${part.label} (${part.partKey}, ${part.timeRange}): "${part.spokenHindi}". Reuse locked style sheets & existing audio/voice_dry_reusable.m4a + timings.json (0 ElevenLabs credits), save updated QA contact sheet in qa/, and update production_manifest.json.`
+                                            : `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): ${
+                                                part.status === "done" ? "Regenerate" : "Generate"
+                                              } ${part.label} (${part.partKey}, ${part.timeRange}, [${part.type}]): "${part.spokenHindi}". Reuse locked Character/Environment sheets & smooth continuity from previous part's last frame, keep ${
+                                                isDialogue
+                                                  ? "native Flow character dialogue/SFX AS-IS + ducked BGM"
+                                                  : "ElevenLabs Female Narrator voiceover + ducked BGM"
+                                              }, run 4-frame QA, and update production_manifest.json.`,
                                           `Loaded ${part.label} prompt — review or tap Send!`
                                         )
                                       }
@@ -1601,16 +1831,20 @@ export function FlowProgressPanel({
                 onClick={() =>
                   onQuickPrompt(
                     recs.primary!.prompt,
-                    `Loaded "${recs.primary!.label}" (~${recs.primary!.estCredits.toLocaleString()} cr) — tap Send to continue!`
+                    recs.primary!.estCredits > 0
+                      ? `Loaded "${recs.primary!.label}" (~${recs.primary!.estCredits.toLocaleString()} cr) — tap Send to continue!`
+                      : `Loaded "${recs.primary!.label}" — tap Send to continue!`
                   )
                 }
                 className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:brightness-110"
               >
                 <Play className="h-3 w-3 shrink-0" />
                 <span className="truncate">{recs.primary.label}</span>
-                <span className="shrink-0 whitespace-nowrap rounded bg-black/25 px-1.5 py-0.5 font-mono text-[9px]">
-                  {recs.primary.estCredits.toLocaleString()} cr
-                </span>
+                {recs.primary.estCredits > 0 && (
+                  <span className="shrink-0 whitespace-nowrap rounded bg-black/25 px-1.5 py-0.5 font-mono text-[9px]">
+                    {recs.primary.estCredits.toLocaleString()} cr
+                  </span>
+                )}
               </button>
               {recs.secondary && (
                 <button
@@ -1618,7 +1852,9 @@ export function FlowProgressPanel({
                   onClick={() =>
                     onQuickPrompt(
                       recs.secondary!.prompt,
-                      `Loaded "${recs.secondary!.label}" (${recs.secondary!.sublabel}, ~${recs.secondary!.estCredits.toLocaleString()} cr) — tap Send!`
+                      recs.secondary!.estCredits > 0
+                        ? `Loaded "${recs.secondary!.label}" (${recs.secondary!.sublabel}, ~${recs.secondary!.estCredits.toLocaleString()} cr) — tap Send!`
+                        : `Loaded "${recs.secondary!.label}" (${recs.secondary!.sublabel}) — tap Send!`
                     )
                   }
                   className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-500/25"
@@ -1650,7 +1886,7 @@ export function FlowProgressPanel({
                 <div className="flex items-center gap-2">
                   <Images className="h-4 w-4 shrink-0 text-amber-400" />
                   <h3 className="truncate text-sm font-bold text-white">
-                    Character & Scene Sheets
+                    {isMotion ? "Style, Preview & QA Sheets" : "Character & Scene Sheets"}
                   </h3>
                 </div>
                 <p className="truncate text-[11px] text-zinc-400">
@@ -2044,7 +2280,9 @@ export function FlowProgressPanel({
                     onClick={() => {
                       setSheetsOpen(false);
                       onQuickPrompt(
-                        `Approved all character, environment, and start-frame sheets for "${merged.titleHi}" (${merged.storySlug || "active workspace"}). Proceed to the next stage now!`,
+                        isMotion
+                          ? `Approved all style sheets, scene previews, and QA sheets for Motion Studio project "${merged.titleHi}" (${merged.storySlug || "active workspace"}). Proceed to full ElevenLabs voiceover + scene-by-scene Motion render & final HD export now!`
+                          : `Approved all character, environment, and start-frame sheets for "${merged.titleHi}" (${merged.storySlug || "active workspace"}). Proceed to the next stage now!`,
                         "Loaded approval message — review or tap Send!"
                       );
                     }}
