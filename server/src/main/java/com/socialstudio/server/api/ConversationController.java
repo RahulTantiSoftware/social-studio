@@ -545,6 +545,27 @@ public class ConversationController {
         conv.setWatchedVideoDir(request.watchedVideoDir());
         UserConversation saved = conversationRepository.save(conv);
 
+        if (owner.isFlowStudioEnabled()) {
+            String brand = (owner.getChannelName() != null && !owner.getChannelName().isBlank())
+                    ? owner.getChannelName().trim()
+                    : owner.getUsername();
+            ensureFlowConversationsForBase(saved, brand);
+            conversationRepository.flush();
+            String safeFolder = brand.replaceAll("[^a-zA-Z0-9_-]+", "_").replaceAll("^_+|_+$", "");
+            if (safeFolder.isBlank()) safeFolder = "Channel_" + owner.getUsername().replaceAll("[^a-zA-Z0-9]", "");
+            if (safeFolder.length() > 40) safeFolder = safeFolder.substring(0, 40);
+            connectorHubService.sendToConnector(Map.of(
+                    "type", "workspace.provision_flow",
+                    "conversationId", agyId,
+                    "folderName", safeFolder,
+                    "channelName", brand,
+                    "username", owner.getUsername(),
+                    "contentNiche", owner.getContentNiche() != null ? owner.getContentNiche() : "",
+                    "trainChats", true,
+                    "upgradeRules", false
+            ));
+        }
+
         // Immediately tell the PC/Docker Connector to sync this conversationId AND replay saved history
         connectorHubService.sendSyncConfig();
         connectorHubService.requestTranscriptReplay(agyId);

@@ -13,6 +13,7 @@ import {
   getMappedCliSession,
   isTrainingActive,
   isTurnActive,
+  provisionFlowStudioForUser,
   provisionWorkspaceForUser,
   runAgyTurn,
 } from "./agyRunner.js";
@@ -79,6 +80,9 @@ function isChannelBusy(convId) {
       isTurnActive(`flow-video-${root}`) ||
       isTurnActive(`flow-prompt-${root}`) ||
       isTurnActive(`flow-analyze-${root}`) ||
+      isTrainingActive(`flow-video-${root}`) ||
+      isTrainingActive(`flow-prompt-${root}`) ||
+      isTrainingActive(`flow-analyze-${root}`) ||
       isTrainingActive(root)
     );
   }
@@ -811,6 +815,8 @@ function connect() {
         contentNiche: msg.contentNiche,
         trainChats: msg.trainChats !== false,
         upgradeRules: Boolean(msg.upgradeRules),
+        flowStudioEnabled: Boolean(msg.flowStudioEnabled),
+        upgradeFlowRules: Boolean(msg.upgradeFlowRules),
         onTrainedSession: ({ cliConversationId }) => {
           // Advance CLI tailer past silent SYSTEM TRAINING turn so training acks never clutter user chat bubbles
           if (cliConversationId) {
@@ -846,6 +852,33 @@ function connect() {
             totalChats,
             error: error || "",
           });
+        },
+      });
+    }
+
+    if (msg.type === "workspace.provision_flow") {
+      provisionFlowStudioForUser({
+        conversationId: msg.conversationId,
+        folderName: msg.folderName,
+        channelName: msg.channelName,
+        username: msg.username,
+        contentNiche: msg.contentNiche,
+        trainChats: msg.trainChats !== false,
+        upgradeRules: Boolean(msg.upgradeRules),
+        onTrainedSession: ({ cliConversationId }) => {
+          // Advance CLI tailer past silent SYSTEM TRAINING turn so Flow training acks never clutter user chats
+          if (cliConversationId) {
+            const p = path.join(
+              CLI_BRAIN_DIR,
+              cliConversationId,
+              ".system_generated",
+              "logs",
+              "transcript.jsonl"
+            );
+            if (fs.existsSync(p)) {
+              cliOffsets.set(cliConversationId, fs.statSync(p).size);
+            }
+          }
         },
       });
     }

@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildProductionFlowAgentsMd } from "../src/agyRunner.js";
+
+test("buildProductionFlowAgentsMd produces style-agnostic, brand-locked universal Flow constitution", () => {
+  const md = buildProductionFlowAgentsMd({
+    brand: "Nova 3D Cinema",
+    username: "nova3d",
+    contentNiche: "3D Pixar Sci-Fi & Mythology Stories",
+    targetDir: "/workspace/Nova_3D_Cinema",
+  });
+
+  // Brand lock & zero legacy/foreign channel leaks
+  assert.match(md, /Nova 3D Cinema/);
+  assert.match(md, /Nova_3D_Cinema_<Video_Title>_16x9\.mp4/);
+  assert.doesNotMatch(md, /brainora/i);
+  assert.doesNotMatch(md, /rivaansh katha world/i);
+
+  // Style-agnostic: explicitly supports 2D, 3D, Photorealistic, Anime, Documentary, Original IP
+  assert.match(md, /STYLE-AGNOSTIC VISUAL DIRECTION/);
+  assert.match(md, /2D Cartoon/i);
+  assert.match(md, /3D Pixar\/Disney CGI/i);
+  assert.match(md, /Photorealistic Cinematic/i);
+  assert.match(md, /Anime/i);
+  assert.match(md, /Original Brand IP/i);
+
+  // Permanent 3-Zone Broadcast Structure (Disclaimer -> Dedicated Zero-Narrator Viral Hook -> Full Story + End-Card)
+  assert.match(md, /Zone 1.*Opening Disclaimer/i);
+  assert.match(md, /Zone 2.*Dedicated Viral Hook.*hook_p01/i);
+  assert.match(md, /STRICTLY ZERO narrator voiceover/i);
+  assert.match(md, /Zone 3.*Untouched Full Story/i);
+  assert.match(md, /Closing End-Card/i);
+
+  // 4-Stage Pipeline, Nano Banana 2.1, Dual-Tab Batching, sXX_pYY renaming, QA & LUFS broadcast specs
+  assert.match(md, /Nano Banana 2\.1/);
+  assert.match(md, /7-Point Character, Word-by-Word & Rich World Density Checklist/);
+  assert.match(md, /Dual-Tab Parallel Google Flow Agent Side-Panel Video Batching/);
+  assert.match(md, /sXX_pYY/);
+  assert.match(md, /gt\(scene,0\.35\)/);
+  assert.match(md, /-16.*-14 LUFS/);
+  assert.match(md, /0-CREDIT REMASTER/i);
+  assert.match(md, /STAGE 3.*MANDATORY USER REVIEW STOP/i);
+});

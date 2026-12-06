@@ -166,12 +166,29 @@ export function TeamPanel({
       await adminUsersApi.update(u.id, { flowStudioEnabled: nextEnabled });
       setNotice(
         nextEnabled
-          ? `Enabled Google Flow Studio (3 separate Flow chats + Veo 3.1-Lite / Omni 1.1 / Omni 1.2) for @${u.username}.`
+          ? `Enabled Google Flow Studio & auto-training all 3 Flow chats (3-Zone Broadcast + Style-Agnostic 2D/3D/Realistic/Original pipeline) for @${u.username}.`
           : `Locked Google Flow Studio for @${u.username} — Flow chats & generation disabled.`
       );
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update Google Flow access");
+    } finally {
+      setUpdatingSubId(null);
+    }
+  }
+
+  async function trainFlowStudioForUser(u: UserDto) {
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminUsersApi.trainFlowStudio(u.id, false);
+      setNotice(
+        `Started universal 3-chat Google Flow training (FLOW_PROMPT, FLOW_ANALYZE, FLOW_VIDEO) for @${u.username} (${res.folderName}).`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start Google Flow training");
     } finally {
       setUpdatingSubId(null);
     }
@@ -1071,20 +1088,33 @@ export function TeamPanel({
                       </span>
                     )}
                   </span>
-                  {u.role !== "ADMIN" && (
-                    <button
-                      type="button"
-                      disabled={updatingSubId === u.id}
-                      onClick={() => toggleFlowStudio(u)}
-                      className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-[10px] font-semibold transition disabled:opacity-50 ${
-                        u.flowStudioEnabled
-                          ? "border border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200 hover:bg-fuchsia-500/25"
-                          : "bg-fuchsia-600/90 text-white hover:bg-fuchsia-500"
-                      }`}
-                    >
-                      {u.flowStudioEnabled ? "Lock Flow" : "Enable Flow"}
-                    </button>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {(u.flowStudioEnabled || u.role === "ADMIN") && (
+                      <button
+                        type="button"
+                        disabled={updatingSubId === u.id}
+                        onClick={() => trainFlowStudioForUser(u)}
+                        title="Provision universal style-agnostic FLOW_AGENTS.md (if missing) & train all 3 Google Flow chats"
+                        className="whitespace-nowrap shrink-0 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-[10px] font-semibold text-violet-200 transition hover:bg-violet-500/25 disabled:opacity-50"
+                      >
+                        Train Flow
+                      </button>
+                    )}
+                    {u.role !== "ADMIN" && (
+                      <button
+                        type="button"
+                        disabled={updatingSubId === u.id}
+                        onClick={() => toggleFlowStudio(u)}
+                        className={`whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition disabled:opacity-50 ${
+                          u.flowStudioEnabled
+                            ? "border border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200 hover:bg-fuchsia-500/25"
+                            : "bg-fuchsia-600/90 text-white hover:bg-fuchsia-500"
+                        }`}
+                      >
+                        {u.flowStudioEnabled ? "Lock Flow" : "Enable Flow"}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Admin Daily Priority Video Limit (soft fair-use quota, default 4/day) */}

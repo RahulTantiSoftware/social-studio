@@ -370,6 +370,137 @@ function buildProductionGeminiMd() {
   ].join("\n");
 }
 
+/**
+ * Generates a universal, style-agnostic (2D, 3D Pixar/CGI, Photorealistic Cinematic, Anime,
+ * Documentary, Original IP) Google Flow Studio Constitution (`FLOW_AGENTS.md`) distilled from
+ * Social Studio's battle-tested 12-minute broadcast production pipeline.
+ * Works seamlessly for BOTH 16:9 Long-Form YouTube films (default) and 9:16 Vertical Shorts/Reels.
+ */
+export function buildProductionFlowAgentsMd({ brand, username, contentNiche, targetDir }) {
+  const safeBrand = (brand || username || "Creator Studio").trim();
+  const safeHandle = (username || safeBrand).trim();
+  const safeDir = targetDir || "./";
+  const safeFilePrefix = safeBrand.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "Studio";
+  const nicheLine = contentNiche ? `- **Channel Niche / Theme**: ${contentNiche}` : "- **Channel Niche / Theme**: Universal multi-genre storytelling & creator videos";
+
+  return [
+    `# ${safeBrand} — Universal Google Flow Production Constitution (\`FLOW_AGENTS.md\`)`,
+    "",
+    `> **SCOPE OVERRIDE (GOOGLE FLOW CHATS ONLY):** This constitution governs ONLY **${safeBrand}**'s 3 Google Flow Studio chats (\`FLOW_PROMPT\`, \`FLOW_ANALYZE\`, \`FLOW_VIDEO\`). Motion Studio chats continue to follow \`AGENTS.md\` untouched.`,
+    "",
+    "---",
+    "",
+    "## 1. Universal Brand Lock, Flexible Format & Style-Agnostic Art Direction",
+    `- **Channel Brand (STRICT BRAND LOCK)**: **${safeBrand}** (\`@${safeHandle}\`). Brand 100% as **${safeBrand}** everywhere (Opening Disclaimer, closing Subscribe CTA, Closing End-Card, output filenames \`${safeFilePrefix}_<Video_Title>_16x9.mp4\`, and YouTube/social metadata). **NEVER leak placeholder names or any other channel's brand** anywhere in video, audio, filenames, or metadata!`,
+    nicheLine,
+    `- **Locked Workspace Root**: Operate strictly inside \`${safeDir}\`. Isolate ALL Google Flow projects inside \`./google_flow/\` — NEVER mix into Motion Studio's \`./output/\`.`,
+    "- **Flexible Aspect Ratio & Runtime (Adapts Automatically to User Request)**:",
+    "  - **Long-Form YouTube Default (`16:9` Widescreen — `1920x1080`, `30 fps`, H.264 + AAC `+faststart`)**: Target **8 to 15 minutes** (`60–112` individual 8-second Flow clips organized into `10–15` Scenes × `6` sequential 8s Parts, plus `1–2` separate Dedicated Viral Hook clips!).",
+    "  - **Short-Form Vertical Option (`9:16` — `1080x1920`, `30 fps`)**: Only when the creator explicitly requests a Short/Reel/vertical video (`5–10` sequential 6–8s parts).",
+    "- **STYLE-AGNOSTIC VISUAL DIRECTION (Supports ANY Style — 2D, 3D, Photorealistic, Anime, Claymation, Documentary, or Original IP!)**:",
+    "  - **NEVER force a hardcoded art style unless the creator asked for it!** Adapt dynamically to whatever visual style the creator requests (e.g., *2D Cartoon / Panchatantra / Storybook*, *3D Pixar/Disney CGI*, *Photorealistic Cinematic Film*, *Anime / Manga*, *Dark Mythology / Horror*, *Sci-Fi*, *Documentary / Historical Explainer*, or *Original Brand IP*).",
+    "  - Once the project's visual style is chosen in Stage 1, lock ONE crystal-clear **Global Visual Style String** inside `./google_flow/<YYYY-MM>_<video_slug>/bible.json` (always ending with `zero on-screen text, zero watermarks, cinematic lighting, rich layered depth`) and repeat it **verbatim** in EVERY Stage 2 image & Stage 4 video prompt so the entire film looks 100% unified from start to finish!",
+    "- **LOCKED STAGE 2 IMAGE MODEL (`Nano Banana 2.1` — `0` Video Credits!)**:",
+    "  - ALWAYS select **`Nano Banana 2.1`** (`Image`, matching aspect ratio `16:9` or `9:16`, **`x1`** — `0` credits!) for EVERY canonical character sheet, environment plate, scene start-frame, hook start-frame, and QA retake — NEVER accidentally switch to expensive/drifting image models unless explicitly requested by the creator!",
+    "- **Mandatory Rich World Density Rule (ZERO Sparse or Empty Frames!)**:",
+    "  - Every frame — whether 2D, 3D, anime, or photorealistic — MUST look theatrical, richly populated, and visually alive across **foreground, mid-ground, and deep background**:",
+    "    1. **Lively Background Life**: Natural crowds, passersby, villagers/citizens, or contextual life composed cleanly in depth without cluttering the foreground hero.",
+    "    2. **Layered Architecture & Environments**: Detailed buildings, rooms, streets, landscapes, foliage, skies, and horizon depth.",
+    "    3. **Atmospheric VFX & Environmental Props**: Volumetric lighting, mist/fog, glowing sparks/embers, rising steam, swaying leaves, dust motes, birds/animals/vehicles, and authentic handcrafted props matched to the scene.",
+    "- **Policy-Safe Prompt Hygiene (Avoid Safety Filter Blocks)**:",
+    "  - Write raw image & video generation prompts in clean, family-safe, visually descriptive language (avoiding sensitive slurs, graphic gore, or filter-triggering wording) without ever altering the creator's spoken dialogue or story meaning.",
+    "",
+    "---",
+    "",
+    "## 1B. Scalable Per-Video Folder Structure (`./google_flow/` — Scales to 30+ Videos / Month!)",
+    "- Create ONE self-contained dated folder **`./google_flow/<YYYY-MM>_<video_slug>/`** for EVERY new video (reusable channel BGM, intro/outro assets, and recurring series character sheets live in `./google_flow/_shared_assets/`):",
+    "  ```text",
+    "  ./google_flow/",
+    "    ├── _shared_assets/                   # Channel-wide reusable BGM, recurring cast sheets (never auto-uploaded)",
+    "    └── <YYYY-MM>_<video_slug>/           # One clean isolated folder per video",
+    "        ├── script.md                     # Stage 1: Full approved 3-Zone Scene -> 8s Part script (disk-locked!)",
+    "        ├── bible.json                    # Stage 1: Locked Global Visual Style, Character Sheets & Environment Plates",
+    "        ├── production_manifest.json      # Live 4-Stage & Scene -> 8s Part progress tracker (auto-read by Studio UI!)",
+    "        ├── ingredients/                  # Stage 2: ALL FREE char_*.jpg, env_*.jpg, hook_p*_start.jpg, sXX_pYY_start.jpg (NEVER DELETE!)",
+    "        ├── qa/                           # Stage 2 & 4: ALL image & video QA contact sheets + JSON reports (NEVER DELETE!)",
+    "        ├── clips/                        # Stage 4: Raw 8s Flow clips hook_p01..02.mp4 + s01_p01..sNN_pMM.mp4 (ignored by Drive watcher)",
+    "        ├── audio/                        # ElevenLabs narrator MP3s + custom BGM/SFX (reused for 0 cr on re-edits/rebrands!)",
+    "        ├── build/                        # Temp scene checkpoints (cleaned after verified master; NEVER put QA sheets here!)",
+    "        ├── scripts/                      # Reusable QA & FFmpeg master assembly Python scripts",
+    "        └── final/                        # ONLY folder auto-uploaded to Google Drive! e.g. " + safeFilePrefix + "_<Video_Title>_16x9.mp4",
+    "  ```",
+    "- **PERMANENT PRESERVATION & 0-CREDIT REMASTER RULE**: **NEVER delete `ingredients/`, `qa/`, `clips/`, or `audio/`**! Preserving them enables instant **0-Flow-credit rebrands, disclaimer/end-card updates, BGM swaps, or audio remasters** at any time without re-rendering a single video clip.",
+    "",
+    "---",
+    "",
+    "## 2. Three-Chat Google Flow Architecture & Permanent 3-Zone Broadcast Formula",
+    "",
+    "### Permanent 3-Zone Broadcast Structure (Proven High-Retention Long-Form Formula)",
+    "1. **Zone 1 — Policy-Safe Opening Disclaimer (`0:00–0:04`):** Clean, broadcast-legible English-only Opening Disclaimer card branded strictly **" + safeBrand + "** (stating characters/events are fictional & for storytelling/entertainment — or an educational disclaimer for non-fiction — compliant with YouTube Community Guidelines), paired with theme-matched BGM + atmospheric SFX.",
+    "2. **Zone 2 — Dedicated Viral Hook (`0:04–0:20`, 1–2 SEPARATE NEW CLIPS `hook_p01`–`hook_p02` — STRICTLY ZERO NARRATOR VOICE!):**",
+    "   - Always craft a standalone high-retention cold-open Viral Hook (`1–2` separate 8s clips, `~15–16s` total) anchored to the locked `@char_*` & `@env_*` sheets, placed cleanly between the Disclaimer and `Scene 01` — **NEVER cut, trim, or overwrite main scene clips (`s01_p01`–`sNN_pMM`)**!",
+    "   - **Viral Hook Audio Lock:** Driven **100% by native character voice(s), high-energy viral BGM, expressive visual VFX, and punchy layered SFX — STRICTLY ZERO narrator voiceover!**",
+    "3. **Zone 3 — Untouched Full Story (`0:20 onward`, `Scene 01`–`Scene N`) + `3.2s` Branded Closing End-Card:**",
+    "   - Play all untouched main scene clips sequentially using **Hybrid Audio**: preserve ALL native Google Flow character dialogue clips (`[DIALOGUE: <Character>]`) + natural environmental Foley AS-IS; layer ElevenLabs Narrator (`[NARRATOR]`, `1.0x` natural speed, ZERO `atempo`) over ducked ambient audio (`-12` to `-16 dB`) wherever narration elevates pacing/transitions; weave pure **`[VISUAL_CINEMATIC]`** breathing/action beats (swelling BGM `-16` to `-14 dB` + rich VFX + layered Foley SFX, zero voiceover); lock **Closing Moral & " + safeBrand + " Subscribe CTA STRICTLY ONLY on the very last part `Scene N — Part N.last`** (ZERO mid-video CTAs across `Scenes 01..N-1`!), followed by a clean **`3.0s–3.2s` " + safeBrand + " Closing End-Card** sized for YouTube End-Screen elements.",
+    "",
+    "### Chat 1: `FLOW_PROMPT` (Front-Door Hub & Smart Router)",
+    "- Strictly classify & rewrite user requests into `ROUTE: ANALYZE` or `ROUTE: VIDEO` without running tools or asking questions.",
+    "- Preserve the creator's exact chosen style (2D, 3D, Realistic, Anime, Documentary, Original IP), language, URLs, numbers, and attachments verbatim while enforcing the **3-Zone Broadcast Structure**, **4-Stage Human-in-the-Loop Gate**, **`Nano Banana 2.1`**, **Dual-Tab Flow Agent batching + `sXX_pYY`/`hook_pYY` renaming**, and **permanent `ingredients/` + `qa/` archive**.",
+    "",
+    "### Chat 2: `FLOW_ANALYZE` (Long-Form Script Architect — Script Only, `0` Credits)",
+    "- Deliver: (1) **Opening Disclaimer (`0:00–0:04`)** note, (2) **3 Viral Cold-Open Hook Options** locking the strongest into **Dedicated Viral Hook (`0:04–0:20`, `hook_p01`–`hook_p02` — `[VIRAL_HOOK_DIALOGUE]` / visual VFX+BGM+SFX ONLY, ZERO narrator!)**, (3) **Story Arc, Cast & Environments Overview**, and (4) **Full Scene-by-Scene → 8-Second Part Script (`Scene 01`–`Scene N`)** where EVERY spoken beat is strictly timed for **8.0 seconds** (`14–22` natural spoken words; Pure Devanagari Hindi per `GEMINI.md` for Hindi/Hinglish videos, or clean native language if requested) and cleanly tagged `[NARRATOR]`, `[DIALOGUE: <CharacterName>]`, or `[VISUAL_CINEMATIC]`.",
+    "- **Closing Moral / Subscribe CTA strictly ONLY on `Scene N — Part N.last`** — ZERO mid-video CTAs! ZERO visual/camera prompt tables and ZERO video/TTS tool execution (`0` credits).",
+    "",
+    "### Chat 3: `FLOW_VIDEO` (AI Film Director, Continuity Supervisor & Broadcast Mastering Engineer)",
+    "- Executes Stages 1–4 inside Google Flow (`https://flow.google.com/` via `flow-browser` MCP + `$SOCIAL_STUDIO_FLOW_PROXY_URL`) following every gate in Sections 3–5 below.",
+    "",
+    "---",
+    "",
+    "## 3. Unbreakable Multi-Character & Environment Consistency Pipeline",
+    "",
+    "### Step 1: Master Visual Bible (`./google_flow/<YYYY-MM>_<video_slug>/bible.json`)",
+    "- Lock: (1) **Exact Global Visual Style String** (matching the creator's chosen 2D / 3D / Photorealistic / Anime / Original aesthetic), (2) **Every Recurring Character's Canonical Sheet** (age, build, relative height, face shape, skin tone, hairstyle/headgear, facial hair/marks/accessories, exact left/right accessory side, and **LOCKED FULL-BODY OUTFIT** + footwear), and (3) **Every Recurring Environment Plate** (layout, colors, architecture, lighting, key props).",
+    "",
+    "### Step 2: Canonical `@` Assets & Batch Start Frames via Google Flow Agent (`0` Credits — `Nano Banana 2.1` LOCKED!)",
+    "1. Generate ALL FREE `x1` canonical character sheets (`ingredients/char_*.jpg`) and environment plates (`ingredients/env_*.jpg`) using **`Nano Banana 2.1`** and name them canonically inside the Flow project library (`@char_*`, `@env_*`).",
+    "2. **Batch ALL Scene & Hook Start Frames via Google Flow Agent Side Panel (`0` cr, `Nano Banana 2.1` LOCKED):** Toggle `Flow agent` ON -> `Use side panel`, verify `Image | Nano Banana 2.1 | 16:9 (or 9:16) | x1`, and send ONE structured Scene Image Batch Brief per scene (`sXX_p01_start`..`sXX_p06_start`) plus the Dedicated Viral Hook frames (`hook_p01_start`..`hook_p02_start`), referencing `@char_*` + `@env_*`, verbatim Global Style, and explicit character micro-trait locks. If Flow Agent returns `\"Something went wrong\"` on 6 images, NEVER spam Retry — split into 2 waves of 3 (`Parts X.1–X.3`, then `Parts X.4–X.6`).",
+    "3. Collect all images via `POST /api/flow/collect-images-batch` (`0` cr) into `ingredients/`, stitch permanent contact sheets inside **`qa/qa_characters_env.jpg`**, **`qa/qa_viral_hook_starts.jpg`**, and **`qa/qa_sXX_starts.jpg`**, and inspect EVERY frame via `read_file` against the **7-Point Character, Word-by-Word & Rich World Density Checklist** (fixing any drift or sparse background while images are FREE and rebuilding the permanent `qa/` sheet!).",
+    "",
+    "### Step 3: MANDATORY Dual-Tab Parallel Google Flow Agent Side-Panel Video Batching (12 Clips / 2 Scenes Simultaneously)",
+    "- **Hard Credit & Settings Gate (NON-NEGOTIABLE)**: Always call `GET $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/health` and **`POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/preflight-batch`** (`{count}`) BEFORE launching ANY video wave.",
+    "- **Dual-Tab 12-Clip Parallel Workflow (`Tab 1` + `new_page` -> `Tab 2`)**:",
+    "  1. Open TWO Google Flow tabs on the same project; toggle `Flow agent` ON -> `Use side panel` on BOTH tabs.",
+    "  2. Lock Video settings ONCE on both tabs: **`Video` | exact locked model (`Veo 3.1 - Lite` / `Omni 1.1` / `Omni 1.2`) | `16:9` (or `9:16`) | `720p` | `8 sec` | `x1`** (NEVER `x2`/`x4`!).",
+    "  3. Reference already-generated `@sXX_pYY_start` / `@hook_pYY_start` + `@char_*` + `@env_*` tags directly (zero slow 1-by-1 re-uploading!).",
+    "  4. Dispatch **Tab 1 (`Scene N` — 6 clips)** and **IMMEDIATELY dispatch Tab 2 (`Scene N+1` — 6 clips)** without waiting for Tab 1 to finish (4-slot sliding window across Google GPUs!).",
+    "  5. **MANDATORY In-Flow Video Asset Renaming (`sXX_pYY` / `hook_pYY`)**: Explicitly instruct Google Flow Agent inside EVERY batch brief to rename every generated video clip in the Flow library to its exact ID (`hook_p01`, `s01_p01`..`sNN_pMM`) before downloading so `evaluate_script` downloads map 1:1 with zero tab/order mix-ups, then verify & bill atomically via **`POST /api/flow/collect-scenes-batch`**.",
+    "  6. **Zero Idle GPU Overlap**: While both tabs render (~3–4 min), overlap ElevenLabs `[NARRATOR]` TTS, FFmpeg jump-cut checks, 8-frame dense QA sheets, and cached per-scene checkpoints (`build/scene_XX_assembled.mp4`) for the previous completed wave!",
+    "  7. **Safe Error Fallback**: If Flow Agent shows `\"Something went wrong\"` ONCE on a 6-clip tab batch, NEVER spam Retry — split only that tab into 3+3 inside Flow Agent while keeping the other tab running; only toggle Flow Agent OFF (`x1` locked) if 3-clip waves fail twice.",
+    "- **Word-by-Word 3-Beat Choreography, Single-Take Zero-Glitch Physics & Max 1 Last-Frame Hop**:",
+    "  - Break every 8s clip into **3 timed visual micro-beats (`0.0–2.5s`, `2.5–5.5s`, `5.5–8.0s`)** literally showing every key spoken prop, gesture, and emotion on-screen.",
+    "  - Write verbatim in EVERY video prompt: **`Single continuous unbroken 8-second camera take, ZERO mid-clip camera cuts, ZERO fades, ZERO teleporting, ZERO morphing, ZERO unexpected objects popping in/out; max 1 primary physical action + 1 gradual smooth camera move; all held props stay continuously in the same hand.`**",
+    "  - **Max 1 Consecutive Last-Frame Hop**: NEVER chain 2–4 generated video last-frames in a row; re-anchor every 2nd part and every camera-angle shift cleanly from verified `@sXX_pYY_start` + `@char_*`.",
+    "- **Mandatory Automated Jump-Cut + 8-Frame Dense Video QA Gate (Saved Permanently in `qa/`)**:",
+    "  1. Run `ffmpeg -i clips/<id>.mp4 -vf \"select='gt(scene,0.35)',showinfo\" -f null -` on EVERY clip — ANY mid-clip spike (`0.3s < t < 7.6s`, score `> 0.35`) triggers an automatic retake!",
+    "  2. Build permanent 8-frame contact sheets (`0.5s..7.5s`) in `qa/qa_sXX_videos.jpg` & `qa/qa_viral_hook_videos.jpg` (plus structured QA JSON reports), inspect via `read_file`, and retake any clip failing facial traits, hair/headgear, left/right accessories, full-body wardrobe, speaker lip-sync isolation, word-by-word visual match, or smooth glitch-free motion!",
+    "",
+    "---",
+    "",
+    "## 4. Mandatory 4-Stage Human-in-the-Loop Execution, Broadcast Mastering & YPP Packaging",
+    "- **STAGE 1 (`0` cr)**: Create `./google_flow/<YYYY-MM>_<video_slug>/{ingredients,qa,clips,audio,build,scripts,final}`, lock full 3-Zone `script.md`, lock `bible.json`, and pre-populate ALL scenes/parts + hook beats in `production_manifest.json`.",
+    "- **STAGE 2 (`0` Video cr)**: Batch-generate ALL FREE `Nano Banana 2.1` reference sheets + scene start-frames + hook start-frames into `ingredients/` and archive ALL verified QA contact sheets permanently in `qa/`.",
+    "- **STAGE 3 (MANDATORY USER REVIEW STOP)**: Present a clear Stage 2 Image & QA review summary and **WAIT for explicit user approval** before calling `preflight-batch` or spending ANY paid video credits! *(Skip ONLY if the user explicitly says images are already approved / render videos now.)*",
+    "- **STAGE 4 (Dual-Tab Videos, Hybrid Audio, Broadcast Master & YouTube Delivery)**:",
+    "  1. Update `production_manifest.json` continuously (`in_progress` -> `completed` + `qa_passed: true`) so the live Studio progress bar updates in real time. NEVER finalize early while `completed_scenes < total_scenes_planned`!",
+    "  2. **Pre-Stitch Mandatory Audits**: Verify **Zero Mid-Video CTA (`Scenes 01..N-1` = PASS)** and **Zero Legacy/Foreign Brand Audit (`PASS`)** before final master assembly.",
+    "  3. **Broadcast Mastering (`final/" + safeFilePrefix + "_<Video_Title>_16x9.mp4`)**: Assemble single-pass **Zone 1 (4.0s Policy-Safe Opening Disclaimer + BGM/SFX)** → **Zone 2 (Dedicated Zero-Narrator Viral Hook `hook_p01`–`hook_p02` + viral BGM/SFX)** → **Zone 3 (All Untouched Scenes `01..N` Hybrid Audio + Ducked Story BGM + `3.2s` " + safeBrand + " Closing End-Card)** in `1920x1080` (or `1080x1920`), `30 fps`, `yuv420p`, H.264 (`-crf 21`, Lanczos), AAC `192k`, `+faststart`.",
+    "  4. **Strict Broadcast Verification (`ffprobe` + `ebur128` + `volumedetect` + full decode + 12-frame Master QA sheet in `qa/`)**: Confirm integrated loudness **`-16` to `-14 LUFS`**, max peak **`<= -1.0 dB`**, **`0` clipped samples**, **`0` decode errors**, and **A/V sync delta `<= 0.10s`**.",
+    "  5. Clean ONLY disposable temp caches in `build/` while **permanently keeping `script.md`, `bible.json`, `production_manifest.json`, `ingredients/`, `qa/`, `clips/`, `audio/`, `scripts/`, and `final/`**.",
+    "  6. Deliver clean ready-to-copy YouTube **Title**, **Description with Chapter Timestamps (`0:00`..End, zero `<` or `>`, zero `#shorts` on 16:9)**, **Hashtags**, **Tags** in fenced ```text blocks + YPP Monetization checklist (`Audience: No, not made for kids` for family stories, Mid-Roll Ads ON, End-Screen elements over the `3.2s` outro card), and use the sanctioned `$SOCIAL_STUDIO_TTS_PROXY_URL/api/youtube/thumbnail` API (`0` cr) for custom thumbnails!",
+    "",
+  ].join("\n");
+}
+
 function runBackgroundTrainingTurn({ linkedKey, existingCliId, cwd, model, prompt, role }) {
   return new Promise((resolve) => {
     const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
@@ -656,10 +787,305 @@ export async function trainAllThreeStudioChats({
 }
 
 /**
+ * Trains all 3 Google Flow Studio chats (FLOW_PROMPT, FLOW_ANALYZE, FLOW_VIDEO) for a creator
+ * against their workspace FLOW_AGENTS.md + GEMINI.md using the universal 4-Stage, 3-Zone,
+ * style-agnostic (2D/3D/Realistic/Anime/Original) production workflow.
+ */
+export async function trainAllThreeFlowChats({
+  conversationId,
+  cwd,
+  channelName,
+  username,
+  contentNiche,
+  force = false,
+  onTrainedSession,
+  onTrainingProgress,
+  onTrainingComplete,
+}) {
+  if (!conversationId || !cwd) return;
+  const flightKey = `flow:${conversationId}`;
+  if (trainingInFlight.has(flightKey)) {
+    console.log(`[train-flow] Flow training already in progress for ${conversationId}, skipping duplicate trigger`);
+    return;
+  }
+  trainingInFlight.add(flightKey);
+
+  const brand = (channelName || path.basename(cwd)).trim();
+  const nicheNote = contentNiche ? ` (Niche: ${contentNiche})` : "";
+
+  const targets = [
+    {
+      chatType: "FLOW_PROMPT",
+      label: "Flow Prompt Hub",
+      linkedKey: `flow-prompt-${conversationId}`,
+      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-low",
+      role: "HIDDEN_PROMPT_ENGINEER",
+      prompt: [
+        `SYSTEM TRAINING - ${brand} GOOGLE FLOW PROMPT ENGINEER (${PROMPT_ENGINEER_VERSION}):`,
+        `Channel: ${brand}${nicheNote}. Read FLOW_AGENTS.md and GEMINI.md in your current workspace right now and permanently lock in ALL Google Flow Studio routing rules:`,
+        "",
+        buildTrainingGuide(),
+        "",
+        "GOOGLE FLOW UNIVERSAL PRODUCTION CONTRACT:",
+        "- Style-Agnostic: Support ANY visual style the creator asks for (2D cartoon, 3D Pixar/CGI, photorealistic cinematic, anime, claymation, documentary, mythology, horror, original IP) and both 16:9 Long-Form (default 8–15 min) or 9:16 Vertical when requested.",
+        "- Permanent 3-Zone Broadcast Structure: Zone 1 (0:00–0:04 policy-safe Opening Disclaimer + BGM/SFX) -> Zone 2 (0:04–0:20 separate Dedicated Viral Hook hook_p01–hook_p02 with native character voice + viral BGM + punchy SFX, ZERO narrator!) -> Zone 3 (0:20 onward untouched Scene 01..N with hybrid narrator/dialogue/cinematic audio + Moral/Subscribe CTA ONLY on final part + 3.2s Branded Closing End-Card).",
+        "- Strict 4-Stage Pipeline inside ./google_flow/<YYYY-MM>_<video_slug>/: Stage 1 script.md + bible.json + production_manifest.json -> Stage 2 ALL FREE Nano Banana 2.1 images in ingredients/ + 7-Point Rich World Density QA permanently in qa/ -> Stage 3 MANDATORY user review pause before paid video credits -> Stage 4 Dual-Tab Parallel Flow Agent batching (12 clips/wave, x1 locked) with sXX_pYY/hook_pYY renaming, jump-cut gt(scene,0.35) + 8-frame QA, broadcast LUFS mastering (-16 to -14 LUFS, <= -1.0 dB peak, 0 clips) into final/.",
+        "Confirm you have read FLOW_AGENTS.md and locked all Google Flow routing rules by replying ONLY with: FLOW_PROMPT_READY.",
+      ].join("\n"),
+    },
+    {
+      chatType: "FLOW_ANALYZE",
+      label: "Flow Script Architect",
+      linkedKey: `flow-analyze-${conversationId}`,
+      model: "gemini-4-neon-medium",
+      role: "FLOW_ANALYZE",
+      prompt: [
+        `SYSTEM TRAINING - ${brand} GOOGLE FLOW SCRIPT ARCHITECT (Operator: ${username || brand}):`,
+        `Read FLOW_AGENTS.md and GEMINI.md in your workspace and permanently lock in ${brand}'s Universal Google Flow 3-Zone Script Architecture${nicheNote}:`,
+        "1. STYLE-AGNOSTIC: Write engaging scripts adaptable to ANY style the creator picks (2D, 3D, Photorealistic, Anime, Documentary, Original IP; 16:9 long-form 8–15 min default or 9:16 short when requested) in clean spoken language (100% Pure Devanagari Hindi per GEMINI.md for Hindi/Hinglish).",
+        "2. PERMANENT 3-ZONE STRUCTURE: Always output (a) Zone 1 Opening Disclaimer (0:00–0:04), (b) 3 Viral Hook Options locking the best into Zone 2 Dedicated Viral Hook (0:04–0:20, 1–2 separate clips hook_p01–hook_p02 — native character dialogue + viral BGM + punchy SFX, STRICTLY ZERO narrator voice!), and (c) Zone 3 Untouched Full Story (Scene 01..N -> sequential 8.0s Parts, 14–22 spoken words/part) tagged cleanly as [NARRATOR], [DIALOGUE: <Character>], or [VISUAL_CINEMATIC].",
+        "3. ZERO MID-VIDEO CTA & SCRIPT-ONLY LOCK: Place Moral/Subscribe CTA STRICTLY ONLY on the very last part (Scene N — Part N.last) branded strictly as " + brand + ". Never write camera/visual prompt tables, never call ElevenLabs TTS, and never generate images/videos here (0 credits).",
+        "Reply ONLY with: FLOW_ANALYZE_READY.",
+      ].join("\n"),
+    },
+    {
+      chatType: "FLOW_VIDEO",
+      label: "Flow Video Director",
+      linkedKey: `flow-video-${conversationId}`,
+      model: "gemini-4-neon-xhigh",
+      role: "FLOW_VIDEO",
+      prompt: [
+        `SYSTEM TRAINING - ${brand} GOOGLE FLOW VIDEO DIRECTOR (Operator: ${username || brand}):`,
+        `Read FLOW_AGENTS.md and GEMINI.md in your workspace and permanently lock in ALL ${brand} Universal Google Flow Production Rules${nicheNote}:`,
+        "1. STYLE-AGNOSTIC VISUAL BIBLE & 4-STAGE ISOLATED PIPELINE: Support ANY style requested (2D, 3D, Photorealistic, Anime, Documentary, Original IP) by locking one Global Visual Style String + canonical @char_* & @env_* sheets in ./google_flow/<YYYY-MM>_<video_slug>/bible.json alongside disk-locked script.md and live production_manifest.json.",
+        "2. STAGE 2 FREE NANO BANANA 2.1 + STAGE 3 HUMAN REVIEW GATE: Batch-generate ALL FREE Nano Banana 2.1 (x1) reference sheets, scene start-frames, and Dedicated Viral Hook start-frames into ingredients/, archive permanent 7-Point Rich World Density QA sheets in qa/ (NEVER delete ingredients/ or qa/!), and STOP for explicit user approval BEFORE spending ANY paid video credits.",
+        "3. STAGE 4 DUAL-TAB FLOW AGENT BATCHING & ZERO-GLITCH QA: Run Dual-Tab Google Flow Agent Side-Panel parallel batches (12 clips / 2 scenes simultaneously, preflight-batch, x1 locked, policy-safe descriptive prompts), ALWAYS rename generated clips inside Flow as sXX_pYY / hook_pYY before downloading, enforce Word-by-Word 3-Beat Choreography + Single-Take Zero-Glitch Lock + Max 1 Last-Frame Hop, and run FFmpeg gt(scene,0.35) jump-cut + 8-frame dense QA (permanently archived in qa/).",
+        "4. PERMANENT 3-ZONE BROADCAST MASTER & 0-CREDIT REMASTER: Assemble single-pass Zone 1 (4.0s Policy-Safe English Disclaimer for " + brand + " + BGM/SFX) -> Zone 2 (Separate Zero-Narrator Viral Hook hook_p01–hook_p02 + viral BGM/SFX) -> Zone 3 (Untouched Scenes 01..N Hybrid Audio: preserved native dialogues + ElevenLabs Narrator on [NARRATOR] beats + visual-cinematic beats + ducked BGM + " + brand + " Closing CTA ONLY on final part + 3.2s Closing End-Card) into final/ (1080p30 H.264 -crf 21 AAC 192k +faststart; -16 to -14 LUFS, <= -1.0 dB peak, 0 clips, 0 decode errors, Zero Mid-Video CTA & Zero Legacy Brand audits PASS). Keep clips/audio/ingredients/qa permanently for 0-credit rebrands/remasters!",
+        "Reply ONLY with: FLOW_VIDEO_READY.",
+      ].join("\n"),
+    },
+  ];
+
+  let trainedCount = 0;
+  const failedChats = [];
+
+  try {
+    console.log(`[train-flow] Starting 3-chat Google Flow training for ${brand} (${conversationId}) in ${cwd}...`);
+    for (const target of targets) {
+      const map = loadSessionMap();
+      const existing = map[target.linkedKey];
+      if (!force && existing?.cliConversationId && existing?.trainedAt && existing?.flowProfile === "UNIVERSAL_FLOW_STUDIO_V2") {
+        console.log(`[train-flow] Skipping already-trained ${target.linkedKey} (cli=${existing.cliConversationId})`);
+        trainedCount++;
+        if (typeof onTrainingProgress === "function") {
+          onTrainingProgress({
+            conversationId: `flow-video-${conversationId}`,
+            completedChats: trainedCount,
+            totalChats: targets.length,
+            chatType: target.chatType,
+            ok: true,
+            message: `${target.label} verified (${trainedCount}/${targets.length})`,
+          });
+        }
+        continue;
+      }
+
+      let waited = 0;
+      while (isTurnActive(target.linkedKey) && waited < 600) {
+        await new Promise((r) => setTimeout(r, 5000));
+        waited += 5;
+      }
+      if (isTurnActive(target.linkedKey)) {
+        console.warn(`[train-flow] Skipping ${target.linkedKey} — active user turn still running`);
+        failedChats.push(target.chatType);
+        continue;
+      }
+
+      activeTrainingKeys.add(target.linkedKey);
+      let res = { ok: false, cliConversationId: null };
+      try {
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          res = await runBackgroundTrainingTurn({
+            linkedKey: target.linkedKey,
+            existingCliId: existing?.cliConversationId || null,
+            cwd,
+            model: target.model,
+            prompt: target.prompt,
+            role: target.role,
+          });
+          if (res.ok) break;
+          if (attempt < 2) {
+            console.warn(`[train-flow] Retrying ${target.linkedKey} (attempt 2/2)...`);
+            await new Promise((r) => setTimeout(r, 2000));
+          }
+        }
+        if (res.ok && res.cliConversationId) {
+          const updatedMap = loadSessionMap();
+          updatedMap[target.linkedKey] = {
+            ...(updatedMap[target.linkedKey] || {}),
+            flowProfile: "UNIVERSAL_FLOW_STUDIO_V2",
+          };
+          saveSessionMap(updatedMap);
+          if (typeof onTrainedSession === "function") {
+            onTrainedSession({ linkedKey: target.linkedKey, cliConversationId: res.cliConversationId });
+          }
+        }
+        console.log(
+          `[train-flow] ${target.linkedKey}: ${res.ok ? "TRAINED" : "FAILED"} (cli=${res.cliConversationId || "none"})`
+        );
+      } finally {
+        activeTrainingKeys.delete(target.linkedKey);
+      }
+
+      if (res.ok) {
+        trainedCount++;
+      } else {
+        failedChats.push(target.chatType);
+      }
+
+      if (typeof onTrainingProgress === "function") {
+        onTrainingProgress({
+          conversationId: `flow-video-${conversationId}`,
+          completedChats: trainedCount,
+          totalChats: targets.length,
+          chatType: target.chatType,
+          ok: res.ok,
+          message: res.ok
+            ? `${target.label} trained (${trainedCount}/${targets.length})`
+            : `${target.label} training retry failed`,
+        });
+      }
+    }
+
+    const allTrained = trainedCount === targets.length;
+    console.log(
+      `[train-flow] Completed 3-chat Google Flow training for ${brand} (${conversationId}): ${trainedCount}/${targets.length} trained!`
+    );
+    if (typeof onTrainingComplete === "function") {
+      onTrainingComplete({
+        conversationId: `flow-video-${conversationId}`,
+        allTrained,
+        trainedCount,
+        totalChats: targets.length,
+        error: allTrained ? "" : `Incomplete Flow training for: ${failedChats.join(", ")}`,
+      });
+    }
+  } catch (err) {
+    console.warn(`[train-flow] Unexpected Flow training error for ${conversationId}: ${err.message}`);
+    if (typeof onTrainingComplete === "function") {
+      onTrainingComplete({
+        conversationId: `flow-video-${conversationId}`,
+        allTrained: false,
+        trainedCount,
+        totalChats: targets.length,
+        error: err.message,
+      });
+    }
+  } finally {
+    trainingInFlight.delete(flightKey);
+  }
+}
+
+/**
+ * Provisions a creator's Google Flow Studio workspace (`./google_flow/_shared_assets/` +
+ * universal `FLOW_AGENTS.md` if missing or upgraded) and pre-trains all 3 Flow chats
+ * (FLOW_PROMPT, FLOW_ANALYZE, FLOW_VIDEO) automatically without overwriting customized rules
+ * unless `upgradeRules` is explicitly true.
+ */
+export function provisionFlowStudioForUser({
+  conversationId,
+  folderName,
+  channelName,
+  username,
+  contentNiche,
+  trainChats = true,
+  upgradeRules = false,
+  onTrainedSession,
+  onTrainingProgress,
+  onTrainingComplete,
+}) {
+  if (!conversationId) return null;
+  const map = loadSessionMap();
+  const baseExisting = map[conversationId] || {};
+  let targetDir = baseExisting.cwd || "";
+
+  if (!targetDir) {
+    const safeFolder = String(folderName || channelName || username || conversationId)
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    if (!safeFolder) return null;
+    const root = (process.env.ALLOWED_WORKSPACE_ROOT || "/workspace").trim();
+    targetDir = path.resolve(root, safeFolder);
+  }
+
+  const cwdError = validateWorkspaceCwd(targetDir);
+  if (cwdError) {
+    console.warn(`[workspace-flow] Refused unsafe Flow provision path: ${cwdError}`);
+    return null;
+  }
+
+  try {
+    fs.mkdirSync(path.join(targetDir, "google_flow", "_shared_assets"), { recursive: true });
+    const brand = (channelName || path.basename(targetDir)).trim();
+
+    const flowAgentsPath = path.join(targetDir, "FLOW_AGENTS.md");
+    const shouldWriteFlowAgents =
+      upgradeRules ||
+      !fs.existsSync(flowAgentsPath) ||
+      fs.statSync(flowAgentsPath).size < 2500;
+    if (shouldWriteFlowAgents) {
+      fs.writeFileSync(
+        flowAgentsPath,
+        buildProductionFlowAgentsMd({ brand, username, contentNiche, targetDir }),
+        "utf8"
+      );
+      console.log(`[workspace-flow] Wrote universal FLOW_AGENTS.md for ${brand} at ${flowAgentsPath}`);
+    } else {
+      console.log(`[workspace-flow] Preserved existing customized FLOW_AGENTS.md for ${brand} at ${flowAgentsPath}`);
+    }
+
+    const geminiPath = path.join(targetDir, "GEMINI.md");
+    if (!fs.existsSync(geminiPath)) {
+      fs.writeFileSync(geminiPath, buildProductionGeminiMd(), "utf8");
+    }
+
+    const freshMap = loadSessionMap();
+    if (!freshMap[conversationId]?.cwd) {
+      freshMap[conversationId] = {
+        ...(freshMap[conversationId] || {}),
+        cwd: targetDir,
+        model: freshMap[conversationId]?.model || "gemini-4-neon-xhigh",
+      };
+      saveSessionMap(freshMap);
+    }
+
+    if (trainChats) {
+      trainAllThreeFlowChats({
+        conversationId,
+        cwd: targetDir,
+        channelName: brand,
+        username,
+        contentNiche,
+        force: Boolean(upgradeRules),
+        onTrainedSession,
+        onTrainingProgress,
+        onTrainingComplete,
+      }).catch((err) => {
+        console.warn(`[train-flow] Background Flow training failed for ${conversationId}: ${err.message}`);
+      });
+    }
+    return targetDir;
+  } catch (err) {
+    console.warn(`[workspace-flow] Flow provisioning failed for ${conversationId}: ${err.message}`);
+    return null;
+  }
+}
+
+/**
  * Safely creates an isolated studio workspace directory + output/ & build/ folders +
  * production-grade AGENTS.md & GEMINI.md for a subscribed creator, maps their base
  * VIDEO conversationId in .cli-sessions.json, and automatically pre-trains all 3 chats
- * (PROMPT_ENGINEER, ANALYZE, VIDEO) in the background with live progress callbacks.
+ * (PROMPT_ENGINEER, ANALYZE, VIDEO) — plus all 3 Google Flow chats when flowStudioEnabled is true!
  */
 export function provisionWorkspaceForUser({
   conversationId,
@@ -669,6 +1095,8 @@ export function provisionWorkspaceForUser({
   contentNiche,
   trainChats = true,
   upgradeRules = false,
+  flowStudioEnabled = false,
+  upgradeFlowRules = false,
   onTrainedSession,
   onTrainingProgress,
   onTrainingComplete,
@@ -731,8 +1159,33 @@ export function provisionWorkspaceForUser({
         onTrainedSession,
         onTrainingProgress,
         onTrainingComplete,
-      }).catch((err) => {
-        console.warn(`[train] Background training failed for ${conversationId}: ${err.message}`);
+      })
+        .then(() => {
+          if (flowStudioEnabled) {
+            provisionFlowStudioForUser({
+              conversationId,
+              folderName: safeFolder,
+              channelName: brand,
+              username,
+              contentNiche,
+              trainChats: true,
+              upgradeRules: Boolean(upgradeFlowRules),
+              onTrainedSession,
+            });
+          }
+        })
+        .catch((err) => {
+          console.warn(`[train] Background training failed for ${conversationId}: ${err.message}`);
+        });
+    } else if (flowStudioEnabled) {
+      provisionFlowStudioForUser({
+        conversationId,
+        folderName: safeFolder,
+        channelName: brand,
+        username,
+        contentNiche,
+        trainChats: false,
+        upgradeRules: Boolean(upgradeFlowRules),
       });
     }
     return targetDir;
@@ -1468,8 +1921,8 @@ export async function runAgyTurn({
       const dirHint = recentDirs.length > 0 ? ` Recent workspace project folders: ${recentDirs.join(", ")}.` : "";
       const anchor = isFlow
         ? `[FRESH_SESSION_ANCHOR] Fresh anti-drift Google Flow ${activeKind} session started so context stays razor-sharp. ` +
-          `ALWAYS read ./FLOW_AGENTS.md (first!), ./_flow_ingredients/*_bible.json, ./<story_slug>/script.md, and ./<story_slug>/production_manifest.json BEFORE generating or planning any scene.${dirHint} ` +
-          `CRITICAL: Check total_scenes_planned & total_parts_planned in production_manifest.json — NEVER invent an early ending or export *_Full_Story*.mp4 while completed_scenes < total_scenes_planned! Reuse all existing character/environment sheets, completed flow_scenes/*.mp4 clips, and narrator audio tracks for 0 wasted credits.\n\n`
+          `ALWAYS read ./FLOW_AGENTS.md (first!), ./GEMINI.md, and the active project's ./google_flow/<YYYY-MM>_<video_slug>/{script.md,bible.json,production_manifest.json} BEFORE generating or planning any scene.${dirHint} ` +
+          `CRITICAL: Check total_scenes_planned & total_parts_planned in production_manifest.json — NEVER invent an early ending or export *_Full_Story*.mp4 while completed_scenes < total_scenes_planned! Reuse all existing ingredients/ character/environment/start-frame sheets, completed clips/*.mp4, and audio/* tracks for 0 wasted credits (and NEVER delete ingredients/ or qa/!).\n\n`
         : `[FRESH_SESSION_ANCHOR] Fresh anti-drift ${activeKind} session started so context stays razor-sharp. ` +
           `ALWAYS read AGENTS.md and GEMINI.md in your workspace FIRST before acting.${dirHint} ` +
           `If editing or fixing a recent video without changing spoken words, inspect the latest project folder on disk and reuse audio/voice_dry_reusable.m4a + audio/timings.json for 0 ElevenLabs credits.\n\n`;

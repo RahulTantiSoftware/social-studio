@@ -278,16 +278,18 @@ public class CreditCheckoutService {
                     "message", "Setting up your studio workspace & training all 3 AI chats..."
             ));
 
-            connectorHubService.sendToConnector(Map.of(
-                    "type", "workspace.provision",
-                    "conversationId", baseAgyId,
-                    "folderName", safeFolder,
-                    "channelName", brand,
-                    "username", fresh.getUsername(),
-                    "contentNiche", fresh.getContentNiche() != null ? fresh.getContentNiche() : "",
-                    "trainChats", true,
-                    "upgradeRules", true
-            ));
+            java.util.Map<String, Object> provisionPayload = new java.util.LinkedHashMap<>();
+            provisionPayload.put("type", "workspace.provision");
+            provisionPayload.put("conversationId", baseAgyId);
+            provisionPayload.put("folderName", safeFolder);
+            provisionPayload.put("channelName", brand);
+            provisionPayload.put("username", fresh.getUsername());
+            provisionPayload.put("contentNiche", fresh.getContentNiche() != null ? fresh.getContentNiche() : "");
+            provisionPayload.put("trainChats", true);
+            provisionPayload.put("upgradeRules", true);
+            provisionPayload.put("flowStudioEnabled", fresh.isFlowStudioEnabled());
+            provisionPayload.put("upgradeFlowRules", false);
+            connectorHubService.sendToConnector(provisionPayload);
             log.info("Dispatched mandatory 3-chat studio training for @{} (conv={}, folder={})",
                     fresh.getUsername(), baseAgyId, safeFolder);
         }

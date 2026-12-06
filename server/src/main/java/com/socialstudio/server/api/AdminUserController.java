@@ -179,10 +179,21 @@ public class AdminUserController {
             user.setElevenLabsCreditsUsed(0L);
             user.setElevenLabsAudioSeconds(0L);
         }
+        boolean newlyEnabledFlow = false;
         if (request.flowStudioEnabled() != null) {
+            boolean wasEnabled = user.isFlowStudioEnabled();
             user.setFlowStudioEnabled(request.flowStudioEnabled());
+            newlyEnabledFlow = !wasEnabled && Boolean.TRUE.equals(request.flowStudioEnabled());
         }
-        return UserDto.from(userRepository.save(user));
+        User saved = userRepository.save(user);
+        if (newlyEnabledFlow) {
+            try {
+                ensureAndDispatchFlowStudioTraining(saved, false, false);
+            } catch (Exception e) {
+                log.warn("Auto-provisioning Flow Studio chats after enabling for @{} failed: {}", saved.getUsername(), e.getMessage());
+            }
+        }
+        return UserDto.from(saved);
     }
 
     /**
@@ -334,6 +345,11 @@ public class AdminUserController {
             conversationRepository.save(pe);
             syncNeeded = true;
         }
+        if (user.isFlowStudioEnabled()) {
+            if (ensureFlowChatsForBase(user, videoConv, brand, watchedOutputDir)) {
+                syncNeeded = true;
+            }
+        }
         if (syncNeeded) {
             conversationRepository.flush();
             connectorHubService.sendSyncConfig();
@@ -344,24 +360,154 @@ public class AdminUserController {
             userRepository.save(user);
         }
 
-        boolean dispatched = connectorHubService.sendToConnector(Map.of(
-                "type", "workspace.provision",
-                "conversationId", baseAgyId,
-                "folderName", safeFolder,
-                "channelName", brand,
-                "username", user.getUsername(),
-                "contentNiche", user.getContentNiche() != null ? user.getContentNiche() : "",
-                "trainChats", true,
-                "upgradeRules", true
-        ));
+        Map<String, Object> provisionPayload = new LinkedHashMap<>();
+        provisionPayload.put("type", "workspace.provision");
+        provisionPayload.put("conversationId", baseAgyId);
+        provisionPayload.put("folderName", safeFolder);
+        provisionPayload.put("channelName", brand);
+        provisionPayload.put("username", user.getUsername());
+        provisionPayload.put("contentNiche", user.getContentNiche() != null ? user.getContentNiche() : "");
+        provisionPayload.put("trainChats", true);
+        provisionPayload.put("upgradeRules", true);
+        provisionPayload.put("flowStudioEnabled", user.isFlowStudioEnabled());
+        provisionPayload.put("upgradeFlowRules", false);
+
+        boolean dispatched = connectorHubService.sendToConnector(provisionPayload);
         if (!dispatched) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Failed to dispatch training to worker");
         }
         return Map.of(
                 "status", "training_started",
                 "conversationId", baseAgyId,
-                "folderName", safeFolder
+                "folderName", safeFolder,
+                "flowStudioIncluded", user.isFlowStudioEnabled()
         );
+    }
+
+    /**
+     * Provisions all 3 Google Flow Studio chats (FLOW_PROMPT, FLOW_ANALYZE, FLOW_VIDEO) for a
+     * Flow-enabled user, writes the universal style-agnostic FLOW_AGENTS.md (preserving any
+     * customized FLOW_AGENTS.md unless ?upgradeRules=true), and trains all 3 Flow chats automatically.
+     */
+    @PostMapping("/{id}/train-flow-studio")
+    @Transactional
+    public Map<String, Object> trainUserFlowStudio(
+            @PathVariable String id,
+            @RequestParam(defaultValue = "false") boolean upgradeRules
+    ) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (!user.isFlowStudioEnabled() && user.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enable Google Flow Studio for this user first");
+        }
+        if (!connectorHubService.getStatus().online()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PC/Docker Connector is offline");
+        }
+        return ensureAndDispatchFlowStudioTraining(user, upgradeRules, true);
+    }
+
+    private Map<String, Object> ensureAndDispatchFlowStudioTraining(User user, boolean upgradeRules, boolean createBaseIfMissing) {
+        List<UserConversation> existing = conversationRepository.findByUserIdOrderByLinkedAtDesc(user.getId());
+        UserConversation videoConv = existing.stream()
+                .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()) || c.getChatType() == null || c.getChatType().isBlank())
+                .findFirst()
+                .orElse(null);
+
+        String brand = (user.getChannelName() != null && !user.getChannelName().isBlank())
+                ? user.getChannelName().trim()
+                : user.getUsername();
+        String safeFolder = brand.replaceAll("[^a-zA-Z0-9_-]+", "_").replaceAll("^_+|_+$", "");
+        if (safeFolder.isBlank()) safeFolder = "Channel_" + user.getUsername().replaceAll("[^a-zA-Z0-9]", "");
+        if (safeFolder.length() > 40) safeFolder = safeFolder.substring(0, 40);
+        String watchedOutputDir = "/workspace/" + safeFolder + "/output";
+
+        boolean syncNeeded = false;
+        if (videoConv == null) {
+            if (!createBaseIfMissing) {
+                return Map.of("status", "deferred_until_base_chat_linked");
+            }
+            UserConversation created = new UserConversation();
+            created.setUser(user);
+            created.setAgyConversationId("studio-" + user.getId());
+            created.setTitle(brand + " — Video Studio");
+            created.setChatType("VIDEO");
+            created.setExecutionMode("LOCAL");
+            created.setModel("gemini-4-neon-xhigh");
+            created.setWatchedVideoDir(watchedOutputDir);
+            videoConv = conversationRepository.save(created);
+            syncNeeded = true;
+        }
+        if (ensureFlowChatsForBase(user, videoConv, brand, watchedOutputDir)) {
+            syncNeeded = true;
+        }
+        if (syncNeeded) {
+            conversationRepository.flush();
+            connectorHubService.sendSyncConfig();
+        }
+
+        String baseAgyId = videoConv.getAgyConversationId();
+        boolean dispatched = connectorHubService.sendToConnector(Map.of(
+                "type", "workspace.provision_flow",
+                "conversationId", baseAgyId,
+                "folderName", safeFolder,
+                "channelName", brand,
+                "username", user.getUsername(),
+                "contentNiche", user.getContentNiche() != null ? user.getContentNiche() : "",
+                "trainChats", true,
+                "upgradeRules", upgradeRules
+        ));
+        return Map.of(
+                "status", dispatched ? "flow_training_started" : "connector_offline",
+                "conversationId", baseAgyId,
+                "folderName", safeFolder,
+                "upgradeRules", upgradeRules
+        );
+    }
+
+    private boolean ensureFlowChatsForBase(User user, UserConversation videoConv, String brand, String fallbackWatchedDir) {
+        if (videoConv == null || videoConv.getAgyConversationId() == null) return false;
+        String baseAgyId = videoConv.getAgyConversationId();
+        String watched = videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : fallbackWatchedDir;
+        String execMode = videoConv.getExecutionMode() != null ? videoConv.getExecutionMode() : "LOCAL";
+        boolean createdAny = false;
+
+        if (!conversationRepository.existsByAgyConversationId("flow-prompt-" + baseAgyId)) {
+            UserConversation fp = new UserConversation();
+            fp.setUser(user);
+            fp.setAgyConversationId("flow-prompt-" + baseAgyId);
+            fp.setTitle(brand + " — Flow Prompt Studio");
+            fp.setChatType("FLOW_PROMPT");
+            fp.setExecutionMode(execMode);
+            fp.setModel("gemini-4-neon-low");
+            fp.setWatchedVideoDir(watched);
+            conversationRepository.save(fp);
+            createdAny = true;
+        }
+        if (!conversationRepository.existsByAgyConversationId("flow-analyze-" + baseAgyId)) {
+            UserConversation fa = new UserConversation();
+            fa.setUser(user);
+            fa.setAgyConversationId("flow-analyze-" + baseAgyId);
+            fa.setTitle(brand + " — Flow Script (8s)");
+            fa.setChatType("FLOW_ANALYZE");
+            fa.setExecutionMode(execMode);
+            fa.setModel("gemini-4-neon-medium");
+            fa.setWatchedVideoDir(watched);
+            conversationRepository.save(fa);
+            createdAny = true;
+        }
+        if (!conversationRepository.existsByAgyConversationId("flow-video-" + baseAgyId)) {
+            UserConversation fv = new UserConversation();
+            fv.setUser(user);
+            fv.setAgyConversationId("flow-video-" + baseAgyId);
+            fv.setTitle(brand + " — Flow Video Director");
+            fv.setChatType("FLOW_VIDEO");
+            fv.setExecutionMode(execMode);
+            fv.setModel("gemini-4-neon-xhigh");
+            fv.setWatchedVideoDir(watched);
+            conversationRepository.save(fv);
+            createdAny = true;
+        }
+        return createdAny;
     }
 
     /**

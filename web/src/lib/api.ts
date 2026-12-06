@@ -649,6 +649,11 @@ export const adminUsersApi = {
       `/api/admin/users/${id}/train-studio`,
       { method: "POST" }
     ),
+  trainFlowStudio: (id: string, upgradeRules = false) =>
+    apiFetch<{ status: string; conversationId: string; folderName: string; upgradeRules: boolean }>(
+      `/api/admin/users/${id}/train-flow-studio${upgradeRules ? "?upgradeRules=true" : ""}`,
+      { method: "POST" }
+    ),
 };
 
 export const connectorApi = {
