@@ -293,8 +293,9 @@ export function pickLatestVideoPerFolder(
           // ignore
         }
       }
+    } else {
+      // Dedicated motion_studio/<video_slug>/output/ for Motion Studio chats (NEVER Flow!)
       for (const mRootName of MOTION_ROOT_DIR_NAMES) {
-        if (isFlowConv) continue;
         const mRoot = path.join(rootDir, mRootName);
         if (!fs.existsSync(mRoot)) continue;
         try {

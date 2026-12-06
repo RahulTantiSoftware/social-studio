@@ -6,6 +6,7 @@ import path from "node:path";
 import { buildProductionAgentsMd } from "../src/agyRunner.js";
 import { buildFlowProgressSnapshot } from "../src/flowProgressWatcher.js";
 import { classifyStoryAssetSubPath } from "../src/flowDriveSync.js";
+import { classifyVideoStudioOwner, pickLatestVideoPerFolder } from "../src/mediaWatcher.js";
 
 test("buildProductionAgentsMd enforces 4-stage Motion Studio pipeline, live manifest & permanent previews", () => {
   const md = buildProductionAgentsMd({
@@ -132,4 +133,35 @@ test("classifyStoryAssetSubPath maps Motion Studio previews, QA sheets & thumbna
   assert.equal(classifyStoryAssetSubPath("production_manifest.json"), "05_Script_&_Bible");
   assert.equal(classifyStoryAssetSubPath("output/poster.jpg"), "06_Final_Video");
   assert.equal(classifyStoryAssetSubPath("build/temp.jpg"), null);
+});
+
+test("pickLatestVideoPerFolder discovers motion_studio/<slug>/output/*.mp4 ONLY for Motion chats and isolates google_flow", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(process.cwd(), "zz-motion-watch-"));
+  try {
+    const motionOut = path.join(tmpRoot, "motion_studio", "2026-12_police_ranks", "output");
+    const flowFinal = path.join(tmpRoot, "google_flow", "2026-12_biryani", "final");
+    fs.mkdirSync(motionOut, { recursive: true });
+    fs.mkdirSync(flowFinal, { recursive: true });
+
+    const motionMp4 = path.join(motionOut, "BrainoraSP_Indian_Police_Ranks_Salary_v2_9x16.mp4");
+    const flowMp4 = path.join(flowFinal, "Story_16x9.mp4");
+    fs.writeFileSync(motionMp4, Buffer.alloc(4096, 1));
+    fs.writeFileSync(flowMp4, Buffer.alloc(4096, 2));
+
+    const motionFound = pickLatestVideoPerFolder([], [tmpRoot], { isFlowConv: false });
+    const flowFound = pickLatestVideoPerFolder([], [tmpRoot], { isFlowConv: true });
+
+    assert.deepEqual(motionFound, [path.normalize(motionMp4)]);
+    assert.deepEqual(flowFound, [path.normalize(flowMp4)]);
+    assert.equal(
+      classifyVideoStudioOwner(motionMp4, { hasFlowSibling: true, cwd: tmpRoot }),
+      "MOTION"
+    );
+    assert.equal(
+      classifyVideoStudioOwner(flowMp4, { hasFlowSibling: true, cwd: tmpRoot }),
+      "FLOW"
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
