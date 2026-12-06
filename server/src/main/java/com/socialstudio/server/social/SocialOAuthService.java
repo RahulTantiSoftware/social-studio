@@ -609,8 +609,13 @@ public class SocialOAuthService {
                 JsonNode ig = page.path("instagram_business_account");
                 String igId = ig.path("id").asString("");
                 if (!igId.isBlank()) {
+                    String pageId = page.path("id").asString("");
                     String pageName = page.path("name").asString("Facebook Page");
-                    String pageToken = page.path("access_token").asString(userToken);
+                    String pageToken = page.path("access_token").asString("");
+                    if (pageToken.isBlank() && !pageId.isBlank()) {
+                        pageToken = resolvePageAccessToken(pageId, userToken);
+                    }
+                    if (pageToken.isBlank()) pageToken = userToken;
                     String igName = "@" + ig.path("username").asString(pageName + " (IG)").replaceFirst("^@", "");
                     igCandidates.add(new OAuthCandidate(igId, igName, "Linked to " + pageName, pageToken));
                 }
@@ -642,7 +647,11 @@ public class SocialOAuthService {
             String pageId = page.path("id").asString("");
             String pageName = page.path("name").asString("Facebook Page");
             String category = page.path("category").asString("Facebook Page");
-            String pageToken = page.path("access_token").asString(userToken);
+            String pageToken = page.path("access_token").asString("");
+            if (pageToken.isBlank() && !pageId.isBlank()) {
+                pageToken = resolvePageAccessToken(pageId, userToken);
+            }
+            if (pageToken.isBlank()) pageToken = userToken;
             fbCandidates.add(new OAuthCandidate(pageId, pageName, category, pageToken));
         }
 
@@ -664,6 +673,30 @@ public class SocialOAuthService {
     }
 
     /**
+     * Exchanges a Meta User Access Token for a dedicated Page Access Token when possible
+     * (safe no-op fallback to the input token if it is already a Page Access Token).
+     */
+    public String resolvePageAccessToken(String pageId, String candidateToken) {
+        if (pageId == null || pageId.isBlank() || candidateToken == null || candidateToken.isBlank()) {
+            return candidateToken != null ? candidateToken : "";
+        }
+        try {
+            JsonNode res = getJson(
+                    "https://graph.facebook.com/v21.0/" + enc(pageId)
+                            + "?fields=access_token&access_token=" + enc(candidateToken),
+                    null
+            );
+            String resolved = res.path("access_token").asString("");
+            if (!resolved.isBlank()) {
+                return resolved;
+            }
+        } catch (Exception ignored) {
+            // Keep candidateToken as-is
+        }
+        return candidateToken;
+    }
+
+    /**
      * Fetches live Facebook Page engagement metrics (`pages_read_engagement`) or
      * Instagram Professional profile metrics (`instagram_basic`) for a connected account.
      */
@@ -677,11 +710,13 @@ public class SocialOAuthService {
             String token = getValidAccessToken(account);
             if (account.getPlatform() == SocialAccount.Platform.FACEBOOK) {
                 String pageId = account.getPlatformAccountId();
-                String fields = "id,name,category,fan_count,followers_count,published_posts.limit(5){id,message,created_time,permalink_url,likes.summary(true),comments.summary(true)}";
+                String pageToken = resolvePageAccessToken(pageId, token);
+
+                // Step 1: Core Page profile & engagement metrics (pure pages_read_engagement)
                 JsonNode res = getJson(
                         "https://graph.facebook.com/v21.0/" + enc(pageId)
-                                + "?fields=" + enc(fields)
-                                + "&access_token=" + enc(token),
+                                + "?fields=" + enc("id,name,category,fan_count,followers_count,link")
+                                + "&access_token=" + enc(pageToken),
                         null
                 );
                 if (res.has("error")) {
@@ -695,26 +730,58 @@ public class SocialOAuthService {
                 if (followersCount >= 0) out.put("followersCount", followersCount);
                 if (fanCount >= 0) out.put("fanCount", fanCount);
 
+                // Step 2: Best-effort recent published posts / videos engagement (without requiring pages_read_user_content)
                 List<Map<String, Object>> recentPosts = new ArrayList<>();
                 long totalLikes = 0;
                 long totalComments = 0;
-                JsonNode postsData = res.path("published_posts").path("data");
-                if (postsData.isArray()) {
-                    for (JsonNode p : postsData) {
-                        long likes = p.path("likes").path("summary").path("total_count").asLong(0);
-                        long comments = p.path("comments").path("summary").path("total_count").asLong(0);
-                        totalLikes += likes;
-                        totalComments += comments;
-                        Map<String, Object> item = new LinkedHashMap<>();
-                        item.put("id", p.path("id").asString(""));
-                        String msg = p.path("message").asString("").trim();
-                        item.put("message", msg.length() > 90 ? msg.substring(0, 87) + "..." : msg);
-                        item.put("createdTime", p.path("created_time").asString(""));
-                        item.put("permalinkUrl", p.path("permalink_url").asString(""));
-                        item.put("likesCount", likes);
-                        item.put("commentsCount", comments);
-                        recentPosts.add(item);
+                try {
+                    JsonNode postsRes = getJson(
+                            "https://graph.facebook.com/v21.0/" + enc(pageId) + "/published_posts"
+                                    + "?fields=" + enc("id,message,created_time,permalink_url,reactions.summary(total_count)")
+                                    + "&limit=5&access_token=" + enc(pageToken),
+                            null
+                    );
+                    JsonNode postsData = postsRes.has("error") ? null : postsRes.path("data");
+                    if (postsData != null && postsData.isArray() && !postsData.isEmpty()) {
+                        for (JsonNode p : postsData) {
+                            long likes = p.path("reactions").path("summary").path("total_count").asLong(0);
+                            totalLikes += likes;
+                            Map<String, Object> item = new LinkedHashMap<>();
+                            item.put("id", p.path("id").asString(""));
+                            String msg = p.path("message").asString("").trim();
+                            item.put("message", msg.length() > 90 ? msg.substring(0, 87) + "..." : msg);
+                            item.put("createdTime", p.path("created_time").asString(""));
+                            item.put("permalinkUrl", p.path("permalink_url").asString(""));
+                            item.put("likesCount", likes);
+                            item.put("commentsCount", 0L);
+                            recentPosts.add(item);
+                        }
+                    } else {
+                        JsonNode videosRes = getJson(
+                                "https://graph.facebook.com/v21.0/" + enc(pageId) + "/videos"
+                                        + "?fields=" + enc("id,title,description,created_time,permalink_url")
+                                        + "&limit=5&access_token=" + enc(pageToken),
+                                null
+                        );
+                        JsonNode videosData = videosRes.has("error") ? null : videosRes.path("data");
+                        if (videosData != null && videosData.isArray()) {
+                            for (JsonNode v : videosData) {
+                                Map<String, Object> item = new LinkedHashMap<>();
+                                item.put("id", v.path("id").asString(""));
+                                String msg = v.path("title").asString(v.path("description").asString("")).trim();
+                                item.put("message", msg.length() > 90 ? msg.substring(0, 87) + "..." : msg);
+                                item.put("createdTime", v.path("created_time").asString(""));
+                                String perm = v.path("permalink_url").asString("");
+                                if (perm.startsWith("/")) perm = "https://www.facebook.com" + perm;
+                                item.put("permalinkUrl", perm);
+                                item.put("likesCount", 0L);
+                                item.put("commentsCount", 0L);
+                                recentPosts.add(item);
+                            }
+                        }
                     }
+                } catch (Exception ignored) {
+                    // Keep core Page metrics even if recent posts edge is empty/unavailable
                 }
                 out.put("recentPostsCount", recentPosts.size());
                 out.put("totalLikes", totalLikes);

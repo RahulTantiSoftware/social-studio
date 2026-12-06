@@ -95,10 +95,20 @@ export default function HomePage() {
       window.history.replaceState({}, "", "/");
     } else if (connected) {
       setTab("social");
-      const studioLabel = reqStudio === "FLOW" ? "Google Flow" : "Motion Studio";
+      const nicePlatform =
+        connected === "FACEBOOK"
+          ? "Facebook Page"
+          : connected === "INSTAGRAM"
+          ? "Instagram"
+          : connected === "YOUTUBE"
+          ? "YouTube"
+          : connected === "GOOGLE_DRIVE"
+          ? "Google Drive"
+          : connected;
+      const studioSuffix = reqStudio === "FLOW" ? " for Google Flow" : "";
       setOauthNotice({
         type: "success",
-        text: `${connected} connected for ${studioLabel}! Your encrypted OAuth token has been saved securely.`,
+        text: `${nicePlatform} connected${studioSuffix}! Your encrypted OAuth token has been saved securely.`,
       });
       window.history.replaceState({}, "", "/");
     } else if (oauthErr) {

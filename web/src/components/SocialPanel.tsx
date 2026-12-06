@@ -557,8 +557,10 @@ export function SocialPanel({
                                 <strong className="text-white">
                                   {summary.recentPostsCount}
                                 </strong>{" "}
-                                Recent Posts ({summary.totalLikes ?? 0} likes,{" "}
-                                {summary.totalComments ?? 0} comments)
+                                Recent Posts
+                                {(summary.totalLikes ?? 0) > 0
+                                  ? ` (${summary.totalLikes} reactions)`
+                                  : ""}
                               </span>
                             )}
                           {acc.platform === "INSTAGRAM" &&
@@ -590,8 +592,7 @@ export function SocialPanel({
                                     {post.message || "Published Page Video / Post"}
                                   </span>
                                   <span className="shrink-0 whitespace-nowrap text-zinc-400">
-                                    {post.likesCount ?? 0} likes ·{" "}
-                                    {post.commentsCount ?? 0} comments
+                                    {post.likesCount ?? 0} reactions
                                   </span>
                                   {post.permalinkUrl && (
                                     <a

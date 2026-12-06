@@ -112,7 +112,12 @@ public class SocialPublishService {
             switch (account.getPlatform()) {
                 case YOUTUBE -> publishToYouTube(job, media, accessToken);
                 case INSTAGRAM -> publishToInstagram(job, media, account, accessToken);
-                case FACEBOOK -> publishToFacebook(job, media, account.getPlatformAccountId(), accessToken);
+                case FACEBOOK -> publishToFacebook(
+                        job,
+                        media,
+                        account.getPlatformAccountId(),
+                        oauthService.resolvePageAccessToken(account.getPlatformAccountId(), accessToken)
+                );
                 case GOOGLE_DRIVE -> throw new IllegalStateException("Google Drive is cloud storage, not a social publishing target");
             }
         } catch (Exception e) {
