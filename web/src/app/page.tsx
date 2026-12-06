@@ -356,6 +356,8 @@ export default function HomePage() {
 
   const pcOnline = Boolean(connectorStatus?.online);
   const isChatsTab = tab === "chats";
+  const isMetaReviewer = user.username.toLowerCase() === "metareviewer";
+  const metaPublishingEnabled = user.role === "ADMIN" || isMetaReviewer;
 
   return (
     <div
@@ -489,6 +491,8 @@ export default function HomePage() {
           <VideosPanel
             refreshSignal={mediaRefresh}
             isAdmin={user.role === "ADMIN"}
+            metaPublishingEnabled={metaPublishingEnabled}
+            preferDirectPublish={isMetaReviewer}
             flowStudioEnabled={Boolean(user.flowStudioEnabled)}
           />
         )}
@@ -496,6 +500,7 @@ export default function HomePage() {
         {tab === "social" && (
           <SocialPanel
             isAdmin={user.role === "ADMIN"}
+            metaPublishingEnabled={metaPublishingEnabled}
             flowStudioEnabled={Boolean(user.flowStudioEnabled)}
             initialStudio={socialStudio}
             oauthNotice={oauthNotice}

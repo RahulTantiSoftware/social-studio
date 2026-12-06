@@ -20,6 +20,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
@@ -81,9 +82,10 @@ public class MediaController {
             }
             boolean ready = m.getSyncStatus() == MediaAsset.SyncStatus.READY;
             boolean inDrive = GoogleDriveStorageService.isDriveKey(m.getR2VideoKey());
+            boolean inBundled = isBundledKey(m.getR2VideoKey());
             String provider = m.getStorageProvider() != null
                     ? m.getStorageProvider()
-                    : (inDrive ? "GOOGLE_DRIVE" : "CLOUD");
+                    : (inDrive ? "GOOGLE_DRIVE" : (inBundled ? "STUDIO_DEMO" : "CLOUD"));
             String videoUrl = null;
             String thumbUrl = null;
             String driveUrl = m.getDriveWebUrl();
@@ -97,6 +99,11 @@ public class MediaController {
                         driveUrl = GoogleDriveStorageService.viewUrl(
                                 GoogleDriveStorageService.extractFileId(m.getR2VideoKey()));
                     }
+                } else if (inBundled) {
+                    videoUrl = "/api/media/" + m.getId() + "/stream";
+                    thumbUrl = isBundledKey(m.getR2ThumbKey())
+                            ? "/api/media/" + m.getId() + "/thumb"
+                            : null;
                 } else {
                     videoUrl = r2.presignGetUrl(m.getR2VideoKey(), Duration.ofHours(1));
                     thumbUrl = r2.presignGetUrl(m.getR2ThumbKey(), Duration.ofHours(1));
@@ -135,6 +142,19 @@ public class MediaController {
             String resolution,
             String aspectRatio
     ) {}
+
+    public static final String BUNDLED_PREFIX = "bundled:";
+
+    public static boolean isBundledKey(String key) {
+        return key != null
+                && key.startsWith(BUNDLED_PREFIX + "demo/")
+                && !key.contains("..")
+                && key.length() > (BUNDLED_PREFIX + "demo/").length();
+    }
+
+    public static String extractBundledPath(String key) {
+        return isBundledKey(key) ? key.substring(BUNDLED_PREFIX.length()) : null;
+    }
 
     private static final Logger log = LoggerFactory.getLogger(MediaController.class);
 
@@ -329,6 +349,12 @@ public class MediaController {
         String defaultContentType = "thumb".equals(kind) ? "image/jpeg" : "video/mp4";
         boolean headOnly = "HEAD".equalsIgnoreCase(request.getMethod());
 
+        if (isBundledKey(key)) {
+            response.setHeader("Content-Disposition", "inline; filename=\"" + ("thumb".equals(kind) ? "cover.jpg" : "reel.mp4") + "\"");
+            streamBundledResource(key, rangeHeader, defaultContentType, response, headOnly);
+            return;
+        }
+
         if (GoogleDriveStorageService.isDriveKey(key)) {
             String fileId = GoogleDriveStorageService.extractFileId(key);
             List<SocialAccount> drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(asset);
@@ -359,6 +385,10 @@ public class MediaController {
     ) throws Exception {
         MediaAsset asset = requireAccess(user, id);
         boolean headOnly = "HEAD".equalsIgnoreCase(request.getMethod());
+        if (isBundledKey(asset.getR2VideoKey())) {
+            streamBundledResource(asset.getR2VideoKey(), rangeHeader, "video/mp4", response, headOnly);
+            return;
+        }
         String fileId = GoogleDriveStorageService.extractFileId(asset.getR2VideoKey());
         if ((fileId == null || fileId.isBlank()) && asset.getDriveFileId() != null && !asset.getDriveFileId().isBlank()) {
             fileId = asset.getDriveFileId().trim();
@@ -443,6 +473,10 @@ public class MediaController {
             HttpServletResponse response
     ) throws Exception {
         MediaAsset asset = requireAccess(user, id);
+        if (isBundledKey(asset.getR2ThumbKey())) {
+            streamBundledResource(asset.getR2ThumbKey(), null, "image/jpeg", response, false);
+            return;
+        }
         String fileId = GoogleDriveStorageService.extractFileId(asset.getR2ThumbKey());
         if (fileId == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Thumbnail not found on Google Drive");
@@ -756,6 +790,9 @@ public class MediaController {
     }
 
     private int deleteAssetFromConnectedDrives(MediaAsset asset) {
+        if (isBundledKey(asset.getR2VideoKey())) {
+            return 0;
+        }
         List<SocialAccount> drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(asset);
         int deleted = 0;
         for (SocialAccount driveAcc : drives) {
@@ -781,6 +818,74 @@ public class MediaController {
             count++;
         }
         return count;
+    }
+
+    private void streamBundledResource(
+            String key,
+            String rangeHeader,
+            String contentType,
+            HttpServletResponse response,
+            boolean headOnly
+    ) throws Exception {
+        String path = extractBundledPath(key);
+        if (path == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Bundled asset not found");
+        }
+        ClassPathResource res = new ClassPathResource(path);
+        if (!res.exists()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Bundled asset unavailable");
+        }
+        byte[] bytes;
+        try (java.io.InputStream in = res.getInputStream()) {
+            bytes = in.readAllBytes();
+        }
+        int total = bytes.length;
+        response.setContentType(contentType);
+        response.setHeader("Accept-Ranges", "bytes");
+        response.setHeader("Cache-Control", "public, max-age=3600");
+
+        int start = 0;
+        int end = total - 1;
+        boolean partial = false;
+        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+            String spec = rangeHeader.substring("bytes=".length()).split(",")[0].trim();
+            String[] parts = spec.split("-", 2);
+            try {
+                if (!parts[0].isBlank()) {
+                    start = Math.max(0, Integer.parseInt(parts[0].trim()));
+                    end = (parts.length > 1 && !parts[1].isBlank())
+                            ? Math.min(total - 1, Integer.parseInt(parts[1].trim()))
+                            : total - 1;
+                } else if (parts.length > 1 && !parts[1].isBlank()) {
+                    int suffix = Integer.parseInt(parts[1].trim());
+                    start = Math.max(0, total - suffix);
+                    end = total - 1;
+                }
+                if (start <= end && start < total) {
+                    partial = true;
+                } else {
+                    response.setStatus(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
+                    response.setHeader("Content-Range", "bytes */" + total);
+                    return;
+                }
+            } catch (NumberFormatException ignored) {
+                start = 0;
+                end = total - 1;
+            }
+        }
+
+        int len = Math.max(0, end - start + 1);
+        if (partial) {
+            response.setStatus(HttpServletResponse.SC_PARTIAL_CONTENT);
+            response.setHeader("Content-Range", "bytes " + start + "-" + end + "/" + total);
+        } else {
+            response.setStatus(HttpServletResponse.SC_OK);
+        }
+        response.setContentLength(len);
+        if (!headOnly && len > 0) {
+            response.getOutputStream().write(bytes, start, len);
+            response.getOutputStream().flush();
+        }
     }
 
     private MediaAsset requireAccess(User user, String mediaId) {

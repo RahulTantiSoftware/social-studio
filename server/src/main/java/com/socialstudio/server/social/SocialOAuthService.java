@@ -663,6 +663,99 @@ public class SocialOAuthService {
         return new OAuthCallbackOutcome(null, pickId, studioScope);
     }
 
+    /**
+     * Fetches live Facebook Page engagement metrics (`pages_read_engagement`) or
+     * Instagram Professional profile metrics (`instagram_basic`) for a connected account.
+     */
+    public Map<String, Object> fetchMetaAccountSummary(SocialAccount account) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("accountId", account.getId());
+        out.put("platform", account.getPlatform().name());
+        out.put("accountName", account.getAccountName());
+        out.put("fetchedAt", Instant.now().toString());
+        try {
+            String token = getValidAccessToken(account);
+            if (account.getPlatform() == SocialAccount.Platform.FACEBOOK) {
+                String pageId = account.getPlatformAccountId();
+                String fields = "id,name,category,fan_count,followers_count,published_posts.limit(5){id,message,created_time,permalink_url,likes.summary(true),comments.summary(true)}";
+                JsonNode res = getJson(
+                        "https://graph.facebook.com/v21.0/" + enc(pageId)
+                                + "?fields=" + enc(fields)
+                                + "&access_token=" + enc(token),
+                        null
+                );
+                if (res.has("error")) {
+                    out.put("warning", res.path("error").path("message").asString("Could not load Facebook Page engagement"));
+                    return out;
+                }
+                out.put("name", res.path("name").asString(account.getAccountName()));
+                out.put("category", res.path("category").asString(""));
+                long fanCount = res.path("fan_count").asLong(-1);
+                long followersCount = res.path("followers_count").asLong(fanCount);
+                if (followersCount >= 0) out.put("followersCount", followersCount);
+                if (fanCount >= 0) out.put("fanCount", fanCount);
+
+                List<Map<String, Object>> recentPosts = new ArrayList<>();
+                long totalLikes = 0;
+                long totalComments = 0;
+                JsonNode postsData = res.path("published_posts").path("data");
+                if (postsData.isArray()) {
+                    for (JsonNode p : postsData) {
+                        long likes = p.path("likes").path("summary").path("total_count").asLong(0);
+                        long comments = p.path("comments").path("summary").path("total_count").asLong(0);
+                        totalLikes += likes;
+                        totalComments += comments;
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("id", p.path("id").asString(""));
+                        String msg = p.path("message").asString("").trim();
+                        item.put("message", msg.length() > 90 ? msg.substring(0, 87) + "..." : msg);
+                        item.put("createdTime", p.path("created_time").asString(""));
+                        item.put("permalinkUrl", p.path("permalink_url").asString(""));
+                        item.put("likesCount", likes);
+                        item.put("commentsCount", comments);
+                        recentPosts.add(item);
+                    }
+                }
+                out.put("recentPostsCount", recentPosts.size());
+                out.put("totalLikes", totalLikes);
+                out.put("totalComments", totalComments);
+                out.put("recentPosts", recentPosts);
+                return out;
+            }
+
+            if (account.getPlatform() == SocialAccount.Platform.INSTAGRAM) {
+                boolean isDirectIg = token != null && token.startsWith("IG");
+                String url = isDirectIg
+                        ? "https://graph.instagram.com/v21.0/me?fields="
+                            + enc("id,username,name,followers_count,media_count")
+                            + "&access_token=" + enc(token)
+                        : "https://graph.facebook.com/v21.0/" + enc(account.getPlatformAccountId())
+                            + "?fields=" + enc("id,username,name,followers_count,media_count")
+                            + "&access_token=" + enc(token);
+                JsonNode res = getJson(url, null);
+                if (res.has("error")) {
+                    out.put("warning", res.path("error").path("message").asString("Could not load Instagram profile"));
+                    return out;
+                }
+                String username = res.path("username").asString("");
+                if (!username.isBlank()) out.put("username", "@" + username.replaceFirst("^@", ""));
+                String igName = res.path("name").asString("");
+                if (!igName.isBlank()) out.put("name", igName);
+                long followers = res.path("followers_count").asLong(-1);
+                long mediaCount = res.path("media_count").asLong(-1);
+                if (followers >= 0) out.put("followersCount", followers);
+                if (mediaCount >= 0) out.put("mediaCount", mediaCount);
+                return out;
+            }
+            out.put("warning", "Meta summary is only available for Facebook and Instagram accounts");
+            return out;
+        } catch (Exception e) {
+            log.warn("Meta summary fetch failed for account {} ({}): {}", account.getId(), account.getPlatform(), e.getMessage());
+            out.put("warning", "Live insights temporarily unavailable");
+            return out;
+        }
+    }
+
     private JsonNode postForm(String url, String formBody) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                 .header("Content-Type", "application/x-www-form-urlencoded")

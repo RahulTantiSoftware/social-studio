@@ -226,6 +226,23 @@ public class SocialAccountController {
         return SocialAccountDto.from(saved);
     }
 
+    @GetMapping("/social/accounts/{id}/meta-summary")
+    public Map<String, Object> getMetaAccountSummary(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id
+    ) {
+        SocialAccount acc = socialAccountRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Social account not found"));
+        if (user.getRole() != User.Role.ADMIN && !acc.getUser().getId().equals(user.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+        if (acc.getPlatform() != SocialAccount.Platform.FACEBOOK
+                && acc.getPlatform() != SocialAccount.Platform.INSTAGRAM) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Meta summary is only supported for Facebook and Instagram accounts");
+        }
+        return oauthService.fetchMetaAccountSummary(acc);
+    }
+
     @DeleteMapping("/social/accounts/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void disconnect(@AuthenticationPrincipal User user, @PathVariable String id) {

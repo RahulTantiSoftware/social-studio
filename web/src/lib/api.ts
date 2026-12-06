@@ -739,6 +739,33 @@ export interface PendingOAuthSelectionDto {
   candidates: PendingOAuthCandidate[];
 }
 
+export interface MetaRecentPostDto {
+  id: string;
+  message?: string;
+  createdTime?: string;
+  permalinkUrl?: string;
+  likesCount?: number;
+  commentsCount?: number;
+}
+
+export interface MetaAccountSummaryDto {
+  accountId: string;
+  platform: SocialPlatform;
+  accountName: string;
+  fetchedAt?: string;
+  name?: string;
+  username?: string;
+  category?: string;
+  followersCount?: number;
+  fanCount?: number;
+  mediaCount?: number;
+  recentPostsCount?: number;
+  totalLikes?: number;
+  totalComments?: number;
+  recentPosts?: MetaRecentPostDto[];
+  warning?: string;
+}
+
 export const socialApi = {
   providers: () => apiFetch<SocialProviderDto[]>("/api/social/providers"),
   accounts: (scope?: StudioScope) =>
@@ -747,6 +774,8 @@ export const socialApi = {
         ? `/api/social/accounts?scope=${encodeURIComponent(scope)}`
         : "/api/social/accounts"
     ),
+  metaSummary: (id: string) =>
+    apiFetch<MetaAccountSummaryDto>(`/api/social/accounts/${id}/meta-summary`),
   startOAuth: (platform: SocialPlatform, scope: StudioScope = "MOTION") =>
     apiFetch<{ authUrl: string; studioScope?: StudioScope }>(
       `/api/oauth/${platform.toLowerCase()}/start?scope=${encodeURIComponent(scope)}`

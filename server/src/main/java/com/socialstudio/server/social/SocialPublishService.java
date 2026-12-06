@@ -1,5 +1,6 @@
 package com.socialstudio.server.social;
 
+import com.socialstudio.server.api.MediaController;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.MediaAsset;
 import com.socialstudio.server.domain.PublishJob;
@@ -13,6 +14,7 @@ import com.socialstudio.server.repository.PublishJobRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
@@ -176,6 +178,14 @@ public class SocialPublishService {
     private Path downloadVideoToTempFile(MediaAsset media, String prefix) throws Exception {
         Path tempFile = Files.createTempFile(prefix, ".mp4");
         try {
+            if (MediaController.isBundledKey(media.getR2VideoKey())) {
+                String resPath = MediaController.extractBundledPath(media.getR2VideoKey());
+                ClassPathResource res = new ClassPathResource(resPath);
+                try (InputStream in = res.getInputStream()) {
+                    Files.copy(in, tempFile, StandardCopyOption.REPLACE_EXISTING);
+                }
+                return tempFile;
+            }
             if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
                 String fileId = GoogleDriveStorageService.extractFileId(media.getR2VideoKey());
                 var drives = googleDriveStorageService.findDriveAccountsOrderedForAsset(media);
@@ -662,7 +672,9 @@ public class SocialPublishService {
 
         // Tier 1 (Primary in Production): Async HTTPS video_url pull (avoids Meta rupload.facebook.com 400 ProcessingFailedError on 40s+ Reels!)
         String publicVideoUrl = null;
-        if (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
+        boolean signedMetaEligible = GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())
+                || MediaController.isBundledKey(media.getR2VideoKey());
+        if (signedMetaEligible) {
             publicVideoUrl = oauthService.buildSignedMetaMediaUrl(media.getId(), "video", 1800);
         } else if (r2StorageService.isConfigured() && media.getR2VideoKey() != null) {
             publicVideoUrl = r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(1));
@@ -676,7 +688,7 @@ public class SocialPublishService {
             if (creationId.isBlank()) {
                 log.warn("Instagram async video_url container failed for job {}: {} — checking resumable fallback",
                         job.getId(), container);
-                if (!GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())) {
+                if (!signedMetaEligible) {
                     throw new IllegalStateException("Instagram container creation failed: " + extractMetaError(container));
                 }
             } else {
@@ -914,7 +926,8 @@ public class SocialPublishService {
 
         JsonNode res = null;
         // Tier 1 (Zero VM RAM/Disk): Let Meta pull directly via signed HTTPS stream URL
-        String pullVideoUrl = GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())
+        String pullVideoUrl = (GoogleDriveStorageService.isDriveKey(media.getR2VideoKey())
+                || MediaController.isBundledKey(media.getR2VideoKey()))
                 ? oauthService.buildSignedMetaMediaUrl(media.getId(), "video", 3600)
                 : (r2StorageService.isConfigured() && media.getR2VideoKey() != null
                         ? r2StorageService.presignGetUrl(media.getR2VideoKey(), Duration.ofHours(1))

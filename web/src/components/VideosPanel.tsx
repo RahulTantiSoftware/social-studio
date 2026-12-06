@@ -308,6 +308,7 @@ function formatCodecLabel(v: MediaAssetDto): string | null {
 
 function formatStorageLabel(provider?: string | null): string {
   if (!provider || provider === "GOOGLE_DRIVE") return "Drive";
+  if (provider === "STUDIO_DEMO") return "Demo";
   if (provider === "CLOUDFLARE_R2") return "Cloud";
   return provider.replace(/_/g, " ");
 }
@@ -315,12 +316,17 @@ function formatStorageLabel(provider?: string | null): string {
 export function VideosPanel({
   refreshSignal,
   isAdmin = false,
+  metaPublishingEnabled,
+  preferDirectPublish = false,
   flowStudioEnabled = false,
 }: {
   refreshSignal: number;
   isAdmin?: boolean;
+  metaPublishingEnabled?: boolean;
+  preferDirectPublish?: boolean;
   flowStudioEnabled?: boolean;
 }) {
+  const canUseMeta = metaPublishingEnabled ?? isAdmin;
   const [activeStudio, setActiveStudio] = useState<StudioScope>("MOTION");
   const effectiveStudio: StudioScope = flowStudioEnabled ? activeStudio : "MOTION";
   const [videos, setVideos] = useState<MediaAssetDto[]>([]);
@@ -347,6 +353,11 @@ export function VideosPanel({
   const [selectedPlatforms, setSelectedPlatforms] = useState<SocialPlatform[]>([
     "YOUTUBE",
   ]);
+  const [publishMode, setPublishMode] = useState<"DIRECT" | "CHAT">(
+    preferDirectPublish ? "DIRECT" : "CHAT"
+  );
+  const [directTitle, setDirectTitle] = useState("");
+  const [directCaption, setDirectCaption] = useState("");
   const [extraUploadNote, setExtraUploadNote] = useState("");
   const [visibility, setVisibility] = useState<
     "PUBLIC" | "UNLISTED" | "PRIVATE"
@@ -536,6 +547,28 @@ export function VideosPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal, effectiveStudio, flowStudioEnabled]);
 
+  const hasActivePublishJobs = useMemo(
+    () =>
+      jobs.some(
+        (j) =>
+          j.status === "QUEUED" ||
+          j.status === "UPLOADING" ||
+          j.status === "PROCESSING"
+      ),
+    [jobs]
+  );
+
+  useEffect(() => {
+    if (!hasActivePublishJobs) return;
+    const timer = setInterval(() => {
+      publishApi
+        .listJobs()
+        .then((nextJobs) => setJobs(nextJobs))
+        .catch(() => {});
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [hasActivePublishJobs]);
+
   const motionVideosCount = useMemo(
     () => videos.filter((v) => (v.studioScope === "FLOW" ? "FLOW" : "MOTION") === "MOTION").length,
     [videos]
@@ -594,12 +627,22 @@ export function VideosPanel({
           .map((a) => a.platform)
       )
     );
-    const initialPlatforms: SocialPlatform[] = isAdmin
+    const initialPlatforms: SocialPlatform[] = canUseMeta
       ? connectedPlatforms.length > 0
         ? connectedPlatforms
+        : preferDirectPublish
+        ? ["FACEBOOK"]
         : ["YOUTUBE"]
       : ["YOUTUBE"];
     setSelectedPlatforms(initialPlatforms);
+    setPublishMode(preferDirectPublish ? "DIRECT" : "CHAT");
+    const cleanTitle = (v.displayTitle || v.fileName || "Social Studio Video")
+      .replace(/\.mp4$/i, "")
+      .trim();
+    setDirectTitle(cleanTitle);
+    setDirectCaption(
+      `${cleanTitle}\n\nPublished directly from Social Studio by RivaanshPrep.\n#SocialStudio #Reels #Video`
+    );
     setExtraUploadNote("");
     setError(null);
   }
@@ -665,6 +708,42 @@ export function VideosPanel({
         )
         .map((a) => a.id);
 
+      const chosenNames = PLATFORM_OPTIONS.filter((p) =>
+        selectedPlatforms.includes(p.key)
+      )
+        .map((p) => p.label)
+        .join(", ");
+
+      if (publishMode === "DIRECT") {
+        if (matchedAccountIds.length === 0) {
+          setError(
+            `Please connect your ${chosenNames} account in the Social tab first before publishing.`
+          );
+          setSubmitting(false);
+          return;
+        }
+        await publishApi.publishNow(publishingVideo.id, {
+          socialAccountIds: matchedAccountIds,
+          title:
+            directTitle.trim() ||
+            (publishingVideo.displayTitle || publishingVideo.fileName || "New Video").replace(
+              /\.mp4$/i,
+              ""
+            ),
+          caption: directCaption.trim(),
+          scheduledAt: scheduledIso,
+          visibility,
+        });
+        setChatNotice(
+          scheduledIso
+            ? `Scheduled direct upload (${formatDateTime(scheduledIso)}) to ${chosenNames}. Live status appears on the video card below.`
+            : `Publishing directly to ${chosenNames}! Live upload status and post link will appear on the video card below.`
+        );
+        setPublishingVideo(null);
+        await loadAll(true);
+        return;
+      }
+
       const basePrompt = buildUploadPromptTemplate(
         publishingVideo,
         selectedPlatforms,
@@ -683,11 +762,6 @@ export function VideosPanel({
         scheduledAt: scheduledIso,
         visibility,
       });
-      const chosenNames = PLATFORM_OPTIONS.filter((p) =>
-        selectedPlatforms.includes(p.key)
-      )
-        .map((p) => p.label)
-        .join(", ");
       setChatNotice(
         scheduledIso
           ? `Sent scheduled upload (${formatDateTime(scheduledIso)}) for ${chosenNames} to your Prompt Chat.`
@@ -1782,7 +1856,7 @@ export function VideosPanel({
                 <div className="grid grid-cols-3 gap-2">
                   {PLATFORM_OPTIONS.map((opt) => {
                     const isComingSoon =
-                      !isAdmin &&
+                      !canUseMeta &&
                       (opt.key === "FACEBOOK" || opt.key === "INSTAGRAM");
                     const active = !isComingSoon && selectedPlatforms.includes(opt.key);
                     const connected = accountsForVideoScope(publishingVideo).find(
@@ -1827,13 +1901,15 @@ export function VideosPanel({
                             ? "Coming Soon"
                             : connected
                             ? connected.accountName
+                            : publishMode === "DIRECT"
+                            ? "Not Connected"
                             : "Via Chat"}
                         </span>
                       </button>
                     );
                   })}
                 </div>
-                {!isAdmin && (
+                {!canUseMeta && (
                   <p className="rounded-xl border border-amber-500/20 bg-amber-500/5 px-2.5 py-1.5 text-[10px] leading-relaxed text-amber-200/90">
                     Direct Facebook &amp; Instagram auto-upload is coming soon!
                     For now, ask AI in Chat for viral Title/Caption/Hashtags,
@@ -1843,22 +1919,86 @@ export function VideosPanel({
                 )}
               </div>
 
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-zinc-400">
-                  Extra Instructions (optional)
-                </label>
-                <input
-                  type="text"
-                  value={extraUploadNote}
-                  onChange={(e) => setExtraUploadNote(e.target.value)}
-                  placeholder={
-                    isLongFormVideo(publishingVideo)
-                      ? "e.g. Hindi story title, chapter timestamps, custom hashtags..."
-                      : "e.g. Hinglish title, custom hook, niche hashtags..."
-                  }
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-600 focus:border-indigo-500/60 focus:outline-none"
-                />
-              </div>
+              {canUseMeta && (
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-medium text-zinc-400">
+                    Publish Mode
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPublishMode("DIRECT")}
+                      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                        publishMode === "DIRECT"
+                          ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-200"
+                          : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700"
+                      }`}
+                    >
+                      <UploadCloud className="h-3.5 w-3.5 shrink-0" />
+                      Direct Publish
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPublishMode("CHAT")}
+                      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                        publishMode === "CHAT"
+                          ? "border-indigo-500/60 bg-indigo-500/15 text-indigo-200"
+                          : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700"
+                      }`}
+                    >
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      AI SEO via Chat
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {publishMode === "DIRECT" ? (
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                      Video Title
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={directTitle}
+                      onChange={(e) => setDirectTitle(e.target.value)}
+                      placeholder="Enter video title..."
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-600 focus:border-indigo-500/60 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                      Caption &amp; Hashtags
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={directCaption}
+                      onChange={(e) => setDirectCaption(e.target.value)}
+                      placeholder="Write your Facebook / Instagram caption & hashtags..."
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-600 focus:border-indigo-500/60 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                    Extra Instructions (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={extraUploadNote}
+                    onChange={(e) => setExtraUploadNote(e.target.value)}
+                    placeholder={
+                      isLongFormVideo(publishingVideo)
+                        ? "e.g. Hindi story title, chapter timestamps, custom hashtags..."
+                        : "e.g. Hinglish title, custom hook, niche hashtags..."
+                    }
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-600 focus:border-indigo-500/60 focus:outline-none"
+                  />
+                </div>
+              )}
 
               {/* Timing: Upload Now vs Schedule */}
               <div className="space-y-2">
@@ -1952,8 +2092,16 @@ export function VideosPanel({
                 className="w-full whitespace-nowrap rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-xs font-semibold text-white hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50"
               >
                 {submitting
-                  ? "Sending to Chat..."
-                  : `${scheduleEnabled ? "Schedule Upload" : "Upload Now"} (${PLATFORM_OPTIONS.filter(
+                  ? publishMode === "DIRECT"
+                    ? "Publishing..."
+                    : "Sending to Chat..."
+                  : `${
+                      scheduleEnabled
+                        ? "Schedule Upload"
+                        : publishMode === "DIRECT"
+                        ? "Publish Now"
+                        : "Upload Now"
+                    } (${PLATFORM_OPTIONS.filter(
                       (p) => selectedPlatforms.includes(p.key)
                     )
                       .map((p) => p.shortLabel)

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  MetaAccountSummaryDto,
   PendingOAuthSelectionDto,
   socialApi,
   SocialAccountDto,
@@ -22,6 +23,11 @@ import {
   X,
   Film,
   Sparkles,
+  RefreshCw,
+  Users,
+  Heart,
+  MessageCircle,
+  ExternalLink,
 } from "lucide-react";
 
 const PLATFORM_META: Record<
@@ -63,6 +69,7 @@ function PlatformIcon({ platform }: { platform: SocialPlatform }) {
 
 export function SocialPanel({
   isAdmin,
+  metaPublishingEnabled,
   flowStudioEnabled = false,
   initialStudio = "MOTION",
   oauthNotice,
@@ -70,12 +77,14 @@ export function SocialPanel({
   onPickComplete,
 }: {
   isAdmin: boolean;
+  metaPublishingEnabled?: boolean;
   flowStudioEnabled?: boolean;
   initialStudio?: StudioScope;
   oauthNotice: { type: "success" | "error"; text: string } | null;
   pendingPickId?: string | null;
   onPickComplete?: (connectedName?: string) => void;
 }) {
+  const canUseMeta = metaPublishingEnabled ?? isAdmin;
   const [activeStudio, setActiveStudio] = useState<StudioScope>(
     flowStudioEnabled && initialStudio === "FLOW" ? "FLOW" : "MOTION"
   );
@@ -87,6 +96,12 @@ export function SocialPanel({
   const [pendingSelection, setPendingSelection] =
     useState<PendingOAuthSelectionDto | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
+  const [metaSummaries, setMetaSummaries] = useState<
+    Record<string, MetaAccountSummaryDto>
+  >({});
+  const [loadingSummaryIds, setLoadingSummaryIds] = useState<
+    Record<string, boolean>
+  >({});
 
   useEffect(() => {
     if (!flowStudioEnabled) {
@@ -129,9 +144,35 @@ export function SocialPanel({
     }
   }
 
+  async function loadMetaSummary(accountId: string) {
+    setLoadingSummaryIds((prev) => ({ ...prev, [accountId]: true }));
+    try {
+      const summary = await socialApi.metaSummary(accountId);
+      setMetaSummaries((prev) => ({ ...prev, [accountId]: summary }));
+    } catch {
+      // keep card clean on network hiccup
+    } finally {
+      setLoadingSummaryIds((prev) => ({ ...prev, [accountId]: false }));
+    }
+  }
+
   useEffect(() => {
     loadAll();
   }, []);
+
+  useEffect(() => {
+    const metaAccs = accounts.filter(
+      (a) =>
+        a.status === "CONNECTED" &&
+        (a.platform === "FACEBOOK" || a.platform === "INSTAGRAM")
+    );
+    for (const acc of metaAccs) {
+      if (!metaSummaries[acc.id] && !loadingSummaryIds[acc.id]) {
+        loadMetaSummary(acc.id);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accounts]);
 
   useEffect(() => {
     if (!pendingPickId) {
@@ -292,7 +333,7 @@ export function SocialPanel({
             );
             const isConnected = connectedForPlatform.length > 0;
             const isComingSoon =
-              !isAdmin &&
+              !canUseMeta &&
               (p.platform === "FACEBOOK" || p.platform === "INSTAGRAM");
             return (
               <div
@@ -417,40 +458,164 @@ export function SocialPanel({
         ) : (
           scopedAccounts.map((acc) => {
             const meta = PLATFORM_META[acc.platform];
+            const isMetaAcc =
+              acc.platform === "FACEBOOK" || acc.platform === "INSTAGRAM";
+            const summary = metaSummaries[acc.id];
+            const summaryBusy = Boolean(loadingSummaryIds[acc.id]);
             return (
               <div
                 key={acc.id}
-                className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5"
+                className="space-y-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5"
               >
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${meta.color}`}
-                  >
-                    <PlatformIcon platform={acc.platform} />
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${meta.color}`}
+                    >
+                      <PlatformIcon platform={acc.platform} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="break-words [overflow-wrap:anywhere] text-sm font-medium text-white">
+                        {acc.accountName}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+                        {acc.status === "CONNECTED" ? (
+                          <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                        ) : (
+                          <AlertCircle className="h-3 w-3 shrink-0 text-amber-400" />
+                        )}
+                        <span>{acc.platform}</span>
+                        <span>•</span>
+                        <span>Token saved securely</span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="break-words [overflow-wrap:anywhere] text-sm font-medium text-white">
-                      {acc.accountName}
-                    </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
-                      {acc.status === "CONNECTED" ? (
-                        <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
-                      ) : (
-                        <AlertCircle className="h-3 w-3 shrink-0 text-amber-400" />
-                      )}
-                      <span>{acc.platform}</span>
-                      <span>•</span>
-                      <span>Token saved securely</span>
-                    </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isMetaAcc && acc.status === "CONNECTED" && (
+                      <button
+                        type="button"
+                        onClick={() => loadMetaSummary(acc.id)}
+                        disabled={summaryBusy}
+                        title="Refresh live Page / Instagram insights"
+                        className="shrink-0 rounded-lg border border-zinc-800 p-2 text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${
+                            summaryBusy ? "animate-spin" : ""
+                          }`}
+                        />
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleDisconnect(acc)}
+                      title="Disconnect account"
+                      className="shrink-0 rounded-lg border border-zinc-800 p-2 text-zinc-400 hover:bg-red-500/20 hover:text-red-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
-                <button
-                  onClick={() => handleDisconnect(acc)}
-                  title="Disconnect account"
-                  className="shrink-0 rounded-lg border border-zinc-800 p-2 text-zinc-400 hover:bg-red-500/20 hover:text-red-400"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+
+                {isMetaAcc && acc.status === "CONNECTED" && (
+                  <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/70 px-3 py-2 text-[11px]">
+                    {summaryBusy && !summary ? (
+                      <span className="text-zinc-400">
+                        Loading live{" "}
+                        {acc.platform === "FACEBOOK"
+                          ? "Page engagement"
+                          : "Instagram profile"}
+                        ...
+                      </span>
+                    ) : summary?.warning ? (
+                      <span className="text-amber-300/90">{summary.warning}</span>
+                    ) : summary ? (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-zinc-300">
+                          {typeof summary.followersCount === "number" && (
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                              <Users className="h-3 w-3 text-indigo-400" />
+                              <strong className="text-white">
+                                {summary.followersCount.toLocaleString()}
+                              </strong>{" "}
+                              Followers
+                            </span>
+                          )}
+                          {acc.platform === "FACEBOOK" &&
+                            typeof summary.fanCount === "number" && (
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                <Heart className="h-3 w-3 text-blue-400" />
+                                <strong className="text-white">
+                                  {summary.fanCount.toLocaleString()}
+                                </strong>{" "}
+                                Page Likes
+                              </span>
+                            )}
+                          {acc.platform === "FACEBOOK" &&
+                            typeof summary.recentPostsCount === "number" && (
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                <MessageCircle className="h-3 w-3 text-emerald-400" />
+                                <strong className="text-white">
+                                  {summary.recentPostsCount}
+                                </strong>{" "}
+                                Recent Posts ({summary.totalLikes ?? 0} likes,{" "}
+                                {summary.totalComments ?? 0} comments)
+                              </span>
+                            )}
+                          {acc.platform === "INSTAGRAM" &&
+                            typeof summary.mediaCount === "number" && (
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                <Film className="h-3 w-3 text-pink-400" />
+                                <strong className="text-white">
+                                  {summary.mediaCount.toLocaleString()}
+                                </strong>{" "}
+                                Posts
+                              </span>
+                            )}
+                          {summary.category && (
+                            <span className="truncate text-zinc-400">
+                              • {summary.category}
+                            </span>
+                          )}
+                        </div>
+                        {acc.platform === "FACEBOOK" &&
+                          Array.isArray(summary.recentPosts) &&
+                          summary.recentPosts.length > 0 && (
+                            <div className="space-y-1 border-t border-zinc-800/80 pt-1.5">
+                              {summary.recentPosts.slice(0, 2).map((post) => (
+                                <div
+                                  key={post.id}
+                                  className="flex items-center justify-between gap-2 text-[10px] text-zinc-400"
+                                >
+                                  <span className="min-w-0 flex-1 truncate text-zinc-300">
+                                    {post.message || "Published Page Video / Post"}
+                                  </span>
+                                  <span className="shrink-0 whitespace-nowrap text-zinc-400">
+                                    {post.likesCount ?? 0} likes ·{" "}
+                                    {post.commentsCount ?? 0} comments
+                                  </span>
+                                  {post.permalinkUrl && (
+                                    <a
+                                      href={post.permalinkUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="shrink-0 text-blue-400 hover:text-blue-300"
+                                      title="View post on Facebook"
+                                    >
+                                      <ExternalLink className="h-3 w-3" />
+                                    </a>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                      </div>
+                    ) : (
+                      <span className="text-zinc-500">
+                        Tap refresh to load live insights
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })
