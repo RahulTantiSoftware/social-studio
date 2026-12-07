@@ -6,6 +6,9 @@ export const metadata: Metadata = {
   description:
     "Create viral 3D Hindi Reels in minutes without camera or editor. Prepaid Studio Credits starting at ₹99.",
   manifest: "/manifest.webmanifest",
+  verification: {
+    google: "NWHUOJI6lZSbzKG_xVcooXRLHKTpzP8YaWaWoT1Tds4",
+  },
   icons: {
     icon: "/logo-64.png",
     shortcut: "/logo-64.png",
