@@ -37,7 +37,8 @@ import {
   Gift,
   Eye,
   Shield,
-  ChevronDown,
+  Search,
+  Check,
   X,
 } from "lucide-react";
 
@@ -83,6 +84,7 @@ export default function HomePage() {
   const [viewingUserId, setViewingUserId] = useState<string | null>(null);
   const [viewAsUserMode, setViewAsUserMode] = useState(false);
   const [viewAsMenuOpen, setViewAsMenuOpen] = useState(false);
+  const [viewAsSearch, setViewAsSearch] = useState("");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -397,6 +399,7 @@ export default function HomePage() {
 
   function handleSelectViewAsUser(target: UserDto, asUserUi = true, jumpToChats = false) {
     setViewAsMenuOpen(false);
+    setViewAsSearch("");
     if (target.id === user?.id) {
       setViewingUserId(null);
       setViewAsUserMode(asUserUi);
@@ -411,9 +414,17 @@ export default function HomePage() {
 
   function handleExitViewAs() {
     setViewAsMenuOpen(false);
+    setViewAsSearch("");
     setViewingUserId(null);
     setViewAsUserMode(false);
   }
+
+  const filteredViewAsUsers = adminUsers.filter((u) => {
+    const q = viewAsSearch.trim().toLowerCase();
+    if (!q) return true;
+    return `${u.username} ${u.channelName || ""}`.toLowerCase().includes(q);
+  });
+  const showStandaloneRightEye = isRealAdmin && (!isChatsTab || viewAsUserMode);
 
   return (
     <div
@@ -453,127 +464,16 @@ export default function HomePage() {
         </button>
 
         <div className="flex shrink-0 items-center gap-1">
-          {isRealAdmin && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setViewAsMenuOpen((v) => !v)}
-                title="View all tabs (Chats, Videos, Social) as any user"
-                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
-                  isPreviewingOtherOrUserUi
-                    ? "border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
-                    : "border-sky-500/35 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
-                }`}
-              >
-                <Eye className="h-3 w-3 shrink-0" />
-                <span className="hidden min-[390px]:inline">
-                  {viewingUser ? `@${viewingUser.username}` : viewAsUserMode ? "User UI" : "View as"}
-                </span>
-                <ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-80" />
-              </button>
-
-              {viewAsMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setViewAsMenuOpen(false)}
-                  />
-                  <div className="absolute right-0 top-9 z-50 w-64 overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950/95 p-1.5 shadow-2xl backdrop-blur-xl">
-                    <div className="flex items-center justify-between gap-2 px-2 py-1.5">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                        View All Tabs As User
-                      </span>
-                      {isPreviewingOtherOrUserUi && (
-                        <button
-                          type="button"
-                          onClick={handleExitViewAs}
-                          className="whitespace-nowrap rounded-md bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-200 hover:bg-zinc-700"
-                        >
-                          Exit
-                        </button>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setViewAsUserMode((v) => !v)}
-                      className="mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/90 px-2.5 py-1.5 text-left text-[11px] transition hover:border-amber-500/40"
-                    >
-                      <span className="flex items-center gap-1.5 font-medium text-zinc-200">
-                        {viewAsUserMode ? (
-                          <Eye className="h-3.5 w-3.5 text-amber-300" />
-                        ) : (
-                          <Shield className="h-3.5 w-3.5 text-indigo-300" />
-                        )}
-                        <span>{viewAsUserMode ? "User UI Preview (ON)" : "Admin UI Tools (ON)"}</span>
-                      </span>
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
-                          viewAsUserMode
-                            ? "bg-amber-500/20 text-amber-300"
-                            : "bg-indigo-500/20 text-indigo-300"
-                        }`}
-                      >
-                        {viewAsUserMode ? "USER" : "ADMIN"}
-                      </span>
-                    </button>
-
-                    <div className="max-h-64 space-y-0.5 overflow-y-auto">
-                      {adminUsers.map((u) => {
-                        const isSelf = u.id === user.id;
-                        const active = isSelf ? !viewingUser : viewingUser?.id === u.id;
-                        return (
-                          <button
-                            key={u.id}
-                            type="button"
-                            onClick={() => handleSelectViewAsUser(u, isSelf ? false : true, false)}
-                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11px] transition ${
-                              active
-                                ? "bg-indigo-600 font-semibold text-white"
-                                : "text-zinc-200 hover:bg-zinc-800"
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate">
-                                {u.channelName || u.username}
-                                {isSelf ? " (You)" : ""}
-                              </div>
-                              <div className="flex items-center gap-1.5 text-[10px] opacity-75">
-                                <span className="truncate">@{u.username}</span>
-                                {u.flowStudioEnabled && (
-                                  <span className="rounded bg-fuchsia-500/25 px-1 text-[9px] font-semibold text-fuchsia-200">
-                                    Flow
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                            <span className="shrink-0 font-mono text-[10px] opacity-80">
-                              {u.role === "ADMIN"
-                                ? "ADMIN"
-                                : `${(u.creditBalance ?? 0).toLocaleString()} cr`}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {!isRealAdmin && (
-            <button
-              type="button"
-              onClick={() => setProfileOpen(true)}
-              title="Share Social Studio & Earn +300 Free Credits"
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/20"
-            >
-              <Gift className="h-3 w-3 shrink-0" />
-              <span className="hidden min-[410px]:inline">Share</span>
-              <span>+300</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setProfileOpen(true)}
+            title="Share Social Studio & Earn +300 Free Credits"
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/20"
+          >
+            <Gift className="h-3 w-3 shrink-0" />
+            <span className="hidden min-[410px]:inline">Share</span>
+            <span>+300</span>
+          </button>
           <button
             type="button"
             onClick={() => setBuyCreditsOpen(true)}
@@ -686,6 +586,8 @@ export default function HomePage() {
                 setViewingUserId(uid);
               }
             }}
+            isViewAsActive={isPreviewingOtherOrUserUi}
+            onOpenViewAsModal={() => setViewAsMenuOpen(true)}
             user={user}
             onUserUpdated={setUser}
             onOpenBuyCredits={() => setBuyCreditsOpen(true)}
@@ -792,6 +694,164 @@ export default function HomePage() {
             setChatRefresh((n) => n + 1);
           }}
         />
+      )}
+
+      {/* Right-Side Vertical Floating Eye Button (Matches People/Channel Rail Icon on Videos, Social, Admin & User View) */}
+      {showStandaloneRightEye && (
+        <div className="pointer-events-none fixed bottom-[184px] right-1.5 z-30 flex flex-col items-center gap-1.5 opacity-90 transition-opacity hover:opacity-100">
+          <button
+            type="button"
+            onClick={() => setViewAsMenuOpen(true)}
+            title="View all tabs (Chats, Videos, Social) as any user"
+            className="pointer-events-auto flex flex-col items-center gap-0.5"
+          >
+            <span
+              className={`flex h-8 w-8 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition ${
+                isPreviewingOtherOrUserUi
+                  ? "border-amber-400/75 bg-amber-600/90 text-white"
+                  : "border-zinc-700/70 bg-zinc-900/75 text-amber-300 hover:bg-zinc-800/90"
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5" />
+            </span>
+            <span className="max-w-[44px] truncate rounded bg-black/60 px-1 text-[8px] font-semibold text-amber-200">
+              {viewingUser ? viewingUser.username : "View"}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Mobile-Safe Bottom-Sheet / Center Modal for Admin "View All Tabs as User" */}
+      {isRealAdmin && viewAsMenuOpen && (
+        <div
+          onClick={() => setViewAsMenuOpen(false)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 backdrop-blur-sm sm:items-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[82dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl border border-zinc-700/90 bg-zinc-950 p-4 shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-amber-500/35 bg-amber-500/15 text-amber-300">
+                  <Eye className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-bold text-white">
+                    View All Tabs as User
+                  </h3>
+                  <p className="truncate text-[10px] text-zinc-400">
+                    Inspect Chats, Videos &amp; Social and download MP4s
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewAsMenuOpen(false)}
+                className="shrink-0 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setViewAsUserMode((v) => !v)}
+              className="mb-2.5 flex w-full items-center justify-between gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/90 px-3 py-2 text-left text-xs transition hover:border-amber-500/40"
+            >
+              <span className="flex min-w-0 items-center gap-2 font-medium text-zinc-100">
+                {viewAsUserMode ? (
+                  <Eye className="h-4 w-4 shrink-0 text-amber-300" />
+                ) : (
+                  <Shield className="h-4 w-4 shrink-0 text-indigo-300" />
+                )}
+                <span className="truncate">
+                  {viewAsUserMode ? "Exact User UI (Hide Admin Rail)" : "Admin Tools UI (Show Rail)"}
+                </span>
+              </span>
+              <span
+                className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  viewAsUserMode
+                    ? "bg-amber-500/20 text-amber-300"
+                    : "bg-indigo-500/20 text-indigo-300"
+                }`}
+              >
+                {viewAsUserMode ? "USER" : "ADMIN"}
+              </span>
+            </button>
+
+            <div className="relative mb-2.5">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={viewAsSearch}
+                onChange={(e) => setViewAsSearch(e.target.value)}
+                placeholder="Search channel or @username..."
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 py-2 pl-8 pr-3 text-xs text-white placeholder-zinc-500 focus:border-amber-500/60 focus:outline-none"
+              />
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+              {filteredViewAsUsers.length === 0 ? (
+                <div className="py-6 text-center text-xs text-zinc-500">
+                  No matching user found.
+                </div>
+              ) : (
+                filteredViewAsUsers.map((u) => {
+                  const isSelf = u.id === user.id;
+                  const active = isSelf ? !viewingUser : viewingUser?.id === u.id;
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => handleSelectViewAsUser(u, isSelf ? false : true, false)}
+                      className={`flex w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition ${
+                        active
+                          ? "border-indigo-400/60 bg-indigo-600/90 font-semibold text-white"
+                          : "border-zinc-800/80 bg-zinc-900/60 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800/90"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate">
+                            {u.channelName || u.username}
+                            {isSelf ? " (You)" : ""}
+                          </span>
+                          {u.flowStudioEnabled && (
+                            <span className="shrink-0 whitespace-nowrap rounded bg-fuchsia-500/25 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
+                              Flow
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-[10px] opacity-75">
+                          @{u.username}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="whitespace-nowrap font-mono text-[10px] opacity-85">
+                          {u.role === "ADMIN"
+                            ? "ADMIN"
+                            : `${(u.creditBalance ?? 0).toLocaleString()} cr`}
+                        </span>
+                        {active && <Check className="h-3.5 w-3.5 shrink-0 text-white" />}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {isPreviewingOtherOrUserUi && (
+              <button
+                type="button"
+                onClick={handleExitViewAs}
+                className="mt-3 w-full rounded-xl border border-zinc-700 bg-zinc-900 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 hover:text-white"
+              >
+                Exit View as User (Return to Admin)
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Compact Mobile Bottom Tab Bar (46px) */}

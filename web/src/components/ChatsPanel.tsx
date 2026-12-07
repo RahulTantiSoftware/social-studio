@@ -49,6 +49,7 @@ import {
   Lock,
   ArrowRight,
   Users,
+  Eye,
   Zap,
   AudioLines,
   SlidersHorizontal,
@@ -1172,6 +1173,8 @@ export function ChatsPanel({
   viewAsUserMode = false,
   controlledViewingUserId,
   onViewingUserChange,
+  isViewAsActive = false,
+  onOpenViewAsModal,
   user,
   onUserUpdated,
   onOpenBuyCredits,
@@ -1187,6 +1190,8 @@ export function ChatsPanel({
   viewAsUserMode?: boolean;
   controlledViewingUserId?: string;
   onViewingUserChange?: (userId: string) => void;
+  isViewAsActive?: boolean;
+  onOpenViewAsModal?: () => void;
   user?: UserDto | null;
   onUserUpdated?: (u: UserDto) => void;
   onOpenBuyCredits?: () => void;
@@ -2362,8 +2367,8 @@ export function ChatsPanel({
           </div>
         )}
 
-        {/* Admin-Only Floating Overlay Rail: Prompt (Top) -> Analyze -> Video -> Channel */}
-        {showAdminUi && ((videoConv && analyzeConv) || adminUsers.length > 1) && (
+        {/* Admin-Only Floating Overlay Rail: Prompt (Top) -> Analyze -> Video -> Channel -> View */}
+        {showAdminUi && ((videoConv && analyzeConv) || adminUsers.length > 1 || Boolean(onOpenViewAsModal)) && (
           <div className="pointer-events-none fixed bottom-[184px] right-1.5 z-20 flex flex-col items-center gap-1.5 opacity-85 transition-opacity hover:opacity-100">
             {promptEngConv && (
               <button
@@ -2459,7 +2464,7 @@ export function ChatsPanel({
                 </span>
 
                 {channelMenuOpen && (
-                  <div className="absolute bottom-0 right-10 z-30 w-44 overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-xl">
+                  <div className="absolute bottom-0 right-10 z-30 max-h-[55dvh] w-48 max-w-[calc(100vw-4rem)] overflow-y-auto rounded-2xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-xl">
                     <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                       Switch Channel
                     </div>
@@ -2494,6 +2499,31 @@ export function ChatsPanel({
                   </div>
                 )}
               </div>
+            )}
+
+            {isAdmin && onOpenViewAsModal && (
+              <button
+                type="button"
+                onClick={() => {
+                  setChannelMenuOpen(false);
+                  onOpenViewAsModal();
+                }}
+                title="View all tabs (Chats, Videos, Social) as user"
+                className="pointer-events-auto flex flex-col items-center gap-0.5"
+              >
+                <span
+                  className={`flex h-8 w-8 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition ${
+                    isViewAsActive
+                      ? "border-amber-400/75 bg-amber-600/90 text-white"
+                      : "border-zinc-700/70 bg-zinc-900/65 text-amber-300 hover:bg-zinc-800/90"
+                  }`}
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                </span>
+                <span className="rounded bg-black/55 px-1 text-[8px] font-semibold text-amber-200">
+                  View
+                </span>
+              </button>
             )}
           </div>
         )}
