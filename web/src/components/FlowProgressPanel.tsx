@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   conversationsApi,
   type ChatMessageDto,
@@ -12,6 +12,7 @@ import {
   type FlowProgressSnapshotDto,
   type FlowProgressStatus,
   type FlowProgressStepDto,
+  type FlowProgressThumbnailDto,
 } from "@/lib/api";
 import {
   AlertCircle,
@@ -23,9 +24,11 @@ import {
   Circle,
   CloudUpload,
   Copy,
+  Download,
   ExternalLink,
   Film,
   FolderOpen,
+  ImagePlus,
   Images,
   Layers,
   Loader2,
@@ -35,6 +38,7 @@ import {
   Pencil,
   Play,
   Sparkles,
+  Upload,
   Users,
   Volume2,
   X,
@@ -42,7 +46,7 @@ import {
 } from "lucide-react";
 
 type PartFilter = "all" | "done" | "pending" | "narrator" | "dialogue";
-type SheetGalleryTab = "characters" | "environments" | "qa" | "frames";
+type SheetGalleryTab = "characters" | "environments" | "qa" | "frames" | "thumbnails";
 
 interface LightboxImageItem {
   id: string;
@@ -52,7 +56,86 @@ interface LightboxImageItem {
   url: string;
   fallbackUrl?: string;
   driveViewUrl?: string;
+  fileName?: string;
   fixPrompt?: string;
+}
+
+function formatThumbBytes(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+function formatVideoDurationPreview(totalParts: number): string {
+  const totalSec = Math.max(60, totalParts * 8 + 20);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+async function triggerThumbDownload(url: string, fallbackUrl: string | undefined, fileName: string) {
+  const candidates = [url, fallbackUrl].filter((u): u is string => Boolean(u));
+  for (const candidate of candidates) {
+    try {
+      const res = await fetch(candidate);
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = fileName || "youtube_thumbnail_16x9.jpg";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+      return;
+    } catch {
+      // try next URL
+    }
+  }
+  if (candidates[0]) {
+    window.open(candidates[0], "_blank", "noopener,noreferrer");
+  }
+}
+
+export function buildNanoBananaProThumbnailPrompt({
+  titleHi,
+  storySlug,
+  variantCount = 1,
+  includeText = true,
+  headlineText = "",
+  customDirection = "",
+}: {
+  titleHi?: string;
+  storySlug?: string;
+  variantCount?: 1 | 2;
+  includeText?: boolean;
+  headlineText?: string;
+  customDirection?: string;
+}): string {
+  const storyRef = titleHi
+    ? `current 16:9 Google Flow story "${titleHi}" (${storySlug || "active workspace"})`
+    : "the active 16:9 Google Flow story in this workspace";
+  const cleanHeadline = headlineText.trim();
+  const cleanDir = customDirection.trim();
+  const countLine =
+    variantCount === 2
+      ? "Generate 2 distinct high-CTR A/B click-test thumbnail concepts (Option A & Option B) saved as final/*_Thumbnail_Pro_A_16x9.jpg and final/*_Thumbnail_Pro_B_16x9.jpg so I can compare both in the Front Preview and pick the highest-click winner."
+      : "Generate 1 ultra-high-CTR YouTube 16:9 thumbnail saved as final/*_Thumbnail_Pro_16x9.jpg.";
+  const textLine = includeText
+    ? cleanHeadline
+      ? `Include bold, ultra-legible high-contrast thumbnail headline text "${cleanHeadline}" (max 3–5 words, big thick outline & drop shadow readable at tiny mobile feed size, placed strictly in the top/left safe zone — NEVER bottom-right where YouTube's timestamp sits!).`
+      : "Include a short, scroll-stopping 3–5 word bold Pure Devanagari Hindi headline in the top/left safe zone (huge high-contrast typography readable at mobile feed size; NEVER place text in the bottom-right YouTube timestamp corner!)."
+    : "Keep the thumbnail 100% clean visual storytelling with ZERO text on the image (pure cinematic emotion & curiosity gap).";
+  const customLine = cleanDir ? ` Extra visual direction: ${cleanDir}.` : "";
+
+  return [
+    `Generate a high-CTR YouTube 16:9 Thumbnail for ${storyRef} using STRICTLY **Nano Banana Pro** ONLY (Image | Model: Nano Banana Pro | 16:9 | x1 — ONLY use Nano Banana Pro for YouTube Thumbnails, NEVER Nano Banana 2.1 or Lite!).`,
+    countLine,
+    `Anchor strictly to the story's locked @char_* & @env_* assets from bible.json so characters match the video 100%, but maximize click-through rate: dramatic expressive close-up/medium hero faces (40–55% frame presence), peak emotional suspense/curiosity gap, vivid warm-vs-cool cinematic lighting and color contrast readable even at small mobile YouTube feed size.`,
+    textLine + customLine,
+    `Export crisp 1920x1080 JPG (<= 1.8 MB), save desktop+mobile feed legibility check in qa/qa_thumbnail_preview.jpg, update production_manifest.json (custom_thumbnail + thumbnails[] with "image_model": "NANO_BANANA_PRO" and "image_model_ui_label": "Nano Banana Pro") so the live Front Preview updates immediately, and switch Google Flow's Image model right back to Nano Banana 2.1 afterwards.`,
+  ].join(" ");
 }
 
 interface ParsedScriptData {
@@ -581,6 +664,9 @@ export function FlowProgressPanel({
   extraScriptMessages = [],
   isRunning,
   onQuickPrompt,
+  onSendPrompt,
+  canSendNow = false,
+  openThumbModalSignal = 0,
 }: {
   studioMode?: "FLOW" | "MOTION";
   conversationId?: string | null;
@@ -589,6 +675,9 @@ export function FlowProgressPanel({
   extraScriptMessages?: ChatMessageDto[];
   isRunning: boolean;
   onQuickPrompt?: (prompt: string, notice: string) => void;
+  onSendPrompt?: (prompt: string) => void;
+  canSendNow?: boolean;
+  openThumbModalSignal?: number;
 }) {
   const effectiveMode: "FLOW" | "MOTION" =
     studioMode || (progress?.studioScope === "MOTION" ? "MOTION" : "FLOW");
@@ -606,6 +695,20 @@ export function FlowProgressPanel({
   const [lightboxIdx, setLightboxIdx] = useState<number>(0);
   const [triggeringDriveSync, setTriggeringDriveSync] = useState(false);
   const [driveSyncMsg, setDriveSyncMsg] = useState<string | null>(null);
+  const [thumbFrontOpen, setThumbFrontOpen] = useState(true);
+  const [selectedThumbIdx, setSelectedThumbIdx] = useState(0);
+  const [thumbModalOpen, setThumbModalOpen] = useState(false);
+  const [thumbVariantCount, setThumbVariantCount] = useState<1 | 2>(1);
+  const [thumbIncludeText, setThumbIncludeText] = useState(true);
+  const [thumbHeadline, setThumbHeadline] = useState("");
+  const [thumbCustomDir, setThumbCustomDir] = useState("");
+
+  useEffect(() => {
+    if (openThumbModalSignal > 0 && !isMotion) {
+      setThumbHeadline((prev) => prev || progress?.titleHi || "");
+      setThumbModalOpen(true);
+    }
+  }, [openThumbModalSignal, isMotion, progress?.titleHi]);
 
   const driveSync = progress?.driveSync ?? null;
   const isDriveSyncing = Boolean(triggeringDriveSync || driveSync?.syncing);
@@ -719,6 +822,7 @@ export function FlowProgressPanel({
     const characters: FlowProgressCharacterDto[] = progress?.characters || [];
     const environments: FlowProgressEnvironmentDto[] = progress?.environments || [];
     const qaSheets: FlowProgressQaSheetDto[] = progress?.qaSheets || [];
+    const thumbnails: FlowProgressThumbnailDto[] = progress?.thumbnails || [];
 
     const fallbackSteps: FlowProgressStepDto[] = isMotion
       ? [
@@ -907,6 +1011,7 @@ export function FlowProgressPanel({
       characters,
       environments,
       qaSheets,
+      thumbnails,
       scenes,
       hasManifest: Boolean(progress),
     };
@@ -1005,9 +1110,77 @@ export function FlowProgressPanel({
     };
   });
 
+  const thumbnailItems = merged.thumbnails.map((th) => {
+    const urls = resolveImageUrls(th.relPath, th.mtimeMs, th.driveFileId);
+    const sizeText = formatThumbBytes(th.sizeBytes);
+    const modelLabel = th.imageModel || "";
+    const isNanoPro = /nano\s*banana\s*pro/i.test(modelLabel);
+    const metaBits = [
+      modelLabel || "Custom Thumbnail",
+      th.resolution || "16:9",
+      sizeText,
+      th.youtubeVideoId ? `YT: ${th.youtubeVideoId}` : "",
+    ].filter(Boolean);
+    return {
+      ...th,
+      url: urls.primary,
+      fallbackUrl: urls.fallback,
+      driveViewUrl: urls.driveViewUrl,
+      sizeText,
+      isNanoPro,
+      lightboxItem: {
+        id: th.id,
+        title: th.titleOnThumbnail || th.title || "YouTube Thumbnail",
+        subtitle: metaBits.join(" • "),
+        description: `File: ${th.fileName} — Generated for high-CTR YouTube clicks. Use Nano Banana Pro ONLY for thumbnail upgrades/retakes.`,
+        url: urls.primary,
+        fallbackUrl: urls.fallback,
+        driveViewUrl: urls.driveViewUrl,
+        fileName: th.fileName,
+        fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate/upgrade ONLY the YouTube Thumbnail (${th.fileName}) using STRICTLY **Nano Banana Pro** ONLY (Image | Nano Banana Pro | 16:9 | x1 — never Nano Banana 2.1 for thumbnails!) keeping locked @char_* & @env_* faces sharp, saving 1920x1080 <= 1.8 MB in final/, updating production_manifest.json custom_thumbnail (image_model: "NANO_BANANA_PRO") so Front Preview updates, and switching Flow back to Nano Banana 2.1 afterwards. Fix/improvement needed: `,
+      } satisfies LightboxImageItem,
+    };
+  });
+  const safeThumbIdx =
+    thumbnailItems.length > 0
+      ? Math.max(0, Math.min(selectedThumbIdx, thumbnailItems.length - 1))
+      : 0;
+  const activeFrontThumb = thumbnailItems[safeThumbIdx] || null;
+  const thumbLightboxList: LightboxImageItem[] = thumbnailItems.map((t) => t.lightboxItem);
+
+  function openThumbnailGeneratorModal() {
+    setThumbHeadline((prev) => prev || merged?.titleHi || "");
+    setThumbModalOpen(true);
+  }
+
+  function handleConfirmGenerateThumbnail(sendImmediately: boolean) {
+    if (!merged) return;
+    const promptText = buildNanoBananaProThumbnailPrompt({
+      titleHi: merged.titleHi,
+      storySlug: merged.storySlug,
+      variantCount: thumbVariantCount,
+      includeText: thumbIncludeText,
+      headlineText: thumbHeadline,
+      customDirection: thumbCustomDir,
+    });
+    setThumbModalOpen(false);
+    if (sendImmediately && onSendPrompt && canSendNow) {
+      onSendPrompt(promptText);
+    } else if (onQuickPrompt) {
+      onQuickPrompt(
+        promptText,
+        "Loaded Nano Banana Pro high-CTR thumbnail prompt — review or tap Send!"
+      );
+    }
+  }
+
   const totalRefSheetsCount = merged.characters.length + merged.environments.length;
   const totalVisualAssetsCount =
-    charItems.length + envItems.length + qaSheetItems.length + startFrameItems.length;
+    charItems.length +
+    envItems.length +
+    qaSheetItems.length +
+    startFrameItems.length +
+    thumbnailItems.length;
   const canOpenSheets = Boolean(
     conversationId && (totalVisualAssetsCount > 0 || totalRefSheetsCount > 0)
   );
@@ -1092,6 +1265,28 @@ export function FlowProgressPanel({
             </div>
           </div>
         </button>
+        {!isMotion && (onQuickPrompt || onSendPrompt) && (
+          <button
+            type="button"
+            onClick={() => {
+              if (thumbnailItems.length > 0 && !thumbFrontOpen) {
+                setThumbFrontOpen(true);
+              } else {
+                openThumbnailGeneratorModal();
+              }
+            }}
+            title="Generate High-CTR YouTube Thumbnail (Nano Banana Pro ONLY) & Front Preview"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-fuchsia-500/50 bg-gradient-to-r from-fuchsia-500/20 to-amber-500/20 px-2 py-1 text-[10px] font-semibold text-fuchsia-100 transition hover:brightness-110"
+          >
+            <ImagePlus className="h-3 w-3 shrink-0 text-amber-300" />
+            <span>Thumb</span>
+            {thumbnailItems.length > 0 && (
+              <span className="rounded bg-black/35 px-1 font-mono text-[9px] text-amber-200">
+                {thumbnailItems.length}
+              </span>
+            )}
+          </button>
+        )}
         {canOpenSheets && (
           <button
             type="button"
@@ -1111,7 +1306,7 @@ export function FlowProgressPanel({
             type="button"
             onClick={() => openSheetsGallery("qa")}
             title="View Saved QA Contact Sheets"
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-violet-500/45 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 transition hover:bg-violet-500/25"
+            className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-violet-500/45 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 transition hover:bg-violet-500/25 sm:inline-flex"
           >
             <Layers className="h-3 w-3 shrink-0" />
             <span>QA</span>
@@ -1133,6 +1328,206 @@ export function FlowProgressPanel({
           )}
         </button>
       </div>
+
+      {/* Prominent Front Preview of YouTube Thumbnail (Google Flow Long-Form Studio — Nano Banana Pro ONLY!) */}
+      {!isMotion && (
+        <div className="border-t border-fuchsia-500/20 bg-gradient-to-r from-zinc-950 via-fuchsia-950/15 to-zinc-950 px-2.5 py-2">
+          {activeFrontThumb ? (
+            <div className="space-y-2">
+              {/* Front Preview Mini Header */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <span className="truncate text-[10px] font-bold uppercase tracking-wide text-fuchsia-200">
+                    Thumbnail Front Preview
+                  </span>
+                  {activeFrontThumb.isNanoPro ? (
+                    <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
+                      Nano Banana Pro
+                    </span>
+                  ) : (
+                    <span className="shrink-0 whitespace-nowrap rounded-full border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                      {activeFrontThumb.imageModel || "Legacy"} • Upgrade Pro
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setThumbFrontOpen((v) => !v)}
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900/90 px-1.5 py-0.5 text-[9px] font-medium text-zinc-300 hover:bg-zinc-800"
+                >
+                  <span>{thumbFrontOpen ? "Minimize" : "Preview"}</span>
+                  {thumbFrontOpen ? (
+                    <ChevronDown className="h-2.5 w-2.5" />
+                  ) : (
+                    <ChevronRight className="h-2.5 w-2.5" />
+                  )}
+                </button>
+              </div>
+
+              {thumbFrontOpen && (
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                  {/* Live 16:9 YouTube-Style Front Preview Frame */}
+                  <button
+                    type="button"
+                    onClick={() => openLightbox(thumbLightboxList, safeThumbIdx)}
+                    title="Tap to inspect full-screen YouTube Thumbnail"
+                    className="group relative aspect-video w-full shrink-0 overflow-hidden rounded-xl border border-fuchsia-500/35 bg-black shadow-md shadow-black/50 sm:w-52"
+                  >
+                    <SheetImage
+                      key={activeFrontThumb.url + (activeFrontThumb.mtimeMs || "")}
+                      src={activeFrontThumb.url}
+                      fallbackSrc={activeFrontThumb.fallbackUrl}
+                      alt={activeFrontThumb.titleOnThumbnail || activeFrontThumb.title}
+                      className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                    />
+                    <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold text-white backdrop-blur-sm">
+                      <Maximize2 className="h-2.5 w-2.5 text-amber-300" />
+                      <span>Preview</span>
+                    </span>
+                    {/* Simulated YouTube Feed Timestamp Badge so creator verifies bottom-right safe area */}
+                    <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+                      {formatVideoDurationPreview(merged.totalPartsPlanned || 90)}
+                    </span>
+                  </button>
+
+                  {/* Right Side: Metadata + High-CTR Nano Banana Pro Controls */}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold text-white">
+                        {activeFrontThumb.titleOnThumbnail || merged.titleHi || activeFrontThumb.title}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-400">
+                        <span className="whitespace-nowrap">
+                          {activeFrontThumb.resolution || "1920×1080"}
+                        </span>
+                        {activeFrontThumb.sizeText && (
+                          <span className="whitespace-nowrap">• {activeFrontThumb.sizeText}</span>
+                        )}
+                        {activeFrontThumb.youtubeVideoId && (
+                          <span className="whitespace-nowrap rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-rose-300">
+                            YT Linked
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(onQuickPrompt || onSendPrompt) && (
+                        <button
+                          type="button"
+                          onClick={openThumbnailGeneratorModal}
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-gradient-to-r from-fuchsia-600 to-amber-500 px-2.5 py-1 text-[10px] font-bold text-white shadow-sm transition hover:brightness-110"
+                        >
+                          <ImagePlus className="h-3 w-3 shrink-0" />
+                          <span>
+                            {activeFrontThumb.isNanoPro ? "New Thumbnail (Pro)" : "Upgrade w/ Nano Banana Pro"}
+                          </span>
+                        </button>
+                      )}
+                      {onQuickPrompt && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onQuickPrompt(
+                              activeFrontThumb.lightboxItem.fixPrompt || "",
+                              `Loaded Nano Banana Pro thumbnail edit prompt — type your change & tap Send!`
+                            )
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                        >
+                          <Pencil className="h-3 w-3 shrink-0" />
+                          <span>Edit (Pro)</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerThumbDownload(
+                            activeFrontThumb.url,
+                            activeFrontThumb.fallbackUrl,
+                            activeFrontThumb.fileName
+                          )
+                        }
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                      >
+                        <Download className="h-3 w-3 shrink-0" />
+                        <span>Download</span>
+                      </button>
+                      {onQuickPrompt && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onQuickPrompt(
+                              `Upload the verified 16:9 thumbnail "${activeFrontThumb.relPath}" to our latest published/scheduled YouTube video for "${merged.titleHi}" (${merged.storySlug || "active workspace"}) using the sanctioned 0-credit YouTube thumbnail proxy ($SOCIAL_STUDIO_TTS_PROXY_URL/api/youtube/thumbnail).`,
+                              "Loaded 0-credit YouTube thumbnail upload command — tap Send!"
+                            )
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-500/40 bg-rose-500/15 px-2 py-1 text-[10px] font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                        >
+                          <Upload className="h-3 w-3 shrink-0" />
+                          <span>Set on YouTube</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Multi-Variant A/B Switcher when 2+ thumbnails exist */}
+                    {thumbnailItems.length > 1 && (
+                      <div className="flex items-center gap-1.5 overflow-x-auto pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        {thumbnailItems.map((th, idx) => (
+                          <button
+                            key={th.id + th.relPath}
+                            type="button"
+                            onClick={() => setSelectedThumbIdx(idx)}
+                            className={`relative h-9 w-16 shrink-0 overflow-hidden rounded-md border transition ${
+                              idx === safeThumbIdx
+                                ? "border-amber-400 ring-1 ring-amber-400/60"
+                                : "border-zinc-700 opacity-70 hover:opacity-100"
+                            }`}
+                            title={th.fileName}
+                          >
+                            <SheetImage
+                              src={th.url}
+                              fallbackSrc={th.fallbackUrl}
+                              alt={th.title}
+                              className="h-full w-full object-cover"
+                            />
+                            <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 text-[8px] font-bold text-white">
+                              #{idx + 1}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span className="truncate text-[10px] font-semibold text-zinc-200">
+                  YouTube Thumbnail
+                </span>
+                <span className="shrink-0 whitespace-nowrap rounded-full border border-fuchsia-500/35 bg-fuchsia-500/15 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
+                  Nano Banana Pro ONLY
+                </span>
+              </div>
+              {(onQuickPrompt || onSendPrompt) && (
+                <button
+                  type="button"
+                  onClick={openThumbnailGeneratorModal}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-gradient-to-r from-fuchsia-600 to-amber-500 px-2.5 py-1 text-[10px] font-bold text-white shadow-sm transition hover:brightness-110"
+                >
+                  <ImagePlus className="h-3 w-3 shrink-0" />
+                  <span>Generate Thumbnail</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Expanded Antigravity Hierarchical Progress Tree */}
       {expanded && (
@@ -1946,8 +2341,12 @@ export function FlowProgressPanel({
               </div>
             )}
 
-            {/* 4-Tab Switcher (Mobile-Safe: Chars | Envs | QA Sheets | Frames) */}
-            <div className="grid grid-cols-4 gap-1 border-b border-zinc-800/80 bg-zinc-900/50 p-2">
+            {/* Tab Switcher (Mobile-Safe: Chars | Envs | QA | Frames | Thumb in Flow mode) */}
+            <div
+              className={`grid gap-1 border-b border-zinc-800/80 bg-zinc-900/50 p-2 ${
+                !isMotion ? "grid-cols-5" : "grid-cols-4"
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => setSheetsTab("characters")}
@@ -1996,6 +2395,20 @@ export function FlowProgressPanel({
                 <Images className="h-3 w-3 shrink-0" />
                 <span className="truncate">Frames ({startFrameItems.length})</span>
               </button>
+              {!isMotion && (
+                <button
+                  type="button"
+                  onClick={() => setSheetsTab("thumbnails")}
+                  className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
+                    sheetsTab === "thumbnails"
+                      ? "bg-fuchsia-500/20 text-fuchsia-200 ring-1 ring-fuchsia-500/45"
+                      : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                  }`}
+                >
+                  <ImagePlus className="h-3 w-3 shrink-0" />
+                  <span className="truncate">Thumb ({thumbnailItems.length})</span>
+                </button>
+              )}
             </div>
 
             {/* Scrollable Gallery Grid */}
@@ -2266,6 +2679,94 @@ export function FlowProgressPanel({
                   )}
                 </div>
               )}
+
+              {sheetsTab === "thumbnails" && !isMotion && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-fuchsia-500/30 bg-fuchsia-500/10 px-3 py-2 text-[11px] text-fuchsia-100">
+                    <span className="min-w-0 flex-1">
+                      YouTube Thumbnails use <strong>Nano Banana Pro ONLY</strong> for maximum CTR &amp; click appeal.
+                    </span>
+                    {(onQuickPrompt || onSendPrompt) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSheetsOpen(false);
+                          openThumbnailGeneratorModal();
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-gradient-to-r from-fuchsia-600 to-amber-500 px-2.5 py-1 text-[10px] font-bold text-white hover:brightness-110"
+                      >
+                        <ImagePlus className="h-3 w-3 shrink-0" />
+                        <span>Generate New (Pro)</span>
+                      </button>
+                    )}
+                  </div>
+                  {thumbnailItems.length === 0 ? (
+                    <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
+                      No YouTube Thumbnails generated yet for this story. Click <strong>Generate New (Pro)</strong> above!
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {thumbnailItems.map((th, idx) => (
+                        <div
+                          key={th.id + th.relPath}
+                          className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openLightbox(thumbLightboxList, idx)}
+                            className="group relative block aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black"
+                          >
+                            <SheetImage
+                              src={th.url}
+                              fallbackSrc={th.fallbackUrl}
+                              alt={th.titleOnThumbnail || th.title}
+                              className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
+                            />
+                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-black/80 px-2 py-1 text-[10px] font-semibold text-white">
+                              <Maximize2 className="h-3 w-3" />
+                              Full Screen Zoom
+                            </span>
+                            <span className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                              {formatVideoDurationPreview(merged.totalPartsPlanned || 90)}
+                            </span>
+                          </button>
+                          <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-bold text-white">
+                                {th.titleOnThumbnail || th.title}
+                              </div>
+                              <div className="truncate text-[10px] text-zinc-400">
+                                {th.fileName} {th.sizeText ? `• ${th.sizeText}` : ""}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span
+                                className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  th.isNanoPro
+                                    ? "bg-emerald-500/15 text-emerald-300"
+                                    : "bg-amber-500/15 text-amber-200"
+                                }`}
+                              >
+                                {th.imageModel || "Custom"}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  triggerThumbDownload(th.url, th.fallbackUrl, th.fileName)
+                                }
+                                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>Download</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Bottom Approve / Close Footer */}
@@ -2341,6 +2842,20 @@ export function FlowProgressPanel({
                     <span>Open in Drive</span>
                   </a>
                 )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerThumbDownload(
+                      activeLightbox.url,
+                      activeLightbox.fallbackUrl,
+                      activeLightbox.fileName || `${activeLightbox.id}.jpg`
+                    )
+                  }
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Download</span>
+                </button>
                 <a
                   href={activeLightbox.url}
                   target="_blank"
@@ -2418,6 +2933,180 @@ export function FlowProgressPanel({
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* High-CTR YouTube Thumbnail Generator Modal (Nano Banana Pro ONLY!) */}
+      {thumbModalOpen && !isMotion && (
+        <div
+          onClick={() => setThumbModalOpen(false)}
+          className="fixed inset-0 z-[55] flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-fuchsia-500/40 bg-zinc-950 shadow-2xl"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-fuchsia-500/25 to-amber-500/25 text-amber-300 ring-1 ring-fuchsia-500/40">
+                  <ImagePlus className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="truncate text-sm font-bold text-white">
+                      Generate YouTube Thumbnail
+                    </h3>
+                    <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[9px] font-bold text-emerald-200">
+                      Nano Banana Pro
+                    </span>
+                  </div>
+                  <p className="truncate text-[11px] text-zinc-400">
+                    {merged.titleHi}
+                    {merged.storySlug ? ` • ${merged.storySlug}` : ""}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setThumbModalOpen(false)}
+                className="shrink-0 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="space-y-3.5 overflow-y-auto px-4 py-3.5 text-xs">
+              <div className="flex items-start gap-2 rounded-2xl border border-fuchsia-500/30 bg-fuchsia-500/10 px-3 py-2 text-[11px] text-fuchsia-100">
+                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <div className="min-w-0 flex-1 leading-relaxed">
+                  <strong>Strict Model Lock:</strong> Uses{" "}
+                  <strong className="text-emerald-300">Nano Banana Pro</strong>{" "}
+                  exclusively for YouTube Thumbnails (sharper emotion, cinematic lighting &amp; higher clicks), then switches Google Flow back to{" "}
+                  <strong className="text-zinc-200">Nano Banana 2.1</strong> for Stage 2 story scenes. Live preview updates right at the top of chat!
+                </div>
+              </div>
+
+              {/* Variants Selector */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-zinc-300">
+                  Thumbnail Options
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setThumbVariantCount(1)}
+                    className={`rounded-2xl border p-2.5 text-left transition ${
+                      thumbVariantCount === 1
+                        ? "border-fuchsia-400/70 bg-fuchsia-500/15"
+                        : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-700"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-bold text-white">
+                        1 Best Thumbnail
+                      </span>
+                      {thumbVariantCount === 1 && (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-zinc-400">
+                      Fast 16:9 high-CTR hero thumbnail (1920×1080)
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setThumbVariantCount(2)}
+                    className={`rounded-2xl border p-2.5 text-left transition ${
+                      thumbVariantCount === 2
+                        ? "border-amber-400/70 bg-amber-500/15"
+                        : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-700"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-bold text-white">
+                        2 A/B Click Variants
+                      </span>
+                      {thumbVariantCount === 2 && (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-zinc-400">
+                      Compare Option A &amp; B side-by-side in Front Preview
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Thumbnail Text Toggle + Input */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-semibold text-zinc-300">
+                    Hindi / Hook Text on Thumbnail
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setThumbIncludeText((v) => !v)}
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+                      thumbIncludeText
+                        ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200"
+                        : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                    }`}
+                  >
+                    {thumbIncludeText ? "Text ON (3–5 words)" : "Visual Only (No Text)"}
+                  </button>
+                </div>
+                {thumbIncludeText && (
+                  <input
+                    type="text"
+                    value={thumbHeadline}
+                    onChange={(e) => setThumbHeadline(e.target.value)}
+                    placeholder="e.g. ठंडी में मटन बिरयानी (or leave blank for auto viral hook)"
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-fuchsia-400 focus:outline-none"
+                  />
+                )}
+              </div>
+
+              {/* Custom Visual Direction */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold text-zinc-300">
+                  Emotion / Scene Focus (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={thumbCustomDir}
+                  onChange={(e) => setThumbCustomDir(e.target.value)}
+                  placeholder="Optional: e.g. Close-up shocked face vs glowing biryani pot, dramatic fire rim-light vs snowy night..."
+                  className="w-full resize-none rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-fuchsia-400 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-900/80 px-4 py-2.5">
+              <button
+                type="button"
+                onClick={() => handleConfirmGenerateThumbnail(false)}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700"
+              >
+                <Pencil className="h-3 w-3" />
+                <span>Edit in Chat</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmGenerateThumbnail(Boolean(onSendPrompt && canSendNow))}
+                className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-fuchsia-600 to-amber-500 px-3 py-1.5 text-[11px] font-bold text-white shadow-md transition hover:brightness-110"
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {onSendPrompt && canSendNow
+                    ? "Generate Now (Nano Banana Pro)"
+                    : "Load Nano Banana Pro Prompt"}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

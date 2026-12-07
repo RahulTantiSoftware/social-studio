@@ -19,7 +19,10 @@ import {
 } from "@/lib/api";
 import { BuyCreditsModal } from "./BuyCreditsModal";
 import { FlowConfigModal } from "./FlowConfigModal";
-import { FlowProgressPanel } from "./FlowProgressPanel";
+import {
+  FlowProgressPanel,
+  buildNanoBananaProThumbnailPrompt,
+} from "./FlowProgressPanel";
 import { getShortModelLabel, VoiceConfigModal } from "./VoiceConfigModal";
 import {
   MessageSquare,
@@ -41,6 +44,7 @@ import {
   Play,
   ExternalLink,
   Image as ImageIcon,
+  ImagePlus,
   Crown,
   Lock,
   ArrowRight,
@@ -108,6 +112,47 @@ const ANALYZER_QUICK_PROMPTS = [
     label: "Competitor Audit",
     icon: Wand2,
     template: "Compare this video URL with our channel style and suggest how to make our version 10x more viral:\n",
+  },
+];
+
+const FLOW_QUICK_PROMPTS = [
+  {
+    label: "Thumbnail (Nano Banana Pro)",
+    icon: ImagePlus,
+    template: buildNanoBananaProThumbnailPrompt({ variantCount: 1, includeText: true }),
+  },
+  {
+    label: "2 A/B Thumbnails (Pro)",
+    icon: Sparkles,
+    template: buildNanoBananaProThumbnailPrompt({ variantCount: 2, includeText: true }),
+  },
+  {
+    label: "New 16:9 Story Script",
+    icon: FileText,
+    template: "Write a high-retention 10–12 minute 16:9 Hindi moral story script (Opening Disclaimer + Dedicated Zero-Narrator Viral Hook + Scene 01..15 x 8s Parts, script only — 0 credits) on the topic: ",
+  },
+  {
+    label: "Generate Stage 2 Sheets (Free)",
+    icon: Film,
+    template: "Generate Stage 1 (script.md, bible.json, production_manifest.json) and Stage 2 FREE Nano Banana 2.1 character sheets, environment plates, and scene start-frame images with permanent qa/ contact sheets — then PAUSE at Stage 3 for my review before any paid video credits.",
+  },
+];
+
+const FLOW_ANALYZER_QUICK_PROMPTS = [
+  {
+    label: "New 16:9 Story Script",
+    icon: FileText,
+    template: "Write a 10–12 minute 16:9 Hindi story script (Opening Disclaimer + 3 Viral Cold-Open Hook Options locking a Zero-Narrator Viral Hook + Scene 01..15 sequential 8s parts, Pure Devanagari Hindi) on the topic: ",
+  },
+  {
+    label: "Upgrade Viral Hook",
+    icon: Sparkles,
+    template: "Give me 3 scroll-stopping 16-second zero-narrator viral cold-open hooks (character voice + dramatic conflict) for our current story:\n",
+  },
+  {
+    label: "Thumbnail Hooks & Titles",
+    icon: ImagePlus,
+    template: "Suggest 5 high-CTR YouTube titles and 3–4 word bold Hindi thumbnail hook texts for our current 16:9 story (0 credits):\n",
   },
 ];
 
@@ -1135,6 +1180,7 @@ export function ChatsPanel({
   const [fullViewMessage, setFullViewMessage] = useState<ChatMessageDto | null>(null);
   const [lightboxImage, setLightboxImage] = useState<ExtractedMediaItem | null>(null);
   const [showQuickPrompts, setShowQuickPrompts] = useState(false);
+  const [thumbModalSignal, setThumbModalSignal] = useState(0);
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [activeVoiceCfg, setActiveVoiceCfg] = useState<ElevenLabsVoiceConfigDto | null>(null);
@@ -1773,17 +1819,19 @@ export function ChatsPanel({
     }
   }
 
-  async function submitPrompt() {
+  async function submitPrompt(overrideText?: string) {
+    const rawText = typeof overrideText === "string" ? overrideText : promptInput;
+    const useOverride = typeof overrideText === "string";
     if (
       !selected ||
-      (!promptInput.trim() && pendingFiles.length === 0) ||
+      (!rawText.trim() && (useOverride || pendingFiles.length === 0)) ||
       sending
     ) {
       return;
     }
     const wasAlreadyWorking = isStreamingHere;
-    const text = promptInput.trim();
-    const filesToSend = [...pendingFiles];
+    const text = rawText.trim();
+    const filesToSend = useOverride ? [] : [...pendingFiles];
     setSending(true);
     setError(null);
     try {
@@ -1801,11 +1849,13 @@ export function ChatsPanel({
         text,
         uploadedRefs
       );
-      setPromptInput("");
-      filesToSend.forEach((f) => {
-        if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
-      });
-      setPendingFiles([]);
+      if (!useOverride) {
+        setPromptInput("");
+        filesToSend.forEach((f) => {
+          if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
+        });
+        setPendingFiles([]);
+      }
       setAwaitingReply(true);
       const sentConvId = selected.id;
       setConversations((prev) =>
@@ -2063,7 +2113,13 @@ export function ChatsPanel({
       selected.chatType === "ANALYZE" || selected.chatType === "FLOW_ANALYZE";
     const isPromptEngTab =
       selected.chatType === "PROMPT_ENGINEER" || selected.chatType === "FLOW_PROMPT";
-    const activeQuickPrompts = isAnalyzeTab ? ANALYZER_QUICK_PROMPTS : QUICK_PROMPTS;
+    const activeQuickPrompts = isFlowMode
+      ? isAnalyzeTab
+        ? FLOW_ANALYZER_QUICK_PROMPTS
+        : FLOW_QUICK_PROMPTS
+      : isAnalyzeTab
+      ? ANALYZER_QUICK_PROMPTS
+      : QUICK_PROMPTS;
     const activeChannelUser =
       adminUsers.find((u) => u.id === (selected.userId || viewingUserId || user?.id)) || user;
     const isViewingOtherChannel = Boolean(
@@ -2377,6 +2433,11 @@ export function ChatsPanel({
             isStreamingHere ||
             Boolean(videoConv && isConversationRunning(videoConv))
           }
+          canSendNow={pcOnline && !sending}
+          openThumbModalSignal={thumbModalSignal}
+          onSendPrompt={(promptText) => {
+            void submitPrompt(promptText);
+          }}
           onQuickPrompt={(promptText, noticeText) => {
             setPromptInput(promptText);
             setHandoffNotice(noticeText);
@@ -2943,12 +3004,41 @@ export function ChatsPanel({
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">Prompts</span>
                 </button>
+                {isFlowMode && !isAnalyzeTab && (
+                  <button
+                    type="button"
+                    disabled={!pcOnline || sending}
+                    onClick={() => {
+                      if (activeFlowProgress) {
+                        setThumbModalSignal((n) => n + 1);
+                      } else {
+                        setPromptInput(
+                          buildNanoBananaProThumbnailPrompt({
+                            variantCount: 1,
+                            includeText: true,
+                          })
+                        );
+                        setHandoffNotice(
+                          "Loaded Nano Banana Pro YouTube Thumbnail prompt — review or tap Send!"
+                        );
+                        setTimeout(() => setHandoffNotice(null), 5000);
+                        setTimeout(() => textareaRef.current?.focus(), 60);
+                      }
+                    }}
+                    title="Generate High-CTR YouTube Thumbnail using Nano Banana Pro ONLY"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-500/45 bg-gradient-to-r from-fuchsia-500/15 to-amber-500/15 px-2 text-[11px] font-semibold text-amber-200 transition hover:brightness-110 disabled:opacity-40"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <span className="hidden sm:inline">Thumbnail (Pro)</span>
+                    <span className="sm:hidden">Thumb</span>
+                  </button>
+                )}
                 {isFlowMode && (
                   <button
                     type="button"
                     onClick={() => setFlowModalOpen(true)}
                     title="Choose Google Flow Video Model (Veo 3.1-Lite / Omni 1.1 / Omni 1.2), Image-to-Video & Audio Mode (Images FREE)"
-                    className="inline-flex h-8 min-w-0 flex-1 max-w-[220px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 text-[11px] font-semibold text-fuchsia-200 transition hover:border-fuchsia-400/70 hover:bg-fuchsia-500/25 sm:max-w-[260px]"
+                    className="inline-flex h-8 min-w-0 flex-1 max-w-[200px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 text-[11px] font-semibold text-fuchsia-200 transition hover:border-fuchsia-400/70 hover:bg-fuchsia-500/25 sm:max-w-[240px]"
                   >
                     <Sparkles className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
                     <span className="min-w-0 flex-1 truncate text-left">

@@ -15,6 +15,7 @@ test("classifyStoryAssetSubPath organizes all story assets into clean per-video 
   assert.equal(classifyStoryAssetSubPath("bible.json"), "05_Script_&_Bible");
   assert.equal(classifyStoryAssetSubPath("production_manifest.json"), "05_Script_&_Bible");
   assert.equal(classifyStoryAssetSubPath("final/Brainora_Thumbnail_16x9.jpg"), "06_Final_Video");
+  assert.equal(classifyStoryAssetSubPath("thumbnails/Rivaansh_Katha_World_Thumbnail_Pro_16x9.jpg"), "06_Final_Video");
 
   // Non-deliverable/temp/dot files must be ignored
   assert.equal(classifyStoryAssetSubPath(".drive-sync-state.json"), null);

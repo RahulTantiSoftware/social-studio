@@ -96,8 +96,8 @@ export function classifyStoryAssetSubPath(relPathFromStoryDir) {
     return "04_Start_Frames";
   }
 
-  if (topDir === "final" || topDir === "output") {
-    // Upload custom thumbnails / posters inside final/ or output/ alongside the final .mp4 in 06_Final_Video
+  if (topDir === "final" || topDir === "output" || topDir === "thumbnails") {
+    // Upload custom thumbnails / posters inside final/, thumbnails/, or output/ alongside the final .mp4 in 06_Final_Video
     if (IMAGE_EXT_RE.test(lowerFile)) return "06_Final_Video";
     return null;
   }
@@ -174,7 +174,7 @@ async function collectStoryAssets(storyDir) {
   }
 
   // Organized subdirectories
-  for (const dirName of ["ingredients", "qa", "final"]) {
+  for (const dirName of ["ingredients", "qa", "thumbnails", "final"]) {
     const subDir = path.join(storyDir, dirName);
     let entries;
     try {

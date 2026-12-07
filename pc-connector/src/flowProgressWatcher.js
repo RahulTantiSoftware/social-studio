@@ -40,16 +40,24 @@ function statMtimeMsSafe(filePath) {
  * eliminating hundreds of redundant 9p/NTFS existsSync/statSync calls on missing parts.
  */
 function indexDirFiles(dirPath) {
-  const byLowerName = new Map(); // lower filename -> { name, absPath, mtimeMs }
-  const byBaseNoExt = new Map(); // lower basename without ext -> { name, absPath, mtimeMs }
+  const byLowerName = new Map(); // lower filename -> { name, absPath, mtimeMs, size }
+  const byBaseNoExt = new Map(); // lower basename without ext -> { name, absPath, mtimeMs, size }
   const entries = [];
   if (!dirPath) return { byLowerName, byBaseNoExt, entries };
   try {
     for (const dirent of fs.readdirSync(dirPath, { withFileTypes: true })) {
       if (!dirent.isFile()) continue;
       const absPath = path.join(dirPath, dirent.name);
-      const mtimeMs = statMtimeMsSafe(absPath);
-      const info = { name: dirent.name, absPath, mtimeMs };
+      let mtimeMs = 0;
+      let size = 0;
+      try {
+        const st = fs.statSync(absPath);
+        mtimeMs = Math.floor(st.mtimeMs);
+        size = Number(st.size || 0);
+      } catch {
+        // ignore vanish
+      }
+      const info = { name: dirent.name, absPath, mtimeMs, size };
       entries.push(info);
       const lower = dirent.name.toLowerCase();
       byLowerName.set(lower, info);
@@ -209,10 +217,12 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
   const qaDir = path.join(manifestDir, "qa");
   const clipsDir = path.join(manifestDir, "clips");
   const audioDir = path.join(manifestDir, "audio");
+  const finalDir = path.join(manifestDir, "final");
+  const thumbnailsDir = path.join(manifestDir, "thumbnails");
   const driveStatePath = path.join(manifestDir, ".drive-sync-state.json");
   const driveStateMtimeMs = statMtimeMsSafe(driveStatePath);
 
-  // Fast 6-stat mtime fingerprint check: returns cached snapshot in ~5ms on WSL2 9p if nothing changed!
+  // Fast mtime fingerprint check: returns cached snapshot in ~5ms on WSL2 9p if nothing changed!
   const baseId = String(flowConversationId || "").replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "");
   const snapCacheKey = `${scope}::${cwd}`;
   const fingerprint = [
@@ -223,6 +233,8 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     statMtimeMsSafe(qaDir),
     statMtimeMsSafe(clipsDir),
     statMtimeMsSafe(audioDir),
+    statMtimeMsSafe(finalDir),
+    statMtimeMsSafe(thumbnailsDir),
     driveStateMtimeMs,
     isTurnRunning ? "1" : "0",
     baseId,
@@ -257,6 +269,8 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
   const qaIdx = indexDirFiles(qaDir);
   const clipsIdx = indexDirFiles(clipsDir);
   const audioIdx = indexDirFiles(audioDir);
+  const finalIdx = indexDirFiles(finalDir);
+  const thumbnailsIdx = indexDirFiles(thumbnailsDir);
 
   const toRelNoStat = (absPath) => {
     if (!absPath || !cwd) return "";
@@ -501,6 +515,121 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     const order = { characters_env: 0, scene_starts: 1, scene_videos: 2, other: 3 };
     return (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || a.id.localeCompare(b.id);
   });
+
+  // Discover high-CTR YouTube Thumbnails (manifest.custom_thumbnail, manifest.thumbnails[], final/*.jpg|png|webp, thumbnails/*)
+  const normalizeThumbModel = (rawModel, fallbackPath = "") => {
+    const raw = String(rawModel || "").trim();
+    const combined = `${raw} ${fallbackPath}`.toLowerCase();
+    if (/nano[\s_-]*banana[\s_-]*pro|nb[\s_-]*pro/i.test(combined)) return "Nano Banana Pro";
+    if (/nano[\s_-]*banana[\s_-]*2[._-]?1|nb21/i.test(combined)) return "Nano Banana 2.1";
+    if (/nano[\s_-]*banana[\s_-]*lite/i.test(combined)) return "Nano Banana Lite";
+    return raw || "";
+  };
+
+  const thumbnails = [];
+  const seenThumbRelPaths = new Map(); // lower relPath -> index in thumbnails
+  const registerThumbnail = (imgInfo, meta = {}) => {
+    if (!imgInfo || !imgInfo.absPath) return;
+    if (!/\.(jpg|jpeg|png|webp)$/i.test(imgInfo.name || imgInfo.absPath)) return;
+    const relPath = toRelNoStat(imgInfo.absPath);
+    if (!relPath) return;
+    const key = relPath.toLowerCase();
+    const detectedModel = normalizeThumbModel(
+      meta.imageModel || meta.image_model_ui_label || meta.image_model || meta.model,
+      `${imgInfo.name} ${meta.base_art || meta.baseArt || ""}`
+    );
+    const titleFallback = imgInfo.name
+      .replace(/\.[^.]+$/, "")
+      .replace(/[_-]+/g, " ")
+      .trim();
+    const item = {
+      id: meta.id || imgInfo.name.replace(/\.[^.]+$/, ""),
+      title: String(meta.title || meta.title_hi_on_thumbnail || titleFallback),
+      fileName: imgInfo.name,
+      relPath,
+      mtimeMs: imgInfo.mtimeMs || statMtimeMsSafe(imgInfo.absPath) || null,
+      sizeBytes: Number(imgInfo.size || (meta.size_kb ? Math.round(Number(meta.size_kb) * 1024) : 0)) || null,
+      driveFileId: lookupDriveFileId(imgInfo.absPath),
+      imageModel: detectedModel || "",
+      resolution: String(meta.resolution || ""),
+      titleOnThumbnail: String(meta.title_hi_on_thumbnail || meta.titleOnThumbnail || ""),
+      youtubeVideoId: String(meta.youtube_video_id || meta.youtubeVideoId || ""),
+      qaPassed: Boolean(meta.qa_passed ?? meta.qaPassed ?? true),
+      isPrimary: Boolean(meta.isPrimary),
+    };
+    if (seenThumbRelPaths.has(key)) {
+      const idx = seenThumbRelPaths.get(key);
+      const prev = thumbnails[idx];
+      thumbnails[idx] = {
+        ...prev,
+        ...item,
+        imageModel: item.imageModel || prev.imageModel,
+        resolution: item.resolution || prev.resolution,
+        titleOnThumbnail: item.titleOnThumbnail || prev.titleOnThumbnail,
+        youtubeVideoId: item.youtubeVideoId || prev.youtubeVideoId,
+        driveFileId: item.driveFileId || prev.driveFileId,
+        isPrimary: Boolean(prev.isPrimary || item.isPrimary),
+      };
+      return;
+    }
+    seenThumbRelPaths.set(key, thumbnails.length);
+    thumbnails.push(item);
+  };
+
+  const resolveThumbnailFile = (rawPath) => {
+    const raw = String(rawPath || "").trim();
+    if (!raw) return null;
+    const baseLower = path.basename(raw).toLowerCase();
+    if (finalIdx.byLowerName.has(baseLower)) return finalIdx.byLowerName.get(baseLower);
+    if (thumbnailsIdx.byLowerName.has(baseLower)) return thumbnailsIdx.byLowerName.get(baseLower);
+    if (ingredientsIdx.byLowerName.has(baseLower)) return ingredientsIdx.byLowerName.get(baseLower);
+    if (qaIdx.byLowerName.has(baseLower)) return qaIdx.byLowerName.get(baseLower);
+    const candidate = path.isAbsolute(raw) ? raw : path.resolve(manifestDir, raw);
+    try {
+      const st = fs.statSync(candidate);
+      if (st.isFile()) {
+        return {
+          name: path.basename(candidate),
+          absPath: candidate,
+          mtimeMs: Math.floor(st.mtimeMs),
+          size: Number(st.size || 0),
+        };
+      }
+    } catch {
+      // missing
+    }
+    return null;
+  };
+
+  if (manifest.custom_thumbnail && typeof manifest.custom_thumbnail === "object") {
+    const ct = manifest.custom_thumbnail;
+    const info = resolveThumbnailFile(ct.file || ct.path || ct.relPath);
+    if (info) {
+      registerThumbnail(info, { ...ct, isPrimary: true });
+    }
+  }
+  if (Array.isArray(manifest.thumbnails)) {
+    for (const th of manifest.thumbnails) {
+      if (!th || typeof th !== "object") continue;
+      const info = resolveThumbnailFile(th.file || th.path || th.relPath);
+      if (info) {
+        registerThumbnail(info, th);
+      }
+    }
+  }
+  // Auto-discover any thumbnail/poster images saved inside final/ or thumbnails/
+  for (const idxDir of [finalIdx, thumbnailsIdx]) {
+    for (const info of idxDir.entries) {
+      if (!/\.(jpg|jpeg|png|webp)$/i.test(info.name)) continue;
+      registerThumbnail(info, {});
+    }
+  }
+  // Newest thumbnail always surfaces first so newly generated Nano Banana Pro thumbnails show up front immediately!
+  thumbnails.sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0) || (b.isPrimary ? 1 : 0) - (a.isPrimary ? 1 : 0));
+  if (thumbnails.length > 0) {
+    thumbnails[0].isPrimary = true;
+  }
+  const primaryThumbnail = thumbnails[0] || null;
 
   // Normalize scenes -> parts hierarchy
   const rawScenes = manifest.scenes;
@@ -778,6 +907,7 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     characters.filter((c) => Boolean(c.imageRelPath)).length +
     environments.filter((e) => Boolean(e.imageRelPath)).length +
     qaSheets.length +
+    thumbnails.length +
     startFramesDone;
 
   const persistedDriveSync = driveState?.videoFolderUrl
@@ -918,6 +1048,8 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     characters,
     environments,
     qaSheets,
+    thumbnails,
+    primaryThumbnail,
     assetCount,
     driveSyncedCount: driveFilesByStoryRel.size,
     driveSync: persistedDriveSync,
@@ -974,7 +1106,7 @@ export function scanLinkedFlowProgress(
     const snapshot = buildFlowProgressSnapshot(cwd, targetConvForBusy, busy, scope);
     if (!snapshot) continue;
 
-    const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.assetCount}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}`;
+    const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.assetCount}|${snapshot.thumbnails?.length || 0}|${snapshot.primaryThumbnail?.mtimeMs || 0}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}`;
     if (lastSignatureByConv.get(seenKey) === sig) continue;
     lastSignatureByConv.set(seenKey, sig);
 

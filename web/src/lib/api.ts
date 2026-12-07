@@ -402,6 +402,22 @@ export interface FlowProgressQaSheetDto {
   kind: "characters_env" | "scene_starts" | "scene_videos" | "other" | string;
 }
 
+export interface FlowProgressThumbnailDto {
+  id: string;
+  title: string;
+  fileName: string;
+  relPath: string;
+  mtimeMs?: number | null;
+  sizeBytes?: number | null;
+  driveFileId?: string | null;
+  imageModel?: string;
+  resolution?: string;
+  titleOnThumbnail?: string;
+  youtubeVideoId?: string;
+  qaPassed?: boolean;
+  isPrimary?: boolean;
+}
+
 export interface FlowDriveSyncStatusDto {
   videoFolderName?: string | null;
   videoFolderUrl?: string | null;
@@ -438,6 +454,8 @@ export interface FlowProgressSnapshotDto {
   characters: FlowProgressCharacterDto[];
   environments: FlowProgressEnvironmentDto[];
   qaSheets?: FlowProgressQaSheetDto[];
+  thumbnails?: FlowProgressThumbnailDto[];
+  primaryThumbnail?: FlowProgressThumbnailDto | null;
   assetCount?: number;
   steps: FlowProgressStepDto[];
   scenes: FlowProgressSceneDto[];

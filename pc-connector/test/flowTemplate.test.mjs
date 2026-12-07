@@ -31,8 +31,10 @@ test("buildProductionFlowAgentsMd produces style-agnostic, brand-locked universa
   assert.match(md, /Zone 3.*Untouched Full Story/i);
   assert.match(md, /Closing End-Card/i);
 
-  // 4-Stage Pipeline, Nano Banana 2.1, Dual-Tab Batching, sXX_pYY renaming, QA & LUFS broadcast specs
+  // 4-Stage Pipeline, Nano Banana 2.1 (Stage 2), Nano Banana Pro (Thumbnails ONLY), Dual-Tab Batching, sXX_pYY renaming, QA & LUFS broadcast specs
   assert.match(md, /Nano Banana 2\.1/);
+  assert.match(md, /Nano Banana Pro/);
+  assert.match(md, /YouTube Thumbnails ONLY/i);
   assert.match(md, /7-Point Character, Word-by-Word & Rich World Density Checklist/);
   assert.match(md, /Dual-Tab Parallel Google Flow Agent Side-Panel Video Batching/);
   assert.match(md, /sXX_pYY/);
