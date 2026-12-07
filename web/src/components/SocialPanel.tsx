@@ -69,6 +69,8 @@ function PlatformIcon({ platform }: { platform: SocialPlatform }) {
 
 export function SocialPanel({
   isAdmin,
+  targetUserId,
+  viewingUserLabel,
   metaPublishingEnabled,
   flowStudioEnabled = false,
   initialStudio = "MOTION",
@@ -77,6 +79,8 @@ export function SocialPanel({
   onPickComplete,
 }: {
   isAdmin: boolean;
+  targetUserId?: string;
+  viewingUserLabel?: string;
   metaPublishingEnabled?: boolean;
   flowStudioEnabled?: boolean;
   initialStudio?: StudioScope;
@@ -84,6 +88,7 @@ export function SocialPanel({
   pendingPickId?: string | null;
   onPickComplete?: (connectedName?: string) => void;
 }) {
+  const isViewingAnotherUser = Boolean(targetUserId);
   const canUseMeta = metaPublishingEnabled ?? isAdmin;
   const [activeStudio, setActiveStudio] = useState<StudioScope>(
     flowStudioEnabled && initialStudio === "FLOW" ? "FLOW" : "MOTION"
@@ -131,7 +136,7 @@ export function SocialPanel({
     try {
       const [p, a] = await Promise.all([
         socialApi.providers(),
-        socialApi.accounts(),
+        socialApi.accounts(undefined, targetUserId),
       ]);
       setProviders(p);
       setAccounts(a);
@@ -157,8 +162,10 @@ export function SocialPanel({
   }
 
   useEffect(() => {
+    setMetaSummaries({});
     loadAll();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetUserId]);
 
   useEffect(() => {
     const metaAccs = accounts.filter(
@@ -240,6 +247,13 @@ export function SocialPanel({
 
   return (
     <div className="space-y-5 overflow-x-hidden">
+      {isViewingAnotherUser && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+          Viewing connected social &amp; Google Drive accounts for{" "}
+          <strong className="text-white">{viewingUserLabel || "selected user"}</strong>.
+          To connect new OAuth accounts, the creator signs in from their own session.
+        </div>
+      )}
       {oauthNotice && (
         <div
           className={`break-words [overflow-wrap:anywhere] rounded-xl border px-3 py-2.5 text-xs ${
@@ -390,8 +404,13 @@ export function SocialPanel({
                 ) : (
                   <button
                     onClick={() => handleOAuthConnect(p.platform)}
-                    disabled={connecting === p.platform}
-                    className={`inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:opacity-50 sm:w-auto ${
+                    disabled={connecting === p.platform || isViewingAnotherUser}
+                    title={
+                      isViewingAnotherUser
+                        ? "Creator must sign in with their own account to connect OAuth"
+                        : undefined
+                    }
+                    className={`inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto ${
                       isConnected
                         ? "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                         : "bg-indigo-600 text-white hover:bg-indigo-500"

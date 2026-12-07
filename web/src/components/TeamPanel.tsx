@@ -28,6 +28,7 @@ import {
   X,
   RotateCcw,
   Zap,
+  Eye,
 } from "lucide-react";
 
 const MODEL_OPTIONS: { value: string; label: string }[] = [
@@ -47,10 +48,14 @@ const MODEL_OPTIONS: { value: string; label: string }[] = [
 
 export function TeamPanel({
   currentUserId,
+  viewingUserId = null,
+  onViewAsUser,
   connectorStatus,
   liveRefreshSignal = 0,
 }: {
   currentUserId: string;
+  viewingUserId?: string | null;
+  onViewAsUser?: (user: UserDto, asUserUi?: boolean) => void;
   connectorStatus: ConnectorStatusDto | null;
   liveRefreshSignal?: number;
 }) {
@@ -804,7 +809,22 @@ export function TeamPanel({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {onViewAsUser && (
+                      <button
+                        type="button"
+                        onClick={() => onViewAsUser(u, true)}
+                        title={`View all tabs (Chats, Videos, Social) as @${u.username}`}
+                        className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                          viewingUserId === u.id
+                            ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                            : "border-sky-500/35 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
+                        }`}
+                      >
+                        <Eye className="h-3.5 w-3.5 shrink-0" />
+                        <span>{viewingUserId === u.id ? "Viewing" : "View"}</span>
+                      </button>
+                    )}
                     {linked && (
                       <button
                         type="button"

@@ -316,12 +316,16 @@ function formatStorageLabel(provider?: string | null): string {
 export function VideosPanel({
   refreshSignal,
   isAdmin = false,
+  targetUserId,
+  viewingUserLabel,
   metaPublishingEnabled,
   preferDirectPublish = false,
   flowStudioEnabled = false,
 }: {
   refreshSignal: number;
   isAdmin?: boolean;
+  targetUserId?: string;
+  viewingUserLabel?: string;
   metaPublishingEnabled?: boolean;
   preferDirectPublish?: boolean;
   flowStudioEnabled?: boolean;
@@ -463,8 +467,9 @@ export function VideosPanel({
       }
 
       // Desktop / unsupported browser fallback: direct download + copied caption
+      const downloadHref = resolveDownloadUrl(v.videoUrl) || url;
       const link = document.createElement("a");
-      link.href = url;
+      link.href = downloadHref;
       link.download = v.fileName || (isLong ? "video.mp4" : "reel.mp4");
       document.body.appendChild(link);
       link.click();
@@ -491,7 +496,8 @@ export function VideosPanel({
     setChatNotice(null);
     try {
       const res = await mediaApi.syncDrive(
-        flowStudioEnabled ? effectiveStudio : undefined
+        flowStudioEnabled ? effectiveStudio : undefined,
+        targetUserId
       );
       if (Array.isArray(res.videos)) {
         setVideos(res.videos);
@@ -517,10 +523,10 @@ export function VideosPanel({
     setError(null);
     try {
       const [stRes, listRes, accsRes, jobRes] = await Promise.allSettled([
-        mediaApi.storageStatus(flowStudioEnabled ? targetScope : undefined),
-        mediaApi.list(),
-        socialApi.accounts(),
-        publishApi.listJobs(),
+        mediaApi.storageStatus(flowStudioEnabled ? targetScope : undefined, targetUserId),
+        mediaApi.list(undefined, targetUserId),
+        socialApi.accounts(undefined, targetUserId),
+        publishApi.listJobs(targetUserId),
       ]);
       if (stRes.status === "fulfilled") setStorage(stRes.value);
       if (listRes.status === "fulfilled") {
@@ -543,6 +549,14 @@ export function VideosPanel({
   }
 
   useEffect(() => {
+    setPlayingVideo(null);
+    setPublishingVideo(null);
+    setChatNotice(null);
+    loadAll(false, effectiveStudio);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetUserId]);
+
+  useEffect(() => {
     loadAll(videos.length > 0 && refreshSignal > 0, effectiveStudio);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal, effectiveStudio, flowStudioEnabled]);
@@ -562,12 +576,12 @@ export function VideosPanel({
     if (!hasActivePublishJobs) return;
     const timer = setInterval(() => {
       publishApi
-        .listJobs()
+        .listJobs(targetUserId)
         .then((nextJobs) => setJobs(nextJobs))
         .catch(() => {});
     }, 4000);
     return () => clearInterval(timer);
-  }, [hasActivePublishJobs]);
+  }, [hasActivePublishJobs, targetUserId]);
 
   const motionVideosCount = useMemo(
     () => videos.filter((v) => (v.studioScope === "FLOW" ? "FLOW" : "MOTION") === "MOTION").length,
@@ -821,7 +835,8 @@ export function VideosPanel({
     try {
       const res = await mediaApi.cleanDrive(
         keepLatest,
-        flowStudioEnabled ? effectiveStudio : undefined
+        flowStudioEnabled ? effectiveStudio : undefined,
+        targetUserId
       );
       if (res.storage) setStorage(res.storage);
       setCleanModalOpen(false);
@@ -849,6 +864,18 @@ export function VideosPanel({
       const sep = url.includes("?") ? "&" : "?";
       return `${API_BASE}${url}${
         token ? `${sep}access_token=${encodeURIComponent(token)}` : ""
+      }`;
+    }
+    return url;
+  }
+
+  function resolveDownloadUrl(url: string | null | undefined) {
+    if (!url) return undefined;
+    if (url.startsWith("/api/")) {
+      const token = getToken();
+      const sep = url.includes("?") ? "&" : "?";
+      return `${API_BASE}${url}${sep}download=1${
+        token ? `&access_token=${encodeURIComponent(token)}` : ""
       }`;
     }
     return url;
@@ -1022,6 +1049,13 @@ export function VideosPanel({
         className="hidden"
         onChange={handleThumbnailFilePicked}
       />
+      {targetUserId && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+          Viewing video library for{" "}
+          <strong className="text-white">{viewingUserLabel || "selected user"}</strong> — tap{" "}
+          <strong>Download</strong> on any video to save the MP4 directly.
+        </div>
+      )}
       {/* Dual-Studio Video Library Tabs (Shown ONLY when Google Flow Studio is enabled) */}
       {flowStudioEnabled && (
         <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5">
@@ -1394,7 +1428,7 @@ export function VideosPanel({
                 )}
                 {latestVideo.videoUrl && (
                   <a
-                    href={resolveMediaUrl(latestVideo.videoUrl)}
+                    href={resolveDownloadUrl(latestVideo.videoUrl)}
                     download={latestVideo.fileName}
                     onClick={(e) => e.stopPropagation()}
                     title="Download video MP4"
@@ -1533,10 +1567,10 @@ export function VideosPanel({
                       <div className="flex items-center gap-2">
                         {v.videoUrl && (
                           <a
-                            href={resolveMediaUrl(v.videoUrl)}
+                            href={resolveDownloadUrl(v.videoUrl)}
                             download={v.fileName}
                             onClick={(e) => e.stopPropagation()}
-                            title="Download video to upload on Facebook / Instagram"
+                            title="Download video MP4"
                             className="inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20"
                           >
                             <Download className="h-3.5 w-3.5 shrink-0" />
@@ -1649,17 +1683,35 @@ export function VideosPanel({
                   </button>
                 )}
               </div>
-              {playingVideo.driveUrl && (
-                <a
-                  href={playingVideo.driveUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
-                >
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                  <span>Open in Drive</span>
-                </a>
-              )}
+              <div
+                className={`grid gap-2 ${
+                  playingVideo.videoUrl && playingVideo.driveUrl
+                    ? "grid-cols-2"
+                    : "grid-cols-1"
+                }`}
+              >
+                {playingVideo.videoUrl && (
+                  <a
+                    href={resolveDownloadUrl(playingVideo.videoUrl)}
+                    download={playingVideo.fileName}
+                    className="inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/20"
+                  >
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    <span>Download MP4</span>
+                  </a>
+                )}
+                {playingVideo.driveUrl && (
+                  <a
+                    href={playingVideo.driveUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                    <span>Open in Drive</span>
+                  </a>
+                )}
+              </div>
             </div>
           </div>
         </div>

@@ -531,6 +531,29 @@ function buildVideoStreamUrls(
   return urls;
 }
 
+function buildVideoDownloadUrl(
+  mediaAssetId?: string | null,
+  driveFileId?: string | null,
+  ownerUserId?: string | null,
+  fileName?: string | null
+): string | undefined {
+  if (mediaAssetId) {
+    return buildAuthenticatedMediaUrl(
+      `/api/media/${encodeURIComponent(mediaAssetId)}/stream?download=1`
+    );
+  }
+  if (driveFileId) {
+    const qs = new URLSearchParams();
+    qs.set("download", "1");
+    if (ownerUserId) qs.set("userId", ownerUserId);
+    if (fileName && fileName !== "Video Preview") qs.set("fileName", fileName);
+    return buildAuthenticatedMediaUrl(
+      `/api/media/drive/${encodeURIComponent(driveFileId)}/stream?${qs.toString()}`
+    );
+  }
+  return undefined;
+}
+
 function extractChatMedia(
   content: string,
   mediaAssetId?: string | null,
@@ -601,15 +624,17 @@ function extractChatMedia(
         });
       } else {
         const vidName = nearby.match(/([\w.-]+\.mp4)/i);
+        const resolvedName = vidName ? vidName[1] : "Video Preview";
         pushUnique({
           kind: "video",
           url: rawUrl,
           previewUrl: `https://drive.google.com/file/d/${id}/preview`,
           streamUrls: buildVideoStreamUrls(mediaAssetId, id, ownerUserId),
+          downloadUrl: buildVideoDownloadUrl(mediaAssetId, id, ownerUserId, resolvedName),
           posterUrl: mediaAssetId
             ? buildAuthenticatedMediaUrl(`/api/media/${encodeURIComponent(mediaAssetId)}/thumb`)
             : undefined,
-          fileName: vidName ? vidName[1] : "Video Preview",
+          fileName: resolvedName,
           isDrive: true,
           driveFileId: id,
           mediaAssetId: mediaAssetId || undefined,
@@ -634,6 +659,7 @@ function extractChatMedia(
         url: rawUrl,
         previewUrl: rawUrl,
         streamUrls: [rawUrl],
+        downloadUrl: rawUrl,
         fileName: cleanName,
       });
     }
@@ -642,14 +668,16 @@ function extractChatMedia(
   // 3. Fallback: message has an attached mediaAssetId even without a Drive URL in the text
   if (mediaAssetId && !items.some((it) => it.kind === "video")) {
     const vidName = (content || "").match(/([\w.-]+\.mp4)/i);
+    const resolvedName = vidName ? vidName[1] : "Video Preview";
     const streamUrls = buildVideoStreamUrls(mediaAssetId, null, ownerUserId);
     pushUnique({
       kind: "video",
       url: streamUrls[0] || "",
       previewUrl: streamUrls[0] || "",
       streamUrls,
+      downloadUrl: buildVideoDownloadUrl(mediaAssetId, null, ownerUserId, resolvedName),
       posterUrl: buildAuthenticatedMediaUrl(`/api/media/${encodeURIComponent(mediaAssetId)}/thumb`),
-      fileName: vidName ? vidName[1] : "Video Preview",
+      fileName: resolvedName,
       mediaAssetId,
     });
   }
@@ -898,6 +926,9 @@ function ChatVideoPlayerCard({ item }: { item: ExtractedMediaItem }) {
 
   const activeStreamUrl = streamUrls[sourceIdx] || null;
   const hasExternalLink = Boolean(item.url && /^https?:\/\//i.test(item.url));
+  const downloadHref = item.downloadUrl || activeStreamUrl || (hasExternalLink ? item.url : null);
+  const downloadFileName =
+    item.fileName && item.fileName !== "Video Preview" ? item.fileName : "video.mp4";
 
   const handleRetry = () => {
     setSourceIdx(0);
@@ -975,9 +1006,6 @@ function ChatVideoPlayerCard({ item }: { item: ExtractedMediaItem }) {
           autoPlay
           playsInline
           preload="auto"
-          controlsList="nodownload"
-          disablePictureInPicture
-          onContextMenu={(e) => e.preventDefault()}
           onError={() => {
             if (sourceIdx + 1 < streamUrls.length) {
               setSourceIdx((idx) => idx + 1);
@@ -1016,6 +1044,16 @@ function ChatVideoPlayerCard({ item }: { item: ExtractedMediaItem }) {
                 <span>Drive Embed</span>
               </button>
             )}
+            {downloadHref && (
+              <a
+                href={downloadHref}
+                download={downloadFileName}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25"
+              >
+                <Download className="h-3 w-3" />
+                <span>Download</span>
+              </a>
+            )}
             {hasExternalLink && (
               <a
                 href={item.url}
@@ -1035,17 +1073,30 @@ function ChatVideoPlayerCard({ item }: { item: ExtractedMediaItem }) {
           <Film className="h-3 w-3 shrink-0 text-indigo-400" />
           <span className="truncate">{item.fileName}</span>
         </span>
-        {hasExternalLink && (
-          <a
-            href={item.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-medium text-indigo-300 transition hover:border-indigo-500/50 hover:text-indigo-200"
-          >
-            <ExternalLink className="h-2.5 w-2.5" />
-            <span>Open</span>
-          </a>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {downloadHref && (
+            <a
+              href={downloadHref}
+              download={downloadFileName}
+              title="Download video MP4"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 font-semibold text-sky-200 transition hover:bg-sky-500/25 hover:text-white"
+            >
+              <Download className="h-2.5 w-2.5 shrink-0" />
+              <span>Download</span>
+            </a>
+          )}
+          {hasExternalLink && (
+            <a
+              href={item.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-medium text-indigo-300 transition hover:border-indigo-500/50 hover:text-indigo-200"
+            >
+              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+              <span>Open</span>
+            </a>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -1118,6 +1169,9 @@ function ChatMediaPreviews({
 
 export function ChatsPanel({
   isAdmin,
+  viewAsUserMode = false,
+  controlledViewingUserId,
+  onViewingUserChange,
   user,
   onUserUpdated,
   onOpenBuyCredits,
@@ -1130,6 +1184,9 @@ export function ChatsPanel({
   refreshSignal = 0,
 }: {
   isAdmin: boolean;
+  viewAsUserMode?: boolean;
+  controlledViewingUserId?: string;
+  onViewingUserChange?: (userId: string) => void;
   user?: UserDto | null;
   onUserUpdated?: (u: UserDto) => void;
   onOpenBuyCredits?: () => void;
@@ -1147,13 +1204,15 @@ export function ChatsPanel({
   sseConnected?: boolean;
   refreshSignal?: number;
 }) {
+  const showAdminUi = isAdmin && !viewAsUserMode;
+  const initialUid = controlledViewingUserId || user?.id || "";
   const [selectedPlan, setSelectedPlan] = useState<"STARTER" | "PRO" | "STUDIO">("PRO");
   const [subContact, setSubContact] = useState(user?.contactInfo || "");
   const [submittingSub, setSubmittingSub] = useState(false);
   const [checkingSub, setCheckingSub] = useState(false);
   const [subNotice, setSubNotice] = useState<string | null>(null);
   const [adminUsers, setAdminUsers] = useState<UserDto[]>([]);
-  const [viewingUserId, setViewingUserId] = useState<string>(user?.id || "");
+  const [viewingUserId, setViewingUserId] = useState<string>(initialUid);
   const [conversations, setConversations] = useState<ConversationDto[]>([]);
   const [selected, setSelected] = useState<ConversationDto | null>(null);
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
@@ -1210,16 +1269,43 @@ export function ChatsPanel({
 
   useEffect(() => {
     authApi
-      .getFlowConfig()
+      .getFlowConfig(voiceTargetUserId)
       .then((res) => setFlowConfig(res))
       .catch(() => {});
-  }, [user?.id]);
+  }, [user?.id, voiceTargetUserId]);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeConvIdRef = useRef<string | null>(null);
-  const viewingUserIdRef = useRef<string>(user?.id || "");
+  const viewingUserIdRef = useRef<string>(initialUid);
+
+  useEffect(() => {
+    if (!isAdmin || !controlledViewingUserId) return;
+    if (viewingUserIdRef.current !== controlledViewingUserId) {
+      viewingUserIdRef.current = controlledViewingUserId;
+      setViewingUserId(controlledViewingUserId);
+      setError(null);
+      loadUserChat("PROMPT_ENGINEER", controlledViewingUserId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, controlledViewingUserId]);
+
+  useEffect(() => {
+    if (!viewAsUserMode || !selected) return;
+    const inFlow = Boolean(selected.chatType?.startsWith("FLOW_"));
+    const isAlreadyFrontDoor =
+      selected.chatType === "PROMPT_ENGINEER" || selected.chatType === "FLOW_PROMPT";
+    if (!isAlreadyFrontDoor) {
+      const targetHub = conversations.find((c) =>
+        inFlow ? c.chatType === "FLOW_PROMPT" : c.chatType === "PROMPT_ENGINEER"
+      );
+      if (targetHub) {
+        openConversation(targetHub, targetHub.userId);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewAsUserMode]);
 
   const selectedStream = selected ? streamsByConv[selected.id] ?? null : null;
 
@@ -2104,7 +2190,7 @@ export function ChatsPanel({
     const analyzeConv = isFlowMode
       ? flowAnalyzeConv
       : conversations.find((c) => c.chatType === "ANALYZE") || null;
-    const promptEngConv = isAdmin
+    const promptEngConv = showAdminUi
       ? isFlowMode
         ? flowPromptConv
         : motionPromptConv
@@ -2136,7 +2222,7 @@ export function ChatsPanel({
       : isAnalyzeTab
       ? "Script & Analyze"
       : "Video Studio";
-    const visibleMessages = isAdmin
+    const visibleMessages = showAdminUi
       ? messages
       : messages.filter((m) => !isLegacyPromptDebugMessage(m));
     const selectedBaseAgyId = (selected.agyConversationId || "").replace(
@@ -2157,7 +2243,7 @@ export function ChatsPanel({
           ? sseFlowProgress
           : fetchedFlowProgress
         : sseFlowProgress || fetchedFlowProgress;
-    const promptRewritesByMsgId = isAdmin
+    const promptRewritesByMsgId = showAdminUi
       ? isPromptEngTab
         ? matchHubRoutedTraces(messages, analyzeTraceMessages, videoTraceMessages)
         : !isAnalyzeTab
@@ -2207,7 +2293,7 @@ export function ChatsPanel({
         )}
 
         {/* Compact Admin-Only Channel & Chat Mode Indicator */}
-        {isAdmin && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab || isFlowMode) && (
+        {showAdminUi && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab || isFlowMode) && (
           <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-indigo-500/25 bg-zinc-900/90 px-3 py-1.5 text-[11px]">
             <div className="flex min-w-0 items-center gap-1.5">
               <span
@@ -2264,6 +2350,7 @@ export function ChatsPanel({
                   onClick={() => {
                     viewingUserIdRef.current = user.id;
                     setViewingUserId(user.id);
+                    onViewingUserChange?.(user.id);
                     loadUserChat("PROMPT_ENGINEER", user.id);
                   }}
                   className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-zinc-700 hover:text-white"
@@ -2276,7 +2363,7 @@ export function ChatsPanel({
         )}
 
         {/* Admin-Only Floating Overlay Rail: Prompt (Top) -> Analyze -> Video -> Channel */}
-        {isAdmin && ((videoConv && analyzeConv) || adminUsers.length > 1) && (
+        {showAdminUi && ((videoConv && analyzeConv) || adminUsers.length > 1) && (
           <div className="pointer-events-none fixed bottom-[184px] right-1.5 z-20 flex flex-col items-center gap-1.5 opacity-85 transition-opacity hover:opacity-100">
             {promptEngConv && (
               <button
@@ -2386,6 +2473,7 @@ export function ChatsPanel({
                             setChannelMenuOpen(false);
                             viewingUserIdRef.current = u.id;
                             setViewingUserId(u.id);
+                            onViewingUserChange?.(u.id);
                             loadUserChat("PROMPT_ENGINEER", u.id);
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11px] transition ${
@@ -2456,16 +2544,16 @@ export function ChatsPanel({
             <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 text-center">
               <Sparkles className="mx-auto mb-2.5 h-7 w-7 text-indigo-400" />
               <div className="text-sm font-semibold text-white">
-                {isAdmin && isPromptEngTab
+                {showAdminUi && isPromptEngTab
                   ? `${activeChannelUser?.channelName || selected.username} — Prompt Hub Ready`
-                  : isAdmin && isAnalyzeTab
+                  : showAdminUi && isAnalyzeTab
                   ? `${activeChannelUser?.channelName || selected.username} — Script & Analyze Ready`
                   : "Ready to create & publish"}
               </div>
               <p className="mt-1 text-xs text-zinc-400">
-                {isAdmin && isPromptEngTab
+                {showAdminUi && isPromptEngTab
                   ? "Type any topic, Reel URL, or script — Prompt Engineer automatically routes to Analyze (Free) or Video Studio."
-                  : isAdmin && isAnalyzeTab
+                  : showAdminUi && isAnalyzeTab
                   ? "Trained & ready (0 messages yet). Routed Analyze turns and direct script audits appear here."
                   : "Attach a photo/PDF, paste a full script or Reel URL, or tap a quick prompt below."}
               </p>
@@ -2597,7 +2685,7 @@ export function ChatsPanel({
                   </div>
 
                   {/* Admin-Only Inline Prompt Engineer Rewrite & Route Trace */}
-                  {isAdmin && isUser && rewriteInfo && (
+                  {showAdminUi && isUser && rewriteInfo && (
                     <div className="mt-1.5 w-full max-w-[92%] overflow-hidden rounded-xl border border-amber-500/30 bg-amber-500/[0.07] text-[11px] text-amber-100">
                       <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5">
                         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -3145,6 +3233,7 @@ export function ChatsPanel({
           <FlowConfigModal
             config={flowConfig}
             isAdmin={isAdmin}
+            targetUserId={voiceTargetUserId}
             onClose={() => setFlowModalOpen(false)}
             onSaved={(updated) => setFlowConfig(updated)}
           />
@@ -3188,6 +3277,7 @@ export function ChatsPanel({
               const nextUid = e.target.value;
               viewingUserIdRef.current = nextUid;
               setViewingUserId(nextUid);
+              onViewingUserChange?.(nextUid);
               setError(null);
               loadUserChat("VIDEO", nextUid);
             }}

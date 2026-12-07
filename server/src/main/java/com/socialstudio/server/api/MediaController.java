@@ -13,6 +13,7 @@ import com.socialstudio.server.repository.ChatMessageRepository;
 import com.socialstudio.server.repository.MediaAssetRepository;
 import com.socialstudio.server.repository.PublishJobRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
+import com.socialstudio.server.repository.UserRepository;
 import com.socialstudio.server.social.SocialOAuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -162,6 +163,7 @@ public class MediaController {
     private final PublishJobRepository publishJobRepository;
     private final UserConversationRepository conversationRepository;
     private final ChatMessageRepository chatMessageRepository;
+    private final UserRepository userRepository;
     private final R2StorageService r2StorageService;
     private final GoogleDriveStorageService googleDriveStorageService;
     private final SocialOAuthService oauthService;
@@ -174,6 +176,7 @@ public class MediaController {
             PublishJobRepository publishJobRepository,
             UserConversationRepository conversationRepository,
             ChatMessageRepository chatMessageRepository,
+            UserRepository userRepository,
             R2StorageService r2StorageService,
             GoogleDriveStorageService googleDriveStorageService,
             SocialOAuthService oauthService,
@@ -184,6 +187,7 @@ public class MediaController {
         this.publishJobRepository = publishJobRepository;
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
+        this.userRepository = userRepository;
         this.r2StorageService = r2StorageService;
         this.googleDriveStorageService = googleDriveStorageService;
         this.oauthService = oauthService;
@@ -234,15 +238,17 @@ public class MediaController {
     @GetMapping("/storage/status")
     public Map<String, Object> storageStatus(
             @AuthenticationPrincipal User user,
-            @RequestParam(required = false) String scope
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) String userId
     ) {
+        User targetUser = user != null ? resolveTargetUser(user, userId) : null;
         String targetScope = (scope != null && !scope.isBlank())
                 ? SocialAccount.normalizeScope(scope)
                 : SocialAccount.SCOPE_MOTION;
-        Optional<SocialAccount> drive = user != null
+        Optional<SocialAccount> drive = targetUser != null
                 ? (scope != null && !scope.isBlank()
-                    ? googleDriveStorageService.findDriveAccountStrict(user.getId(), targetScope)
-                    : googleDriveStorageService.findDriveAccount(user.getId(), targetScope))
+                    ? googleDriveStorageService.findDriveAccountStrict(targetUser.getId(), targetScope)
+                    : googleDriveStorageService.findDriveAccount(targetUser.getId(), targetScope))
                 : Optional.empty();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("provider", "Google Drive");
@@ -269,7 +275,7 @@ public class MediaController {
         return out;
     }
 
-    public record CleanDriveRequest(Integer keepLatest, String scope) {}
+    public record CleanDriveRequest(Integer keepLatest, String scope, String userId) {}
 
     @PostMapping("/storage/clean")
     @Transactional
@@ -277,11 +283,12 @@ public class MediaController {
             @AuthenticationPrincipal User user,
             @RequestBody(required = false) CleanDriveRequest req
     ) {
+        User targetUser = resolveTargetUser(user, req != null ? req.userId() : null);
         int keepLatest = req != null && req.keepLatest() != null ? Math.max(0, req.keepLatest()) : 0;
         String scopeParam = req != null && req.scope() != null && !req.scope().isBlank()
                 ? SocialAccount.normalizeScope(req.scope())
                 : null;
-        List<MediaAsset> all = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+        List<MediaAsset> all = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(targetUser.getId());
         if (scopeParam != null) {
             all = all.stream()
                     .filter(a -> scopeParam.equals(a.resolveStudioScope()))
@@ -303,7 +310,7 @@ public class MediaController {
             deletedVideos++;
         }
 
-        sseHubService.sendToUserOrAdmin(user.getId(), "media.cleaned", Map.of(
+        sseHubService.sendToUserOrAdmin(targetUser.getId(), "media.cleaned", Map.of(
                 "deletedVideos", deletedVideos,
                 "freedBytes", freedBytes
         ));
@@ -313,7 +320,7 @@ public class MediaController {
         out.put("deletedDriveFiles", deletedDriveFiles);
         out.put("freedBytes", freedBytes);
         out.put("remainingVideos", Math.min(keepLatest, all.size()));
-        out.put("storage", storageStatus(user, scopeParam));
+        out.put("storage", storageStatus(user, scopeParam, targetUser.getId()));
         return out;
     }
 
@@ -379,12 +386,17 @@ public class MediaController {
     public void streamVideo(
             @AuthenticationPrincipal User user,
             @PathVariable String id,
+            @RequestParam(defaultValue = "false") boolean download,
             @RequestHeader(value = "Range", required = false) String rangeHeader,
             HttpServletRequest request,
             HttpServletResponse response
     ) throws Exception {
         MediaAsset asset = requireAccess(user, id);
         boolean headOnly = "HEAD".equalsIgnoreCase(request.getMethod());
+        if (download) {
+            String downloadName = sanitizeDownloadFileName(extractFileName(asset.getLocalFilePath()), "video.mp4");
+            response.setHeader("Content-Disposition", "attachment; filename=\"" + downloadName + "\"");
+        }
         if (isBundledKey(asset.getR2VideoKey())) {
             streamBundledResource(asset.getR2VideoKey(), rangeHeader, "video/mp4", response, headOnly);
             return;
@@ -411,7 +423,7 @@ public class MediaController {
     }
 
     /**
-     * Authenticated direct stream by Google Drive fileId for inline chat video playback
+     * Authenticated direct stream by Google Drive fileId for inline chat video playback & downloads
      * (handles messages whose Google Drive review link has no MediaAsset ID or whose older draft row was replaced).
      * Strictly scoped to the authenticated user's own connected Google Drive (or target creator's Drive for ADMIN).
      */
@@ -420,6 +432,8 @@ public class MediaController {
             @AuthenticationPrincipal User user,
             @PathVariable String fileId,
             @RequestParam(value = "userId", required = false) String ownerUserId,
+            @RequestParam(defaultValue = "false") boolean download,
+            @RequestParam(required = false) String fileName,
             @RequestHeader(value = "Range", required = false) String rangeHeader,
             HttpServletRequest request,
             HttpServletResponse response
@@ -462,6 +476,11 @@ public class MediaController {
         if (candidateDrives.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google Drive not connected");
         }
+        if (download) {
+            String assetName = matchingAsset.map(a -> extractFileName(a.getLocalFilePath())).orElse("");
+            String downloadName = sanitizeDownloadFileName(!assetName.isBlank() ? assetName : fileName, "video.mp4");
+            response.setHeader("Content-Disposition", "attachment; filename=\"" + downloadName + "\"");
+        }
         googleDriveStorageService.streamToResponseWithFallback(candidateDrives, fileId, rangeHeader, "video/mp4", response, headOnly)
                 .ifPresent(win -> matchingAsset.ifPresent(a -> persistResolvedDriveAccount(a, win)));
     }
@@ -492,25 +511,27 @@ public class MediaController {
     @GetMapping
     public List<MediaAssetDto> listMedia(
             @AuthenticationPrincipal User user,
-            @RequestParam(required = false) String scope
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) String userId
     ) {
-        List<MediaAsset> list = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+        User targetUser = resolveTargetUser(user, userId);
+        List<MediaAsset> list = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(targetUser.getId());
         Instant staleCutoff = Instant.now().minusSeconds(60);
         boolean hasStuckUpload = list.stream().anyMatch(m ->
                 (m.getSyncStatus() == MediaAsset.SyncStatus.UPLOADING || m.getSyncStatus() == MediaAsset.SyncStatus.FAILED)
                         && (m.getUpdatedAt() != null ? m.getUpdatedAt() : m.getCreatedAt()).isBefore(staleCutoff));
         if (list.isEmpty() || hasStuckUpload) {
-            Instant last = lastAutoDriveSync.get(user.getId());
+            Instant last = lastAutoDriveSync.get(targetUser.getId());
             long cooldownSec = hasStuckUpload ? 60 : 120;
             if (last == null || last.isBefore(Instant.now().minusSeconds(cooldownSec))) {
-                lastAutoDriveSync.put(user.getId(), Instant.now());
+                lastAutoDriveSync.put(targetUser.getId(), Instant.now());
                 try {
-                    int imported = syncUserVideosFromDrive(user, null);
+                    int imported = syncUserVideosFromDrive(targetUser, null);
                     if (imported > 0) {
-                        list = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+                        list = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(targetUser.getId());
                     }
                 } catch (Exception e) {
-                    log.debug("Auto Drive video sync skipped for {}: {}", user.getUsername(), e.getMessage());
+                    log.debug("Auto Drive video sync skipped for {}: {}", targetUser.getUsername(), e.getMessage());
                 }
             }
         }
@@ -524,11 +545,13 @@ public class MediaController {
     @PostMapping("/sync-drive")
     public Map<String, Object> syncFromDrive(
             @AuthenticationPrincipal User user,
-            @RequestParam(required = false) String scope
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) String userId
     ) {
+        User targetUser = resolveTargetUser(user, userId);
         String scopeParam = (scope != null && !scope.isBlank()) ? SocialAccount.normalizeScope(scope) : null;
         if (scopeParam != null) {
-            if (googleDriveStorageService.findDriveAccountStrict(user.getId(), scopeParam).isEmpty()) {
+            if (googleDriveStorageService.findDriveAccountStrict(targetUser.getId(), scopeParam).isEmpty()) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
                         SocialAccount.SCOPE_FLOW.equals(scopeParam)
@@ -536,14 +559,14 @@ public class MediaController {
                                 : "Connect Google Drive in Social -> Motion Studio tab first"
                 );
             }
-        } else if (googleDriveStorageService.findAllDriveAccounts(user.getId()).isEmpty()) {
+        } else if (googleDriveStorageService.findAllDriveAccounts(targetUser.getId()).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Connect Google Drive in the Social tab first");
         }
-        lastAutoDriveSync.put(user.getId(), Instant.now());
-        int imported = syncUserVideosFromDrive(user, scopeParam);
+        lastAutoDriveSync.put(targetUser.getId(), Instant.now());
+        int imported = syncUserVideosFromDrive(targetUser, scopeParam);
         // Also trigger an immediate worker rescan so any local PC videos waiting for this Drive start uploading right away!
-        boolean rescanSent = connectorHubService.requestMediaRescanForUser(user.getId());
-        List<MediaAssetDto> all = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId())
+        boolean rescanSent = connectorHubService.requestMediaRescanForUser(targetUser.getId());
+        List<MediaAssetDto> all = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(targetUser.getId())
                 .stream()
                 .map(m -> MediaAssetDto.from(m, r2StorageService))
                 .toList();
@@ -886,6 +909,33 @@ public class MediaController {
             response.getOutputStream().write(bytes, start, len);
             response.getOutputStream().flush();
         }
+    }
+
+    private User resolveTargetUser(User principal, String requestedUserId) {
+        if (requestedUserId == null || requestedUserId.isBlank() || requestedUserId.trim().equals(principal.getId())) {
+            return principal;
+        }
+        if (principal.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can view another user's media");
+        }
+        return userRepository.findById(requestedUserId.trim())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+    }
+
+    private String sanitizeDownloadFileName(String rawName, String fallback) {
+        String base = rawName != null ? rawName.trim() : "";
+        int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
+        if (slash >= 0) {
+            base = base.substring(slash + 1);
+        }
+        base = base.replaceAll("[^a-zA-Z0-9._ -]", "_").trim();
+        if (base.isBlank() || "Video Preview".equalsIgnoreCase(base)) {
+            base = fallback;
+        }
+        if (!base.toLowerCase().endsWith(".mp4") && !base.toLowerCase().endsWith(".mov") && !base.toLowerCase().endsWith(".webm")) {
+            base = base + ".mp4";
+        }
+        return base;
     }
 
     private MediaAsset requireAccess(User user, String mediaId) {

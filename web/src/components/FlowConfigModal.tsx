@@ -48,11 +48,13 @@ const FALLBACK_MODELS: FlowModelOptionDto[] = [
 export function FlowConfigModal({
   config,
   isAdmin = false,
+  targetUserId,
   onClose,
   onSaved,
 }: {
   config: UserFlowConfigDto | null;
   isAdmin?: boolean;
+  targetUserId?: string;
   onClose: () => void;
   onSaved: (updated: UserFlowConfigDto) => void;
 }) {
@@ -76,11 +78,14 @@ export function FlowConfigModal({
     setSaving(true);
     setError(null);
     try {
-      const updated = await authApi.updateFlowConfig({
-        model: selectedModel,
-        generationMode,
-        audioMode,
-      });
+      const updated = await authApi.updateFlowConfig(
+        {
+          model: selectedModel,
+          generationMode,
+          audioMode,
+        },
+        targetUserId
+      );
       onSaved(updated);
       onClose();
     } catch (err) {

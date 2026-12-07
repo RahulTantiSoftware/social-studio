@@ -300,11 +300,15 @@ public class AuthController {
     }
 
     @GetMapping("/flow/config")
-    public Map<String, Object> getMyFlowConfig(@AuthenticationPrincipal User principal) {
+    public Map<String, Object> getMyFlowConfig(
+            @AuthenticationPrincipal User principal,
+            @RequestParam(required = false) String userId
+    ) {
         if (principal == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
         }
-        User fresh = userRepository.findById(principal.getId())
+        String targetId = resolveVoiceTargetUserId(principal, userId);
+        User fresh = userRepository.findById(targetId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         return flowConfigService.buildUserFlowPayload(fresh);
     }
@@ -312,12 +316,14 @@ public class AuthController {
     @PatchMapping("/flow/config")
     public Map<String, Object> updateMyFlowConfig(
             @AuthenticationPrincipal User principal,
+            @RequestParam(required = false) String userId,
             @RequestBody FlowConfigService.UpdateUserFlowConfigInput req
     ) {
         if (principal == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
         }
-        User updated = flowConfigService.updateUserFlowConfig(principal.getId(), req);
+        String targetId = resolveVoiceTargetUserId(principal, userId);
+        User updated = flowConfigService.updateUserFlowConfig(targetId, req);
         return flowConfigService.buildUserFlowPayload(updated);
     }
 

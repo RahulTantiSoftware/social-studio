@@ -250,12 +250,22 @@ export const authApi = {
     apiFetch<UserElevenLabsConfigDto>("/api/auth/elevenlabs/voices/refresh", {
       method: "POST",
     }),
-  getFlowConfig: () => apiFetch<UserFlowConfigDto>("/api/auth/flow/config"),
-  updateFlowConfig: (payload: UpdateUserFlowConfigPayload) =>
-    apiFetch<UserFlowConfigDto>("/api/auth/flow/config", {
-      method: "PATCH",
-      body: JSON.stringify(payload),
-    }),
+  getFlowConfig: (userId?: string) =>
+    apiFetch<UserFlowConfigDto>(
+      userId
+        ? `/api/auth/flow/config?userId=${encodeURIComponent(userId)}`
+        : "/api/auth/flow/config"
+    ),
+  updateFlowConfig: (payload: UpdateUserFlowConfigPayload, userId?: string) =>
+    apiFetch<UserFlowConfigDto>(
+      userId
+        ? `/api/auth/flow/config?userId=${encodeURIComponent(userId)}`
+        : "/api/auth/flow/config",
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    ),
 };
 
 export interface FlowModelOptionDto {
@@ -786,12 +796,15 @@ export interface MetaAccountSummaryDto {
 
 export const socialApi = {
   providers: () => apiFetch<SocialProviderDto[]>("/api/social/providers"),
-  accounts: (scope?: StudioScope) =>
-    apiFetch<SocialAccountDto[]>(
-      scope
-        ? `/api/social/accounts?scope=${encodeURIComponent(scope)}`
-        : "/api/social/accounts"
-    ),
+  accounts: (scope?: StudioScope, userId?: string) => {
+    const qs = new URLSearchParams();
+    if (scope) qs.set("scope", scope);
+    if (userId) qs.set("userId", userId);
+    const query = qs.toString();
+    return apiFetch<SocialAccountDto[]>(
+      query ? `/api/social/accounts?${query}` : "/api/social/accounts"
+    );
+  },
   metaSummary: (id: string) =>
     apiFetch<MetaAccountSummaryDto>(`/api/social/accounts/${id}/meta-summary`),
   startOAuth: (platform: SocialPlatform, scope: StudioScope = "MOTION") =>
@@ -873,7 +886,12 @@ export const publishApi = {
         body: JSON.stringify(payload),
       }
     ),
-  listJobs: () => apiFetch<PublishJobDto[]>("/api/publish-jobs"),
+  listJobs: (userId?: string) =>
+    apiFetch<PublishJobDto[]>(
+      userId
+        ? `/api/publish-jobs?userId=${encodeURIComponent(userId)}`
+        : "/api/publish-jobs"
+    ),
   retry: (jobId: string) =>
     apiFetch<PublishJobDto>(`/api/publish-jobs/${jobId}/retry`, {
       method: "POST",
@@ -913,16 +931,24 @@ export const publishApi = {
 };
 
 export const mediaApi = {
-  storageStatus: (scope?: StudioScope) =>
-    apiFetch<StorageStatusDto>(
-      scope
-        ? `/api/media/storage/status?scope=${encodeURIComponent(scope)}`
-        : "/api/media/storage/status"
-    ),
-  list: (scope?: StudioScope) =>
-    apiFetch<MediaAssetDto[]>(
-      scope ? `/api/media?scope=${encodeURIComponent(scope)}` : "/api/media"
-    ),
+  storageStatus: (scope?: StudioScope, userId?: string) => {
+    const qs = new URLSearchParams();
+    if (scope) qs.set("scope", scope);
+    if (userId) qs.set("userId", userId);
+    const query = qs.toString();
+    return apiFetch<StorageStatusDto>(
+      query ? `/api/media/storage/status?${query}` : "/api/media/storage/status"
+    );
+  },
+  list: (scope?: StudioScope, userId?: string) => {
+    const qs = new URLSearchParams();
+    if (scope) qs.set("scope", scope);
+    if (userId) qs.set("userId", userId);
+    const query = qs.toString();
+    return apiFetch<MediaAssetDto[]>(
+      query ? `/api/media?${query}` : "/api/media"
+    );
+  },
   presignUpload: (payload: {
     fileName: string;
     conversationId?: string;
@@ -941,18 +967,25 @@ export const mediaApi = {
     }),
   remove: (id: string) =>
     apiFetch<void>(`/api/media/${id}`, { method: "DELETE" }),
-  cleanDrive: (keepLatest: number, scope?: StudioScope) =>
+  cleanDrive: (keepLatest: number, scope?: StudioScope, userId?: string) =>
     apiFetch<CleanDriveResultDto>("/api/media/storage/clean", {
       method: "POST",
-      body: JSON.stringify(scope ? { keepLatest, scope } : { keepLatest }),
+      body: JSON.stringify({
+        keepLatest,
+        ...(scope ? { scope } : {}),
+        ...(userId ? { userId } : {}),
+      }),
     }),
-  syncDrive: (scope?: StudioScope) =>
-    apiFetch<{ importedCount: number; totalVideos: number; videos: MediaAssetDto[] }>(
-      scope
-        ? `/api/media/sync-drive?scope=${encodeURIComponent(scope)}`
-        : "/api/media/sync-drive",
+  syncDrive: (scope?: StudioScope, userId?: string) => {
+    const qs = new URLSearchParams();
+    if (scope) qs.set("scope", scope);
+    if (userId) qs.set("userId", userId);
+    const query = qs.toString();
+    return apiFetch<{ importedCount: number; totalVideos: number; videos: MediaAssetDto[] }>(
+      query ? `/api/media/sync-drive?${query}` : "/api/media/sync-drive",
       { method: "POST" }
-    ),
+    );
+  },
 };
 
 export interface ChatAttachmentRef {

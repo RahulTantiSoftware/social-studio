@@ -244,7 +244,7 @@ public class PublishController {
         }
 
         if (req.platforms() != null) {
-            List<SocialAccount> userAccounts = socialAccountRepository.findByUserId(user.getId());
+            List<SocialAccount> userAccounts = socialAccountRepository.findByUserId(ownerId);
             for (String rawPlatform : req.platforms()) {
                 if (rawPlatform == null || rawPlatform.isBlank()) continue;
                 String normalized = rawPlatform.trim().toUpperCase();
@@ -462,9 +462,16 @@ public class PublishController {
     @GetMapping("/publish-jobs")
     public List<PublishJobDto> listJobs(
             @AuthenticationPrincipal User user,
-            @RequestParam(required = false) String conversationId
+            @RequestParam(required = false) String conversationId,
+            @RequestParam(required = false) String userId
     ) {
         String targetUserId = user.getId();
+        if (userId != null && !userId.isBlank() && !userId.trim().equals(user.getId())) {
+            if (user.getRole() != User.Role.ADMIN) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can view another user's publish jobs");
+            }
+            targetUserId = userId.trim();
+        }
         if (conversationId != null && !conversationId.isBlank()) {
             UserConversation conv = resolveConversationByAgyOrDbId(conversationId.trim());
             if (conv == null) {

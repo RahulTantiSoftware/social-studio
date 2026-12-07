@@ -97,11 +97,20 @@ public class SocialAccountController {
     public List<SocialAccountDto> listAccounts(
             @AuthenticationPrincipal User user,
             @RequestParam(defaultValue = "false") boolean all,
-            @RequestParam(required = false) String scope
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) String userId
     ) {
-        List<SocialAccount> accounts = (all && user.getRole() == User.Role.ADMIN)
-                ? socialAccountRepository.findAll()
-                : socialAccountRepository.findByUserId(user.getId());
+        List<SocialAccount> accounts;
+        if (userId != null && !userId.isBlank() && !userId.trim().equals(user.getId())) {
+            if (user.getRole() != User.Role.ADMIN) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can view another user's social accounts");
+            }
+            accounts = socialAccountRepository.findByUserId(userId.trim());
+        } else if (all && user.getRole() == User.Role.ADMIN) {
+            accounts = socialAccountRepository.findAll();
+        } else {
+            accounts = socialAccountRepository.findByUserId(user.getId());
+        }
         if (scope != null && !scope.isBlank()) {
             String targetScope = SocialAccount.normalizeScope(scope);
             accounts = accounts.stream()
