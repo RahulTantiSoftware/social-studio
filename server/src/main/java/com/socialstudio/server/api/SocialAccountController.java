@@ -3,6 +3,7 @@ package com.socialstudio.server.api;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
+import com.socialstudio.server.repository.PublishJobRepository;
 import com.socialstudio.server.repository.SocialAccountRepository;
 import com.socialstudio.server.social.SocialOAuthService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -11,6 +12,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -61,15 +63,18 @@ public class SocialAccountController {
     ) {}
 
     private final SocialAccountRepository socialAccountRepository;
+    private final PublishJobRepository publishJobRepository;
     private final SocialOAuthService oauthService;
     private final ConnectorHubService connectorHubService;
 
     public SocialAccountController(
             SocialAccountRepository socialAccountRepository,
+            PublishJobRepository publishJobRepository,
             SocialOAuthService oauthService,
             ConnectorHubService connectorHubService
     ) {
         this.socialAccountRepository = socialAccountRepository;
+        this.publishJobRepository = publishJobRepository;
         this.oauthService = oauthService;
         this.connectorHubService = connectorHubService;
     }
@@ -245,12 +250,14 @@ public class SocialAccountController {
 
     @DeleteMapping("/social/accounts/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void disconnect(@AuthenticationPrincipal User user, @PathVariable String id) {
         SocialAccount acc = socialAccountRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Social account not found"));
         if (user.getRole() != User.Role.ADMIN && !acc.getUser().getId().equals(user.getId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
         }
+        publishJobRepository.deleteBySocialAccountId(acc.getId());
         socialAccountRepository.delete(acc);
     }
 

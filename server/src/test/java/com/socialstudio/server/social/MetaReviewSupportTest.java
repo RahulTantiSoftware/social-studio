@@ -1,10 +1,15 @@
 package com.socialstudio.server.social;
 
 import com.socialstudio.server.api.MediaController;
+import com.socialstudio.server.api.SocialAccountController;
 import com.socialstudio.server.config.DataInitializer;
 import com.socialstudio.server.domain.MediaAsset;
+import com.socialstudio.server.domain.PublishJob;
+import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.MediaAssetRepository;
+import com.socialstudio.server.repository.PublishJobRepository;
+import com.socialstudio.server.repository.SocialAccountRepository;
 import com.socialstudio.server.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +33,15 @@ class MetaReviewSupportTest {
 
     @Autowired
     private DataInitializer dataInitializer;
+
+    @Autowired
+    private SocialAccountRepository socialAccountRepository;
+
+    @Autowired
+    private PublishJobRepository publishJobRepository;
+
+    @Autowired
+    private SocialAccountController socialAccountController;
 
     @Test
     void bundledKeySecurityValidationRejectsTraversal() {
@@ -75,5 +89,34 @@ class MetaReviewSupportTest {
         dataInitializer.run();
         List<MediaAsset> assetsAfter = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(reviewer.getId());
         assertEquals(1, assetsAfter.size(), "DataInitializer must not duplicate demo video");
+    }
+
+    @Test
+    void disconnectingSocialAccountWithPublishJobsSucceedsCleanly() {
+        User reviewer = userRepository.findByUsername("metareviewer").orElseThrow();
+        MediaAsset demo = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(reviewer.getId()).get(0);
+
+        SocialAccount fb = new SocialAccount();
+        fb.setUser(reviewer);
+        fb.setPlatform(SocialAccount.Platform.FACEBOOK);
+        fb.setStudioScope(SocialAccount.SCOPE_MOTION);
+        fb.setPlatformAccountId("test-page-123");
+        fb.setAccountName("Test Disconnect Page");
+        fb.setAccessTokenEnc("enc-dummy");
+        fb.setStatus(SocialAccount.Status.CONNECTED);
+        fb = socialAccountRepository.save(fb);
+
+        PublishJob job = new PublishJob();
+        job.setMediaAsset(demo);
+        job.setSocialAccount(fb);
+        job.setTitle("Test Demo");
+        job.setCaption("Test Caption");
+        job.setVisibility(PublishJob.Visibility.PUBLIC);
+        job.setStatus(PublishJob.Status.PUBLISHED);
+        publishJobRepository.save(job);
+
+        final String accId = fb.getId();
+        assertDoesNotThrow(() -> socialAccountController.disconnect(reviewer, accId));
+        assertTrue(socialAccountRepository.findById(accId).isEmpty());
     }
 }
