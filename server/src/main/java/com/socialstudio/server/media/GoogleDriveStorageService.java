@@ -35,7 +35,15 @@ import java.util.concurrent.ConcurrentHashMap;
 public class GoogleDriveStorageService {
 
     public static final String GDRIVE_PREFIX = "gdrive:";
+    public static final String MOTION_ROOT_FOLDER = "Social Studio";
+    public static final String FLOW_ROOT_FOLDER = "Social Studio - Google Flow";
     private static final Logger log = LoggerFactory.getLogger(GoogleDriveStorageService.class);
+
+    public static String studioRootFolderName(String studioScope) {
+        return SocialAccount.SCOPE_FLOW.equals(SocialAccount.normalizeScope(studioScope))
+                ? FLOW_ROOT_FOLDER
+                : MOTION_ROOT_FOLDER;
+    }
 
     private final SocialAccountRepository socialAccountRepository;
     private final SocialOAuthService oauthService;
@@ -211,50 +219,63 @@ public class GoogleDriveStorageService {
     }
 
     public String ensureStudioFolder(SocialAccount driveAcc, String accessToken) throws Exception {
-        String cached = folderCache.get(driveAcc.getId());
+        return ensureStudioFolder(driveAcc, accessToken, driveAcc.getStudioScope());
+    }
+
+    public String ensureStudioFolder(SocialAccount driveAcc, String accessToken, String studioScope) throws Exception {
+        String normalizedScope = (studioScope != null && !studioScope.isBlank())
+                ? SocialAccount.normalizeScope(studioScope)
+                : driveAcc.getStudioScope();
+        String cacheKey = driveAcc.getId() + "::ROOT::" + normalizedScope;
+        String cached = folderCache.get(cacheKey);
         if (cached != null) return cached;
 
-        String folderName = SocialAccount.SCOPE_FLOW.equals(driveAcc.getStudioScope())
-                ? "Social Studio - Google Flow"
-                : "Social Studio";
-        String q = "name='" + folderName + "' and mimeType='application/vnd.google-apps.folder' and trashed=false";
-        String searchUrl = "https://www.googleapis.com/drive/v3/files?q="
-                + URLEncoder.encode(q, StandardCharsets.UTF_8)
-                + "&fields=files(id,name)&pageSize=5";
-        HttpRequest searchReq = HttpRequest.newBuilder(URI.create(searchUrl))
-                .header("Authorization", "Bearer " + accessToken)
-                .GET()
-                .build();
-        HttpResponse<String> searchRes = httpClient.send(searchReq, HttpResponse.BodyHandlers.ofString());
-        if (searchRes.statusCode() < 300) {
-            JsonNode files = objectMapper.readTree(searchRes.body()).path("files");
-            if (files.isArray() && !files.isEmpty()) {
-                String id = files.get(0).path("id").asString("");
-                if (!id.isBlank()) {
-                    folderCache.put(driveAcc.getId(), id);
-                    return id;
+        Object lock = folderLocks.computeIfAbsent(cacheKey, k -> new Object());
+        synchronized (lock) {
+            cached = folderCache.get(cacheKey);
+            if (cached != null) return cached;
+
+            String folderName = studioRootFolderName(normalizedScope);
+            String q = "name='" + escapeDriveQueryLiteral(folderName)
+                    + "' and mimeType='application/vnd.google-apps.folder' and trashed=false";
+            String searchUrl = "https://www.googleapis.com/drive/v3/files?q="
+                    + URLEncoder.encode(q, StandardCharsets.UTF_8)
+                    + "&fields=files(id,name)&pageSize=5";
+            HttpRequest searchReq = HttpRequest.newBuilder(URI.create(searchUrl))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            HttpResponse<String> searchRes = httpClient.send(searchReq, HttpResponse.BodyHandlers.ofString());
+            if (searchRes.statusCode() < 300) {
+                JsonNode files = objectMapper.readTree(searchRes.body()).path("files");
+                if (files.isArray() && !files.isEmpty()) {
+                    String id = files.get(0).path("id").asString("");
+                    if (!id.isBlank()) {
+                        folderCache.put(cacheKey, id);
+                        return id;
+                    }
                 }
             }
-        }
 
-        String metaJson = objectMapper.writeValueAsString(Map.of(
-                "name", folderName,
-                "mimeType", "application/vnd.google-apps.folder"
-        ));
-        HttpRequest createReq = HttpRequest.newBuilder(URI.create("https://www.googleapis.com/drive/v3/files?fields=id"))
-                .header("Authorization", "Bearer " + accessToken)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(metaJson))
-                .build();
-        HttpResponse<String> createRes = httpClient.send(createReq, HttpResponse.BodyHandlers.ofString());
-        if (createRes.statusCode() >= 300) {
-            throw new IllegalStateException("Failed to create " + folderName + " folder in Drive (" + createRes.statusCode() + ")");
+            String metaJson = objectMapper.writeValueAsString(Map.of(
+                    "name", folderName,
+                    "mimeType", "application/vnd.google-apps.folder"
+            ));
+            HttpRequest createReq = HttpRequest.newBuilder(URI.create("https://www.googleapis.com/drive/v3/files?fields=id"))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(metaJson))
+                    .build();
+            HttpResponse<String> createRes = httpClient.send(createReq, HttpResponse.BodyHandlers.ofString());
+            if (createRes.statusCode() >= 300) {
+                throw new IllegalStateException("Failed to create " + folderName + " folder in Drive (" + createRes.statusCode() + ")");
+            }
+            String folderId = objectMapper.readTree(createRes.body()).path("id").asString("");
+            if (!folderId.isBlank()) {
+                folderCache.put(cacheKey, folderId);
+            }
+            return folderId;
         }
-        String folderId = objectMapper.readTree(createRes.body()).path("id").asString("");
-        if (!folderId.isBlank()) {
-            folderCache.put(driveAcc.getId(), folderId);
-        }
-        return folderId;
     }
 
     /**
@@ -328,7 +349,16 @@ public class GoogleDriveStorageService {
             String accessToken,
             List<String> segments
     ) throws Exception {
-        String currentId = ensureStudioFolder(driveAcc, accessToken);
+        return ensureNestedFolderPath(driveAcc, accessToken, segments, driveAcc.getStudioScope());
+    }
+
+    public NestedFolderResult ensureNestedFolderPath(
+            SocialAccount driveAcc,
+            String accessToken,
+            List<String> segments,
+            String studioScope
+    ) throws Exception {
+        String currentId = ensureStudioFolder(driveAcc, accessToken, studioScope);
         String videoRootId = currentId;
         int depth = 0;
         if (segments != null) {
@@ -351,7 +381,7 @@ public class GoogleDriveStorageService {
      * OAuth tokens to the PC or buffering large files on the GCP VM.
      */
     public String initiateResumableUpload(SocialAccount driveAcc, String fileName, String mimeType) throws Exception {
-        return initiateResumableUploadInFolder(driveAcc, List.of(), fileName, mimeType);
+        return initiateResumableUploadInFolder(driveAcc, List.of(), fileName, mimeType, driveAcc.getStudioScope());
     }
 
     public String initiateResumableUploadInFolder(
@@ -360,8 +390,18 @@ public class GoogleDriveStorageService {
             String fileName,
             String mimeType
     ) throws Exception {
+        return initiateResumableUploadInFolder(driveAcc, subFolders, fileName, mimeType, driveAcc.getStudioScope());
+    }
+
+    public String initiateResumableUploadInFolder(
+            SocialAccount driveAcc,
+            List<String> subFolders,
+            String fileName,
+            String mimeType,
+            String studioScope
+    ) throws Exception {
         String accessToken = oauthService.getValidAccessToken(driveAcc);
-        NestedFolderResult folderRes = ensureNestedFolderPath(driveAcc, accessToken, subFolders);
+        NestedFolderResult folderRes = ensureNestedFolderPath(driveAcc, accessToken, subFolders, studioScope);
         String folderId = folderRes.leafFolderId();
 
         Map<String, Object> metadata = folderId != null && !folderId.isBlank()
@@ -397,13 +437,24 @@ public class GoogleDriveStorageService {
             String mimeType,
             byte[] bytes
     ) throws Exception {
+        return upsertFileInFolder(driveAcc, subFolders, rawFileName, mimeType, bytes, driveAcc.getStudioScope());
+    }
+
+    public DriveFileUploadResult upsertFileInFolder(
+            SocialAccount driveAcc,
+            List<String> subFolders,
+            String rawFileName,
+            String mimeType,
+            byte[] bytes,
+            String studioScope
+    ) throws Exception {
         String fileName = sanitizeFolderSegment(rawFileName);
         if (fileName.isBlank()) {
             throw new IllegalArgumentException("fileName is required");
         }
         String ct = (mimeType != null && !mimeType.isBlank()) ? mimeType : "application/octet-stream";
         String accessToken = oauthService.getValidAccessToken(driveAcc);
-        NestedFolderResult folderRes = ensureNestedFolderPath(driveAcc, accessToken, subFolders);
+        NestedFolderResult folderRes = ensureNestedFolderPath(driveAcc, accessToken, subFolders, studioScope);
         String leafFolderId = folderRes.leafFolderId();
 
         // Check if this exact filename already exists in this organized subfolder -> update in place!
@@ -814,6 +865,8 @@ public class GoogleDriveStorageService {
         }
     }
 
+    public record FolderInfo(String id, String name, List<String> parents) {}
+
     public record DriveMediaItem(
             String videoFileId,
             String thumbFileId,
@@ -822,18 +875,123 @@ public class GoogleDriveStorageService {
             Integer durationSec,
             String resolution,
             String aspectRatio,
-            Instant createdAt
+            Instant createdAt,
+            String studioScope
     ) {}
 
     /**
-     * Lists all non-trashed videos (and pairs their matching *_thumb.jpg/png thumbnails)
-     * created by Social Studio inside the user's connected Google Drive.
-     * Used to automatically restore a user's video library when reconnecting Google Drive.
+     * Walks a Google Drive file's ancestor folder chain to determine whether it lives inside
+     * `"Social Studio - Google Flow"` (FLOW) or `"Social Studio"` (MOTION), ensuring strict
+     * per-chat video separation even when Motion Studio and Google Flow share the exact same
+     * Google Drive account.
      */
+    public static String resolveScopeFromAncestors(
+            List<String> directParentIds,
+            Map<String, FolderInfo> folderIndex,
+            String fallbackScope
+    ) {
+        if (directParentIds != null && !directParentIds.isEmpty() && folderIndex != null && !folderIndex.isEmpty()) {
+            java.util.ArrayDeque<String> queue = new java.util.ArrayDeque<>(directParentIds);
+            java.util.Set<String> visited = new java.util.HashSet<>();
+            boolean sawMotionRoot = false;
+            int steps = 0;
+            while (!queue.isEmpty() && steps < 64) {
+                steps++;
+                String fid = queue.poll();
+                if (fid == null || fid.isBlank() || !visited.add(fid)) continue;
+                FolderInfo info = folderIndex.get(fid);
+                if (info == null) continue;
+                String name = info.name() != null ? info.name().trim() : "";
+                if (FLOW_ROOT_FOLDER.equalsIgnoreCase(name)) {
+                    return SocialAccount.SCOPE_FLOW;
+                }
+                if (MOTION_ROOT_FOLDER.equalsIgnoreCase(name)) {
+                    sawMotionRoot = true;
+                }
+                if (info.parents() != null) {
+                    for (String p : info.parents()) {
+                        if (p != null && !p.isBlank() && !visited.contains(p)) {
+                            queue.add(p);
+                        }
+                    }
+                }
+            }
+            if (sawMotionRoot) {
+                return SocialAccount.SCOPE_MOTION;
+            }
+        }
+        return SocialAccount.normalizeScope(fallbackScope);
+    }
+
+    private Map<String, FolderInfo> listStudioFolders(String accessToken) {
+        Map<String, FolderInfo> index = new HashMap<>();
+        try {
+            String q = "trashed=false and mimeType='application/vnd.google-apps.folder'";
+            String pageToken = null;
+            for (int page = 0; page < 5; page++) {
+                String url = "https://www.googleapis.com/drive/v3/files?q="
+                        + URLEncoder.encode(q, StandardCharsets.UTF_8)
+                        + "&pageSize=200"
+                        + "&fields=" + URLEncoder.encode("nextPageToken,files(id,name,parents)", StandardCharsets.UTF_8)
+                        + (pageToken != null && !pageToken.isBlank()
+                            ? "&pageToken=" + URLEncoder.encode(pageToken, StandardCharsets.UTF_8)
+                            : "");
+                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                        .header("Authorization", "Bearer " + accessToken)
+                        .GET()
+                        .build();
+                HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (res.statusCode() >= 300) {
+                    log.debug("Google Drive listStudioFolders returned {}", res.statusCode());
+                    break;
+                }
+                JsonNode root = objectMapper.readTree(res.body());
+                JsonNode files = root.path("files");
+                if (files.isArray()) {
+                    for (JsonNode f : files) {
+                        String id = f.path("id").asString("").trim();
+                        if (id.isBlank()) continue;
+                        String name = f.path("name").asString("").trim();
+                        List<String> parents = extractParents(f);
+                        index.put(id, new FolderInfo(id, name, parents));
+                    }
+                }
+                pageToken = root.path("nextPageToken").asString("");
+                if (pageToken.isBlank()) break;
+            }
+        } catch (Exception e) {
+            log.debug("Failed listing Google Drive studio folders: {}", e.getMessage());
+        }
+        return index;
+    }
+
+    private static List<String> extractParents(JsonNode node) {
+        JsonNode pNode = node.path("parents");
+        if (!pNode.isArray() || pNode.isEmpty()) return List.of();
+        List<String> out = new ArrayList<>(pNode.size());
+        for (JsonNode p : pNode) {
+            String s = p.asString("").trim();
+            if (!s.isBlank()) out.add(s);
+        }
+        return out;
+    }
+
     public List<DriveMediaItem> listStudioVideos(SocialAccount driveAcc) {
+        return listStudioVideos(driveAcc, null);
+    }
+
+    /**
+     * Lists non-trashed videos (and pairs matching *_thumb.* thumbnails) created by Social Studio
+     * inside the user's connected Google Drive, tagging each video with its exact studioScope
+     * ("MOTION" under "Social Studio" vs "FLOW" under "Social Studio - Google Flow").
+     * When filterScopeOrNull is provided, returns ONLY videos belonging to that studio's folder tree.
+     */
+    public List<DriveMediaItem> listStudioVideos(SocialAccount driveAcc, String filterScopeOrNull) {
         List<JsonNode> allFiles = new ArrayList<>();
+        Map<String, FolderInfo> folderIndex;
         try {
             String accessToken = oauthService.getValidAccessToken(driveAcc);
+            folderIndex = listStudioFolders(accessToken);
             // With drive.file scope, Drive already restricts results to Social Studio-created files.
             // Filter to videos & *_thumb.* so organized per-video story images/QA sheets never push
             // videos off paginated results.
@@ -847,7 +1005,7 @@ public class GoogleDriveStorageService {
                         + "&orderBy=" + URLEncoder.encode("createdTime desc", StandardCharsets.UTF_8)
                         + "&pageSize=100"
                         + "&fields=" + URLEncoder.encode(
-                                "nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,videoMediaMetadata(width,height,durationMillis))",
+                                "nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,parents,videoMediaMetadata(width,height,durationMillis))",
                                 StandardCharsets.UTF_8)
                         + (pageToken != null && !pageToken.isBlank()
                             ? "&pageToken=" + URLEncoder.encode(pageToken, StandardCharsets.UTF_8)
@@ -888,6 +1046,10 @@ public class GoogleDriveStorageService {
             }
         }
 
+        String normalizedFilter = (filterScopeOrNull != null && !filterScopeOrNull.isBlank())
+                ? SocialAccount.normalizeScope(filterScopeOrNull)
+                : null;
+
         List<DriveMediaItem> videos = new ArrayList<>();
         for (JsonNode f : allFiles) {
             String id = f.path("id").asString("").trim();
@@ -903,6 +1065,12 @@ public class GoogleDriveStorageService {
 
             long size = parseLong(f.path("size").asString("0"));
             if (size <= 0L) continue;
+
+            String resolvedScope = resolveScopeFromAncestors(
+                    extractParents(f), folderIndex, driveAcc.getStudioScope());
+            if (normalizedFilter != null && !normalizedFilter.equals(resolvedScope)) {
+                continue;
+            }
 
             String stem = lower.replaceAll("\\.[^.]+$", "");
             String thumbId = thumbByStem.get(stem);
@@ -928,11 +1096,11 @@ public class GoogleDriveStorageService {
                 else aspectRatio = "1:1";
             }
 
-            videos.add(new DriveMediaItem(id, thumbId, name, size, durationSec, resolution, aspectRatio, created));
+            videos.add(new DriveMediaItem(id, thumbId, name, size, durationSec, resolution, aspectRatio, created, resolvedScope));
         }
 
-        log.info("Google Drive listStudioVideos for {}: {} non-folder files -> {} videos",
-                driveAcc.getAccountName(), allFiles.size(), videos.size());
+        log.info("Google Drive listStudioVideos for {} (filter={}): {} non-folder files -> {} videos",
+                driveAcc.getAccountName(), normalizedFilter != null ? normalizedFilter : "ALL", allFiles.size(), videos.size());
         return videos;
     }
 

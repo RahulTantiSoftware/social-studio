@@ -14,6 +14,7 @@ import {
   ElevenLabsVoiceDto,
   type FlowProgressSnapshotDto,
   getToken,
+  type StudioScope,
   UserDto,
   type UserFlowConfigDto,
 } from "@/lib/api";
@@ -1185,6 +1186,7 @@ export function ChatsPanel({
   flowProgressByBaseId = {},
   sseConnected = false,
   refreshSignal = 0,
+  onStudioScopeChange,
 }: {
   isAdmin: boolean;
   viewAsUserMode?: boolean;
@@ -1208,6 +1210,7 @@ export function ChatsPanel({
   flowProgressByBaseId?: Record<string, FlowProgressSnapshotDto>;
   sseConnected?: boolean;
   refreshSignal?: number;
+  onStudioScopeChange?: (scope: StudioScope) => void;
 }) {
   const showAdminUi = isAdmin && !viewAsUserMode;
   const initialUid = controlledViewingUserId || user?.id || "";
@@ -1220,6 +1223,11 @@ export function ChatsPanel({
   const [viewingUserId, setViewingUserId] = useState<string>(initialUid);
   const [conversations, setConversations] = useState<ConversationDto[]>([]);
   const [selected, setSelected] = useState<ConversationDto | null>(null);
+
+  useEffect(() => {
+    if (!selected || !onStudioScopeChange) return;
+    onStudioScopeChange(selected.chatType?.startsWith("FLOW_") ? "FLOW" : "MOTION");
+  }, [selected?.id, selected?.chatType, onStudioScopeChange]);
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
   const [promptEngMessages, setPromptEngMessages] = useState<ChatMessageDto[]>([]);

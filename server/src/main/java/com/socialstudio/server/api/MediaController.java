@@ -246,13 +246,15 @@ public class MediaController {
                 ? SocialAccount.normalizeScope(scope)
                 : SocialAccount.SCOPE_MOTION;
         Optional<SocialAccount> drive = targetUser != null
-                ? (scope != null && !scope.isBlank()
-                    ? googleDriveStorageService.findDriveAccountStrict(targetUser.getId(), targetScope)
-                    : googleDriveStorageService.findDriveAccount(targetUser.getId(), targetScope))
+                ? googleDriveStorageService.findDriveAccount(targetUser.getId(), targetScope)
                 : Optional.empty();
+        boolean sharedDrive = drive.isPresent() && !targetScope.equals(drive.get().getStudioScope());
+        String folderName = GoogleDriveStorageService.studioRootFolderName(targetScope);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("provider", "Google Drive");
         out.put("studioScope", targetScope);
+        out.put("folderName", folderName);
+        out.put("sharedDrive", sharedDrive);
         out.put("configured", true);
         if (drive.isPresent()) {
             out.put("reachable", true);
@@ -269,9 +271,7 @@ public class MediaController {
         }
         out.put("reachable", false);
         out.put("bucket", "");
-        out.put("error", SocialAccount.SCOPE_FLOW.equals(targetScope)
-                ? "Connect a separate Google Drive in Social -> Google Flow tab for long videos"
-                : "Connect Google Drive in Social -> Motion Studio tab to store & review videos");
+        out.put("error", "Connect Google Drive in the Social tab to store & sync videos");
         return out;
     }
 
@@ -551,12 +551,10 @@ public class MediaController {
         User targetUser = resolveTargetUser(user, userId);
         String scopeParam = (scope != null && !scope.isBlank()) ? SocialAccount.normalizeScope(scope) : null;
         if (scopeParam != null) {
-            if (googleDriveStorageService.findDriveAccountStrict(targetUser.getId(), scopeParam).isEmpty()) {
+            if (googleDriveStorageService.findDriveAccount(targetUser.getId(), scopeParam).isEmpty()) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        SocialAccount.SCOPE_FLOW.equals(scopeParam)
-                                ? "Connect Google Drive in Social -> Google Flow tab first"
-                                : "Connect Google Drive in Social -> Motion Studio tab first"
+                        "Connect Google Drive in the Social tab first"
                 );
             }
         } else if (googleDriveStorageService.findAllDriveAccounts(targetUser.getId()).isEmpty()) {
@@ -579,27 +577,25 @@ public class MediaController {
     }
 
     private int syncUserVideosFromDrive(User user, String scopeOrNull) {
-        List<SocialAccount> driveAccounts = scopeOrNull != null
-                ? googleDriveStorageService.findDriveAccountStrict(user.getId(), scopeOrNull).map(List::of).orElse(List.of())
-                : googleDriveStorageService.findAllDriveAccounts(user.getId());
-        if (driveAccounts.isEmpty()) return 0;
+        if (googleDriveStorageService.findAllDriveAccounts(user.getId()).isEmpty()) return 0;
 
         List<MediaAsset> existing = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
-        Set<String> existingDriveIds = new HashSet<>();
-        Set<String> readyFileNames = new HashSet<>();
+        Map<String, MediaAsset> readyByDriveId = new LinkedHashMap<>();
+        Set<String> readyScopedFileNames = new HashSet<>();
         Map<String, MediaAsset> stuckByFileName = new LinkedHashMap<>();
         for (MediaAsset m : existing) {
             String baseName = extractFileName(m.getLocalFilePath()).toLowerCase();
+            String resolvedScope = m.resolveStudioScope();
             if (m.getSyncStatus() == MediaAsset.SyncStatus.READY) {
                 if (m.getDriveFileId() != null && !m.getDriveFileId().isBlank()) {
-                    existingDriveIds.add(m.getDriveFileId().trim());
+                    readyByDriveId.putIfAbsent(m.getDriveFileId().trim(), m);
                 }
                 String extracted = GoogleDriveStorageService.extractFileId(m.getR2VideoKey());
                 if (extracted != null && !extracted.isBlank()) {
-                    existingDriveIds.add(extracted.trim());
+                    readyByDriveId.putIfAbsent(extracted.trim(), m);
                 }
                 if (!baseName.isBlank()) {
-                    readyFileNames.add(baseName);
+                    readyScopedFileNames.add(resolvedScope + "::" + baseName);
                 }
             } else if ((m.getSyncStatus() == MediaAsset.SyncStatus.UPLOADING || m.getSyncStatus() == MediaAsset.SyncStatus.FAILED)
                     && !baseName.isBlank()) {
@@ -618,24 +614,61 @@ public class MediaController {
                 .findFirst()
                 .orElse(motionVideoConv);
 
+        boolean includeFlowScope = user.isFlowStudioEnabled()
+                || userConvs.stream().anyMatch(UserConversation::isFlowChat)
+                || googleDriveStorageService.findDriveAccountStrict(user.getId(), SocialAccount.SCOPE_FLOW).isPresent();
+        List<String> scopesToSync = scopeOrNull != null
+                ? List.of(SocialAccount.normalizeScope(scopeOrNull))
+                : (includeFlowScope
+                    ? List.of(SocialAccount.SCOPE_MOTION, SocialAccount.SCOPE_FLOW)
+                    : List.of(SocialAccount.SCOPE_MOTION));
+
         int imported = 0;
         int healed = 0;
-        for (SocialAccount driveAcc : driveAccounts) {
-            String driveScope = driveAcc.getStudioScope();
-            UserConversation targetConv = SocialAccount.SCOPE_FLOW.equals(driveScope) ? flowVideoConv : motionVideoConv;
+        for (String targetScope : scopesToSync) {
+            Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccount(user.getId(), targetScope);
+            if (driveOpt.isEmpty()) continue;
+            SocialAccount driveAcc = driveOpt.get();
+            UserConversation targetConv = SocialAccount.SCOPE_FLOW.equals(targetScope) ? flowVideoConv : motionVideoConv;
             List<GoogleDriveStorageService.DriveMediaItem> driveItems =
-                    googleDriveStorageService.listStudioVideos(driveAcc);
+                    googleDriveStorageService.listStudioVideos(driveAcc, targetScope);
             for (GoogleDriveStorageService.DriveMediaItem item : driveItems) {
-                if (existingDriveIds.contains(item.videoFileId())) continue;
+                String itemScope = (item.studioScope() != null && !item.studioScope().isBlank())
+                        ? SocialAccount.normalizeScope(item.studioScope())
+                        : targetScope;
+                UserConversation itemConv = SocialAccount.SCOPE_FLOW.equals(itemScope) ? flowVideoConv : motionVideoConv;
                 String itemBaseName = extractFileName(item.fileName()).toLowerCase();
+
+                // 0. If this Drive video already exists in DB, self-heal scope/conversation if it was previously mis-tagged on a shared Drive
+                MediaAsset already = readyByDriveId.get(item.videoFileId());
+                if (already != null) {
+                    boolean dirty = false;
+                    if (!itemScope.equals(already.resolveStudioScope()) || !itemScope.equals(already.getStudioScope())) {
+                        already.setStudioScope(itemScope);
+                        if (itemConv != null) {
+                            already.setConversation(itemConv);
+                        }
+                        dirty = true;
+                    }
+                    if (already.getDriveAccountId() == null || already.getDriveAccountId().isBlank()) {
+                        already.setDriveAccountId(driveAcc.getId());
+                        dirty = true;
+                    }
+                    if (dirty) {
+                        mediaAssetRepository.save(already);
+                        healed++;
+                    }
+                    continue;
+                }
 
                 // 1. Heal any stuck UPLOADING / FAILED row whose video already landed in Google Drive
                 MediaAsset stuck = !itemBaseName.isBlank() ? stuckByFileName.remove(itemBaseName) : null;
                 if (stuck != null) {
                     stuck.setStorageProvider("GOOGLE_DRIVE");
                     stuck.setDriveAccountId(driveAcc.getId());
-                    if (stuck.getStudioScope() == null || stuck.getStudioScope().isBlank()) {
-                        stuck.setStudioScope(driveScope);
+                    stuck.setStudioScope(itemScope);
+                    if (itemConv != null) {
+                        stuck.setConversation(itemConv);
                     }
                     stuck.setDriveFileId(item.videoFileId());
                     stuck.setDriveWebUrl(GoogleDriveStorageService.viewUrl(item.videoFileId()));
@@ -658,23 +691,25 @@ public class MediaController {
                     stuck.setSyncStatus(MediaAsset.SyncStatus.READY);
                     stuck.setUpdatedAt(Instant.now());
                     MediaAsset saved = mediaAssetRepository.save(stuck);
-                    mirrorVideoReadyCardToChats(saved, targetConv);
-                    existingDriveIds.add(item.videoFileId());
-                    readyFileNames.add(itemBaseName);
+                    mirrorVideoReadyCardToChats(saved, itemConv);
+                    readyByDriveId.put(item.videoFileId(), saved);
+                    if (!itemBaseName.isBlank()) {
+                        readyScopedFileNames.add(itemScope + "::" + itemBaseName);
+                    }
                     healed++;
                     imported++;
                     continue;
                 }
 
-                // 2. Skip importing older duplicate Drive copies when a READY video with the same filename already exists
-                if (!itemBaseName.isBlank() && readyFileNames.contains(itemBaseName)) {
+                // 2. Skip importing older duplicate Drive copies when a READY video with the same filename already exists in this studio scope
+                if (!itemBaseName.isBlank() && readyScopedFileNames.contains(itemScope + "::" + itemBaseName)) {
                     continue;
                 }
 
                 MediaAsset asset = new MediaAsset();
                 asset.setUser(user);
-                asset.setConversation(targetConv);
-                asset.setStudioScope(driveScope);
+                asset.setConversation(itemConv);
+                asset.setStudioScope(itemScope);
                 asset.setDriveAccountId(driveAcc.getId());
                 asset.setLocalFilePath(item.fileName());
                 asset.setDisplayTitle(prettyTitleFromFileName(item.fileName()));
@@ -693,16 +728,16 @@ public class MediaController {
                 Instant ts = item.createdAt() != null ? item.createdAt() : Instant.now();
                 asset.setCreatedAt(ts);
                 asset.setUpdatedAt(ts);
-                mediaAssetRepository.save(asset);
-                existingDriveIds.add(item.videoFileId());
+                MediaAsset saved = mediaAssetRepository.save(asset);
+                readyByDriveId.put(item.videoFileId(), saved);
                 if (!itemBaseName.isBlank()) {
-                    readyFileNames.add(itemBaseName);
+                    readyScopedFileNames.add(itemScope + "::" + itemBaseName);
                 }
                 imported++;
             }
         }
 
-        if (imported > 0) {
+        if (imported > 0 || healed > 0) {
             log.info("Synced {} Google Drive video(s) ({} healed) into library for user @{}", imported, healed, user.getUsername());
         }
         return imported;

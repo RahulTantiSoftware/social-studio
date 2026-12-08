@@ -3,12 +3,15 @@ package com.socialstudio.server;
 import com.socialstudio.server.billing.CreditService;
 import com.socialstudio.server.billing.FlowConfigService;
 import com.socialstudio.server.connector.ConnectorHubService;
+import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.CreditTransaction;
+import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.domain.UserConversation;
 import com.socialstudio.server.media.GoogleDriveStorageService;
 import com.socialstudio.server.repository.ChatMessageRepository;
 import com.socialstudio.server.repository.MediaAssetRepository;
+import com.socialstudio.server.repository.SocialAccountRepository;
 import com.socialstudio.server.repository.UserConversationRepository;
 import com.socialstudio.server.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,6 +68,9 @@ class FlowStudioIntegrationTest {
 
     @Autowired
     private MediaAssetRepository mediaAssetRepository;
+
+    @Autowired
+    private SocialAccountRepository socialAccountRepository;
 
     private MockMvc mockMvc;
 
@@ -399,15 +405,16 @@ class FlowStudioIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
 
-        // Strict separate-Drive upload protection: if a creator has ONLY Motion Drive connected (no Flow Drive yet),
-        // a Flow long video MUST NOT leak into Motion Drive (waits until Flow Drive is connected!)
+        // Shared Google Drive support: if a creator connects ONE Google Drive (under Motion tab),
+        // BOTH Motion Studio and Google Flow share it cleanly using separate root folders
+        // ("Social Studio" vs "Social Studio - Google Flow") so videos stay 100% isolated per chat!
         mockMvc.perform(post("/api/admin/users")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"strict_drive_user\",\"password\":\"secret123\",\"channelName\":\"StrictDrive\"}"))
+                        .content("{\"username\":\"shared_drive_user\",\"password\":\"secret123\",\"channelName\":\"SharedDrive\"}"))
                 .andExpect(status().isCreated());
-        String strictUserId = userRepository.findByUsername("strict_drive_user").orElseThrow().getId();
-        mockMvc.perform(patch("/api/admin/users/" + strictUserId)
+        String sharedUserId = userRepository.findByUsername("shared_drive_user").orElseThrow().getId();
+        mockMvc.perform(patch("/api/admin/users/" + sharedUserId)
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"flowStudioEnabled\":true}"))
@@ -415,26 +422,30 @@ class FlowStudioIntegrationTest {
         mockMvc.perform(post("/api/conversations/link")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"agyConversationId\":\"strict-base-99\",\"title\":\"Strict Video\",\"userId\":\"" + strictUserId + "\"}"))
+                        .content("{\"agyConversationId\":\"shared-base-99\",\"title\":\"Shared Video\",\"userId\":\"" + sharedUserId + "\"}"))
                 .andExpect(status().isCreated());
-        String strictToken = login("strict_drive_user", "secret123");
-        // Connect ONLY Motion Drive (no Flow Drive yet)
+        String sharedToken = login("shared_drive_user", "secret123");
+        // Connect ONLY ONE Google Drive (under Motion tab)
         mockMvc.perform(post("/api/social/accounts/manual")
-                        .header("Authorization", "Bearer " + strictToken)
+                        .header("Authorization", "Bearer " + sharedToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"platform\":\"GOOGLE_DRIVE\",\"platformAccountId\":\"drv-s-m\",\"accountName\":\"strictmotion@gmail.com\",\"accessToken\":\"tok-sm\",\"studioScope\":\"MOTION\"}"))
+                        .content("{\"platform\":\"GOOGLE_DRIVE\",\"platformAccountId\":\"drv-s-m\",\"accountName\":\"sharedkatha@gmail.com\",\"accessToken\":\"tok-sm\",\"studioScope\":\"MOTION\"}"))
                 .andExpect(status().isCreated());
-        // Flow long video MUST wait (empty map) rather than dumping into Motion Drive!
-        Map<String, Object> blockedFlowUp = connectorHubService.registerDetectedMedia(
-                "flow-video-strict-base-99", "/workspace/StrictDrive/google_flow/2026-12_long_film/final/Long_Film_16x9.mp4",
-                780, "1920x1080", "16:9", 450_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
-        );
-        assertThat(blockedFlowUp).isEmpty();
-        // Flow storage status cleanly reports not reachable until Flow Drive is connected
-        mockMvc.perform(get("/api/media/storage/status?scope=FLOW")
-                        .header("Authorization", "Bearer " + strictToken))
+        // Motion status uses "Social Studio" (not shared), Flow status uses SAME Drive with "Social Studio - Google Flow" (sharedDrive=true)!
+        mockMvc.perform(get("/api/media/storage/status?scope=MOTION")
+                        .header("Authorization", "Bearer " + sharedToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.reachable").value(false));
+                .andExpect(jsonPath("$.reachable").value(true))
+                .andExpect(jsonPath("$.bucket").value("sharedkatha@gmail.com"))
+                .andExpect(jsonPath("$.folderName").value("Social Studio"))
+                .andExpect(jsonPath("$.sharedDrive").value(false));
+        mockMvc.perform(get("/api/media/storage/status?scope=FLOW")
+                        .header("Authorization", "Bearer " + sharedToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reachable").value(true))
+                .andExpect(jsonPath("$.bucket").value("sharedkatha@gmail.com"))
+                .andExpect(jsonPath("$.folderName").value("Social Studio - Google Flow"))
+                .andExpect(jsonPath("$.sharedDrive").value(true));
 
         // Verify multi-Drive ordered fallback includes BOTH Flow Drive (1st) and Motion Drive (2nd) for pre-migration Flow videos!
         var orderedForFlow = googleDriveStorageService.findDriveAccountsOrderedForAsset(flowAsset);
@@ -465,6 +476,175 @@ class FlowStudioIntegrationTest {
         mockMvc.perform(get("/api/oauth/youtube/start?scope=FLOW")
                         .header("Authorization", "Bearer " + motionOnlyToken))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void transferFlowStudioMovesChatsMessagesMediaAndDeduplicatesSharedDrive() throws Exception {
+        String adminToken = login("admin", "admin123");
+
+        // 1. Create source (Brainora-like) & target (toonsrivaansh-like) users
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"brainora_src\",\"password\":\"secret123\",\"channelName\":\"Brainora\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"toons_dst\",\"password\":\"secret123\",\"channelName\":\"RIVAANSH KATHA WORLD\"}"))
+                .andExpect(status().isCreated());
+
+        String srcUserId = userRepository.findByUsername("brainora_src").orElseThrow().getId();
+        String dstUserId = userRepository.findByUsername("toons_dst").orElseThrow().getId();
+        String srcToken = login("brainora_src", "secret123");
+        String dstToken = login("toons_dst", "secret123");
+
+        // Enable Flow on source only, link base chats for both
+        mockMvc.perform(patch("/api/admin/users/" + srcUserId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"flowStudioEnabled\":true}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/conversations/link")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agyConversationId\":\"src-base-1\",\"title\":\"Brainora Video\",\"userId\":\"" + srcUserId + "\",\"watchedVideoDir\":\"/workspace/Brainora/output\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/conversations/link")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agyConversationId\":\"dst-base-2\",\"title\":\"RIVAANSH KATHA WORLD Video\",\"userId\":\"" + dstUserId + "\",\"watchedVideoDir\":\"/workspace/RIVAANSH_KATHA_WORLD/output\"}"))
+                .andExpect(status().isCreated());
+
+        // Provision all 6 chats on source
+        mockMvc.perform(get("/api/admin/conversations/by-user/" + srcUserId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(6));
+
+        // Seed Flow chat messages on source
+        UserConversation srcFlowPrompt = conversationRepository.findByAgyConversationId("flow-prompt-src-base-1").orElseThrow();
+        ChatMessage flowMsg = new ChatMessage();
+        flowMsg.setConversation(srcFlowPrompt);
+        flowMsg.setRole(ChatMessage.Role.USER);
+        flowMsg.setContent("Chatur Kisan story banana hai");
+        flowMsg.setSourceTurnId("turn-flow-1");
+        chatMessageRepository.save(flowMsg);
+
+        // Seed Motion & Flow videos on source, and a Motion video on target
+        Map<String, Object> srcMotionUp = connectorHubService.registerDetectedMedia(
+                "src-base-1", "/workspace/Brainora/motion_studio/2026-12_teachers/output/Teachers_9x16.mp4",
+                90, "1080x1920", "9:16", 12_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
+        );
+        connectorHubService.markMediaUploadComplete((String) srcMotionUp.get("mediaId"), true, "drv-src-motion-1", null);
+
+        Map<String, Object> srcFlowUp = connectorHubService.registerDetectedMedia(
+                "flow-video-src-base-1", "/workspace/Brainora/google_flow/2026-12_chatur_kisan/final/Chatur_Kisan_16x9.mp4",
+                720, "1920x1080", "16:9", 360_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
+        );
+        String srcFlowMediaId = (String) srcFlowUp.get("mediaId");
+        connectorHubService.markMediaUploadComplete(srcFlowMediaId, true, "drv-src-flow-1", null);
+
+        Map<String, Object> dstMotionUp = connectorHubService.registerDetectedMedia(
+                "dst-base-2", "/workspace/RIVAANSH_KATHA_WORLD/motion_studio/2026-12_short1/output/Katha_Short_9x16.mp4",
+                55, "1080x1920", "9:16", 8_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
+        );
+        connectorHubService.markMediaUploadComplete((String) dstMotionUp.get("mediaId"), true, "drv-dst-motion-1", null);
+
+        // Connect Motion Drive on source, Flow Drive (toons@gmail.com) + Flow YT on source, and SAME Drive (toons@gmail.com) on target Motion!
+        mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + srcToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"GOOGLE_DRIVE\",\"platformAccountId\":\"brainora-drv\",\"accountName\":\"brainora@gmail.com\",\"accessToken\":\"tok-bm\",\"studioScope\":\"MOTION\"}"))
+                .andExpect(status().isCreated());
+        MvcResult srcFlowDriveRes = mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + srcToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"GOOGLE_DRIVE\",\"platformAccountId\":\"toons-shared-drv\",\"accountName\":\"toonsrivaansh@gmail.com\",\"accessToken\":\"tok-tf\",\"studioScope\":\"FLOW\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String srcFlowDriveId = extract(ID_PATTERN, srcFlowDriveRes.getResponse().getContentAsString());
+        mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + srcToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"YOUTUBE\",\"platformAccountId\":\"yt-katha-1\",\"accountName\":\"RIVAANSH KATHA WORLD\",\"accessToken\":\"tok-tyt\",\"studioScope\":\"FLOW\"}"))
+                .andExpect(status().isCreated());
+        MvcResult dstMotionDriveRes = mockMvc.perform(post("/api/social/accounts/manual")
+                        .header("Authorization", "Bearer " + dstToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"platform\":\"GOOGLE_DRIVE\",\"platformAccountId\":\"toons-shared-drv\",\"accountName\":\"toonsrivaansh@gmail.com\",\"accessToken\":\"tok-tm\",\"studioScope\":\"MOTION\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String dstMotionDriveId = extract(ID_PATTERN, dstMotionDriveRes.getResponse().getContentAsString());
+
+        // Tie the Flow media to source Flow Drive before transfer
+        var preFlowMedia = mediaAssetRepository.findById(srcFlowMediaId).orElseThrow();
+        preFlowMedia.setDriveAccountId(srcFlowDriveId);
+        mediaAssetRepository.save(preFlowMedia);
+
+        // 2. Execute atomic Flow transfer: brainora_src -> toons_dst
+        mockMvc.perform(post("/api/admin/users/transfer-flow-studio")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceUserId\":\"brainora_src\",\"targetUserId\":\"toons_dst\",\"moveSocialAccounts\":true,\"disableFlowOnSource\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(true))
+                .andExpect(jsonPath("$.movedConversations").value(3))
+                .andExpect(jsonPath("$.movedMediaAssets").value(1))
+                .andExpect(jsonPath("$.movedSocialAccounts").value(1))
+                .andExpect(jsonPath("$.mergedSocialAccounts").value(1))
+                .andExpect(jsonPath("$.sourceFlowDisabled").value(true));
+
+        // 3. Verify target (toons_dst) now owns Flow Studio, all 3 Flow chats + history, Flow video (path rewritten!), Flow YT, and ONE shared Drive!
+        assertThat(userRepository.findById(dstUserId).orElseThrow().isFlowStudioEnabled()).isTrue();
+        assertThat(userRepository.findById(srcUserId).orElseThrow().isFlowStudioEnabled()).isFalse();
+
+        UserConversation dstFlowPrompt = conversationRepository.findByAgyConversationId("flow-prompt-dst-base-2").orElseThrow();
+        assertThat(dstFlowPrompt.getUser().getId()).isEqualTo(dstUserId);
+        assertThat(chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(dstFlowPrompt.getId()))
+                .anyMatch(m -> "Chatur Kisan story banana hai".equals(m.getContent()));
+
+        var movedMedia = mediaAssetRepository.findById(srcFlowMediaId).orElseThrow();
+        assertThat(movedMedia.getUser().getId()).isEqualTo(dstUserId);
+        assertThat(movedMedia.resolveStudioScope()).isEqualTo(SocialAccount.SCOPE_FLOW);
+        assertThat(movedMedia.getLocalFilePath()).startsWith("/workspace/RIVAANSH_KATHA_WORLD/google_flow/");
+        assertThat(movedMedia.getDriveAccountId()).isEqualTo(dstMotionDriveId);
+
+        // Target has strictly 1 Motion video and strictly 1 Flow video — separated per chat on the SAME Google Drive!
+        mockMvc.perform(get("/api/media?scope=MOTION").header("Authorization", "Bearer " + dstToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].fileName").value("Katha_Short_9x16.mp4"));
+        mockMvc.perform(get("/api/media?scope=FLOW").header("Authorization", "Bearer " + dstToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].fileName").value("Chatur_Kisan_16x9.mp4"));
+
+        // Target has ONE deduplicated Drive serving BOTH Motion ("Social Studio") and Flow ("Social Studio - Google Flow")!
+        assertThat(socialAccountRepository.findByUserId(dstUserId).stream()
+                .filter(a -> a.getPlatform() == SocialAccount.Platform.GOOGLE_DRIVE).count()).isEqualTo(1L);
+        mockMvc.perform(get("/api/media/storage/status?scope=MOTION").header("Authorization", "Bearer " + dstToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reachable").value(true))
+                .andExpect(jsonPath("$.bucket").value("toonsrivaansh@gmail.com"))
+                .andExpect(jsonPath("$.folderName").value("Social Studio"));
+        mockMvc.perform(get("/api/media/storage/status?scope=FLOW").header("Authorization", "Bearer " + dstToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reachable").value(true))
+                .andExpect(jsonPath("$.bucket").value("toonsrivaansh@gmail.com"))
+                .andExpect(jsonPath("$.folderName").value("Social Studio - Google Flow"))
+                .andExpect(jsonPath("$.sharedDrive").value(true));
+
+        // Source (brainora_src) still has its Motion Studio video & Motion Drive untouched, and ZERO Flow accounts/videos!
+        mockMvc.perform(get("/api/media?scope=MOTION").header("Authorization", "Bearer " + srcToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].fileName").value("Teachers_9x16.mp4"));
+        mockMvc.perform(get("/api/media?scope=FLOW").header("Authorization", "Bearer " + srcToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+        assertThat(socialAccountRepository.findByUserId(srcUserId)).hasSize(1);
+        assertThat(socialAccountRepository.findByUserId(srcUserId).get(0).getAccountName()).isEqualTo("brainora@gmail.com");
     }
 
     private String login(String username, String password) throws Exception {

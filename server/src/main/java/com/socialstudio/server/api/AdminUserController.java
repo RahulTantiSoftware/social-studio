@@ -2,6 +2,7 @@ package com.socialstudio.server.api;
 
 import com.socialstudio.server.api.dto.UserDto;
 import com.socialstudio.server.connector.ConnectorHubService;
+import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.MediaAsset;
 import com.socialstudio.server.domain.PublishJob;
 import com.socialstudio.server.domain.SocialAccount;
@@ -60,6 +61,15 @@ public class AdminUserController {
             Integer maxVideoMinutes,
             Boolean resetElevenLabsCredits,
             Boolean flowStudioEnabled
+    ) {}
+
+    public record TransferFlowStudioRequest(
+            @NotBlank String sourceUserId,
+            @NotBlank String targetUserId,
+            Boolean moveSocialAccounts,
+            Boolean disableFlowOnSource,
+            String sourceWorkspaceFolder,
+            String targetWorkspaceFolder
     ) {}
 
     private final UserRepository userRepository;
@@ -431,6 +441,285 @@ public class AdminUserController {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PC/Docker Connector is offline");
         }
         return ensureAndDispatchFlowStudioTraining(user, upgradeRules, true);
+    }
+
+    /**
+     * Atomically transfers a creator's entire Google Flow Studio (all 3 Flow chats + chat history,
+     * Flow MediaAssets, Flow SocialAccounts/Drive/YouTube & PublishJobs, and Flow voice/model settings)
+     * from sourceUser to targetUser while keeping sourceUser's Motion Studio 100% untouched.
+     */
+    @PostMapping("/transfer-flow-studio")
+    @Transactional
+    public Map<String, Object> transferFlowStudio(@Valid @RequestBody TransferFlowStudioRequest req) {
+        User source = resolveUserByIdOrUsername(req.sourceUserId());
+        User target = resolveUserByIdOrUsername(req.targetUserId());
+        if (source.getId().equals(target.getId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Source and target users must be different");
+        }
+
+        List<UserConversation> sourceConvs = conversationRepository.findByUserIdOrderByLinkedAtDesc(source.getId());
+        List<UserConversation> targetConvs = conversationRepository.findByUserIdOrderByLinkedAtDesc(target.getId());
+
+        UserConversation sourceVideoConv = sourceConvs.stream()
+                .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()) || c.getChatType() == null || c.getChatType().isBlank())
+                .findFirst()
+                .orElse(null);
+        UserConversation targetVideoConv = targetConvs.stream()
+                .filter(c -> "VIDEO".equalsIgnoreCase(c.getChatType()) || c.getChatType() == null || c.getChatType().isBlank())
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Target user @" + target.getUsername() + " does not have a base Video Studio chat linked yet"
+                ));
+
+        String sourceBaseId = sourceVideoConv != null ? sourceVideoConv.getAgyConversationId() : "";
+        String targetBaseId = targetVideoConv.getAgyConversationId();
+        String targetBrand = (target.getChannelName() != null && !target.getChannelName().isBlank())
+                ? target.getChannelName().trim()
+                : target.getUsername();
+        String sourceFolder = resolveWorkspaceFolderName(req.sourceWorkspaceFolder(), sourceVideoConv, source);
+        String targetFolder = resolveWorkspaceFolderName(req.targetWorkspaceFolder(), targetVideoConv, target);
+        String targetWatchedDir = targetVideoConv.getWatchedVideoDir() != null && !targetVideoConv.getWatchedVideoDir().isBlank()
+                ? targetVideoConv.getWatchedVideoDir()
+                : ("/workspace/" + targetFolder + "/output");
+
+        // 1. Enable Flow Studio on target and copy Flow model/audio/voice preferences if target has no custom override
+        target.setFlowStudioEnabled(true);
+        target.setFlowModel(source.getFlowModel());
+        target.setFlowAudioMode(source.getFlowAudioMode());
+        target.setFlowGenerationMode(source.getFlowGenerationMode());
+        if (target.getFlowElevenLabsVoiceId() == null || target.getFlowElevenLabsVoiceId().isBlank()) {
+            target.setFlowElevenLabsVoiceId(source.getFlowElevenLabsVoiceId());
+            target.setFlowElevenLabsModelId(source.getFlowElevenLabsModelId());
+            target.setFlowElevenLabsStability(source.getFlowElevenLabsStability());
+            target.setFlowElevenLabsSimilarityBoost(source.getFlowElevenLabsSimilarityBoost());
+            target.setFlowElevenLabsStyle(source.getFlowElevenLabsStyle());
+            target.setFlowElevenLabsUseSpeakerBoost(source.getFlowElevenLabsUseSpeakerBoost());
+            target.setFlowElevenLabsOutputFormat(source.getFlowElevenLabsOutputFormat());
+            target.setFlowElevenLabsVoiceEnergy(source.getFlowElevenLabsVoiceEnergy());
+        }
+        if (target.getFlowScenesGenerated() == 0 && source.getFlowScenesGenerated() > 0) {
+            target.setFlowScenesGenerated(source.getFlowScenesGenerated());
+            target.setFlowCreditsUsed(source.getFlowCreditsUsed());
+        }
+        userRepository.save(target);
+
+        // 2. Transfer all 3 Flow conversations (FLOW_PROMPT, FLOW_ANALYZE, FLOW_VIDEO) + preserve 100% of chat history
+        int movedConversations = 0;
+        int movedMessages = 0;
+        List<String[]> flowSpecs = List.of(
+                new String[]{"FLOW_PROMPT", "flow-prompt-", targetBrand + " — Flow Prompt Studio"},
+                new String[]{"FLOW_ANALYZE", "flow-analyze-", targetBrand + " — Flow Script (8s)"},
+                new String[]{"FLOW_VIDEO", "flow-video-", targetBrand + " — Flow Video Director"}
+        );
+        for (String[] spec : flowSpecs) {
+            String chatType = spec[0];
+            String prefix = spec[1];
+            String newTitle = spec[2];
+            String targetAgyId = prefix + targetBaseId;
+
+            UserConversation srcConv = sourceConvs.stream()
+                    .filter(c -> chatType.equalsIgnoreCase(c.getChatType())
+                            || (c.getAgyConversationId() != null && c.getAgyConversationId().startsWith(prefix)))
+                    .findFirst()
+                    .orElse(null);
+            UserConversation dstConv = targetConvs.stream()
+                    .filter(c -> chatType.equalsIgnoreCase(c.getChatType())
+                            || targetAgyId.equals(c.getAgyConversationId()))
+                    .findFirst()
+                    .or(() -> conversationRepository.findByAgyConversationId(targetAgyId)
+                            .filter(c -> c.getUser() != null && c.getUser().getId().equals(target.getId())))
+                    .orElse(null);
+
+            if (srcConv != null && dstConv == null) {
+                int msgCount = chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(srcConv.getId()).size();
+                srcConv.setUser(target);
+                srcConv.setAgyConversationId(targetAgyId);
+                srcConv.setTitle(newTitle);
+                srcConv.setWatchedVideoDir(targetWatchedDir);
+                srcConv.setRunState(UserConversation.RunState.IDLE);
+                conversationRepository.save(srcConv);
+                movedConversations++;
+                movedMessages += msgCount;
+            } else if (srcConv != null) {
+                // Target already had a Flow conversation row: merge all messages & media from source -> target cleanly
+                List<ChatMessage> srcMsgs = chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(srcConv.getId());
+                for (ChatMessage msg : srcMsgs) {
+                    if (msg.getSourceTurnId() != null && !msg.getSourceTurnId().isBlank()
+                            && chatMessageRepository.existsByConversationIdAndSourceTurnId(dstConv.getId(), msg.getSourceTurnId())) {
+                        chatMessageRepository.delete(msg);
+                        continue;
+                    }
+                    msg.setConversation(dstConv);
+                    chatMessageRepository.save(msg);
+                    movedMessages++;
+                }
+                List<MediaAsset> convAssets = mediaAssetRepository.findByConversationIdOrderByCreatedAtDesc(srcConv.getId());
+                for (MediaAsset a : convAssets) {
+                    a.setConversation(dstConv);
+                    mediaAssetRepository.save(a);
+                }
+                chatMessageRepository.flush();
+                mediaAssetRepository.flush();
+                conversationRepository.delete(srcConv);
+                dstConv.setTitle(newTitle);
+                dstConv.setWatchedVideoDir(targetWatchedDir);
+                conversationRepository.save(dstConv);
+                movedConversations++;
+            }
+        }
+        // Ensure all 3 Flow chats exist on target even if source was missing one
+        ensureFlowChatsForBase(target, targetVideoConv, targetBrand, targetWatchedDir);
+        conversationRepository.flush();
+
+        UserConversation targetFlowVideoConv = conversationRepository.findByAgyConversationId("flow-video-" + targetBaseId)
+                .orElse(null);
+
+        // 3. Transfer ALL Flow MediaAssets from source -> target (rewriting workspace folder paths cleanly)
+        int movedMediaAssets = 0;
+        List<MediaAsset> sourceAssets = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(source.getId());
+        for (MediaAsset asset : sourceAssets) {
+            if (!SocialAccount.SCOPE_FLOW.equals(asset.resolveStudioScope())) {
+                continue;
+            }
+            asset.setUser(target);
+            asset.setStudioScope(SocialAccount.SCOPE_FLOW);
+            if (targetFlowVideoConv != null) {
+                asset.setConversation(targetFlowVideoConv);
+            }
+            if (asset.getLocalFilePath() != null && !sourceFolder.isBlank() && !targetFolder.isBlank()) {
+                asset.setLocalFilePath(rewriteWorkspaceFolderPath(asset.getLocalFilePath(), sourceFolder, targetFolder));
+            }
+            mediaAssetRepository.save(asset);
+            movedMediaAssets++;
+        }
+        mediaAssetRepository.flush();
+
+        // 4. Transfer Flow SocialAccounts (Google Drive, YouTube, FB, IG) + PublishJobs cleanly (deduping shared Drive!)
+        int movedSocialAccounts = 0;
+        int mergedSocialAccounts = 0;
+        boolean shouldMoveSocial = !Boolean.FALSE.equals(req.moveSocialAccounts());
+        if (shouldMoveSocial) {
+            List<SocialAccount> targetAccounts = new java.util.ArrayList<>(socialAccountRepository.findByUserId(target.getId()));
+            List<SocialAccount> sourceAccounts = socialAccountRepository.findByUserId(source.getId());
+            List<MediaAsset> targetAllAssets = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(target.getId());
+            List<PublishJob> sourceJobs = publishJobRepository.findBySocialAccountUserIdOrderByCreatedAtDesc(source.getId());
+
+            for (SocialAccount acc : sourceAccounts) {
+                if (!SocialAccount.SCOPE_FLOW.equals(acc.getStudioScope())) {
+                    continue;
+                }
+                // Match either exact (platform, platformAccountId, FLOW) OR same Gmail GOOGLE_DRIVE already connected on target
+                SocialAccount existingTarget = targetAccounts.stream()
+                        .filter(t -> t.getPlatform() == acc.getPlatform()
+                                && java.util.Objects.equals(t.getPlatformAccountId(), acc.getPlatformAccountId())
+                                && (SocialAccount.SCOPE_FLOW.equals(t.getStudioScope())
+                                    || acc.getPlatform() == SocialAccount.Platform.GOOGLE_DRIVE))
+                        .findFirst()
+                        .orElse(null);
+                if (existingTarget != null) {
+                    for (MediaAsset a : targetAllAssets) {
+                        if (acc.getId().equals(a.getDriveAccountId())) {
+                            a.setDriveAccountId(existingTarget.getId());
+                            mediaAssetRepository.save(a);
+                        }
+                    }
+                    for (PublishJob job : sourceJobs) {
+                        if (job.getSocialAccount() != null && acc.getId().equals(job.getSocialAccount().getId())) {
+                            job.setSocialAccount(existingTarget);
+                            publishJobRepository.save(job);
+                        }
+                    }
+                    publishJobRepository.flush();
+                    mediaAssetRepository.flush();
+                    socialAccountRepository.delete(acc);
+                    mergedSocialAccounts++;
+                } else {
+                    acc.setUser(target);
+                    socialAccountRepository.save(acc);
+                    targetAccounts.add(acc);
+                    movedSocialAccounts++;
+                }
+            }
+            socialAccountRepository.flush();
+        }
+
+        // 5. Optionally lock Flow Studio on source so Brainora stays pure Motion Studio
+        boolean sourceFlowDisabled = false;
+        boolean shouldDisableSource = !Boolean.FALSE.equals(req.disableFlowOnSource());
+        if (shouldDisableSource && source.getRole() != User.Role.ADMIN) {
+            source.setFlowStudioEnabled(false);
+            userRepository.save(source);
+            sourceFlowDisabled = true;
+        }
+
+        if (!sourceBaseId.isBlank()) {
+            connectorHubService.clearFlowProgressForBase(sourceBaseId);
+        }
+        connectorHubService.sendSyncConfig();
+
+        log.info("Transferred Google Flow Studio from @{} -> @{}: {} convs, {} msgs, {} media, {} social moved ({} merged)",
+                source.getUsername(), target.getUsername(), movedConversations, movedMessages,
+                movedMediaAssets, movedSocialAccounts, mergedSocialAccounts);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("sourceUserId", source.getId());
+        out.put("sourceUsername", source.getUsername());
+        out.put("targetUserId", target.getId());
+        out.put("targetUsername", target.getUsername());
+        out.put("sourceBaseId", sourceBaseId);
+        out.put("targetBaseId", targetBaseId);
+        out.put("sourceFolder", sourceFolder);
+        out.put("targetFolder", targetFolder);
+        out.put("movedConversations", movedConversations);
+        out.put("movedMessages", movedMessages);
+        out.put("movedMediaAssets", movedMediaAssets);
+        out.put("movedSocialAccounts", movedSocialAccounts);
+        out.put("mergedSocialAccounts", mergedSocialAccounts);
+        out.put("sourceFlowDisabled", sourceFlowDisabled);
+        return out;
+    }
+
+    private User resolveUserByIdOrUsername(String rawIdOrUsername) {
+        String key = rawIdOrUsername != null ? rawIdOrUsername.trim() : "";
+        if (key.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "User identifier is required");
+        }
+        return userRepository.findById(key)
+                .or(() -> userRepository.findByUsernameIgnoreCase(key))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found: " + key));
+    }
+
+    private String resolveWorkspaceFolderName(String explicit, UserConversation videoConv, User user) {
+        if (explicit != null && !explicit.isBlank()) {
+            return explicit.trim().replaceAll("^[/\\\\]+|[/\\\\]+$", "");
+        }
+        if (videoConv != null && videoConv.getWatchedVideoDir() != null && !videoConv.getWatchedVideoDir().isBlank()) {
+            String norm = videoConv.getWatchedVideoDir().replace('\\', '/').trim();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)/workspace/([^/]+)").matcher(norm);
+            if (m.find()) {
+                return m.group(1);
+            }
+        }
+        String brand = (user.getChannelName() != null && !user.getChannelName().isBlank())
+                ? user.getChannelName().trim()
+                : user.getUsername();
+        String safe = brand.replaceAll("[^a-zA-Z0-9_-]+", "_").replaceAll("^_+|_+$", "");
+        return safe.isBlank() ? user.getUsername() : safe;
+    }
+
+    private static String rewriteWorkspaceFolderPath(String rawPath, String sourceFolder, String targetFolder) {
+        if (rawPath == null || rawPath.isBlank()) return rawPath;
+        String updated = rawPath.replaceAll(
+                "(?i)(/workspace/)" + java.util.regex.Pattern.quote(sourceFolder) + "(?=/|$)",
+                "$1" + java.util.regex.Matcher.quoteReplacement(targetFolder)
+        );
+        updated = updated.replaceAll(
+                "(?i)(Social Studio[/\\\\])" + java.util.regex.Pattern.quote(sourceFolder) + "(?=[/\\\\]|$)",
+                "$1" + java.util.regex.Matcher.quoteReplacement(targetFolder)
+        );
+        return updated;
     }
 
     private Map<String, Object> ensureAndDispatchFlowStudioTraining(User user, boolean upgradeRules, boolean createBaseIfMissing) {

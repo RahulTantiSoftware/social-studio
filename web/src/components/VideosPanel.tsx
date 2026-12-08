@@ -321,6 +321,8 @@ export function VideosPanel({
   metaPublishingEnabled,
   preferDirectPublish = false,
   flowStudioEnabled = false,
+  initialStudio = "MOTION",
+  onStudioChange,
 }: {
   refreshSignal: number;
   isAdmin?: boolean;
@@ -329,9 +331,13 @@ export function VideosPanel({
   metaPublishingEnabled?: boolean;
   preferDirectPublish?: boolean;
   flowStudioEnabled?: boolean;
+  initialStudio?: StudioScope;
+  onStudioChange?: (scope: StudioScope) => void;
 }) {
   const canUseMeta = metaPublishingEnabled ?? isAdmin;
-  const [activeStudio, setActiveStudio] = useState<StudioScope>("MOTION");
+  const [activeStudio, setActiveStudio] = useState<StudioScope>(
+    flowStudioEnabled && initialStudio === "FLOW" ? "FLOW" : "MOTION"
+  );
   const effectiveStudio: StudioScope = flowStudioEnabled ? activeStudio : "MOTION";
   const [videos, setVideos] = useState<MediaAssetDto[]>([]);
   const [accounts, setAccounts] = useState<SocialAccountDto[]>([]);
@@ -344,8 +350,15 @@ export function VideosPanel({
   useEffect(() => {
     if (!flowStudioEnabled) {
       setActiveStudio("MOTION");
+    } else if (initialStudio === "FLOW" || initialStudio === "MOTION") {
+      setActiveStudio(initialStudio);
     }
-  }, [flowStudioEnabled]);
+  }, [flowStudioEnabled, initialStudio]);
+
+  function selectStudio(next: StudioScope) {
+    setActiveStudio(next);
+    onStudioChange?.(next);
+  }
 
   // Video Player modal state
   const [playingVideo, setPlayingVideo] = useState<MediaAssetDto | null>(null);
@@ -1061,7 +1074,7 @@ export function VideosPanel({
         <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5">
           <button
             type="button"
-            onClick={() => setActiveStudio("MOTION")}
+            onClick={() => selectStudio("MOTION")}
             className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
               effectiveStudio === "MOTION"
                 ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/30"
@@ -1082,7 +1095,7 @@ export function VideosPanel({
           </button>
           <button
             type="button"
-            onClick={() => setActiveStudio("FLOW")}
+            onClick={() => selectStudio("FLOW")}
             className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
               effectiveStudio === "FLOW"
                 ? "bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-sm shadow-violet-600/30"
@@ -1128,21 +1141,27 @@ export function VideosPanel({
                 <AlertCircle className="h-4 w-4" />
               )}
             </div>
-            <div className="min-w-0">
-              <div className="truncate text-xs font-bold text-white">
-                {flowStudioEnabled
-                  ? effectiveStudio === "FLOW"
-                    ? "Google Flow • Google Drive (Long Videos)"
-                    : "Motion Studio • Google Drive"
-                  : storage?.provider || "Google Drive"}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <div className="min-w-0 truncate text-xs font-bold text-white">
+                  {flowStudioEnabled
+                    ? effectiveStudio === "FLOW"
+                      ? "Google Flow • Google Drive"
+                      : "Motion Studio • Google Drive"
+                    : storage?.provider || "Google Drive"}
+                </div>
+                {flowStudioEnabled && storage?.reachable && storage?.sharedDrive && (
+                  <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                    Shared Drive
+                  </span>
+                )}
               </div>
               <div className="truncate text-[11px] text-zinc-400">
                 {storage?.reachable
-                  ? storage?.bucket || "Connected"
-                  : storage?.error ||
-                    (effectiveStudio === "FLOW"
-                      ? "Connect a separate Google Drive in Social -> Google Flow tab"
-                      : "Connect Google Drive in Social tab")}
+                  ? `${storage?.bucket || "Connected"}${
+                      storage?.folderName ? ` • ${storage.folderName}` : ""
+                    }`
+                  : storage?.error || "Connect Google Drive in Social tab"}
               </div>
             </div>
           </div>
@@ -1278,9 +1297,9 @@ export function VideosPanel({
           <p className="mx-auto mt-1.5 max-w-xs text-xs leading-relaxed text-zinc-400">
             {flowStudioEnabled && effectiveStudio === "FLOW"
               ? storage?.reachable
-                ? "Generate a long video in Google Flow chat — it automatically uploads to your dedicated Google Flow Drive and appears here."
-                : "Connect a separate Google Drive under Social → Google Flow tab first so all Google Flow long videos upload to their own Drive."
-              : "Generate a video in Chats — it automatically saves metadata in DB, uploads to your Google Drive, and appears here."}
+                ? "Generate a video in Google Flow chat — it automatically uploads into your \"Social Studio - Google Flow\" Drive folder and appears only here."
+                : "Connect Google Drive under the Social tab — Motion Studio and Google Flow can use the same Drive cleanly in separate folders."
+              : "Generate a video in Chats — it automatically saves metadata in DB, uploads to your \"Social Studio\" Drive folder, and appears only here."}
           </p>
           {storage?.reachable && (
             <button

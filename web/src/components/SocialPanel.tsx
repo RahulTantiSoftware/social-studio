@@ -74,6 +74,7 @@ export function SocialPanel({
   metaPublishingEnabled,
   flowStudioEnabled = false,
   initialStudio = "MOTION",
+  onStudioChange,
   oauthNotice,
   pendingPickId,
   onPickComplete,
@@ -84,6 +85,7 @@ export function SocialPanel({
   metaPublishingEnabled?: boolean;
   flowStudioEnabled?: boolean;
   initialStudio?: StudioScope;
+  onStudioChange?: (scope: StudioScope) => void;
   oauthNotice: { type: "success" | "error"; text: string } | null;
   pendingPickId?: string | null;
   onPickComplete?: (connectedName?: string) => void;
@@ -111,10 +113,15 @@ export function SocialPanel({
   useEffect(() => {
     if (!flowStudioEnabled) {
       setActiveStudio("MOTION");
-    } else if (initialStudio === "FLOW") {
-      setActiveStudio("FLOW");
+    } else if (initialStudio === "FLOW" || initialStudio === "MOTION") {
+      setActiveStudio(initialStudio);
     }
   }, [flowStudioEnabled, initialStudio]);
+
+  function selectStudio(next: StudioScope) {
+    setActiveStudio(next);
+    onStudioChange?.(next);
+  }
 
   const effectiveStudio: StudioScope = flowStudioEnabled ? activeStudio : "MOTION";
   const normalizeAccScope = (acc: SocialAccountDto): StudioScope =>
@@ -278,7 +285,7 @@ export function SocialPanel({
           <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5">
             <button
               type="button"
-              onClick={() => setActiveStudio("MOTION")}
+              onClick={() => selectStudio("MOTION")}
               className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
                 effectiveStudio === "MOTION"
                   ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/30"
@@ -299,7 +306,7 @@ export function SocialPanel({
             </button>
             <button
               type="button"
-              onClick={() => setActiveStudio("FLOW")}
+              onClick={() => selectStudio("FLOW")}
               className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
                 effectiveStudio === "FLOW"
                   ? "bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-sm shadow-violet-600/30"
@@ -321,8 +328,8 @@ export function SocialPanel({
           </div>
           <p className="px-1 text-[11px] leading-snug text-zinc-400">
             {effectiveStudio === "FLOW"
-              ? "Dedicated YouTube, Instagram, Facebook & Google Drive accounts for your Google Flow videos (stored in \"Social Studio - Google Flow\" on Drive)."
-              : "Dedicated YouTube, Instagram, Facebook & Google Drive accounts for your Motion Studio Reels & Shorts."}
+              ? "Same Google Drive works for both studios automatically (Flow videos save in \"Social Studio - Google Flow\" and stay separate from Motion videos), or connect a different Drive anytime."
+              : "Same Google Drive works for both studios automatically (Motion videos save in \"Social Studio\" and stay separate from Google Flow videos), or connect a different Drive anytime."}
           </p>
         </div>
       )}
@@ -345,7 +352,17 @@ export function SocialPanel({
             const connectedForPlatform = scopedAccounts.filter(
               (a) => a.platform === p.platform && a.status === "CONNECTED"
             );
+            const sharedDriveFallback =
+              flowStudioEnabled &&
+              p.platform === "GOOGLE_DRIVE" &&
+              connectedForPlatform.length === 0
+                ? accounts.find(
+                    (a) =>
+                      a.platform === "GOOGLE_DRIVE" && a.status === "CONNECTED"
+                  ) || null
+                : null;
             const isConnected = connectedForPlatform.length > 0;
+            const isSharedDrive = Boolean(sharedDriveFallback);
             const isComingSoon =
               !canUseMeta &&
               (p.platform === "FACEBOOK" || p.platform === "INSTAGRAM");
@@ -372,14 +389,19 @@ export function SocialPanel({
                         {meta.label}
                       </span>
                       {isComingSoon ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                           Coming Soon
                         </span>
+                      ) : isConnected ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          Connected
+                        </span>
                       ) : (
-                        isConnected && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                            <CheckCircle2 className="h-3 w-3" />
-                            Connected
+                        isSharedDrive && (
+                          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
+                            Shared (Separate Folder)
                           </span>
                         )
                       )}
@@ -389,6 +411,12 @@ export function SocialPanel({
                         ? "Direct auto-upload is coming soon! Ask AI in Chat for viral Title/Caption/Hashtags, download your video from the Videos tab, and post it directly."
                         : isConnected
                         ? connectedForPlatform.map((a) => a.accountName).join(", ")
+                        : isSharedDrive && sharedDriveFallback
+                        ? `Using ${sharedDriveFallback.accountName} • Folder: "${
+                            effectiveStudio === "FLOW"
+                              ? "Social Studio - Google Flow"
+                              : "Social Studio"
+                          }"`
                         : meta.hint}
                     </div>
                   </div>
@@ -410,8 +438,8 @@ export function SocialPanel({
                         ? "Creator must sign in with their own account to connect OAuth"
                         : undefined
                     }
-                    className={`inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto ${
-                      isConnected
+                    className={`inline-flex w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto ${
+                      isConnected || isSharedDrive
                         ? "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                         : "bg-indigo-600 text-white hover:bg-indigo-500"
                     }`}
@@ -422,6 +450,8 @@ export function SocialPanel({
                         ? "Opening..."
                         : isConnected
                         ? "Add / Reconnect"
+                        : isSharedDrive
+                        ? "Use Different Drive"
                         : meta.buttonLabel}
                     </span>
                   </button>

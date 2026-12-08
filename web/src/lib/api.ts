@@ -683,6 +683,18 @@ export const adminUsersApi = {
       `/api/admin/users/${id}/train-flow-studio${upgradeRules ? "?upgradeRules=true" : ""}`,
       { method: "POST" }
     ),
+  transferFlowStudio: (payload: {
+    sourceUserId: string;
+    targetUserId: string;
+    moveSocialAccounts?: boolean;
+    disableFlowOnSource?: boolean;
+    sourceWorkspaceFolder?: string;
+    targetWorkspaceFolder?: string;
+  }) =>
+    apiFetch<Record<string, unknown>>("/api/admin/users/transfer-flow-studio", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export const connectorApi = {
@@ -716,6 +728,9 @@ export interface MediaAssetDto {
 
 export interface StorageStatusDto {
   provider: string;
+  studioScope?: StudioScope;
+  folderName?: string;
+  sharedDrive?: boolean;
   configured: boolean;
   reachable: boolean;
   bucket: string;

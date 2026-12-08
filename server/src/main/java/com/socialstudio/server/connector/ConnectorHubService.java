@@ -534,7 +534,7 @@ public class ConnectorHubService {
 
         try {
             GoogleDriveStorageService.DriveFileUploadResult res = googleDriveStorageService.upsertFileInFolder(
-                    driveOpt.get(), segments, fileName, mimeType, bytes);
+                    driveOpt.get(), segments, fileName, mimeType, bytes, driveScope);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("ok", true);
             out.put("driveConnected", true);
@@ -649,6 +649,21 @@ public class ConnectorHubService {
         if (baseId.isBlank()) return null;
         String scope = resolveStudioScope(agyConversationId, null);
         return flowProgressByBaseId.get(progressCacheKey(baseId, scope));
+    }
+
+    public void clearFlowProgressForBase(String rawBaseId) {
+        String baseId = normalizeBaseConversationId(rawBaseId);
+        if (baseId.isBlank()) return;
+        String flowKey = progressCacheKey(baseId, "FLOW");
+        flowProgressByBaseId.remove(flowKey);
+        flowDriveSyncByBaseId.remove(flowKey);
+        CompletableFuture<Map<String, Object>> waiting = pendingProgressReads.remove(flowKey);
+        if (waiting != null) {
+            waiting.complete(null);
+        }
+        synchronized (workspaceAssetCache) {
+            workspaceAssetCache.keySet().removeIf(k -> k.startsWith("FLOW|" + baseId + "|"));
+        }
     }
 
     /**
@@ -1173,19 +1188,11 @@ public class ConnectorHubService {
                 || normIncoming.contains("/flow_videos/");
         String targetStudioScope = isFlowUpload ? SocialAccount.SCOPE_FLOW : SocialAccount.SCOPE_MOTION;
 
-        // STRICT STUDIO DRIVE SEPARATION:
-        // Google Flow long videos upload strictly to the Google Flow Drive (Social -> Google Flow tab),
-        // and Motion Studio Shorts upload strictly to the Motion Studio Drive (Social -> Motion Studio tab).
-        // Never dump a 500MB-2GB Flow long video into Motion's Drive when Flow Drive isn't connected yet!
-        Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccountStrict(conv.getUser().getId(), targetStudioScope);
-        if (driveOpt.isEmpty() && !googleDriveStorageService.findAllDriveAccounts(conv.getUser().getId()).isEmpty()) {
-            log.info("Waiting for dedicated {} Google Drive (Social -> {} tab) before uploading {} for @{}",
-                    targetStudioScope,
-                    SocialAccount.SCOPE_FLOW.equals(targetStudioScope) ? "Google Flow" : "Motion Studio",
-                    extractFileName(localFilePath),
-                    conv.getUser().getUsername());
-            return Map.of();
-        }
+        // STUDIO DRIVE RESOLUTION (DEDICATED PREFERRED, SHARED-DRIVE SAFE):
+        // Uses the dedicated Google Drive for this studioScope if connected, or seamlessly shares the
+        // creator's connected Google Drive while strictly separating folders ("Social Studio" for Motion
+        // vs "Social Studio - Google Flow" for Google Flow) so videos always remain isolated per chat!
+        Optional<SocialAccount> driveOpt = googleDriveStorageService.findDriveAccount(conv.getUser().getId(), targetStudioScope);
         boolean alreadyInDrive = existing != null && GoogleDriveStorageService.isDriveKey(existing.getR2VideoKey());
         String targetDriveId = driveOpt.map(SocialAccount::getId).orElse(null);
         boolean sameDriveTarget = existing != null
@@ -1259,13 +1266,15 @@ public class ConnectorHubService {
             List<String> videoFolderSegments = GoogleDriveStorageService.extractVideoFolderSegments(
                     localFilePath, targetStudioScope);
             try {
-                log.info("Initiating {} Google Drive upload for {} into folder {} (@{}, drive={})",
-                        targetStudioScope, baseName, String.join("/", videoFolderSegments),
+                log.info("Initiating {} Google Drive upload for {} into {}/{} (@{}, drive={})",
+                        targetStudioScope, baseName,
+                        GoogleDriveStorageService.studioRootFolderName(targetStudioScope),
+                        String.join("/", videoFolderSegments),
                         conv.getUser().getUsername(), driveAcc.getAccountName());
                 String videoPutUrl = googleDriveStorageService.initiateResumableUploadInFolder(
-                        driveAcc, videoFolderSegments, baseName, "video/mp4");
+                        driveAcc, videoFolderSegments, baseName, "video/mp4", targetStudioScope);
                 String thumbPutUrl = googleDriveStorageService.initiateResumableUploadInFolder(
-                        driveAcc, videoFolderSegments, thumbName, "image/jpeg");
+                        driveAcc, videoFolderSegments, thumbName, "image/jpeg", targetStudioScope);
                 asset.setStorageProvider("GOOGLE_DRIVE");
                 asset.setDriveAccountId(driveAcc.getId());
                 MediaAsset saved = mediaAssetRepository.save(asset);

@@ -598,6 +598,7 @@ export default function HomePage() {
             flowProgressByBaseId={flowProgressByBaseId}
             sseConnected={sseConnected}
             refreshSignal={chatRefresh}
+            onStudioScopeChange={(nextScope) => setSocialStudio(nextScope)}
           />
         )}
 
@@ -614,6 +615,8 @@ export default function HomePage() {
             metaPublishingEnabled={metaPublishingEnabled}
             preferDirectPublish={isMetaReviewer}
             flowStudioEnabled={effectiveFlowStudioEnabled}
+            initialStudio={socialStudio}
+            onStudioChange={setSocialStudio}
           />
         )}
 
@@ -629,6 +632,7 @@ export default function HomePage() {
             metaPublishingEnabled={metaPublishingEnabled}
             flowStudioEnabled={effectiveFlowStudioEnabled}
             initialStudio={socialStudio}
+            onStudioChange={setSocialStudio}
             oauthNotice={oauthNotice}
             pendingPickId={pendingPickId}
             onPickComplete={(connectedName) => {
