@@ -50,6 +50,7 @@ public class AdminUserController {
     public record UpdateUserRequest(
             String channelName,
             String email,
+            Boolean unlinkGoogle,
             Boolean active,
             @Size(min = 6, max = 128) String newPassword,
             String subscriptionStatus,
@@ -131,7 +132,33 @@ public class AdminUserController {
         }
         if (request.email() != null) {
             String trimmedEmail = request.email().trim().toLowerCase();
+            if (!trimmedEmail.isEmpty()) {
+                if (!trimmedEmail.contains("@") || trimmedEmail.contains(" ") || trimmedEmail.length() > 160) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter a valid email address");
+                }
+                boolean emailUsedByOther = userRepository.findAllByEmailIgnoreCaseOrderByCreatedAtAsc(trimmedEmail).stream()
+                        .filter(u -> !u.getId().equals(user.getId()) && !u.isPendingDeletion())
+                        .findAny()
+                        .isPresent();
+                if (emailUsedByOther) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "That email is already linked to another user account");
+                }
+            }
+            String prevEmail = user.getEmail() == null ? "" : user.getEmail().trim().toLowerCase();
             user.setEmail(trimmedEmail.isEmpty() ? null : trimmedEmail);
+            if (!trimmedEmail.equals(prevEmail)) {
+                // Security invariant: changing or clearing login email ALWAYS unlinks previous googleSub
+                // and revokes all previously issued JWT sessions so the old Gmail loses access immediately.
+                user.setGoogleSub(null);
+                user.bumpTokenVersion();
+                log.info("Admin updated login email for @{}: '{}' -> '{}' (unlinked googleSub & revoked active sessions)",
+                        user.getUsername(), prevEmail, trimmedEmail);
+            }
+        }
+        if (Boolean.TRUE.equals(request.unlinkGoogle())) {
+            user.setGoogleSub(null);
+            user.bumpTokenVersion();
+            log.info("Admin explicitly unlinked Google Sign-In & revoked sessions for @{}", user.getUsername());
         }
         if (request.active() != null) {
             user.setActive(request.active());

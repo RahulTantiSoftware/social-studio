@@ -110,6 +110,7 @@ export function registerFlowTurnBudget(
   token,
   {
     enabled = false,
+    imageOnly = false,
     model = "VEO_3_1_LITE",
     modelLabel = "Veo 3.1-Lite",
     audioMode = "ELEVENLABS_VO",
@@ -125,16 +126,18 @@ export function registerFlowTurnBudget(
 ) {
   if (!token) return;
   const turnSlug = String(token).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "turn";
+  const strictImageOnly = Boolean(imageOnly);
   flowTurnBudgets.set(token, {
     enabled: Boolean(enabled),
-    model: String(model || "VEO_3_1_LITE").toUpperCase(),
-    modelLabel: String(modelLabel || "Veo 3.1-Lite"),
+    imageOnly: strictImageOnly,
+    model: strictImageOnly ? "NANO_BANANA_2_1_IMAGE_ONLY" : String(model || "VEO_3_1_LITE").toUpperCase(),
+    modelLabel: strictImageOnly ? "Nano Banana 2.1 (Free Image Fallback)" : String(modelLabel || "Veo 3.1-Lite"),
     audioMode: String(audioMode || "ELEVENLABS_VO").toUpperCase(),
-    generationMode: String(generationMode || "IMAGE_TO_VIDEO").toUpperCase(),
-    creditsPerScene: Math.max(50, Number(creditsPerScene) || 500),
+    generationMode: strictImageOnly ? "IMAGE_ONLY" : String(generationMode || "IMAGE_TO_VIDEO").toUpperCase(),
+    creditsPerScene: strictImageOnly ? 0 : Math.max(50, Number(creditsPerScene) || 500),
     remainingCredits: Math.max(0, Number(remainingCredits) || 0),
     unlimited: Boolean(unlimited),
-    maxScenes: Math.max(0, Number(maxScenes) || 0),
+    maxScenes: strictImageOnly ? 0 : Math.max(0, Number(maxScenes) || 0),
     scenesGenerated: 0,
     imagesGenerated: 0,
     creditsCharged: 0,
@@ -648,6 +651,15 @@ export function evaluateFlowSceneGate(budget) {
       message: "Google Flow Studio is locked for this account. Enable Google Flow Studio in Admin Team settings first.",
     };
   }
+  if (budget.imageOnly) {
+    return {
+      allowed: false,
+      status: 403,
+      code: "FLOW_IMAGE_ONLY_MODE",
+      message:
+        "This Motion Studio session only allows FREE Google Flow Image mode (Nano Banana 2.1, 0 credits). Paid Veo/video generation is blocked.",
+    };
+  }
   if (!budget.unlimited) {
     if (budget.remainingCredits < budget.creditsPerScene) {
       return {
@@ -782,6 +794,7 @@ export function startFlowProxy({
           browser: browserStatus,
           cdpGateActive: Boolean(gate),
           config: {
+            imageOnly: Boolean(budget.imageOnly),
             model: budget.model,
             modelLabel: budget.modelLabel,
             audioMode: budget.audioMode,
@@ -1188,6 +1201,17 @@ export function startFlowProxy({
 
       // 5b. Turbo Batch-Collect ALL newly downloaded wave `.mp4` clips -> verify every clip via ffprobe -> atomic per-clip billing!
       if (req.method === "POST" && pathname === "/api/flow/collect-scenes-batch") {
+        const earlyGate = evaluateFlowSceneGate(budget);
+        if (!earlyGate.allowed) {
+          sendJsonRes(res, earlyGate.status, {
+            ok: false,
+            code: earlyGate.code,
+            error: earlyGate.message,
+            remainingCredits: budget.unlimited ? "UNLIMITED" : budget.remainingCredits,
+            creditsPerScene: budget.creditsPerScene,
+          });
+          return;
+        }
         const body = await readJsonBody(req);
         const rawItems = Array.isArray(body.items) ? body.items : [];
         if (rawItems.length === 0 || !budget.cwd) {

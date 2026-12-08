@@ -262,8 +262,8 @@ export function TeamPanel({
       await adminUsersApi.update(u.id, { email: emailInput.trim() });
       setNotice(
         emailInput.trim()
-          ? `Linked Google email "${emailInput.trim()}" to @${u.username} — they can now sign in with Google directly into their existing chats!`
-          : `Cleared linked Google email for @${u.username}.`
+          ? `Linked Google login "${emailInput.trim()}" to @${u.username} (previous Google session revoked). Only this Gmail can sign in.`
+          : `Cleared linked Google email & revoked Google Sign-In for @${u.username}.`
       );
       setEditingEmailUserId(null);
       setEmailInput("");
@@ -913,7 +913,7 @@ export function TeamPanel({
                   <span className="truncate text-zinc-400">
                     Google Login:{" "}
                     <strong className={u.email ? "text-emerald-300" : "text-zinc-500"}>
-                      {u.email || "Not linked (auto-links via Drive email)"}
+                      {u.email || "Not linked (password login only)"}
                     </strong>
                   </span>
                   {editingEmailUserId === u.id ? (

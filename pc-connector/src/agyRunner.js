@@ -160,13 +160,23 @@ function buildChildEnv({
     : `http://127.0.0.1:${proxyPort}`;
   const flowProxyPort = process.env.FLOW_PROXY_PORT || "4546";
   if (flowSessionToken && flowConfig?.enabled) {
+    const strictImageOnly = Boolean(flowConfig.imageOnly);
     env.SOCIAL_STUDIO_FLOW_PROXY_URL = `http://127.0.0.1:${flowProxyPort}`;
     env.SOCIAL_STUDIO_FLOW_SESSION_TOKEN = flowSessionToken;
-    env.SOCIAL_STUDIO_FLOW_MODEL = String(flowConfig.model || "VEO_3_1_LITE");
-    env.SOCIAL_STUDIO_FLOW_MODEL_LABEL = String(flowConfig.modelLabel || "Veo 3.1-Lite");
+    env.SOCIAL_STUDIO_FLOW_IMAGE_ONLY = strictImageOnly ? "true" : "false";
+    env.SOCIAL_STUDIO_FLOW_MODEL = strictImageOnly
+      ? "NANO_BANANA_2_1_IMAGE_ONLY"
+      : String(flowConfig.model || "VEO_3_1_LITE");
+    env.SOCIAL_STUDIO_FLOW_MODEL_LABEL = strictImageOnly
+      ? "Nano Banana 2.1 (Free Image Fallback)"
+      : String(flowConfig.modelLabel || "Veo 3.1-Lite");
     env.SOCIAL_STUDIO_FLOW_AUDIO_MODE = String(flowConfig.audioMode || "ELEVENLABS_VO");
-    env.SOCIAL_STUDIO_FLOW_GEN_MODE = String(flowConfig.generationMode || "IMAGE_TO_VIDEO");
-    env.SOCIAL_STUDIO_FLOW_CREDITS_PER_SCENE = String(flowConfig.creditsPerScene || 500);
+    env.SOCIAL_STUDIO_FLOW_GEN_MODE = strictImageOnly
+      ? "IMAGE_ONLY"
+      : String(flowConfig.generationMode || "IMAGE_TO_VIDEO");
+    env.SOCIAL_STUDIO_FLOW_CREDITS_PER_SCENE = strictImageOnly
+      ? "0"
+      : String(flowConfig.creditsPerScene || 500);
     if (flowCdpUrl) {
       env.SOCIAL_STUDIO_FLOW_CDP_URL = flowCdpUrl;
     } else {
@@ -175,6 +185,7 @@ function buildChildEnv({
   } else {
     delete env.SOCIAL_STUDIO_FLOW_PROXY_URL;
     delete env.SOCIAL_STUDIO_FLOW_SESSION_TOKEN;
+    delete env.SOCIAL_STUDIO_FLOW_IMAGE_ONLY;
     delete env.SOCIAL_STUDIO_FLOW_CDP_URL;
   }
   delete env.FLOW_BRIDGE_SECRET;
@@ -1427,12 +1438,14 @@ async function spawnAgyProcess({
     cwd,
   });
 
+  const isFlowImageOnly = Boolean(!flowMode && flowConfig?.enabled && flowConfig?.imageOnly);
   const flowSessionToken =
-    flowMode && flowConfig?.enabled ? crypto.randomUUID().replace(/-/g, "") : "";
+    (flowMode || isFlowImageOnly) && flowConfig?.enabled ? crypto.randomUUID().replace(/-/g, "") : "";
   let flowCdpUrl = "";
   if (flowSessionToken) {
     registerFlowTurnBudget(flowSessionToken, {
       ...flowConfig,
+      imageOnly: isFlowImageOnly || Boolean(flowConfig?.imageOnly),
       conversationId: ttsConversationId || linkedConversationId,
       requestId,
       cwd,
@@ -1454,7 +1467,7 @@ async function spawnAgyProcess({
   }
 
   console.log(
-    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${flowMode ? ` [FLOW:${flowConfig?.model || "VEO_3_1_LITE"}${flowCdpUrl ? " cdp=GATED" : ""}]` : ""}${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}]${elevenLabsConfig?.voiceId ? `[voice=${elevenLabsConfig.voiceId}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
+    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${flowMode ? ` [FLOW:${flowConfig?.model || "VEO_3_1_LITE"}${flowCdpUrl ? " cdp=GATED" : ""}]` : isFlowImageOnly ? ` [FLOW_IMAGE_ONLY${flowCdpUrl ? " cdp=GATED" : ""}]` : ""}${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}]${elevenLabsConfig?.voiceId ? `[voice=${elevenLabsConfig.voiceId}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
   );
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   const child = spawn(agyBin, args, {
@@ -1986,6 +1999,37 @@ export async function runAgyTurn({
     onDone(finalText, meta);
   };
 
+  const isVideoExecutionTurn = (!isPromptEng || isHub) && routedTargetChoice !== "ANALYZE" && !isAnalyze;
+  const effectiveFlowMode = isFlow && isVideoExecutionTurn;
+  const motionImageFallbackEnabled =
+    !isFlow &&
+    isVideoExecutionTurn &&
+    process.env.ENABLE_MOTION_FLOW_IMAGE_FALLBACK !== "false";
+  const effectiveFlowConfig = effectiveFlowMode
+    ? flowConfig
+    : motionImageFallbackEnabled
+    ? {
+        enabled: true,
+        imageOnly: true,
+        model: "NANO_BANANA_2_1_IMAGE_ONLY",
+        modelLabel: "Nano Banana 2.1 (Free Image Fallback)",
+        audioMode: "ELEVENLABS_VO",
+        generationMode: "IMAGE_ONLY",
+        creditsPerScene: 0,
+        remainingCredits: effectiveRemainingCredits,
+        unlimited: effectiveUnlimitedCredits,
+        maxScenes: 0,
+      }
+    : null;
+
+  if (motionImageFallbackEnabled) {
+    const flowImgHint =
+      "\n\n[FREE GOOGLE FLOW IMAGE FALLBACK BRIDGE ACTIVE (0 CREDITS — IMAGE MODE ONLY)]: " +
+      "Your `flow-browser` MCP bridge is live and gated to `https://flow.google.com/` strictly for FREE Image generation (`Image` mode + `Nano Banana 2.1`, `x1`, 0 credits) ONLY if built-in `image-generator` fails with persistent HTTP 503 AND the creator approves Flow Web fallback. NEVER trigger paid Video/Veo (hard-blocked with HTTP 403). " +
+      "After downloading each generated image in Chrome, move it cleanly into your workspace via `POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/collect-image` (or `/api/flow/collect-images-batch`) with header `X-Flow-Session: $SOCIAL_STUDIO_FLOW_SESSION_TOKEN` and JSON `{\"targetPath\":\"motion_studio/<slug>/ingredients/<filename>.png\"}` (and check `GET $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/health` if needed).";
+    effectivePrompt = `${effectivePrompt}${flowImgHint}`;
+  }
+
   const startTurn = () =>
     spawnAgyProcess({
       linkedConversationId: conversationId,
@@ -2000,8 +2044,8 @@ export async function runAgyTurn({
       remainingCredits: effectiveRemainingCredits,
       unlimitedCredits: effectiveUnlimitedCredits,
       elevenLabsConfig,
-      flowMode: isFlow && routedTargetChoice !== "ANALYZE" && !isAnalyze,
-      flowConfig: isFlow && routedTargetChoice !== "ANALYZE" && !isAnalyze ? flowConfig : null,
+      flowMode: effectiveFlowMode,
+      flowConfig: effectiveFlowConfig,
       requestId,
       allowFallback: true,
       onStatus,

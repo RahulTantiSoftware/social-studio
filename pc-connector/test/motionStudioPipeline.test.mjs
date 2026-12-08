@@ -7,6 +7,12 @@ import { buildProductionAgentsMd } from "../src/agyRunner.js";
 import { buildFlowProgressSnapshot } from "../src/flowProgressWatcher.js";
 import { classifyStoryAssetSubPath } from "../src/flowDriveSync.js";
 import { classifyVideoStudioOwner, pickLatestVideoPerFolder } from "../src/mediaWatcher.js";
+import {
+  clearFlowTurnBudget,
+  evaluateFlowSceneGate,
+  getFlowTurnStatus,
+  registerFlowTurnBudget,
+} from "../src/flowProxy.js";
 
 test("buildProductionAgentsMd enforces 4-stage Motion Studio pipeline, live manifest & permanent previews", () => {
   const md = buildProductionAgentsMd({
@@ -163,5 +169,34 @@ test("pickLatestVideoPerFolder discovers motion_studio/<slug>/output/*.mp4 ONLY 
     );
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("Flow imageOnly fallback mode enforces 0 video credits and hard-blocks paid Veo video endpoints", () => {
+  const token = "test-motion-img-only-token";
+  try {
+    registerFlowTurnBudget(token, {
+      enabled: true,
+      imageOnly: true,
+      remainingCredits: 50000,
+      unlimited: true,
+      creditsPerScene: 500,
+      maxScenes: 10,
+      cwd: process.cwd(),
+    });
+    const budget = getFlowTurnStatus(token);
+    assert.ok(budget);
+    assert.equal(budget.enabled, true);
+    assert.equal(budget.imageOnly, true);
+    assert.equal(budget.generationMode, "IMAGE_ONLY");
+    assert.equal(budget.creditsPerScene, 0);
+    assert.equal(budget.maxScenes, 0);
+
+    const gate = evaluateFlowSceneGate(budget);
+    assert.equal(gate.allowed, false);
+    assert.equal(gate.status, 403);
+    assert.equal(gate.code, "FLOW_IMAGE_ONLY_MODE");
+  } finally {
+    clearFlowTurnBudget(token);
   }
 });

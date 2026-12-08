@@ -4,6 +4,7 @@ import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.SocialAccountRepository;
 import com.socialstudio.server.repository.UserRepository;
+import com.socialstudio.server.security.JwtService;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -36,6 +37,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -58,6 +60,9 @@ class GoogleAuthIntegrationTest {
 
     @Autowired
     private SocialAccountRepository socialAccountRepository;
+
+    @Autowired
+    private JwtService jwtService;
 
     private MockMvc mockMvc;
 
@@ -180,39 +185,80 @@ class GoogleAuthIntegrationTest {
     }
 
     @Test
-    void existingDriveUserAutoLinksAndSoftDeletedUserGetsClearMessage() throws Exception {
-        // 1. Existing user with Google Drive connected should auto-link cleanly
+    void connectedDriveEmailsAndContactInfoNeverGrantLoginAccess() throws Exception {
+        // 1. Existing user with BOTH Motion Drive & Flow Drive connected to different Gmails + contactInfo email
+        //    MUST NOT allow those storage/contact Gmails to log into the user's account!
         User existing = new User();
-        existing.setUsername("drive_linked_creator");
+        existing.setUsername("brainora_secure_creator");
         existing.setPasswordHash("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyha");
         existing.setRole(User.Role.OPERATOR);
-        existing.setChannelName("Drive Channel");
+        existing.setChannelName("Brainora Secure");
+        existing.setContactInfo("9999999999 • contactonly303@gmail.com");
         existing.setActive(true);
         existing = userRepository.save(existing);
 
-        SocialAccount drive = new SocialAccount();
-        drive.setUser(existing);
-        drive.setPlatform(SocialAccount.Platform.GOOGLE_DRIVE);
-        drive.setPlatformAccountId("drive-id-303");
-        drive.setAccountName("drivelinked303@gmail.com");
-        drive.setAccessTokenEnc("enc-token");
-        socialAccountRepository.save(drive);
+        SocialAccount motionDrive = new SocialAccount();
+        motionDrive.setUser(existing);
+        motionDrive.setPlatform(SocialAccount.Platform.GOOGLE_DRIVE);
+        motionDrive.setStudioScope(SocialAccount.SCOPE_MOTION);
+        motionDrive.setPlatformAccountId("drive-motion-303");
+        motionDrive.setAccountName("motiondrive303@gmail.com");
+        motionDrive.setAccessTokenEnc("enc-token-m");
+        socialAccountRepository.save(motionDrive);
+
+        SocialAccount flowDrive = new SocialAccount();
+        flowDrive.setUser(existing);
+        flowDrive.setPlatform(SocialAccount.Platform.GOOGLE_DRIVE);
+        flowDrive.setStudioScope(SocialAccount.SCOPE_FLOW);
+        flowDrive.setPlatformAccountId("drive-flow-303");
+        flowDrive.setAccountName("flowdrive303@gmail.com");
+        flowDrive.setAccessTokenEnc("enc-token-f");
+        socialAccountRepository.save(flowDrive);
 
         tokenResponseBody.set("{\"access_token\":\"ya29.test\"}");
-        userInfoResponseBody.set("{\"sub\":\"google-sub-drive-303\",\"email\":\"drivelinked303@gmail.com\",\"name\":\"Drive Creator\"}");
 
-        String state1 = startGoogleFlowAndExtractState();
-        MvcResult cb1 = mockMvc.perform(get("/api/auth/google/callback")
-                        .param("code", "4/0A-drive-code")
-                        .param("state", state1))
+        // Attempt login with Flow Drive Gmail -> MUST create an isolated separate user, NEVER enter brainora_secure_creator!
+        userInfoResponseBody.set("{\"sub\":\"google-sub-flow-303\",\"email\":\"flowdrive303@gmail.com\",\"email_verified\":true,\"name\":\"Flow Drive Only\"}");
+        MvcResult cbFlow = mockMvc.perform(get("/api/auth/google/callback")
+                        .param("code", "4/0A-flow-drive-code")
+                        .param("state", startGoogleFlowAndExtractState()))
                 .andExpect(status().is3xxRedirection())
                 .andReturn();
-
-        String jwt1 = parseQueryParams(cb1.getResponse().getHeader("Location")).get("google_token");
-        mockMvc.perform(get("/api/auth/me")
-                        .header("Authorization", "Bearer " + jwt1))
+        String jwtFlow = parseQueryParams(cbFlow.getResponse().getHeader("Location")).get("google_token");
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + jwtFlow))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.username").value("drive_linked_creator"));
+                .andExpect(jsonPath("$.username").value("flowdrive303"))
+                .andExpect(jsonPath("$.id").value(org.hamcrest.Matchers.not(existing.getId())));
+
+        // Attempt login with Motion Drive Gmail -> MUST NOT enter brainora_secure_creator!
+        userInfoResponseBody.set("{\"sub\":\"google-sub-motion-303\",\"email\":\"motiondrive303@gmail.com\",\"email_verified\":true,\"name\":\"Motion Drive Only\"}");
+        MvcResult cbMotion = mockMvc.perform(get("/api/auth/google/callback")
+                        .param("code", "4/0A-motion-drive-code")
+                        .param("state", startGoogleFlowAndExtractState()))
+                .andExpect(status().is3xxRedirection())
+                .andReturn();
+        String jwtMotion = parseQueryParams(cbMotion.getResponse().getHeader("Location")).get("google_token");
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + jwtMotion))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("motiondrive303"))
+                .andExpect(jsonPath("$.id").value(org.hamcrest.Matchers.not(existing.getId())));
+
+        // Attempt login with contactInfo Gmail -> MUST NOT enter brainora_secure_creator!
+        userInfoResponseBody.set("{\"sub\":\"google-sub-contact-303\",\"email\":\"contactonly303@gmail.com\",\"email_verified\":true,\"name\":\"Contact Only\"}");
+        MvcResult cbContact = mockMvc.perform(get("/api/auth/google/callback")
+                        .param("code", "4/0A-contact-code")
+                        .param("state", startGoogleFlowAndExtractState()))
+                .andExpect(status().is3xxRedirection())
+                .andReturn();
+        String jwtContact = parseQueryParams(cbContact.getResponse().getHeader("Location")).get("google_token");
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + jwtContact))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(org.hamcrest.Matchers.not(existing.getId())));
+
+        // Verify brainora_secure_creator's googleSub and email remain untouched (null)!
+        User untouched = userRepository.findById(existing.getId()).orElseThrow();
+        assertThat(untouched.getGoogleSub()).isNull();
+        assertThat(untouched.getEmail()).isNull();
 
         // 2. Soft-deleted user should receive clear 4-hour recovery message
         User softDeleted = new User();
@@ -225,16 +271,108 @@ class GoogleAuthIntegrationTest {
         softDeleted.setPurgeAt(Instant.now().plus(4, ChronoUnit.HOURS));
         userRepository.save(softDeleted);
 
-        userInfoResponseBody.set("{\"sub\":\"google-sub-del-404\",\"email\":\"softdeleted404@gmail.com\",\"name\":\"Deleted User\"}");
-        String state2 = startGoogleFlowAndExtractState();
-        MvcResult cb2 = mockMvc.perform(get("/api/auth/google/callback")
+        userInfoResponseBody.set("{\"sub\":\"google-sub-del-404\",\"email\":\"softdeleted404@gmail.com\",\"email_verified\":true,\"name\":\"Deleted User\"}");
+        MvcResult cbDel = mockMvc.perform(get("/api/auth/google/callback")
                         .param("code", "4/0A-del-code")
-                        .param("state", state2))
+                        .param("state", startGoogleFlowAndExtractState()))
                 .andExpect(status().is3xxRedirection())
                 .andReturn();
 
-        String err = parseQueryParams(cb2.getResponse().getHeader("Location")).get("google_error");
+        String err = parseQueryParams(cbDel.getResponse().getHeader("Location")).get("google_error");
         assertThat(err).contains("scheduled for deletion");
+    }
+
+    @Test
+    void adminEmailChangeUnlinksOldGoogleSubRevokesJwtAndBlocksSubHijack() throws Exception {
+        User admin = new User();
+        admin.setUsername("sec_admin_901");
+        admin.setPasswordHash("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyha");
+        admin.setRole(User.Role.ADMIN);
+        admin.setChannelName("Admin HQ");
+        admin.setActive(true);
+        admin = userRepository.save(admin);
+        String adminJwt = jwtService.generateToken(admin);
+
+        User creator = new User();
+        creator.setUsername("bound_creator_901");
+        creator.setPasswordHash("$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyha");
+        creator.setRole(User.Role.OPERATOR);
+        creator.setChannelName("Bound Creator");
+        creator.setEmail("owner901@gmail.com");
+        creator.setActive(true);
+        creator = userRepository.save(creator);
+
+        tokenResponseBody.set("{\"access_token\":\"ya29.test\"}");
+
+        // 1. Legitimate primary email binds googleSub cleanly
+        userInfoResponseBody.set("{\"sub\":\"sub-owner-901\",\"email\":\"owner901@gmail.com\",\"email_verified\":true,\"name\":\"Owner 901\"}");
+        MvcResult cb1 = mockMvc.perform(get("/api/auth/google/callback")
+                        .param("code", "4/0A-owner-1")
+                        .param("state", startGoogleFlowAndExtractState()))
+                .andExpect(status().is3xxRedirection())
+                .andReturn();
+        String oldCreatorJwt = parseQueryParams(cb1.getResponse().getHeader("Location")).get("google_token");
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + oldCreatorJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("bound_creator_901"));
+
+        // 2. Different Google sub presenting the same already-bound email MUST be rejected!
+        userInfoResponseBody.set("{\"sub\":\"sub-attacker-901\",\"email\":\"owner901@gmail.com\",\"email_verified\":true,\"name\":\"Attacker\"}");
+        MvcResult cbHijack = mockMvc.perform(get("/api/auth/google/callback")
+                        .param("code", "4/0A-hijack-1")
+                        .param("state", startGoogleFlowAndExtractState()))
+                .andExpect(status().is3xxRedirection())
+                .andReturn();
+        String hijackErr = parseQueryParams(cbHijack.getResponse().getHeader("Location")).get("google_error");
+        assertThat(hijackErr).contains("already linked to a different Google account");
+
+        // 3. Unverified Google email MUST be rejected!
+        userInfoResponseBody.set("{\"sub\":\"sub-unverified-901\",\"email\":\"unverified901@gmail.com\",\"email_verified\":false,\"name\":\"Unverified\"}");
+        MvcResult cbUnv = mockMvc.perform(get("/api/auth/google/callback")
+                        .param("code", "4/0A-unv-1")
+                        .param("state", startGoogleFlowAndExtractState()))
+                .andExpect(status().is3xxRedirection())
+                .andReturn();
+        String unvErr = parseQueryParams(cbUnv.getResponse().getHeader("Location")).get("google_error");
+        assertThat(unvErr).contains("must be verified");
+
+        // 4. Admin updates creator's login email -> old googleSub MUST be cleared & old JWT immediately revoked (401)!
+        mockMvc.perform(patch("/api/admin/users/" + creator.getId())
+                        .header("Authorization", "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"newowner901@gmail.com\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("newowner901@gmail.com"));
+
+        User afterAdminChange = userRepository.findById(creator.getId()).orElseThrow();
+        assertThat(afterAdminChange.getGoogleSub()).isNull();
+
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + oldCreatorJwt))
+                .andExpect(status().isUnauthorized());
+
+        // Old Google account can NO LONGER enter bound_creator_901!
+        userInfoResponseBody.set("{\"sub\":\"sub-owner-901\",\"email\":\"owner901@gmail.com\",\"email_verified\":true,\"name\":\"Old Owner\"}");
+        MvcResult cbOldRetry = mockMvc.perform(get("/api/auth/google/callback")
+                        .param("code", "4/0A-old-retry")
+                        .param("state", startGoogleFlowAndExtractState()))
+                .andExpect(status().is3xxRedirection())
+                .andReturn();
+        String retryJwt = parseQueryParams(cbOldRetry.getResponse().getHeader("Location")).get("google_token");
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + retryJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(org.hamcrest.Matchers.not(creator.getId())));
+
+        // New Admin-assigned email cleanly logs into bound_creator_901!
+        userInfoResponseBody.set("{\"sub\":\"sub-newowner-901\",\"email\":\"newowner901@gmail.com\",\"email_verified\":true,\"name\":\"New Owner\"}");
+        MvcResult cbNew = mockMvc.perform(get("/api/auth/google/callback")
+                        .param("code", "4/0A-new-owner")
+                        .param("state", startGoogleFlowAndExtractState()))
+                .andExpect(status().is3xxRedirection())
+                .andReturn();
+        String newJwt = parseQueryParams(cbNew.getResponse().getHeader("Location")).get("google_token");
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + newJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(creator.getId()));
     }
 
     @Test

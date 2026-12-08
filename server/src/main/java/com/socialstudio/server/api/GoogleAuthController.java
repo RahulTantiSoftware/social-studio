@@ -1,9 +1,7 @@
 package com.socialstudio.server.api;
 
 import com.socialstudio.server.api.dto.UserDto;
-import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
-import com.socialstudio.server.repository.SocialAccountRepository;
 import com.socialstudio.server.repository.UserRepository;
 import com.socialstudio.server.security.JwtService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -37,7 +35,6 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -61,11 +58,10 @@ public class GoogleAuthController {
             @Size(max = 80) String contentNiche
     ) {}
 
-    private record GoogleProfile(String sub, String email, String fullName, String picture) {}
+    private record GoogleProfile(String sub, String email, String fullName, String picture, boolean emailVerified) {}
     private record OAuthStatePayload(String channelName, String ref, String utmSource) {}
 
     private final UserRepository userRepository;
-    private final SocialAccountRepository socialAccountRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final ObjectMapper objectMapper;
@@ -84,7 +80,6 @@ public class GoogleAuthController {
 
     public GoogleAuthController(
             UserRepository userRepository,
-            SocialAccountRepository socialAccountRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             ObjectMapper objectMapper,
@@ -100,7 +95,6 @@ public class GoogleAuthController {
             @Value("${app.studio.monthly-price-inr:2999}") int monthlyPriceInr
     ) {
         this.userRepository = userRepository;
-        this.socialAccountRepository = socialAccountRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.objectMapper = objectMapper;
@@ -222,14 +216,26 @@ public class GoogleAuthController {
                 response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Google account email is required."));
                 return;
             }
+            if (!profile.emailVerified()) {
+                response.sendRedirect(frontendUrl + "/login?google_error=" + enc("Your Google email address must be verified before signing in."));
+                return;
+            }
 
             String sub = clamp(profile.sub(), 128);
             String email = clamp(profile.email().toLowerCase(), 160);
             String fullName = clamp(profile.fullName(), 160);
             String picture = clamp(profile.picture(), 512);
 
-            // 3. Find existing user by googleSub, email, or already-connected Google Drive account (duplicate-safe)
+            // 3. Strict identity matching: ONLY googleSub or unbound primary user.email
+            //    NEVER match by connected Google Drive (Motion/Flow) storage accounts or contactInfo!
             User user = findExistingUser(sub, email);
+            if (user == null && hasConflictingGoogleSubForEmail(sub, email)) {
+                log.warn("Blocked Google sign-in email conflict: email={} presented with mismatched sub", email);
+                response.sendRedirect(frontendUrl + "/login?google_error=" + enc(
+                        "This email is already linked to a different Google account. Please contact Admin."
+                ));
+                return;
+            }
 
             if (user != null) {
                 if (user.isPendingDeletion()) {
@@ -355,18 +361,18 @@ public class GoogleAuthController {
         User bySub = pickPreferredUser(userRepository.findAllByGoogleSubOrderByCreatedAtAsc(sub));
         if (bySub != null) return bySub;
 
-        User byEmail = pickPreferredUser(userRepository.findAllByEmailIgnoreCaseOrderByCreatedAtAsc(email));
-        if (byEmail != null) return byEmail;
-
-        Optional<User> byDrive = socialAccountRepository
-                .findFirstByPlatformAndAccountNameIgnoreCase(SocialAccount.Platform.GOOGLE_DRIVE, email)
-                .map(SocialAccount::getUser);
-        if (byDrive.isPresent()) return byDrive.get();
-
-        List<User> byContact = userRepository.findAll().stream()
-                .filter(u -> u.getContactInfo() != null && u.getContactInfo().toLowerCase().contains(email))
+        // Only match by primary User.email if the account does not already have a DIFFERENT Google sub bound.
+        // Connected Google Drive (Motion or Flow) and contactInfo MUST NEVER grant login access.
+        List<User> eligibleByEmail = userRepository.findAllByEmailIgnoreCaseOrderByCreatedAtAsc(email).stream()
+                .filter(u -> u.getGoogleSub() == null || u.getGoogleSub().isBlank() || u.getGoogleSub().equals(sub))
                 .toList();
-        return pickPreferredUser(byContact);
+        return pickPreferredUser(eligibleByEmail);
+    }
+
+    private boolean hasConflictingGoogleSubForEmail(String sub, String email) {
+        return userRepository.findAllByEmailIgnoreCaseOrderByCreatedAtAsc(email).stream()
+                .filter(u -> !u.isPendingDeletion())
+                .anyMatch(u -> u.getGoogleSub() != null && !u.getGoogleSub().isBlank() && !u.getGoogleSub().equals(sub));
     }
 
     private User pickPreferredUser(List<User> candidates) {
@@ -416,7 +422,8 @@ public class GoogleAuthController {
             String email = textOf(info, "email");
             String name = textOf(info, "name");
             String picture = textOf(info, "picture");
-            return new GoogleProfile(sub, email, name, picture);
+            boolean emailVerified = isEmailVerifiedClaim(info);
+            return new GoogleProfile(sub, email, name, picture, emailVerified);
         } catch (Exception e) {
             log.warn("Failed fetching Google userinfo from {}: {}", uri, e.getMessage());
             return null;
@@ -433,11 +440,23 @@ public class GoogleAuthController {
             String email = textOf(claims, "email");
             String name = textOf(claims, "name");
             String picture = textOf(claims, "picture");
-            return new GoogleProfile(sub, email, name, picture);
+            boolean emailVerified = isEmailVerifiedClaim(claims);
+            return new GoogleProfile(sub, email, name, picture, emailVerified);
         } catch (Exception e) {
             log.warn("Failed decoding Google id_token fallback: {}", e.getMessage());
             return null;
         }
+    }
+
+    private boolean isEmailVerifiedClaim(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) return true;
+        JsonNode val = node.get("email_verified");
+        if (val == null || val.isMissingNode() || val.isNull()) {
+            val = node.get("verified_email");
+        }
+        if (val == null || val.isMissingNode() || val.isNull()) return true;
+        if (val.isBoolean()) return val.asBoolean(true);
+        return !"false".equalsIgnoreCase(val.asString("").trim());
     }
 
     private String describeTokenExchangeError(String rawBody) {
