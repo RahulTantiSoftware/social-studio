@@ -399,7 +399,9 @@ const lastFlowProgressPushAt = new Map();
 function sendFlowProgressPayload(payload) {
   if (!payload || payload.type !== "flow.progress") return sendJson(payload);
   const scope = payload.studioScope || (String(payload.conversationId || "").startsWith("flow-") ? "FLOW" : "MOTION");
-  const key = `${scope}:${String(payload.baseConversationId || payload.conversationId || "default")}`;
+  const baseKey = `${scope}:${String(payload.baseConversationId || payload.conversationId || "default")}`;
+  const reqTag = payload.requestId ? `:${payload.requestId}` : payload.projectRelDir ? `:${payload.projectRelDir}` : "";
+  const key = `${baseKey}${reqTag}`;
   if (flowProgressPushInFlight.has(key)) return true;
   flowProgressPushInFlight.add(key);
   const url = `${getServerHttpBase()}/api/connector/flow-progress`;
@@ -415,10 +417,10 @@ function sendFlowProgressPayload(payload) {
   })
     .then((res) => {
       if (res.ok) {
-        lastFlowProgressPushAt.set(key, Date.now());
+        if (!reqTag) lastFlowProgressPushAt.set(baseKey, Date.now());
         const p = payload.progress || {};
         console.log(
-          `[studio-progress] Synced [${scope}] ${p.storySlug || key} (${(p.characters || []).length} chars, ${(p.environments || []).length} envs, ${(p.qaSheets || []).length} QA, ${p.startFramesDone || 0} frames, ${Math.round(Buffer.byteLength(body, "utf8") / 1024)} KB)`
+          `[studio-progress] Synced [${scope}] ${p.storySlug || key} (${(p.characters || []).length} chars, ${(p.environments || []).length} envs, ${(p.qaSheets || []).length} QA, ${p.startFramesDone || 0} frames, ${(p.availableVideos || []).length} videos, ${Math.round(Buffer.byteLength(body, "utf8") / 1024)} KB)`
         );
       } else {
         console.warn(`[flow-progress] HTTP push returned ${res.status} — falling back to WS`);
@@ -643,18 +645,27 @@ function connect() {
       const targetBaseId = rawReq
         ? rawReq.replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "")
         : null;
+      const requestedProjectRelDir = msg.projectRelDir ? String(msg.projectRelDir).trim() : "";
+      const requestId = msg.requestId ? String(msg.requestId).trim() : "";
       const throttleKey = targetBaseId ? `${reqScope || "FLOW"}:${targetBaseId}` : null;
       const lastPush = throttleKey ? lastFlowProgressPushAt.get(throttleKey) || 0 : 0;
-      if (!throttleKey || Date.now() - lastPush >= 2000) {
+      if (requestedProjectRelDir || requestId || !throttleKey || Date.now() - lastPush >= 2000) {
         setImmediate(() => {
           try {
-            resetReportedFlowProgress(targetBaseId, reqScope);
+            if (!requestedProjectRelDir) {
+              resetReportedFlowProgress(targetBaseId, reqScope);
+            }
             scanLinkedFlowProgress(
               linkedOffsets.keys(),
               getMappedCliSession,
               isChannelBusy,
               sendFlowProgressPayload,
-              { onlyConversationId: rawReq || null }
+              {
+                onlyConversationId: rawReq || null,
+                projectRelDir: requestedProjectRelDir || null,
+                requestId: requestId || null,
+                forceRefresh: Boolean(requestedProjectRelDir || requestId),
+              }
             );
           } catch (err) {
             console.warn("[flow-progress] On-demand sync error:", err?.message || err);

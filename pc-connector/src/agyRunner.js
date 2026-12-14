@@ -25,7 +25,7 @@ const pendingQueue = [];
 /** Per-conversation follow-up prompts added while a turn is already running (Antigravity-style queue) */
 const perConvFollowUpQueue = new Map();
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
-const MAX_CONCURRENT_TURNS = Math.max(1, Number.parseInt(process.env.MAX_CONCURRENT_TURNS || "2", 10) || 2);
+const MAX_CONCURRENT_TURNS = Math.max(1, Number.parseInt(process.env.MAX_CONCURRENT_TURNS || "4", 10) || 4);
 const LOW_PRIORITY_BUSY_DELAY_MS = Math.max(0, Number.parseInt(process.env.LOW_PRIORITY_BUSY_DELAY_MS || "25000", 10) || 25000);
 
 // Anti-drift context-rot protection for VIDEO and ANALYZE CLI sessions
@@ -1416,10 +1416,19 @@ async function spawnAgyProcess({
   if (cliConversationId) {
     args.push("--conversation", cliConversationId);
   }
+  const defaultTurnTimeoutSec = Math.max(
+    1800,
+    Number.parseInt(process.env.AGY_TURN_TIMEOUT_SEC || "7200", 10) || 7200
+  );
+  const flowTurnTimeoutSec = Math.max(
+    defaultTurnTimeoutSec,
+    Number.parseInt(process.env.FLOW_TURN_TIMEOUT_SEC || "14400", 10) || 14400
+  );
+  const turnTimeoutArg = `${flowMode ? flowTurnTimeoutSec : defaultTurnTimeoutSec}s`;
   args.push(
     "--dangerously-skip-permissions",
     "--print-timeout",
-    "7200s",
+    turnTimeoutArg,
     "--output-format",
     "stream-json",
     `--print=${prompt}`
@@ -2005,7 +2014,7 @@ export async function runAgyTurn({
     !isFlow &&
     isVideoExecutionTurn &&
     process.env.ENABLE_MOTION_FLOW_IMAGE_FALLBACK !== "false";
-  const effectiveFlowConfig = effectiveFlowMode
+  let effectiveFlowConfig = effectiveFlowMode
     ? flowConfig
     : motionImageFallbackEnabled
     ? {
@@ -2021,6 +2030,21 @@ export async function runAgyTurn({
         maxScenes: 0,
       }
     : null;
+
+  // Lift legacy 20-scene server cap in both flowConfig and prompt text when real credit balance affords long-form stories
+  if (effectiveFlowMode && effectiveFlowConfig && effectiveFlowConfig.enabled && !effectiveFlowConfig.imageOnly) {
+    const longFormCap = Math.max(20, Number.parseInt(process.env.FLOW_MAX_SCENES_PER_TURN || "250", 10) || 250);
+    const rate = Math.max(50, Number(effectiveFlowConfig.creditsPerScene) || 500);
+    const bal = Math.max(0, Number(effectiveRemainingCredits) || 0);
+    const realAffordable = effectiveUnlimitedCredits ? longFormCap : Math.min(longFormCap, Math.floor(bal / rate));
+    if (realAffordable > (Number(effectiveFlowConfig.maxScenes) || 0)) {
+      effectiveFlowConfig = { ...effectiveFlowConfig, maxScenes: realAffordable };
+      effectivePrompt = effectivePrompt.replace(
+        /\(max\s+20\s+scenes\s+affordable\s+right\s+now\)/gi,
+        `(max ${realAffordable} scenes affordable right now)`
+      );
+    }
+  }
 
   if (motionImageFallbackEnabled) {
     const flowImgHint =

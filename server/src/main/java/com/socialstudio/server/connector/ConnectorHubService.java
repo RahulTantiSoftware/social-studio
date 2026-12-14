@@ -101,6 +101,9 @@ public class ConnectorHubService {
             "^[\\p{L}\\p{N}._/\\- ()]+\\.(jpg|jpeg|png|webp)$",
             java.util.regex.Pattern.CASE_INSENSITIVE
     );
+    private static final java.util.regex.Pattern SAFE_PROJECT_REL_DIR = java.util.regex.Pattern.compile(
+            "^[\\p{L}\\p{N}._/\\- ()]{1,220}$"
+    );
 
     private final AtomicReference<WebSocketSession> activeSession = new AtomicReference<>();
     private final AtomicReference<String> activePcName = new AtomicReference<>("Main-PC");
@@ -112,8 +115,10 @@ public class ConnectorHubService {
     private final List<DiscoveredConversation> discoveredConversations = new CopyOnWriteArrayList<>();
     private final Map<String, LiveTurnState> liveTurns = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Object>> flowProgressByBaseId = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, Object>> flowProgressByProjectKey = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Object>> flowDriveSyncByBaseId = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<Map<String, Object>>> pendingProgressReads = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<Map<String, Object>>> pendingProgressByRequestId = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<WorkspaceImageAsset>> pendingAssetReads = new ConcurrentHashMap<>();
     private final Map<String, WorkspaceImageAsset> workspaceAssetCache = Collections.synchronizedMap(
             new LinkedHashMap<>(ASSET_CACHE_MAX + 1, 0.75f, true) {
@@ -439,18 +444,30 @@ public class ConnectorHubService {
         if (explicitScope.isBlank()) {
             explicitScope = progressNode.path("studioScope").asString("");
         }
+        String requestId = root.path("requestId").asString("");
+        String requestedProjectRelDir = root.path("projectRelDir").asString("");
         Map<String, Object> progressMap = objectMapper.convertValue(progressNode, LinkedHashMap.class);
-        updateFlowProgress(effectiveRaw, progressMap, explicitScope);
+        updateFlowProgress(effectiveRaw, progressMap, explicitScope, requestId, requestedProjectRelDir);
     }
 
     public void updateFlowProgress(String rawConversationId, Map<String, Object> progressMap) {
         String explicitScope = progressMap != null && progressMap.get("studioScope") != null
                 ? String.valueOf(progressMap.get("studioScope"))
                 : null;
-        updateFlowProgress(rawConversationId, progressMap, explicitScope);
+        updateFlowProgress(rawConversationId, progressMap, explicitScope, null, null);
     }
 
     public void updateFlowProgress(String rawConversationId, Map<String, Object> progressMap, String explicitScope) {
+        updateFlowProgress(rawConversationId, progressMap, explicitScope, null, null);
+    }
+
+    public void updateFlowProgress(
+            String rawConversationId,
+            Map<String, Object> progressMap,
+            String explicitScope,
+            String requestId,
+            String requestedProjectRelDir
+    ) {
         String baseId = normalizeBaseConversationId(rawConversationId);
         if (baseId.isBlank() || progressMap == null) return;
         String mapScope = progressMap.get("studioScope") != null ? String.valueOf(progressMap.get("studioScope")) : null;
@@ -462,25 +479,61 @@ public class ConnectorHubService {
 
         Map<String, Object> merged = new LinkedHashMap<>(progressMap);
         merged.put("studioScope", scope);
-        Map<String, Object> driveSync = flowDriveSyncByBaseId.get(cacheKey);
-        if (driveSync != null) {
-            merged.put("driveSync", driveSync);
-        }
-        flowProgressByBaseId.put(cacheKey, merged);
-        CompletableFuture<Map<String, Object>> waiting = pendingProgressReads.remove(cacheKey);
-        if (waiting != null) {
-            waiting.complete(merged);
+        String cleanReqRel = normalizeProjectRelDir(requestedProjectRelDir);
+        String mapRel = normalizeProjectRelDir(
+                merged.get("projectRelDir") != null ? String.valueOf(merged.get("projectRelDir")) : null
+        );
+        boolean isSpecificProjectLookup = !cleanReqRel.isBlank();
+
+        if (!isSpecificProjectLookup) {
+            Map<String, Object> driveSync = flowDriveSyncByBaseId.get(cacheKey);
+            if (driveSync != null) {
+                merged.put("driveSync", driveSync);
+            }
+            flowProgressByBaseId.put(cacheKey, merged);
+            if (!mapRel.isBlank()) {
+                flowProgressByProjectKey.put(cacheKey + "::" + mapRel.toLowerCase(Locale.ROOT), merged);
+            }
+            CompletableFuture<Map<String, Object>> waiting = pendingProgressReads.remove(cacheKey);
+            if (waiting != null) {
+                waiting.complete(merged);
+            }
+        } else {
+            flowProgressByProjectKey.put(cacheKey + "::" + cleanReqRel.toLowerCase(Locale.ROOT), merged);
+            if (!mapRel.isBlank() && !mapRel.equalsIgnoreCase(cleanReqRel)) {
+                flowProgressByProjectKey.put(cacheKey + "::" + mapRel.toLowerCase(Locale.ROOT), merged);
+            }
         }
 
-        UserConversation conv = findConversationForScope(baseId, scope);
-        if (conv != null && conv.getUser() != null) {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("studioScope", scope);
-            payload.put("baseConversationId", baseId);
-            payload.put("conversationId", "MOTION".equals(scope) ? baseId : ("flow-video-" + baseId));
-            payload.put("progress", merged);
-            sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "flow.progress", payload);
+        if (requestId != null && !requestId.isBlank()) {
+            CompletableFuture<Map<String, Object>> reqWaiting = pendingProgressByRequestId.remove(requestId.trim());
+            if (reqWaiting != null) {
+                reqWaiting.complete(merged);
+            }
         }
+
+        if (!isSpecificProjectLookup) {
+            UserConversation conv = findConversationForScope(baseId, scope);
+            if (conv != null && conv.getUser() != null) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("studioScope", scope);
+                payload.put("baseConversationId", baseId);
+                payload.put("conversationId", "MOTION".equals(scope) ? baseId : ("flow-video-" + baseId));
+                payload.put("progress", merged);
+                sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "flow.progress", payload);
+            }
+        }
+    }
+
+    private String normalizeProjectRelDir(String raw) {
+        if (raw == null) return "";
+        String clean = raw.trim().replace("\\", "/");
+        while (clean.startsWith("/")) clean = clean.substring(1);
+        while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
+        if (clean.isBlank() || clean.contains("..") || !SAFE_PROJECT_REL_DIR.matcher(clean).matches()) {
+            return "";
+        }
+        return clean;
     }
 
     public Map<String, Object> uploadFlowAssetToDrive(
@@ -657,6 +710,7 @@ public class ConnectorHubService {
         String flowKey = progressCacheKey(baseId, "FLOW");
         flowProgressByBaseId.remove(flowKey);
         flowDriveSyncByBaseId.remove(flowKey);
+        flowProgressByProjectKey.keySet().removeIf(k -> k.startsWith(flowKey + "::"));
         CompletableFuture<Map<String, Object>> waiting = pendingProgressReads.remove(flowKey);
         if (waiting != null) {
             waiting.complete(null);
@@ -668,13 +722,44 @@ public class ConnectorHubService {
 
     /**
      * Returns cached live Flow or Motion Studio progress immediately, or triggers an on-demand worker sync
-     * (`flow.progress.request`) when cache is cold (e.g. right after backend restart).
+     * (`flow.progress.request`) when cache is cold or when switching to a specific video folder (`projectRelDir`).
      */
     public Map<String, Object> getOrFetchFlowProgress(String agyConversationId) {
+        return getOrFetchFlowProgress(agyConversationId, null);
+    }
+
+    public Map<String, Object> getOrFetchFlowProgress(String agyConversationId, String projectRelDir) {
         String baseId = normalizeBaseConversationId(agyConversationId);
         if (baseId.isBlank()) return null;
         String scope = resolveStudioScope(agyConversationId, null);
         String cacheKey = progressCacheKey(baseId, scope);
+        String cleanRel = normalizeProjectRelDir(projectRelDir);
+
+        if (!cleanRel.isBlank()) {
+            String projectKey = cacheKey + "::" + cleanRel.toLowerCase(Locale.ROOT);
+            if (!getStatus().online()) {
+                return flowProgressByProjectKey.get(projectKey);
+            }
+            String requestId = UUID.randomUUID().toString();
+            CompletableFuture<Map<String, Object>> fut = new CompletableFuture<>();
+            pendingProgressByRequestId.put(requestId, fut);
+            try {
+                String targetConvId = "MOTION".equals(scope) ? baseId : ("flow-video-" + baseId);
+                sendToConnector(Map.of(
+                        "type", "flow.progress.request",
+                        "requestId", requestId,
+                        "conversationId", targetConvId,
+                        "studioScope", scope,
+                        "projectRelDir", cleanRel
+                ));
+                return fut.get(8, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+                return flowProgressByProjectKey.get(projectKey);
+            } finally {
+                pendingProgressByRequestId.remove(requestId, fut);
+            }
+        }
+
         Map<String, Object> existing = flowProgressByBaseId.get(cacheKey);
         if (existing != null) return existing;
         if (!getStatus().online()) return null;

@@ -8,8 +8,8 @@ import path from "node:path";
  */
 
 const lastSignatureByConv = new Map();
-const manifestDiscoveryCacheByCwd = new Map(); // cwd -> { manifestPath, scannedAt }
-const snapshotCacheByCwd = new Map(); // cwd -> { fingerprint, snapshot }
+const manifestDiscoveryCacheByCwd = new Map(); // cwd -> { manifests, scannedAt }
+const snapshotCacheByCwd = new Map(); // scope::cwd::manifestPath -> { fingerprint, snapshot }
 const MANIFEST_DISCOVERY_TTL_MS = 30_000;
 
 export function resetReportedFlowProgress(onlyBaseId = null, onlyScope = null) {
@@ -140,27 +140,108 @@ function isManifestForScope(manifestPath, dirPath, studioScope) {
   return true;
 }
 
-function findNewestManifestInWorkspace(cwd, studioScope = "FLOW") {
-  if (!cwd) return null;
+function summarizeManifestOption(entry, resolvedCwd, scope, isLatest) {
+  const manifestDir = path.dirname(entry.manifestPath);
+  const rel = path.relative(resolvedCwd, path.resolve(manifestDir));
+  const projectRelDir =
+    rel && !rel.startsWith("..") && !path.isAbsolute(rel)
+      ? rel.split(path.sep).join("/")
+      : "";
+  const manifest = readJsonSafe(entry.manifestPath) || {};
+  const storySlug = String(manifest.story_slug || manifest.project_slug || path.basename(manifestDir));
+  const titleHi = String(
+    manifest.title_hi ||
+      manifest.title ||
+      manifest.title_en ||
+      storySlug ||
+      (scope === "MOTION" ? "Motion Studio Video" : "Google Flow Story")
+  );
+  const titleEn = String(manifest.title_en || "");
+  const rawScenes = manifest.scenes;
+  const sceneEntries = Array.isArray(rawScenes)
+    ? rawScenes
+    : rawScenes && typeof rawScenes === "object"
+    ? Object.values(rawScenes)
+    : [];
+  let totalPartsInManifest = 0;
+  let completedParts = 0;
+  for (const sc of sceneEntries) {
+    if (!sc || typeof sc !== "object") continue;
+    const rawParts = sc.parts;
+    const partList = Array.isArray(rawParts)
+      ? rawParts
+      : rawParts && typeof rawParts === "object"
+      ? Object.values(rawParts)
+      : [];
+    for (const p of partList) {
+      if (!p || typeof p !== "object") continue;
+      totalPartsInManifest += 1;
+      if (normalizeStatus(p.status) === "done") completedParts += 1;
+    }
+  }
+  const totalPartsPlanned = Math.max(
+    totalPartsInManifest,
+    Number(manifest.total_parts_planned || manifest.totalPartsPlanned || 0)
+  );
+  const overallPct =
+    totalPartsPlanned > 0
+      ? Math.round((completedParts / totalPartsPlanned) * 100)
+      : Number(manifest.progress_pct || (normalizeStatus(manifest.status) === "done" ? 100 : 0));
+  const hasThumbnail = Boolean(
+    manifest.custom_thumbnail ||
+      (Array.isArray(manifest.thumbnails) && manifest.thumbnails.length > 0)
+  );
+  const driveState = readJsonSafe(path.join(manifestDir, ".drive-sync-state.json"));
+  const driveFolderUrl = driveState?.videoFolderUrl || null;
+
+  return {
+    projectRelDir,
+    storySlug,
+    titleHi,
+    titleEn,
+    status: String(manifest.status || (overallPct >= 100 ? "complete" : completedParts > 0 ? "in_progress" : "pending")),
+    format: String(
+      manifest.format || (scope === "MOTION" ? "9:16 (1080x1920, 30fps)" : "16:9 (1920x1080, 30fps)")
+    ),
+    completedParts,
+    totalPartsPlanned,
+    overallPct: Math.max(0, Math.min(100, overallPct)),
+    updatedAt: new Date(entry.mtimeMs).toISOString(),
+    hasThumbnail,
+    driveFolderUrl,
+    isLatest: Boolean(isLatest),
+  };
+}
+
+function findAllManifestsInWorkspace(cwd, studioScope = "FLOW", forceRefresh = false) {
+  if (!cwd) return [];
   const scope = String(studioScope || "FLOW").toUpperCase() === "MOTION" ? "MOTION" : "FLOW";
   const cacheKey = `${scope}::${cwd}`;
   const now = Date.now();
   const cached = manifestDiscoveryCacheByCwd.get(cacheKey);
-  if (cached && now - cached.scannedAt < MANIFEST_DISCOVERY_TTL_MS) {
-    if (!cached.manifestPath) return null;
-    const mtimeMs = statMtimeMsSafe(cached.manifestPath);
-    if (mtimeMs > 0) return { manifestPath: cached.manifestPath, mtimeMs };
+  if (!forceRefresh && cached && now - cached.scannedAt < MANIFEST_DISCOVERY_TTL_MS) {
+    const refreshed = [];
+    for (const item of cached.manifests || []) {
+      const mtimeMs = statMtimeMsSafe(item.manifestPath);
+      if (mtimeMs > 0) refreshed.push({ manifestPath: item.manifestPath, mtimeMs });
+    }
+    if (refreshed.length > 0 || (cached.manifests || []).length === 0) {
+      refreshed.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      return refreshed;
+    }
   }
   if (!fs.existsSync(cwd)) {
-    manifestDiscoveryCacheByCwd.set(cacheKey, { manifestPath: null, scannedAt: now });
-    return null;
+    manifestDiscoveryCacheByCwd.set(cacheKey, { manifests: [], scannedAt: now });
+    return [];
   }
-  let best = null;
+  const byResolvedPath = new Map();
   const considerManifest = (manifestPath, dirPath) => {
     const mtimeMs = statMtimeMsSafe(manifestPath);
-    if (mtimeMs > 0 && (!best || mtimeMs > best.mtimeMs)) {
-      if (isManifestForScope(manifestPath, dirPath, scope)) {
-        best = { manifestPath, mtimeMs };
+    if (mtimeMs > 0 && isManifestForScope(manifestPath, dirPath, scope)) {
+      const resolved = path.resolve(manifestPath);
+      const prev = byResolvedPath.get(resolved);
+      if (!prev || mtimeMs > prev.mtimeMs) {
+        byResolvedPath.set(resolved, { manifestPath: resolved, mtimeMs });
       }
     }
   };
@@ -198,19 +279,48 @@ function findNewestManifestInWorkspace(cwd, studioScope = "FLOW") {
       }
     }
   } catch {
-    return null;
+    return [];
   }
+  const manifests = Array.from(byResolvedPath.values()).sort((a, b) => b.mtimeMs - a.mtimeMs);
   manifestDiscoveryCacheByCwd.set(cacheKey, {
-    manifestPath: best ? best.manifestPath : null,
+    manifests,
     scannedAt: now,
   });
-  return best;
+  return manifests;
 }
 
-export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning = false, studioScope = "FLOW") {
+export function buildFlowProgressSnapshot(
+  cwd,
+  flowConversationId,
+  isTurnRunning = false,
+  studioScope = "FLOW",
+  targetProjectRelDir = null,
+  { forceRefresh = false } = {}
+) {
   const scope = String(studioScope || "FLOW").toUpperCase() === "MOTION" ? "MOTION" : "FLOW";
-  const found = findNewestManifestInWorkspace(cwd, scope);
-  if (!found) return null;
+  const allManifests = findAllManifestsInWorkspace(cwd, scope, forceRefresh);
+  if (!allManifests || allManifests.length === 0) return null;
+
+  const resolvedCwd = path.resolve(cwd);
+  const normTarget = String(targetProjectRelDir || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "")
+    .toLowerCase();
+
+  let found = allManifests[0];
+  if (normTarget) {
+    const matched = allManifests.find((m) => {
+      const mDir = path.resolve(path.dirname(m.manifestPath));
+      const rel = path.relative(resolvedCwd, mDir).split(path.sep).join("/").toLowerCase();
+      const slug = path.basename(mDir).toLowerCase();
+      return rel === normTarget || slug === normTarget;
+    });
+    if (matched) {
+      found = matched;
+    }
+  }
+  const isLatestVideo = found.manifestPath === allManifests[0].manifestPath;
 
   const manifestDir = path.dirname(found.manifestPath);
   const ingredientsDir = path.join(manifestDir, "ingredients");
@@ -224,7 +334,8 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
 
   // Fast mtime fingerprint check: returns cached snapshot in ~5ms on WSL2 9p if nothing changed!
   const baseId = String(flowConversationId || "").replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "");
-  const snapCacheKey = `${scope}::${cwd}`;
+  const snapCacheKey = `${scope}::${cwd}::${found.manifestPath}`;
+  const catalogSig = allManifests.map((m) => `${path.basename(path.dirname(m.manifestPath))}:${m.mtimeMs}`).join(",");
   const fingerprint = [
     scope,
     found.manifestPath,
@@ -237,12 +348,19 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     statMtimeMsSafe(thumbnailsDir),
     driveStateMtimeMs,
     isTurnRunning ? "1" : "0",
+    isLatestVideo ? "1" : "0",
     baseId,
+    catalogSig,
   ].join("|");
   const cachedSnap = snapshotCacheByCwd.get(snapCacheKey);
   if (cachedSnap && cachedSnap.fingerprint === fingerprint) {
     return cachedSnap.snapshot;
   }
+
+  const availableVideos = allManifests.slice(0, 40).map((m, idx) => ({
+    ...summarizeManifestOption(m, resolvedCwd, scope, idx === 0),
+    isCurrent: m.manifestPath === found.manifestPath,
+  }));
 
   const manifest = readJsonSafe(found.manifestPath);
   if (!manifest || typeof manifest !== "object") return null;
@@ -264,7 +382,6 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     return driveFilesByStoryRel.get(relFromStory) || null;
   };
 
-  const resolvedCwd = path.resolve(cwd);
   const ingredientsIdx = indexDirFiles(ingredientsDir);
   const qaIdx = indexDirFiles(qaDir);
   const clipsIdx = indexDirFiles(clipsDir);
@@ -1057,6 +1174,8 @@ export function buildFlowProgressSnapshot(cwd, flowConversationId, isTurnRunning
     scenes,
     finalPreviewOutput: manifest.final_preview_output || null,
     finalPreviewQa: manifest.final_preview_qa || null,
+    isLatestVideo,
+    availableVideos,
   };
   snapshotCacheByCwd.set(snapCacheKey, { fingerprint, snapshot });
   return snapshot;
@@ -1067,7 +1186,7 @@ export function scanLinkedFlowProgress(
   getMappedCliSession,
   isChannelBusy,
   sendJson,
-  { onlyConversationId = null } = {}
+  { onlyConversationId = null, projectRelDir = null, requestId = null, forceRefresh = false } = {}
 ) {
   if (!linkedConvIds || typeof getMappedCliSession !== "function" || typeof sendJson !== "function") {
     return;
@@ -1077,6 +1196,7 @@ export function scanLinkedFlowProgress(
   const targetBaseId = onlyRaw
     ? onlyRaw.replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "")
     : null;
+  const isSpecificProject = Boolean(projectRelDir && String(projectRelDir).trim());
   const seenKeys = new Set();
   for (const convId of linkedConvIds) {
     const raw = String(convId || "").trim();
@@ -1103,18 +1223,32 @@ export function scanLinkedFlowProgress(
     const targetConvForBusy = scope === "FLOW" ? `flow-video-${baseId}` : baseId;
     const busy =
       typeof isChannelBusy === "function" ? isChannelBusy(targetConvForBusy) : false;
-    const snapshot = buildFlowProgressSnapshot(cwd, targetConvForBusy, busy, scope);
+    const snapshot = buildFlowProgressSnapshot(
+      cwd,
+      targetConvForBusy,
+      busy,
+      scope,
+      isSpecificProject ? String(projectRelDir).trim() : null,
+      { forceRefresh: Boolean(forceRefresh || isSpecificProject) }
+    );
     if (!snapshot) continue;
 
-    const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.assetCount}|${snapshot.thumbnails?.length || 0}|${snapshot.primaryThumbnail?.mtimeMs || 0}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}`;
-    if (lastSignatureByConv.get(seenKey) === sig) continue;
-    lastSignatureByConv.set(seenKey, sig);
+    if (!isSpecificProject && !requestId) {
+      const availSig = (snapshot.availableVideos || [])
+        .map((v) => `${v.storySlug}:${v.updatedAt}:${v.completedParts}`)
+        .join(",");
+      const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.assetCount}|${snapshot.thumbnails?.length || 0}|${snapshot.primaryThumbnail?.mtimeMs || 0}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}|${availSig}`;
+      if (lastSignatureByConv.get(seenKey) === sig) continue;
+      lastSignatureByConv.set(seenKey, sig);
+    }
 
     sendJson({
       type: "flow.progress",
       studioScope: scope,
       conversationId: snapshot.conversationId,
       baseConversationId: baseId,
+      ...(requestId ? { requestId: String(requestId) } : {}),
+      ...(isSpecificProject ? { projectRelDir: snapshot.projectRelDir || String(projectRelDir).trim() } : {}),
       progress: snapshot,
     });
   }

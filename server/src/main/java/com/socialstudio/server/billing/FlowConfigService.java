@@ -40,6 +40,8 @@ public class FlowConfigService {
     public static final String GEN_INGREDIENTS_TO_VIDEO = "INGREDIENTS_TO_VIDEO";
 
     public static final long IMAGE_CREDITS_COST = 0L;
+    /** Safety ceiling per turn — supports 20–30 min long-form stories (170–225 clips + QA retakes) while real credit balance still gates every clip. */
+    public static final long MAX_SCENES_PER_TURN = 250L;
 
     public record FlowModelOption(
             String id,
@@ -242,9 +244,9 @@ public class FlowConfigService {
         if (!enabled) {
             maxScenes = 0;
         } else if (unlimited) {
-            maxScenes = 20;
+            maxScenes = (int) MAX_SCENES_PER_TURN;
         } else {
-            maxScenes = (int) Math.min(20L, Math.max(0L, remainingCredits / Math.max(1L, creditsPerScene)));
+            maxScenes = (int) Math.min(MAX_SCENES_PER_TURN, Math.max(0L, remainingCredits / Math.max(1L, creditsPerScene)));
         }
 
         Map<String, Object> cfg = new LinkedHashMap<>();

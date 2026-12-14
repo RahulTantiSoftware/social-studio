@@ -633,9 +633,16 @@ public class ConversationController {
     }
 
     @GetMapping("/conversations/{id}/flow-progress")
-    public Map<String, Object> getFlowProgress(@AuthenticationPrincipal User currentUser, @PathVariable String id) {
+    public Map<String, Object> getFlowProgress(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id,
+            @RequestParam(value = "projectRelDir", required = false) String projectRelDir
+    ) {
         UserConversation conv = requireAccess(currentUser, id);
-        Map<String, Object> progress = connectorHubService.getOrFetchFlowProgress(conv.getAgyConversationId());
+        Map<String, Object> progress = connectorHubService.getOrFetchFlowProgress(
+                conv.getAgyConversationId(),
+                projectRelDir
+        );
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("available", progress != null);
         res.put("progress", progress);
@@ -743,7 +750,13 @@ public class ConversationController {
         String studioScope = payload.get("studioScope") != null
                 ? String.valueOf(payload.get("studioScope"))
                 : (map.get("studioScope") != null ? String.valueOf(map.get("studioScope")) : null);
-        connectorHubService.updateFlowProgress(convId, (Map<String, Object>) map, studioScope);
+        String requestId = payload.get("requestId") != null
+                ? String.valueOf(payload.get("requestId"))
+                : null;
+        String projectRelDir = payload.get("projectRelDir") != null
+                ? String.valueOf(payload.get("projectRelDir"))
+                : null;
+        connectorHubService.updateFlowProgress(convId, (Map<String, Object>) map, studioScope, requestId, projectRelDir);
         return Map.of("ok", true);
     }
 

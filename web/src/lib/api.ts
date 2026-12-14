@@ -438,6 +438,23 @@ export interface FlowDriveSyncStatusDto {
   error?: string | null;
 }
 
+export interface FlowProgressVideoOptionDto {
+  projectRelDir: string;
+  storySlug: string;
+  titleHi: string;
+  titleEn?: string;
+  status: string;
+  format?: string;
+  completedParts: number;
+  totalPartsPlanned: number;
+  overallPct: number;
+  updatedAt: string;
+  hasThumbnail?: boolean;
+  driveFolderUrl?: string | null;
+  isLatest?: boolean;
+  isCurrent?: boolean;
+}
+
 export interface FlowProgressSnapshotDto {
   studioScope?: StudioScope;
   conversationId: string;
@@ -472,6 +489,8 @@ export interface FlowProgressSnapshotDto {
   finalPreviewOutput?: string | null;
   finalPreviewQa?: Record<string, unknown> | null;
   driveSync?: FlowDriveSyncStatusDto | null;
+  isLatestVideo?: boolean;
+  availableVideos?: FlowProgressVideoOptionDto[];
 }
 
 export interface ElevenLabsVoiceConfigDto {
@@ -1046,10 +1065,15 @@ export const conversationsApi = {
     }),
   messages: (id: string) =>
     apiFetch<ChatMessageDto[]>(`/api/conversations/${id}/messages`),
-  flowProgress: (id: string) =>
-    apiFetch<{ available: boolean; progress: FlowProgressSnapshotDto | null }>(
-      `/api/conversations/${id}/flow-progress`
-    ),
+  flowProgress: (id: string, projectRelDir?: string | null) => {
+    const qs =
+      projectRelDir && projectRelDir.trim()
+        ? `?projectRelDir=${encodeURIComponent(projectRelDir.trim())}`
+        : "";
+    return apiFetch<{ available: boolean; progress: FlowProgressSnapshotDto | null }>(
+      `/api/conversations/${id}/flow-progress${qs}`
+    );
+  },
   flowAssetUrl: (id: string, relPath: string, mtimeMs?: number | null) => {
     const token = getToken();
     const qs = new URLSearchParams();

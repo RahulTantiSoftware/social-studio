@@ -1262,6 +1262,8 @@ export function ChatsPanel({
   const [flowConfig, setFlowConfig] = useState<UserFlowConfigDto | null>(null);
   const [fetchedFlowProgress, setFetchedFlowProgress] =
     useState<FlowProgressSnapshotDto | null>(null);
+  const [selectedProjectRelDir, setSelectedProjectRelDir] = useState<string | null>(null);
+  const [switchingVideo, setSwitchingVideo] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const voiceTargetUserId =
@@ -1292,6 +1294,8 @@ export function ChatsPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeConvIdRef = useRef<string | null>(null);
   const viewingUserIdRef = useRef<string>(initialUid);
+  const selectedProjectScopeRef = useRef<string>("");
+  const selectedProjectRelDirRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isAdmin || !controlledViewingUserId) return;
@@ -1358,6 +1362,9 @@ export function ChatsPanel({
       setVideoTraceMessages([]);
       setExpandedRewriteIds({});
       setFetchedFlowProgress(null);
+      setSelectedProjectRelDir(null);
+      selectedProjectRelDirRef.current = null;
+      selectedProjectScopeRef.current = "";
       if (list.length > 0) {
         const target =
           (preferType && list.find((c) => (c.chatType || "VIDEO") === preferType)) ||
@@ -1450,6 +1457,14 @@ export function ChatsPanel({
         : conversationsApi.list();
       const candidateList = knownList || conversations;
       const isFlowConv = Boolean(conv.chatType?.startsWith("FLOW_"));
+      const nextScopeKey = `${ownerUid}:${isFlowConv ? "FLOW" : "MOTION"}`;
+      if (selectedProjectScopeRef.current !== nextScopeKey) {
+        selectedProjectScopeRef.current = nextScopeKey;
+        selectedProjectRelDirRef.current = null;
+        setSelectedProjectRelDir(null);
+        setFetchedFlowProgress(null);
+      }
+      const activeRelToFetch = selectedProjectRelDirRef.current;
       const isMainConv =
         (conv.chatType || "VIDEO") === "VIDEO" || conv.chatType === "FLOW_VIDEO";
       const isHubConv =
@@ -1485,7 +1500,9 @@ export function ChatsPanel({
       const videoTracePromise = knownVideoConv
         ? conversationsApi.messages(knownVideoConv.id).catch(() => null)
         : Promise.resolve(null);
-      const flowProgressPromise = conversationsApi.flowProgress(conv.id).catch(() => null);
+      const flowProgressPromise = conversationsApi
+        .flowProgress(conv.id, activeRelToFetch)
+        .catch(() => null);
 
       const [
         fetched,
@@ -1507,9 +1524,11 @@ export function ChatsPanel({
         !viewingUserIdRef.current || !ownerUid || viewingUserIdRef.current === ownerUid;
       if (activeConvIdRef.current === conv.id && sameChannel) {
         setMessages(fetched);
-        setFetchedFlowProgress(
-          flowProgressRes?.available ? flowProgressRes.progress : null
-        );
+        if (selectedProjectRelDirRef.current === activeRelToFetch) {
+          setFetchedFlowProgress(
+            flowProgressRes?.available ? flowProgressRes.progress : null
+          );
+        }
         if (peFetched) {
           setPromptEngMessages(peFetched);
         } else if (isAdmin && isMainConv && freshList) {
@@ -2250,12 +2269,58 @@ export function ChatsPanel({
     const sseFlowProgress = progressStoreKey
       ? flowProgressByBaseId[progressStoreKey] ?? null
       : null;
-    const activeFlowProgress =
-      sseFlowProgress && fetchedFlowProgress
-        ? (sseFlowProgress.updatedAt || "") >= (fetchedFlowProgress.updatedAt || "")
-          ? sseFlowProgress
-          : fetchedFlowProgress
-        : sseFlowProgress || fetchedFlowProgress;
+    const isPinnedToOlderVideo = Boolean(selectedProjectRelDir);
+    const activeFlowProgress = isPinnedToOlderVideo
+      ? fetchedFlowProgress
+        ? {
+            ...fetchedFlowProgress,
+            // Keep video catalog list fresh from live SSE whenever a new video appears
+            availableVideos:
+              sseFlowProgress?.availableVideos && sseFlowProgress.availableVideos.length > 0
+                ? sseFlowProgress.availableVideos.map((v) => ({
+                    ...v,
+                    isCurrent:
+                      (v.projectRelDir || "").toLowerCase() ===
+                      (fetchedFlowProgress.projectRelDir || selectedProjectRelDir || "").toLowerCase(),
+                  }))
+                : fetchedFlowProgress.availableVideos,
+          }
+        : sseFlowProgress
+      : sseFlowProgress && fetchedFlowProgress
+      ? (sseFlowProgress.updatedAt || "") >= (fetchedFlowProgress.updatedAt || "")
+        ? sseFlowProgress
+        : fetchedFlowProgress
+      : sseFlowProgress || fetchedFlowProgress;
+
+    async function handleSelectStudioVideo(nextProjectRelDir: string | null) {
+      if (!selected) return;
+      const convIdAtStart = selected.id;
+      const ownerAtStart = selected.userId || viewingUserIdRef.current || "";
+      const cleanNext = nextProjectRelDir && nextProjectRelDir.trim() ? nextProjectRelDir.trim() : null;
+      selectedProjectRelDirRef.current = cleanNext;
+      setSelectedProjectRelDir(cleanNext);
+      setSwitchingVideo(true);
+      try {
+        const res = await conversationsApi.flowProgress(convIdAtStart, cleanNext);
+        const sameChannel =
+          !viewingUserIdRef.current || !ownerAtStart || viewingUserIdRef.current === ownerAtStart;
+        if (
+          activeConvIdRef.current === convIdAtStart &&
+          sameChannel &&
+          selectedProjectRelDirRef.current === cleanNext
+        ) {
+          if (res?.available && res.progress) {
+            setFetchedFlowProgress(res.progress);
+          }
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not switch video");
+      } finally {
+        if (activeConvIdRef.current === convIdAtStart) {
+          setSwitchingVideo(false);
+        }
+      }
+    }
     const promptRewritesByMsgId = showAdminUi
       ? isPromptEngTab
         ? matchHubRoutedTraces(messages, analyzeTraceMessages, videoTraceMessages)
@@ -2553,6 +2618,11 @@ export function ChatsPanel({
           studioMode={isFlowMode ? "FLOW" : "MOTION"}
           conversationId={selected?.id || null}
           progress={activeFlowProgress}
+          selectedProjectRelDir={selectedProjectRelDir}
+          switchingVideo={switchingVideo}
+          onSelectVideo={(relDir) => {
+            void handleSelectStudioVideo(relDir);
+          }}
           messages={visibleMessages}
           extraScriptMessages={analyzeTraceMessages}
           isRunning={

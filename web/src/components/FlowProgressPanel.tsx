@@ -13,6 +13,7 @@ import {
   type FlowProgressStatus,
   type FlowProgressStepDto,
   type FlowProgressThumbnailDto,
+  type FlowProgressVideoOptionDto,
 } from "@/lib/api";
 import {
   AlertCircle,
@@ -37,6 +38,8 @@ import {
   Mic,
   Pencil,
   Play,
+  RotateCcw,
+  Search,
   Sparkles,
   Upload,
   Users,
@@ -660,6 +663,9 @@ export function FlowProgressPanel({
   studioMode,
   conversationId = null,
   progress,
+  selectedProjectRelDir = null,
+  switchingVideo = false,
+  onSelectVideo,
   messages,
   extraScriptMessages = [],
   isRunning,
@@ -671,6 +677,9 @@ export function FlowProgressPanel({
   studioMode?: "FLOW" | "MOTION";
   conversationId?: string | null;
   progress: FlowProgressSnapshotDto | null;
+  selectedProjectRelDir?: string | null;
+  switchingVideo?: boolean;
+  onSelectVideo?: (projectRelDir: string | null) => void;
   messages: ChatMessageDto[];
   extraScriptMessages?: ChatMessageDto[];
   isRunning: boolean;
@@ -683,6 +692,8 @@ export function FlowProgressPanel({
     studioMode || (progress?.studioScope === "MOTION" ? "MOTION" : "FLOW");
   const isMotion = effectiveMode === "MOTION";
   const [expanded, setExpanded] = useState(false);
+  const [videoSwitcherOpen, setVideoSwitcherOpen] = useState(false);
+  const [videoSearch, setVideoSearch] = useState("");
   const [stepsExpanded, setStepsExpanded] = useState(true);
   const [bibleExpanded, setBibleExpanded] = useState(false);
   const [expandedScenes, setExpandedScenes] = useState<Record<number, boolean>>({ 1: true });
@@ -728,9 +739,26 @@ export function FlowProgressPanel({
     }
   }
 
+  const availableVideos: FlowProgressVideoOptionDto[] = progress?.availableVideos || [];
+  const isViewingArchivedVideo = Boolean(
+    selectedProjectRelDir && progress && progress.isLatestVideo === false
+  );
+
+  useEffect(() => {
+    setSelectedThumbIdx(0);
+  }, [progress?.projectRelDir, progress?.storySlug]);
+
+  useEffect(() => {
+    setVideoSwitcherOpen(false);
+    setVideoSearch("");
+  }, [conversationId, effectiveMode]);
+
   const merged = useMemo(() => {
     const allMsgs = [...extraScriptMessages, ...messages];
-    const parsed = parseStoryScriptFromMessages(allMsgs, isMotion);
+    // Never merge the newest chat transcript onto an older video switched from the Video Switcher!
+    const parsed = isViewingArchivedVideo
+      ? null
+      : parseStoryScriptFromMessages(allMsgs, isMotion);
     if (!progress && !parsed) return null;
 
     // Build merged scenes map (manifest takes priority for status/telemetry; script supplies all planned scenes & Hindi lines)
@@ -1015,7 +1043,7 @@ export function FlowProgressPanel({
       scenes,
       hasManifest: Boolean(progress),
     };
-  }, [progress, messages, extraScriptMessages, isRunning, isMotion]);
+  }, [progress, messages, extraScriptMessages, isRunning, isMotion, isViewingArchivedVideo]);
 
   // Prefer fast Google Drive preview URL (direct GCP -> Drive fiber + RAM/browser cache)
   // whenever synced, with automatic fallback to local worker flow-asset endpoint.
@@ -1233,101 +1261,312 @@ export function FlowProgressPanel({
     return true;
   }
 
+  const filteredAvailableVideos = availableVideos.filter((v) => {
+    const q = videoSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (v.titleHi || "").toLowerCase().includes(q) ||
+      (v.titleEn || "").toLowerCase().includes(q) ||
+      (v.storySlug || "").toLowerCase().includes(q)
+    );
+  });
+
+  function formatShortDate(iso?: string | null): string {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+
   return (
     <div className="shrink-0 overflow-hidden rounded-2xl border border-cyan-500/30 bg-zinc-950/95 shadow-lg shadow-cyan-950/20">
-      {/* Compact Always-Visible Antigravity Header Bar */}
-      <div className="flex w-full items-center gap-1.5 px-3 py-2 transition hover:bg-zinc-900/60">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-        >
-          <StatusCircle status={merged.liveActive ? "in_progress" : merged.overallStatus} size="md" />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-[11px] font-bold text-white">
-                {merged.titleHi}
-              </span>
-              <span className="shrink-0 whitespace-nowrap rounded-md border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
-                Step {merged.activeStep?.id || merged.doneStepsCount}/{merged.steps.length}
-              </span>
-            </div>
-            <div className="mt-1 flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <MiniProgressBar
-                  pct={merged.overallPct}
-                  status={merged.liveActive ? "in_progress" : merged.overallStatus}
-                />
-              </div>
-              <span className="shrink-0 whitespace-nowrap font-mono text-[10px] font-semibold text-zinc-300">
-                {merged.completedParts}/{merged.totalPartsPlanned} • {merged.overallPct}%
-              </span>
-            </div>
-          </div>
-        </button>
-        {!isMotion && (onQuickPrompt || onSendPrompt) && (
+      {/* Upgraded Mobile-Safe 2-Row Top Bar: Row 1 = Title + Video Switcher, Row 2 = Progress + Quick Actions */}
+      <div className="space-y-1.5 px-3 py-2 transition hover:bg-zinc-900/50">
+        {/* Row 1: Video Title + Live/History indicator + Switch Video Picker */}
+        <div className="flex w-full items-center gap-1.5">
           <button
             type="button"
-            onClick={() => {
-              if (thumbnailItems.length > 0 && !thumbFrontOpen) {
-                setThumbFrontOpen(true);
-              } else {
-                openThumbnailGeneratorModal();
-              }
-            }}
-            title="Generate High-CTR YouTube Thumbnail (Nano Banana Pro ONLY) & Front Preview"
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-fuchsia-500/50 bg-gradient-to-r from-fuchsia-500/20 to-amber-500/20 px-2 py-1 text-[10px] font-semibold text-fuchsia-100 transition hover:brightness-110"
+            onClick={() => setExpanded((v) => !v)}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
-            <ImagePlus className="h-3 w-3 shrink-0 text-amber-300" />
-            <span>Thumb</span>
-            {thumbnailItems.length > 0 && (
-              <span className="rounded bg-black/35 px-1 font-mono text-[9px] text-amber-200">
-                {thumbnailItems.length}
+            <StatusCircle
+              status={
+                isViewingArchivedVideo
+                  ? merged.overallStatus
+                  : merged.liveActive
+                  ? "in_progress"
+                  : merged.overallStatus
+              }
+              size="md"
+            />
+            <span className="min-w-0 flex-1 truncate text-[11px] font-bold text-white">
+              {merged.titleHi}
+            </span>
+            {isViewingArchivedVideo && (
+              <span className="shrink-0 whitespace-nowrap rounded-md border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                History
               </span>
             )}
           </button>
-        )}
-        {canOpenSheets && (
-          <button
-            type="button"
-            onClick={() => openSheetsGallery(charItems.length > 0 ? "characters" : envItems.length > 0 ? "environments" : "qa")}
-            title="View Character Sheets & Environment Plates"
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/45 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
-          >
-            <Images className="h-3 w-3 shrink-0" />
-            <span>Sheets</span>
-            <span className="rounded bg-black/30 px-1 font-mono text-[9px] text-amber-100">
-              {charItems.length + envItems.length || totalRefSheetsCount}
-            </span>
-          </button>
-        )}
-        {conversationId && qaSheetItems.length > 0 && (
-          <button
-            type="button"
-            onClick={() => openSheetsGallery("qa")}
-            title="View Saved QA Contact Sheets"
-            className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-violet-500/45 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 transition hover:bg-violet-500/25 sm:inline-flex"
-          >
-            <Layers className="h-3 w-3 shrink-0" />
-            <span>QA</span>
-            <span className="rounded bg-black/30 px-1 font-mono text-[9px] text-violet-100">
-              {qaSheetItems.length}
-            </span>
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-zinc-800 bg-zinc-900/90 px-2 py-1 text-[10px] font-medium text-zinc-300 hover:bg-zinc-800"
-        >
-          <span>{expanded ? "Hide" : "Steps"}</span>
-          {expanded ? (
-            <ChevronDown className="h-3 w-3" />
-          ) : (
-            <ChevronRight className="h-3 w-3" />
+
+          {isViewingArchivedVideo && onSelectVideo && (
+            <button
+              type="button"
+              disabled={switchingVideo}
+              onClick={() => {
+                setVideoSwitcherOpen(false);
+                onSelectVideo(null);
+              }}
+              title="Jump back to current latest video"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+            >
+              <RotateCcw className="h-2.5 w-2.5 shrink-0" />
+              <span>Latest</span>
+            </button>
           )}
-        </button>
+
+          {availableVideos.length > 1 && onSelectVideo && (
+            <button
+              type="button"
+              onClick={() => setVideoSwitcherOpen((v) => !v)}
+              title={`Switch video (${availableVideos.length} videos in workspace)`}
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+                videoSwitcherOpen || isViewingArchivedVideo
+                  ? "border-cyan-400/70 bg-cyan-500/20 text-cyan-100 shadow-sm shadow-cyan-950/40"
+                  : "border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
+              }`}
+            >
+              {switchingVideo ? (
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin text-cyan-300" />
+              ) : (
+                <Film className="h-3 w-3 shrink-0 text-cyan-300" />
+              )}
+              <span>Switch</span>
+              <span className="rounded bg-black/35 px-1 font-mono text-[9px] text-cyan-100">
+                {availableVideos.length}
+              </span>
+              <ChevronDown
+                className={`h-2.5 w-2.5 shrink-0 transition-transform ${
+                  videoSwitcherOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          )}
+        </div>
+
+        {/* Row 2: Progress Bar + Step Pill + Thumb / Sheets / QA / Steps Controls */}
+        <div className="flex w-full items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          >
+            <span className="shrink-0 whitespace-nowrap rounded-md border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
+              Step {merged.activeStep?.id || merged.doneStepsCount}/{merged.steps.length}
+            </span>
+            <div className="min-w-0 flex-1">
+              <MiniProgressBar
+                pct={merged.overallPct}
+                status={
+                  isViewingArchivedVideo
+                    ? merged.overallStatus
+                    : merged.liveActive
+                    ? "in_progress"
+                    : merged.overallStatus
+                }
+              />
+            </div>
+            <span className="shrink-0 whitespace-nowrap font-mono text-[10px] font-semibold text-zinc-300">
+              {merged.completedParts}/{merged.totalPartsPlanned} • {merged.overallPct}%
+            </span>
+          </button>
+
+          {!isMotion && (onQuickPrompt || onSendPrompt) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (thumbnailItems.length > 0 && !thumbFrontOpen) {
+                  setThumbFrontOpen(true);
+                } else {
+                  openThumbnailGeneratorModal();
+                }
+              }}
+              title="Generate High-CTR YouTube Thumbnail (Nano Banana Pro ONLY) & Front Preview"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-fuchsia-500/50 bg-gradient-to-r from-fuchsia-500/20 to-amber-500/20 px-2 py-1 text-[10px] font-semibold text-fuchsia-100 transition hover:brightness-110"
+            >
+              <ImagePlus className="h-3 w-3 shrink-0 text-amber-300" />
+              <span>Thumb</span>
+              {thumbnailItems.length > 0 && (
+                <span className="rounded bg-black/35 px-1 font-mono text-[9px] text-amber-200">
+                  {thumbnailItems.length}
+                </span>
+              )}
+            </button>
+          )}
+          {canOpenSheets && (
+            <button
+              type="button"
+              onClick={() =>
+                openSheetsGallery(
+                  charItems.length > 0 ? "characters" : envItems.length > 0 ? "environments" : "qa"
+                )
+              }
+              title="View Character Sheets & Environment Plates"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/45 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
+            >
+              <Images className="h-3 w-3 shrink-0" />
+              <span>Sheets</span>
+              <span className="rounded bg-black/30 px-1 font-mono text-[9px] text-amber-100">
+                {charItems.length + envItems.length || totalRefSheetsCount}
+              </span>
+            </button>
+          )}
+          {conversationId && qaSheetItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => openSheetsGallery("qa")}
+              title="View Saved QA Contact Sheets"
+              className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-violet-500/45 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 transition hover:bg-violet-500/25 sm:inline-flex"
+            >
+              <Layers className="h-3 w-3 shrink-0" />
+              <span>QA</span>
+              <span className="rounded bg-black/30 px-1 font-mono text-[9px] text-violet-100">
+                {qaSheetItems.length}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-zinc-800 bg-zinc-900/90 px-2 py-1 text-[10px] font-medium text-zinc-300 hover:bg-zinc-800"
+          >
+            <span>{expanded ? "Hide" : "Steps"}</span>
+            {expanded ? (
+              <ChevronDown className="h-3 w-3" />
+            ) : (
+              <ChevronRight className="h-3 w-3" />
+            )}
+          </button>
+        </div>
       </div>
+
+      {/* Expandable Video Switcher Drawer (Switch between ALL videos in workspace!) */}
+      {videoSwitcherOpen && availableVideos.length > 1 && onSelectVideo && (
+        <div className="border-t border-cyan-500/25 bg-zinc-950/95 px-2.5 py-2">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Film className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+              <span className="truncate text-[10px] font-bold uppercase tracking-wider text-cyan-200">
+                Switch {isMotion ? "Motion" : "Google Flow"} Video ({availableVideos.length})
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVideoSwitcherOpen(false)}
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[9px] font-medium text-zinc-300 hover:bg-zinc-800"
+            >
+              <X className="h-2.5 w-2.5" />
+              <span>Close</span>
+            </button>
+          </div>
+
+          {availableVideos.length >= 5 && (
+            <div className="relative mb-2">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={videoSearch}
+                onChange={(e) => setVideoSearch(e.target.value)}
+                placeholder="Search video title or folder..."
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-900/90 py-1.5 pl-7 pr-2.5 text-[11px] text-white placeholder:text-zinc-500 focus:border-cyan-500/60 focus:outline-none"
+              />
+            </div>
+          )}
+
+          <div className="max-h-[42dvh] space-y-1.5 overflow-y-auto pr-0.5">
+            {filteredAvailableVideos.map((v) => {
+              const isSelected = Boolean(
+                (progress?.projectRelDir &&
+                  v.projectRelDir &&
+                  progress.projectRelDir.toLowerCase() === v.projectRelDir.toLowerCase()) ||
+                  (!progress?.projectRelDir &&
+                    progress?.storySlug &&
+                    progress.storySlug.toLowerCase() === v.storySlug.toLowerCase())
+              );
+              const vStatus: FlowProgressStatus =
+                v.overallPct >= 100
+                  ? "done"
+                  : v.completedParts > 0 || /in_progress|running|active/i.test(v.status || "")
+                  ? "in_progress"
+                  : "pending";
+              return (
+                <button
+                  key={v.projectRelDir || v.storySlug}
+                  type="button"
+                  disabled={switchingVideo}
+                  onClick={() => {
+                    setVideoSwitcherOpen(false);
+                    setVideoSearch("");
+                    onSelectVideo(v.isLatest ? null : v.projectRelDir || v.storySlug);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition disabled:opacity-60 ${
+                    isSelected
+                      ? "border-cyan-400/70 bg-cyan-500/15 shadow-sm shadow-cyan-950/30"
+                      : "border-zinc-800/90 bg-zinc-900/70 hover:border-zinc-700 hover:bg-zinc-900"
+                  }`}
+                >
+                  <StatusCircle status={vStatus} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="min-w-0 flex-1 truncate text-[11px] font-bold text-white">
+                        {v.titleHi || v.storySlug}
+                      </span>
+                      {v.isLatest && (
+                        <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-500/45 bg-emerald-500/15 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-emerald-200">
+                          Latest
+                        </span>
+                      )}
+                      {isSelected && (
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-cyan-500/25 px-1.5 py-0.5 text-[8px] font-bold uppercase text-cyan-200">
+                          Viewing
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <MiniProgressBar pct={v.overallPct} status={vStatus} />
+                      </div>
+                      <span className="shrink-0 whitespace-nowrap font-mono text-[9px] font-semibold text-zinc-300">
+                        {v.totalPartsPlanned > 0
+                          ? `${v.completedParts}/${v.totalPartsPlanned} • ${v.overallPct}%`
+                          : `${v.overallPct}%`}
+                      </span>
+                      {v.updatedAt && (
+                        <span className="hidden shrink-0 whitespace-nowrap text-[9px] text-zinc-500 sm:inline">
+                          {formatShortDate(v.updatedAt)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[9px] text-zinc-500">
+                      <span className="truncate font-mono">{v.storySlug}</span>
+                      {v.hasThumbnail && (
+                        <span className="shrink-0 whitespace-nowrap rounded bg-fuchsia-500/15 px-1 text-[8px] font-semibold text-fuchsia-300">
+                          Thumb
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+            {filteredAvailableVideos.length === 0 && (
+              <div className="py-4 text-center text-[11px] text-zinc-500">
+                No videos match “{videoSearch}”
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Prominent Front Preview of YouTube Thumbnail (Google Flow Long-Form Studio — Nano Banana Pro ONLY!) */}
       {!isMotion && (
