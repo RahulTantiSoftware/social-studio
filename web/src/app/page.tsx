@@ -395,7 +395,7 @@ export default function HomePage() {
   const isPreviewingOtherOrUserUi = Boolean(isRealAdmin && (viewingUser || viewAsUserMode));
   const effectiveFlowStudioEnabled = Boolean(effectiveUser.flowStudioEnabled);
   const isMetaReviewer = effectiveUser.username.toLowerCase() === "metareviewer";
-  const metaPublishingEnabled = (isRealAdmin && !viewAsUserMode) || isMetaReviewer;
+  const metaPublishingEnabled = true;
 
   function handleSelectViewAsUser(target: UserDto, asUserUi = true, jumpToChats = false) {
     setViewAsMenuOpen(false);

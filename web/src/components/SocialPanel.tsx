@@ -91,7 +91,7 @@ export function SocialPanel({
   onPickComplete?: (connectedName?: string) => void;
 }) {
   const isViewingAnotherUser = Boolean(targetUserId);
-  const canUseMeta = metaPublishingEnabled ?? isAdmin;
+  const canUseMeta = metaPublishingEnabled ?? true;
   const [activeStudio, setActiveStudio] = useState<StudioScope>(
     flowStudioEnabled && initialStudio === "FLOW" ? "FLOW" : "MOTION"
   );

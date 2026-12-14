@@ -342,7 +342,7 @@ export function VideosPanel({
   initialStudio?: StudioScope;
   onStudioChange?: (scope: StudioScope) => void;
 }) {
-  const canUseMeta = metaPublishingEnabled ?? isAdmin;
+  const canUseMeta = metaPublishingEnabled ?? true;
   const [activeStudio, setActiveStudio] = useState<StudioScope>(
     flowStudioEnabled && initialStudio === "FLOW" ? "FLOW" : "MOTION"
   );
