@@ -107,7 +107,8 @@ function buildUploadPromptTemplate(
   video: MediaAssetDto,
   platforms: SocialPlatform[],
   visibility: "PUBLIC" | "UNLISTED" | "PRIVATE",
-  scheduledLocal?: string | null
+  scheduledLocal?: string | null,
+  aiDisclosureMode: "auto" | "yes" | "no" = "auto"
 ): string {
   const fileName = video.fileName;
   const isLong = isLongFormVideo(video);
@@ -123,6 +124,13 @@ function buildUploadPromptTemplate(
   if (targets.length === 0) {
     return `Upload video "${fileName}". Select at least one platform above.`;
   }
+
+  const aiFlagText =
+    aiDisclosureMode === "yes"
+      ? `containsSyntheticMedia=true`
+      : aiDisclosureMode === "no"
+      ? `containsSyntheticMedia=false`
+      : `containsSyntheticMedia (true if realistic AI humans/officers/3D real-world scenes; false if purely stylized 2D/chalkboard/Vox graphics)`;
 
   const scheduleLine = scheduledLocal
     ? `- Schedule Publish Time: ${new Date(scheduledLocal).toLocaleString(undefined, {
@@ -145,60 +153,60 @@ function buildUploadPromptTemplate(
     if (hasYT) {
       if (isLong) {
         return [
-          `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" as a YouTube Long Video (16:9) with a FULL YouTube SEO package:`,
-          `- High-CTR YouTube Title (<=90 chars, compelling curiosity/story hook, STRICTLY NO #shorts, NO < or >).`,
-          `- Full Long-Form SEO Description (2-line curiosity hook, story/topic summary, Chapter Timestamps starting at 00:00 if multi-scene, Like + Comment + Subscribe CTA, and 5-10 relevant #hashtags — STRICTLY NO #shorts).`,
-          `- 15-20 high-search YouTube SEO tags (Hindi + Hinglish + English keywords, NO "shorts" tag), best categoryId (1=Film & Animation or 24=Entertainment for animated stories, 27=Education for study/tutorials, 28=Science & Tech), defaultLanguage (hi), madeForKids=false.`,
+          `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" as a YouTube Long Video (16:9) following ALL 2025-2026 YouTube Policy & channel AGENTS.md/FLOW_AGENTS.md rules:`,
+          `- High-CTR Factual YouTube Title (<=90 chars, verified numbers only, Green-$ brand-safe wording, NO broken trailing commas/stray '#', STRICTLY NO #shorts, NO < or >).`,
+          `- Clean YPP-Safe Long-Form Description (2-line hook, topic/story summary, Chapter Timestamps starting at 00:00 if multi-scene, verified official portal URLs if applicable, Like + Comment + Subscribe CTA, channel Brand Lock + mandatory 2-line Independent Disclaimer at bottom, and STRICTLY 4-6 clean #hashtags — NEVER copy Shorts 'Related Video' text, STRICTLY NO #shorts or #kids tags).`,
+          `- 12-15 high-search YouTube SEO tags (Hindi + Hinglish + English, NO "shorts" or "kids" tags), accurate categoryId (27=Education for careers/exams/tutorials, 1=Film & Animation or 24=Entertainment for animated stories — NEVER 22 People & Blogs), defaultLanguage=hi, madeForKids=false, ${aiFlagText}.`,
           ...(scheduleLine ? [scheduleLine] : [`- Visibility: ${visibility}.`]),
-          `- ${scheduledLocal ? "Schedule on YouTube now" : "Upload to YouTube now"} and reply with the final Title, Description, Tags, Category, and live YouTube video link (youtube.com/watch?v=...).`,
+          `- ${scheduledLocal ? "Schedule on YouTube now" : "Upload to YouTube now"} and reply with the final Title, Description, Tags, Category, AI Disclosure, and live YouTube video link (youtube.com/watch?v=...).`,
         ].join("\n");
       }
       return [
-        `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to YouTube Shorts with a FULL viral SEO package:`,
-        `- High-CTR Hook Title (<=70 chars, curiosity/power words, #shorts, NO < or >).`,
-        `- Viral SEO Description (2-line hook, key takeaways, Comment CTA, Subscribe CTA, and 10-15 niche #hashtags).`,
-        `- 15-20 high-search YouTube SEO tags (Hindi + Hinglish + English keywords), best categoryId (27=Education, 24=Entertainment, 1=Film & Animation, or 28=Science & Tech), defaultLanguage (hi), madeForKids=false.`,
+        `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to YouTube Shorts following ALL 2025-2026 YouTube Policy & channel AGENTS.md rules:`,
+        `- High-CTR Factual Hook Title (<=70 chars, verified facts only, max 1 #shorts tag, NO broken trailing commas/stray '#', NO < or >).`,
+        `- Clean YPP-Safe Description (2-line hook, key takeaways, Comment + Subscribe CTA, channel Brand Lock + mandatory 2-line Independent Disclaimer at bottom, and STRICTLY 4-6 clean niche #hashtags — NEVER 10-15 spam hashtags, ZERO #kids tags).`,
+        `- 12-15 high-search YouTube SEO tags (Hindi + Hinglish + English, ZERO "kids" tags), accurate categoryId (27=Education for careers/exams/math, 1=Film & Animation or 24=Entertainment for animated stories — NEVER 22 People & Blogs), defaultLanguage=hi, madeForKids=false, ${aiFlagText}.`,
         ...(scheduleLine ? [scheduleLine] : [`- Visibility: ${visibility}.`]),
-        `- ${scheduledLocal ? "Schedule on YouTube now" : "Upload to YouTube now"} and reply with the final Title, Description, Tags, and live YouTube Shorts link.`,
+        `- ${scheduledLocal ? "Schedule on YouTube now" : "Upload to YouTube now"} and reply with the final Title, Description, Tags, Category, AI Disclosure, and live YouTube Shorts link.`,
       ].join("\n");
     }
     if (hasFB) {
       if (isLong) {
         return [
           `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" as a Facebook Video (16:9).`,
-          `- Create an engaging Facebook Video Title & Caption with a strong story/topic hook, Comment + Share CTA, and 5-8 relevant #hashtags (NO #shorts, NO #reels).`,
+          `- Create an engaging Facebook Video Title & Caption following channel AGENTS.md/FLOW_AGENTS.md (strong factual hook, Comment + Share CTA, channel disclaimer if applicable, and 4-6 relevant #hashtags — NO #shorts, NO #reels).`,
           ...(scheduleLine ? [scheduleLine] : []),
           `- ${scheduledLocal ? "Schedule on Facebook Page now" : "Upload to Facebook Page now"} and reply with the final Title, Caption, and live Facebook video link.`,
         ].join("\n");
       }
       return [
         `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to Facebook Reels.`,
-        `- Create a viral Facebook Reels Caption with a strong hook, Comment CTA, and 10+ trending Hashtags.`,
+        `- Create a clean Facebook Reels Caption following channel AGENTS.md (strong hook, Comment CTA, and 4-6 niche #hashtags).`,
         ...(scheduleLine ? [scheduleLine] : []),
         `- ${scheduledLocal ? "Schedule on Facebook Page now" : "Upload to Facebook Page now"} and reply with the final Caption and live Facebook link.`,
       ].join("\n");
     }
     return [
       `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}" to ${isLong ? "Instagram" : "Instagram Reels"} (mobile-grade best practices):`,
-      `- Create a scroll-stopping Hindi/Hinglish Instagram Caption (<=1,800 chars, NO #shorts, NO "Subscribe"): 2-line curiosity hook, key takeaways, Save + Share + Comment + Follow CTA, and 5-8 laser-targeted niche hashtags.`,
+      `- Create a scroll-stopping Hindi/Hinglish Instagram Caption (<=1,800 chars, NO #shorts, NO "Subscribe"): 2-line curiosity hook, key takeaways, Save + Share + Comment + Follow CTA, and 4-6 laser-targeted niche hashtags.`,
       ...(scheduleLine ? [scheduleLine] : []),
       `- Upload to Instagram now (published to Reels + Main Grid automatically) and reply with the final Caption and live Instagram link.`,
     ].join("\n");
   }
 
   const lines = [
-    `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}"${isLong ? " (16:9 Long Video)" : ""} to ${targetPhrase} with FULL viral SEO:`,
+    `${scheduledLocal ? "Schedule" : "Upload"} video "${fileName}"${isLong ? " (16:9 Long Video)" : ""} to ${targetPhrase} following ALL 2025-2026 Policy & channel AGENTS.md/FLOW_AGENTS.md rules:`,
   ];
   if (hasYT) {
     if (isLong) {
       lines.push(
-        `- YouTube Long Video: High-CTR Title (<=90 chars, STRICTLY NO #shorts, no < or >), Long-Form SEO Description (with 00:00 chapter timestamps if multi-scene, Like/Comment/Subscribe CTA, 5-10 #hashtags, NO #shorts), 15-20 Hindi/Hinglish/English tags (NO "shorts" tag), best categoryId (1=Film & Animation, 24=Entertainment, 27=Education, or 28=Science & Tech), defaultLanguage=hi, madeForKids=false${
+        `- YouTube Long Video: High-CTR Factual Title (<=90 chars, STRICTLY NO #shorts, no < or > or trailing commas), Clean YPP-Safe Description (00:00 chapter timestamps if multi-scene, Like/Comment/Subscribe CTA, channel Brand Lock + mandatory Disclaimer, strictly 4-6 #hashtags, NO #shorts, NO #kids, NEVER 'Related Video'), 12-15 Hindi/English tags (NO "shorts"/"kids" tags), accurate categoryId (27=Education or 1=Film & Animation/24=Entertainment), defaultLanguage=hi, madeForKids=false, ${aiFlagText}${
           scheduledLocal ? "" : `, Visibility: ${visibility}`
         }.`
       );
     } else {
       lines.push(
-        `- YouTube Shorts: High-CTR Hook Title (<=70 chars, #shorts, no < or >), Viral SEO Description + Comment/Subscribe CTA, 15-20 Hindi/English search tags, best categoryId (27=Education, 24=Entertainment, 1=Film & Animation, or 28=Science & Tech), defaultLanguage=hi, madeForKids=false${
+        `- YouTube Shorts: High-CTR Factual Hook Title (<=70 chars, max 1 #shorts, no < or > or trailing commas), Clean YPP-Safe Description (Comment/Subscribe CTA, channel Brand Lock + mandatory Disclaimer, strictly 4-6 #hashtags, ZERO #kids), 12-15 Hindi/English tags, accurate categoryId (27=Education or 1=Film & Animation/24=Entertainment), defaultLanguage=hi, madeForKids=false, ${aiFlagText}${
           scheduledLocal ? "" : `, Visibility: ${visibility}`
         }.`
       );
@@ -207,13 +215,13 @@ function buildUploadPromptTemplate(
   if (hasFB) {
     lines.push(
       isLong
-        ? `- Facebook Video: Engaging Title & Caption with hook, Comment/Share CTA & 5-8 relevant hashtags (NO #shorts, NO #reels).`
-        : `- Facebook Reels: Viral Reels Caption with hook, Comment CTA & trending hashtags.`
+        ? `- Facebook Video: Engaging Title & Caption with hook, Comment/Share CTA & 4-6 relevant hashtags (NO #shorts, NO #reels).`
+        : `- Facebook Reels: Viral Reels Caption with hook, Comment CTA & 4-6 niche hashtags.`
     );
   }
   if (hasIG) {
     lines.push(
-      `- Instagram: Mobile-grade Caption (<=1,800 chars, Save/Share/Follow CTA, 5-8 focused niche hashtags — #shorts auto-stripped).`
+      `- Instagram: Mobile-grade Caption (<=1,800 chars, Save/Share/Follow CTA, 4-6 focused niche hashtags — #shorts auto-stripped).`
     );
   }
   if (scheduleLine) {
@@ -221,7 +229,7 @@ function buildUploadPromptTemplate(
   }
   const pluralLabel = targets.length === 3 ? "all 3 platforms" : "both platforms";
   lines.push(
-    `- ${scheduledLocal ? "Schedule on" : "Upload to"} ${pluralLabel} now and reply with each platform's Title/Caption, Tags, and live link.`
+    `- ${scheduledLocal ? "Schedule on" : "Upload to"} ${pluralLabel} now and reply with each platform's Title/Caption, Tags, AI Disclosure, and live link.`
   );
   return lines.join("\n");
 }
@@ -379,6 +387,9 @@ export function VideosPanel({
   const [visibility, setVisibility] = useState<
     "PUBLIC" | "UNLISTED" | "PRIVATE"
   >("PRIVATE");
+  const [aiDisclosureMode, setAiDisclosureMode] = useState<
+    "auto" | "no" | "yes"
+  >("auto");
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduledLocal, setScheduledLocal] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -641,6 +652,7 @@ export function VideosPanel({
     setPublishingVideo(v);
     const defaultVisibility: "PUBLIC" | "UNLISTED" | "PRIVATE" = "PUBLIC";
     setVisibility(defaultVisibility);
+    setAiDisclosureMode("auto");
     setScheduleEnabled(false);
     setScheduledLocal(defaultScheduleLocal());
     const scopedAccounts = accountsForVideoScope(v);
@@ -749,6 +761,12 @@ export function VideosPanel({
           setSubmitting(false);
           return;
         }
+        const resolvedAiFlag =
+          aiDisclosureMode === "yes"
+            ? true
+            : aiDisclosureMode === "no"
+            ? false
+            : false;
         await publishApi.publishNow(publishingVideo.id, {
           socialAccountIds: matchedAccountIds,
           title:
@@ -760,6 +778,7 @@ export function VideosPanel({
           caption: directCaption.trim(),
           scheduledAt: scheduledIso,
           visibility,
+          containsSyntheticMedia: resolvedAiFlag,
         });
         setChatNotice(
           scheduledIso
@@ -775,7 +794,8 @@ export function VideosPanel({
         publishingVideo,
         selectedPlatforms,
         visibility,
-        scheduleEnabled ? scheduledLocal : null
+        scheduleEnabled ? scheduledLocal : null,
+        aiDisclosureMode
       );
       const trimmedExtra = extraUploadNote.trim();
       const finalPrompt = trimmedExtra
@@ -786,6 +806,8 @@ export function VideosPanel({
         platforms: selectedPlatforms,
         socialAccountIds: matchedAccountIds,
         prompt: finalPrompt,
+        containsSyntheticMedia:
+          aiDisclosureMode === "auto" ? null : aiDisclosureMode === "yes",
         scheduledAt: scheduledIso,
         visibility,
       });
@@ -2153,6 +2175,33 @@ export function VideosPanel({
                     <option value="PUBLIC">Public</option>
                     <option value="UNLISTED">Unlisted</option>
                     <option value="PRIVATE">Private (safe for testing)</option>
+                  </select>
+                </div>
+              )}
+
+              {selectedPlatforms.includes("YOUTUBE") && (
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                    AI / Altered Content Disclosure (YouTube Policy)
+                  </label>
+                  <select
+                    value={aiDisclosureMode}
+                    onChange={(e) =>
+                      setAiDisclosureMode(
+                        e.target.value as "auto" | "no" | "yes"
+                      )
+                    }
+                    className="w-full min-w-0 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="auto">
+                      Auto (AI decides: Yes for realistic AI scenes, No for 2D/Vox)
+                    </option>
+                    <option value="no">
+                      No — Stylized 2D Cartoon / Chalkboard / Vox Graphics
+                    </option>
+                    <option value="yes">
+                      Yes — Realistic AI Humans / Officers / 3D Scenes
+                    </option>
                   </select>
                 </div>
               )}

@@ -896,6 +896,7 @@ export const publishApi = {
       caption: string;
       scheduledAt?: string | null;
       visibility: "PUBLIC" | "UNLISTED" | "PRIVATE";
+      containsSyntheticMedia?: boolean | null;
     }
   ) =>
     apiFetch<PublishJobDto[]>(`/api/media/${mediaId}/publish`, {
@@ -909,6 +910,7 @@ export const publishApi = {
       platforms: SocialPlatform[];
       prompt: string;
       conversationId?: string;
+      containsSyntheticMedia?: boolean | null;
       scheduledAt?: string | null;
       visibility: "PUBLIC" | "UNLISTED" | "PRIVATE";
     }

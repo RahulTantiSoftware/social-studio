@@ -66,6 +66,18 @@ public class SocialPublishService {
     private static final Set<String> SHORTS_ONLY_TAGS = Set.of(
             "shorts", "short", "ytshorts", "ytshort", "youtubeshorts", "youtubeshort"
     );
+    private static final Set<String> KIDS_ONLY_TAGS = Set.of(
+            "kids", "kidscartoon", "kids cartoon", "cartoonforkids", "cartoon for kids",
+            "kidsvideo", "kids video", "nurseryrhymes", "nursery rhymes",
+            "bachchonkikahani", "bachchon ki kahani", "forkids", "for kids"
+    );
+    private static final Pattern KIDS_HASHTAG_PATTERN = Pattern.compile(
+            "(?i)(?:^|[ \\t])#(?:kids|kidscartoon|cartoonforkids|kidsvideo|nurseryrhymes|bachchonkikahani|forkids)\\b"
+    );
+    private static final Pattern SHORTS_RELATED_VIDEO_LINE_PATTERN = Pattern.compile(
+            "(?im)^.*\\bRelated\\s+Video\\b.*(?:\\r?\\n|$)"
+    );
+    private static final int YOUTUBE_MAX_HASHTAGS = 6;
 
     private final PublishJobRepository publishJobRepository;
     private final ChatMessageRepository chatMessageRepository;
@@ -228,27 +240,23 @@ public class SocialPublishService {
 
             String privacy = job.getVisibility().name().toLowerCase();
             boolean isShort = isShortFormVideo(media);
+            boolean madeForKids = Boolean.TRUE.equals(job.getMadeForKids());
+            boolean containsSyntheticMedia = Boolean.TRUE.equals(job.getContainsSyntheticMedia());
 
             String rawTitle = job.getTitle() != null && !job.getTitle().isBlank() ? job.getTitle() : "New Video";
             String rawDesc = job.getCaption() != null ? job.getCaption() : "";
-            if (!isShort) {
-                rawTitle = stripShortsHashtags(rawTitle);
-                if (rawTitle.isBlank()) rawTitle = "New Video";
-                rawDesc = stripShortsHashtags(rawDesc);
-            }
 
-            String cleanTitle = sanitizeYouTubeText(rawTitle, 100);
-            String cleanDesc = sanitizeYouTubeText(rawDesc, 4900);
+            String cleanTitle = sanitizeYouTubeTitle(rawTitle, isShort);
+            String cleanDesc = sanitizeYouTubeDescription(rawDesc, isShort, madeForKids);
             if (isShort && !cleanDesc.toLowerCase(Locale.ROOT).contains("#shorts")) {
                 cleanDesc = (cleanDesc.isBlank() ? "" : cleanDesc + "\n\n") + "#shorts";
             }
-            List<String> ytTags = buildYouTubeTags(job.getTags(), cleanDesc, isShort);
+            List<String> ytTags = buildYouTubeTags(job.getTags(), cleanDesc, isShort, madeForKids);
             String defaultCat = (SocialAccount.SCOPE_FLOW.equals(media.resolveStudioScope()) && !isShort) ? "1" : "27";
             String categoryId = job.getCategoryId() != null && !job.getCategoryId().isBlank()
                     ? job.getCategoryId().trim() : defaultCat;
             String lang = job.getDefaultLanguage() != null && !job.getDefaultLanguage().isBlank()
                     ? job.getDefaultLanguage().trim() : "hi";
-            boolean madeForKids = Boolean.TRUE.equals(job.getMadeForKids());
 
             Map<String, Object> snippet = new LinkedHashMap<>();
             snippet.put("title", cleanTitle);
@@ -270,6 +278,7 @@ public class SocialPublishService {
                 statusMap.put("privacyStatus", privacy);
             }
             statusMap.put("selfDeclaredMadeForKids", madeForKids);
+            statusMap.put("containsSyntheticMedia", containsSyntheticMedia);
             statusMap.put("embeddable", true);
             statusMap.put("publicStatsViewable", true);
 
@@ -277,6 +286,13 @@ public class SocialPublishService {
 
             // Step 1: Initiate YouTube Resumable Upload session
             HttpResponse<String> initRes = initYouTubeResumable(accessToken, fileSize, metadata);
+            // Safe fallback if a channel/API version rejects containsSyntheticMedia
+            if (initRes.statusCode() == 400 && initRes.body() != null
+                    && initRes.body().contains("containsSyntheticMedia")) {
+                log.warn("YouTube rejected containsSyntheticMedia for job {}; retrying without that field", job.getId());
+                statusMap.remove("containsSyntheticMedia");
+                initRes = initYouTubeResumable(accessToken, fileSize, Map.of("snippet", snippet, "status", statusMap));
+            }
             // Auto-fallback if YouTube rejects tags (400 invalidTags): retry with safe ASCII tags
             if (initRes.statusCode() == 400 && initRes.body() != null && initRes.body().contains("invalidTags")) {
                 log.warn("YouTube rejected tags for job {}; retrying with simplified ASCII tags", job.getId());
@@ -600,6 +616,70 @@ public class SocialPublishService {
         return cleaned;
     }
 
+    /**
+     * Policy-hardened YouTube Title sanitizer:
+     * - Strips < and > (YouTube rejects them)
+     * - Strips #shorts / #ytshorts on 16:9 long-form videos
+     * - Removes stray standalone '#' characters and broken trailing punctuation (e.g. '...ISRO,')
+     * - Trims cleanly to <= 100 chars without mid-word clipping when possible
+     */
+    public static String sanitizeYouTubeTitle(String rawTitle, boolean isShort) {
+        String working = rawTitle != null ? rawTitle : "";
+        if (!isShort) {
+            working = stripShortsHashtags(working);
+        }
+        working = working.replace("<", "").replace(">", "")
+                .replaceAll("(?<=^|\\s)#+(?=\\s|$)", " ")
+                .replaceAll("[ \\t]{2,}", " ")
+                .trim();
+        if (working.length() > 100) {
+            int cut = working.lastIndexOf(' ', 100);
+            working = (cut >= 60 ? working.substring(0, cut) : working.substring(0, 100)).trim();
+        }
+        // Strip dangling trailing separators (e.g., "...ISRO," or "Title |")
+        working = working.replaceAll("[,;:|\\-–—]+\\s*$", "").trim();
+        return working.isBlank() ? "New Video" : working;
+    }
+
+    /**
+     * Policy-hardened YouTube Description sanitizer:
+     * - Strips #shorts / #ytshorts AND copy-pasted Shorts "Related Video" CTA lines on 16:9 long-form videos
+     * - Strips #kids / #kidscartoon / #nurseryrhymes hashtags when madeForKids=false (COPPA safety)
+     * - Deduplicates and caps total hashtags at YOUTUBE_MAX_HASHTAGS (6) so descriptions never hit YouTube's
+     *   15-hashtag spam/ignore limit
+     */
+    public static String sanitizeYouTubeDescription(String rawDesc, boolean isShort, boolean madeForKids) {
+        if (rawDesc == null || rawDesc.isBlank()) return "";
+        String working = rawDesc.replace("<", "").replace(">", "");
+        if (!isShort) {
+            working = stripShortsHashtags(working);
+            working = SHORTS_RELATED_VIDEO_LINE_PATTERN.matcher(working).replaceAll("");
+        }
+        if (!madeForKids) {
+            working = KIDS_HASHTAG_PATTERN.matcher(working).replaceAll(" ");
+        }
+        // Cap unique hashtags at YOUTUBE_MAX_HASHTAGS (6)
+        Matcher m = HASHTAG_PATTERN.matcher(working);
+        StringBuffer sb = new StringBuffer();
+        Set<String> seen = new LinkedHashSet<>();
+        while (m.find()) {
+            String lower = m.group(1).toLowerCase(Locale.ROOT);
+            if (seen.size() < YOUTUBE_MAX_HASHTAGS && seen.add(lower)) {
+                m.appendReplacement(sb, Matcher.quoteReplacement(m.group(0)));
+            } else {
+                m.appendReplacement(sb, "");
+            }
+        }
+        m.appendTail(sb);
+        working = sb.toString()
+                .replaceAll("[ \\t]{2,}", " ")
+                .replaceAll("[ \\t]+\\r?\\n", "\n")
+                .replaceAll("\\r?\\n[ \\t]+", "\n")
+                .replaceAll("\\n{3,}", "\n\n")
+                .trim();
+        return sanitizeYouTubeText(working, 4900);
+    }
+
     private static final Pattern HASHTAG_PATTERN = Pattern.compile("#([\\p{L}\\p{N}_]{2,40})");
 
     private HttpResponse<String> initYouTubeResumable(
@@ -620,12 +700,18 @@ public class SocialPublishService {
     }
 
     public static List<String> buildYouTubeTags(String csvTags, String description, boolean isShort) {
+        return buildYouTubeTags(csvTags, description, isShort, false);
+    }
+
+    public static List<String> buildYouTubeTags(String csvTags, String description, boolean isShort, boolean madeForKids) {
         Set<String> set = new LinkedHashSet<>();
         if (isShort) set.add("shorts");
         if (csvTags != null && !csvTags.isBlank()) {
             for (String raw : csvTags.split(",")) {
                 String t = cleanTag(raw);
-                if (!isShort && SHORTS_ONLY_TAGS.contains(t.toLowerCase(Locale.ROOT))) continue;
+                String lower = t.toLowerCase(Locale.ROOT);
+                if (!isShort && SHORTS_ONLY_TAGS.contains(lower)) continue;
+                if (!madeForKids && KIDS_ONLY_TAGS.contains(lower)) continue;
                 if (t.length() >= 2 && t.length() <= 40) set.add(t);
             }
         }
@@ -633,7 +719,9 @@ public class SocialPublishService {
             Matcher m = HASHTAG_PATTERN.matcher(description);
             while (m.find()) {
                 String t = cleanTag(m.group(1));
-                if (!isShort && SHORTS_ONLY_TAGS.contains(t.toLowerCase(Locale.ROOT))) continue;
+                String lower = t.toLowerCase(Locale.ROOT);
+                if (!isShort && SHORTS_ONLY_TAGS.contains(lower)) continue;
+                if (!madeForKids && KIDS_ONLY_TAGS.contains(lower)) continue;
                 if (t.length() >= 2 && t.length() <= 40) set.add(t);
             }
         }

@@ -48,6 +48,7 @@ public class PublishController {
             String categoryId,
             String defaultLanguage,
             Boolean madeForKids,
+            Boolean containsSyntheticMedia,
             Instant scheduledAt,
             PublishJob.Visibility visibility
     ) {}
@@ -57,6 +58,7 @@ public class PublishController {
             List<String> platforms,
             @NotBlank String prompt,
             String conversationId,
+            Boolean containsSyntheticMedia,
             Instant scheduledAt,
             PublishJob.Visibility visibility
     ) {}
@@ -296,37 +298,50 @@ public class PublishController {
         boolean onlyInstagram = targetPlatforms.size() == 1 && targetPlatforms.contains("INSTAGRAM");
         boolean includesInstagram = targetPlatforms.contains("INSTAGRAM");
         String scheduleField = scheduledIso != null ? ", scheduledAt:\"" + scheduledIso + "\"" : "";
+        String aiDisclosureRule;
+        String aiDisclosureJsonField;
+        if (req.containsSyntheticMedia() != null) {
+            boolean flag = Boolean.TRUE.equals(req.containsSyntheticMedia());
+            aiDisclosureRule = "EXPLICIT USER SETTING: set `containsSyntheticMedia`: " + flag;
+            aiDisclosureJsonField = ", containsSyntheticMedia:" + flag;
+        } else {
+            aiDisclosureRule = "EXPLICIT `containsSyntheticMedia` boolean (MANDATORY — NEVER omit!): set `true` if the video contains photorealistic AI humans/officers/military/real-world scenes or AI music as the main focus; set `false` if purely stylized 2D cartoon / chalkboard / Vox archival paper / flat infographic graphics";
+            aiDisclosureJsonField = ", containsSyntheticMedia:<true|false>";
+        }
         String seoChecklist;
         if (onlyInstagram) {
-            seoChecklist = "1) Punchy Instagram Hook Line (<=70 chars, curiosity/value, NO #shorts, NO < or >)\n"
-                    + "2) Mobile-Style Instagram Caption (<=1,800 chars: 2-line scroll-stopping hook, key highlights, Save + Share + Comment + Follow CTA — never 'Subscribe' — and 5-8 laser-targeted niche hashtags)\n"
+            seoChecklist = "0) FIRST read `AGENTS.md` / `FLOW_AGENTS.md` in your workspace to lock the exact channel Brand Name, Handle, Disclaimer (if required), and policy rules (ZERO legacy brand handles!).\n"
+                    + "1) Punchy Instagram Hook Line (<=70 chars, honest curiosity/value, NO #shorts, NO < or >, no broken trailing commas)\n"
+                    + "2) Mobile-Style Instagram Caption (<=1,800 chars: 2-line scroll-stopping hook, key highlights, Save + Share + Comment + Follow CTA — never 'Subscribe' — and 4-6 laser-targeted niche hashtags ending with channel brand hashtag)\n"
                     + "3) Keep language clean Hindi/Hinglish matching the voiceover (Social Studio publishes to BOTH Reels tab + Main Grid with share_to_feed=true & hero cover frame automatically)\n";
         } else if (isLongVideo) {
-            seoChecklist = "1) High-CTR YouTube Long-Form Title (<=90 chars, compelling story/topic curiosity hook, NO '<' or '>', STRICTLY NO #shorts / #short)\n"
-                    + "2) Full YouTube Long-Form SEO Description (strong 2-line curiosity hook, brief story/video summary, Chapter Timestamps starting at 00:00 if multi-scene, Like + Comment + Subscribe CTA"
-                    + (includesInstagram ? ", <=1,900 chars total so it fits Instagram cleanly, and 5-8 focused niche #hashtags" : ", and 5-10 relevant niche #hashtags")
-                    + " — STRICTLY NO #shorts / #short)\n"
-                    + "3) 15-20 high-search YouTube SEO `tags` (mix of Hindi, Hinglish, and English keywords without '#', NO 'shorts' tag)\n"
-                    + "4) Best YouTube `categoryId` ('1' Film & Animation or '24' Entertainment for animated stories, '27' Education for tutorials/exams, '28' Science & Tech), `defaultLanguage` ('hi' or 'en'), and `madeForKids`: false\n";
+            seoChecklist = "0) FIRST read `FLOW_AGENTS.md` / `AGENTS.md` in your workspace to enforce the exact channel Brand Lock (ZERO legacy brand names/handles!), mandatory 2-line Independent Disclaimer (for career/govt/educational channels), exact verified official URLs & figures (NO exaggerated clickbait salaries/promises), and Green-$ brand-safe language (avoid Scam/Fraud/Murder/Suicide trigger words in titles).\n"
+                    + "1) High-CTR YouTube Long-Form Title (<=90 chars, compelling factual curiosity hook, NO '<' or '>', NO broken trailing commas or stray '#', STRICTLY NO #shorts / #short)\n"
+                    + "2) Full YouTube Long-Form SEO Description (strong 2-line hook, topic/story summary, Chapter Timestamps starting at 00:00 if multi-scene, verified official portal references if applicable, Like + Comment + Subscribe CTA, exact channel Disclaimer at bottom, and STRICTLY 4-6 clean niche #hashtags ending with channel brand hashtag — NEVER copy a Shorts 'Related Video' line, NEVER dump keyword walls, STRICTLY NO #shorts or #kids tags"
+                    + (includesInstagram ? ", <=1,900 chars total so it fits Instagram cleanly" : "") + ")\n"
+                    + "3) 12-15 high-search YouTube SEO `tags` (mix of Hindi, Hinglish, and English keywords without '#', NO 'shorts' tag, NO '#kids'/'kidscartoon' tags)\n"
+                    + "4) Accurate YouTube `categoryId` ('27' Education for exams/careers/tutorials/math, '1' Film & Animation or '24' Entertainment for animated stories — NEVER leave '22' People & Blogs unless truly a vlog!), `defaultLanguage` ('hi' for Hindi/Hinglish or 'en'), `madeForKids`: false, and " + aiDisclosureRule + "\n";
         } else {
-            seoChecklist = "1) High-CTR curiosity/hook Title (<=70 chars, NO '<' or '>', include #shorts if 9:16 for YouTube — Instagram auto-strips #shorts)\n"
-                    + "2) Viral SEO Description/Caption (strong 2-line hook, key points, Comment/Save/Share CTA"
-                    + (includesInstagram ? ", <=1,900 chars total so it fits Instagram Reels cleanly, and 5-8 high-signal niche #hashtags" : ", Subscribe CTA, and 10-15 niche #hashtags") + ")\n"
-                    + "3) 15-20 high-search YouTube SEO `tags` (mix of Hindi, Hinglish, and English keywords without '#')\n"
-                    + "4) Best YouTube `categoryId` ('27' Education, '24' Entertainment, '1' Film & Animation, '28' Science & Tech), `defaultLanguage` ('hi' or 'en'), and `madeForKids`: false\n";
+            seoChecklist = "0) FIRST read `AGENTS.md` / `FLOW_AGENTS.md` in your workspace to enforce the exact channel Brand Lock (ZERO legacy brand names/handles!), mandatory 2-line Independent Disclaimer (for career/govt/educational channels), honest verified figures (NO exaggerated clickbait), and Green-$ brand-safe wording.\n"
+                    + "1) High-CTR curiosity/hook Title (<=70 chars, NO '<' or '>', NO broken trailing commas or stray '#', max 1 #shorts tag for YouTube Shorts — Instagram auto-strips #shorts)\n"
+                    + "2) Clean YPP-Safe SEO Description/Caption (strong 2-line hook, key takeaways, Comment/Subscribe CTA, exact channel Disclaimer at bottom, and STRICTLY 4-6 focused niche #hashtags ending with channel brand hashtag — NEVER 10-15 spam hashtags, NEVER keyword-stuffing walls, ZERO #kids/#kidscartoon tags"
+                    + (includesInstagram ? ", <=1,900 chars total so it fits Instagram Reels cleanly" : "") + ")\n"
+                    + "3) 12-15 high-search YouTube SEO `tags` (mix of Hindi, Hinglish, and English keywords without '#', ZERO 'kids'/'kidscartoon' tags)\n"
+                    + "4) Accurate YouTube `categoryId` ('27' Education for exams/careers/math/tutorials, '1' Film & Animation or '24' Entertainment for animated stories — NEVER '22' People & Blogs!), `defaultLanguage` ('hi' for Hindi/Hinglish or 'en'), `madeForKids`: false, and " + aiDisclosureRule + "\n";
         }
         String linkReminder = isLongVideo
-                ? "Reply ONLY with the final Title, Description/Caption, Tags, Category, and live video link(s) (youtube.com/watch?v=... — NOT a Shorts link)."
-                : "Reply ONLY with the final Title, Description/Caption, Tags, Category, and live post link(s).";
+                ? "Reply ONLY with the final Title, Description/Caption, Tags, Category, AI Disclosure (containsSyntheticMedia), and live video link(s) (youtube.com/watch?v=... — NOT a Shorts link)."
+                : "Reply ONLY with the final Title, Description/Caption, Tags, Category, AI Disclosure (containsSyntheticMedia), and live post link(s).";
         String publishAction = validAccountIds.isEmpty()
-                ? "Prepare a FULL viral SEO package for " + String.join(", ", targetPlatforms) + ":\n"
+                ? "Prepare a FULL YPP-policy-safe viral SEO package for " + String.join(", ", targetPlatforms) + ":\n"
                   + seoChecklist
                   + "and proceed with uploading using your configured channel tools."
-                : "Create a FULL viral SEO package for " + String.join(", ", targetPlatforms) + ":\n"
+                : "Create a FULL YPP-policy-safe viral SEO package for " + String.join(", ", targetPlatforms) + ":\n"
                   + seoChecklist
                   + "Then trigger the upload via POST https://studio.rivaanshprep.com/api/media/" + media.getId()
                   + "/publish with header 'Authorization: Bearer $CONNECTOR_TOKEN' and JSON body "
                   + "{socialAccountIds:" + validAccountIds + ", title, caption, tags, categoryId, defaultLanguage, madeForKids:false"
+                  + aiDisclosureJsonField
                   + scheduleField + ", visibility:\"" + visibility
                   + "\"}. " + linkReminder;
 
@@ -448,6 +463,7 @@ public class PublishController {
                     : defaultCategoryId);
             job.setDefaultLanguage(req.defaultLanguage() != null && !req.defaultLanguage().isBlank() ? req.defaultLanguage().trim() : "hi");
             job.setMadeForKids(req.madeForKids() != null ? req.madeForKids() : Boolean.FALSE);
+            job.setContainsSyntheticMedia(req.containsSyntheticMedia() != null ? req.containsSyntheticMedia() : Boolean.FALSE);
             job.setScheduledAt(req.scheduledAt());
             job.setVisibility(req.visibility() != null ? req.visibility() : PublishJob.Visibility.PUBLIC);
             job.setStatus(PublishJob.Status.QUEUED);

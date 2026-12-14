@@ -45,6 +45,8 @@ public class PublishJob {
 
     private Boolean madeForKids = false;
 
+    private Boolean containsSyntheticMedia = false;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private Visibility visibility = Visibility.PUBLIC;
@@ -98,6 +100,9 @@ public class PublishJob {
 
     public Boolean getMadeForKids() { return madeForKids; }
     public void setMadeForKids(Boolean madeForKids) { this.madeForKids = madeForKids; }
+
+    public Boolean getContainsSyntheticMedia() { return containsSyntheticMedia; }
+    public void setContainsSyntheticMedia(Boolean containsSyntheticMedia) { this.containsSyntheticMedia = containsSyntheticMedia; }
 
     public Visibility getVisibility() { return visibility; }
     public void setVisibility(Visibility visibility) { this.visibility = visibility; }

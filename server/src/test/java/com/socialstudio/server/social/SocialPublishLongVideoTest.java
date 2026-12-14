@@ -94,6 +94,57 @@ class SocialPublishLongVideoTest {
     }
 
     @Test
+    void enforcesYouTube2025PolicySanitizersForTitlesDescriptionsHashtagsAndCoppa() {
+        // 1. Long-form title strips #shorts, stray '#', <>, and broken trailing commas
+        String cleanLongTitle = SocialPublishService.sanitizeYouTubeTitle(
+                "UP Police SI 2026: Age Limit # #shorts | <Draft>, ",
+                false
+        );
+        assertThat(cleanLongTitle).isEqualTo("UP Police SI 2026: Age Limit | Draft");
+        assertThat(cleanLongTitle).doesNotContainIgnoringCase("#shorts");
+        assertThat(cleanLongTitle).doesNotEndWith(",");
+
+        // 2. Short title strips broken trailing comma while keeping #shorts cleanly
+        String cleanShortTitle = SocialPublishService.sanitizeYouTubeTitle(
+                "Top 10 Govt Jobs | IAS, IPS, IFS, RBI, ISRO,",
+                true
+        );
+        assertThat(cleanShortTitle).isEqualTo("Top 10 Govt Jobs | IAS, IPS, IFS, RBI, ISRO");
+
+        // 3. Long-form description strips copy-pasted Shorts 'Related Video' line, #shorts, #kids, and caps hashtags at 6
+        String dirtyLongDesc = """
+                पूरा 10 मिनट का ऑफिशियल गाइड नीचे Related Video में देखें!
+                UP Police SI 2026 पूरा फिजिकल गाइड।
+
+                00:00 परिचय
+                01:30 हाइट और दौड़ नियम
+
+                #UPPolice #UPSI #GovtJobs #SarkariNaukri #Shorts #KidsCartoon #PoliceBharti #BrainoraCareers #Tag7 #Tag8 #Tag9
+                Disclaimer: Brainora Careers (@Brainorasp) is an independent educational channel.
+                """;
+        String cleanLongDesc = SocialPublishService.sanitizeYouTubeDescription(dirtyLongDesc, false, false);
+        assertThat(cleanLongDesc).doesNotContainIgnoringCase("Related Video");
+        assertThat(cleanLongDesc).doesNotContainIgnoringCase("#shorts");
+        assertThat(cleanLongDesc).doesNotContainIgnoringCase("#kidscartoon");
+        assertThat(cleanLongDesc).contains("00:00 परिचय");
+        assertThat(cleanLongDesc).contains("Disclaimer: Brainora Careers (@Brainorasp)");
+        Matcher hm = Pattern.compile("#[\\p{L}\\p{N}_]{2,40}").matcher(cleanLongDesc);
+        int hashtagCount = 0;
+        while (hm.find()) hashtagCount++;
+        assertThat(hashtagCount).isLessThanOrEqualTo(6);
+
+        // 4. COPPA tags filter removes kids-only tags when madeForKids=false
+        List<String> safeTags = SocialPublishService.buildYouTubeTags(
+                "govt jobs, kids cartoon, nursery rhymes, sarkari naukri, bachchon ki kahani",
+                "Watch now #govtjobs #kidscartoon #BrainoraCareers",
+                true,
+                false
+        );
+        assertThat(safeTags).contains("shorts", "govt jobs", "sarkari naukri", "BrainoraCareers");
+        assertThat(safeTags).doesNotContain("kids cartoon", "nursery rhymes", "bachchon ki kahani", "kidscartoon");
+    }
+
+    @Test
     void chunkedYouTubeResumableUploadRecoversFrom503WithExactByteIntegrity() throws Exception {
         // 700 KiB random payload -> 3 chunks of 256 KiB (256 + 256 + 188 KiB)
         byte[] payload = new byte[700 * 1024];
