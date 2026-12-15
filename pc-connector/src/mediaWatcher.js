@@ -632,12 +632,25 @@ export async function scanLinkedMedia(
         continue;
       }
       // Wait until the file hasn't been modified for at least FILE_SETTLE_MS AND is not write-locked by FFmpeg
-      if (Date.now() - stat.mtimeMs < FILE_SETTLE_MS) continue;
+      const settleAgeMs = Date.now() - stat.mtimeMs;
+      if (settleAgeMs < FILE_SETTLE_MS) continue;
       try {
         const fd = fs.openSync(filePath, "r+");
         fs.closeSync(fd);
-      } catch {
-        continue; // still locked by FFmpeg / encoder — wait for next scan
+      } catch (openErr) {
+        // On Windows/WSL2 9p mounts, previewing a finished .mp4 in Windows Media Player / VLC causes
+        // open("r+") to throw EACCES even though FFmpeg finished long ago. Allow read-only upload once
+        // the file has been untouched for >= 15s and open("r") succeeds (ffprobe still validates integrity).
+        if (openErr?.code === "EACCES" && settleAgeMs >= 15_000) {
+          try {
+            const rfd = fs.openSync(filePath, "r");
+            fs.closeSync(rfd);
+          } catch {
+            continue;
+          }
+        } else {
+          continue; // still locked by FFmpeg / encoder — wait for next scan
+        }
       }
 
       const key = `${convId}|${normPath}`;

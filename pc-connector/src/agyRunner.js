@@ -151,6 +151,7 @@ function buildChildEnv({
   remainingCredits = 0,
   unlimitedCredits = false,
   elevenLabsConfig = null,
+  vidiqConfig = null,
 } = {}) {
   const env = { ...process.env };
   const proxyPort = process.env.TTS_PROXY_PORT || "4545";
@@ -191,6 +192,12 @@ function buildChildEnv({
   delete env.FLOW_BRIDGE_SECRET;
   delete env.FLOW_BRIDGE_URL;
   delete env.FLOW_BROWSER_CDP_URL;
+  delete env.VIDIQ_API_KEY;
+  delete env.SOCIAL_STUDIO_VIDIQ_API_KEY;
+  delete env.SOCIAL_STUDIO_VIDIQ_MCP_URL;
+  if (vidiqConfig && typeof vidiqConfig.apiKey === "string" && vidiqConfig.apiKey.trim()) {
+    env.SOCIAL_STUDIO_VIDIQ_API_KEY = vidiqConfig.apiKey.trim();
+  }
   env.SOCIAL_STUDIO_MAX_VIDEO_MINUTES = String(safeMaxMins);
   env.SOCIAL_STUDIO_REMAINING_CREDITS = unlimitedCredits
     ? "UNLIMITED"
@@ -1398,6 +1405,7 @@ async function spawnAgyProcess({
   elevenLabsConfig = null,
   flowMode = false,
   flowConfig = null,
+  vidiqConfig = null,
   requestId,
   allowFallback,
   onStatus,
@@ -1476,7 +1484,7 @@ async function spawnAgyProcess({
   }
 
   console.log(
-    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${flowMode ? ` [FLOW:${flowConfig?.model || "VEO_3_1_LITE"}${flowCdpUrl ? " cdp=GATED" : ""}]` : isFlowImageOnly ? ` [FLOW_IMAGE_ONLY${flowCdpUrl ? " cdp=GATED" : ""}]` : ""}${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}]${elevenLabsConfig?.voiceId ? `[voice=${elevenLabsConfig.voiceId}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
+    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${flowMode ? ` [FLOW:${flowConfig?.model || "VEO_3_1_LITE"}${flowCdpUrl ? " cdp=GATED" : ""}]` : isFlowImageOnly ? ` [FLOW_IMAGE_ONLY${flowCdpUrl ? " cdp=GATED" : ""}]` : ""}${vidiqConfig?.apiKey ? " [vidiq=LINKED]" : ""}${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}]${elevenLabsConfig?.voiceId ? `[voice=${elevenLabsConfig.voiceId}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
   );
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   const child = spawn(agyBin, args, {
@@ -1490,6 +1498,7 @@ async function spawnAgyProcess({
       remainingCredits: safeRemainingCredits,
       unlimitedCredits: Boolean(unlimitedCredits),
       elevenLabsConfig,
+      vidiqConfig,
     }),
     shell: false,
     windowsHide: true,
@@ -1581,6 +1590,7 @@ async function spawnAgyProcess({
         elevenLabsConfig,
         flowMode,
         flowConfig,
+        vidiqConfig,
         requestId,
         allowFallback: false,
         onStatus,
@@ -1700,6 +1710,7 @@ export async function runAgyTurn({
   elevenLabsConfig = null,
   flowMode = false,
   flowConfig = null,
+  vidiqConfig = null,
   workspaceBaseId = null,
   promptHubMode = false,
   autoRoute = false,
@@ -1733,6 +1744,9 @@ export async function runAgyTurn({
       remainingCredits,
       unlimitedCredits,
       elevenLabsConfig,
+      flowMode,
+      flowConfig,
+      vidiqConfig,
       promptHubMode,
       autoRoute,
       baseVideoConversationId,
@@ -2054,6 +2068,22 @@ export async function runAgyTurn({
     effectivePrompt = `${effectivePrompt}${flowImgHint}`;
   }
 
+  const hasVidiqLinked = Boolean(
+    (!isPromptEng || isHub) &&
+      vidiqConfig &&
+      typeof vidiqConfig.apiKey === "string" &&
+      vidiqConfig.apiKey.trim()
+  );
+  if (hasVidiqLinked) {
+    const vidiqHint =
+      "\n\n[VIDIQ_MCP_CONNECTED — CHANNEL GROWTH & PACKAGING DATA LIVE]: " +
+      "Your `vidiq` MCP server is connected and authenticated specifically for this creator's YouTube channel. " +
+      "When brainstorming viral video ideas, scripting hooks/retention beats, researching keywords/outliers, auditing the channel, or scoring Titles & Thumbnails, call your `vidiq_*` MCP tools directly! " +
+      "Credit discipline: `vidiq_balance`, `vidiq_user_channels`, `vidiq_youtube_video_idea`, `vidiq_trend_categories`, `vidiq_list_competitors`, `vidiq_bookmarks_list`, `vidiq_before_scripts_outlines_and_edits`, and `vidiq_before_stating_script_length` cost 0 vidIQ credits (call freely first!). " +
+      "`vidiq_outliers`, `vidiq_keyword_research`, `vidiq_trending_videos`, `vidiq_title_thumbnail_wins`, `vidiq_channel_stats`, `vidiq_channel_analytics`, `vidiq_youtube_channel_audit`, `vidiq_score_title`, `vidiq_score_thumbnail`, `vidiq_view_forecast`, `vidiq_generate_titles`, and `vidiq_comment_insights` cost vidIQ credits per call (~5 cr) — use only the exact targeted calls needed and avoid redundant repeat queries. Never expose any API key or token in replies.";
+    effectivePrompt = `${effectivePrompt}${vidiqHint}`;
+  }
+
   const startTurn = () =>
     spawnAgyProcess({
       linkedConversationId: conversationId,
@@ -2070,6 +2100,7 @@ export async function runAgyTurn({
       elevenLabsConfig,
       flowMode: effectiveFlowMode,
       flowConfig: effectiveFlowConfig,
+      vidiqConfig: hasVidiqLinked ? vidiqConfig : null,
       requestId,
       allowFallback: true,
       onStatus,

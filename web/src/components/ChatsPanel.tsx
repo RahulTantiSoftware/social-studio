@@ -17,9 +17,11 @@ import {
   type StudioScope,
   UserDto,
   type UserFlowConfigDto,
+  type UserVidiqConfigDto,
 } from "@/lib/api";
 import { BuyCreditsModal } from "./BuyCreditsModal";
 import { FlowConfigModal } from "./FlowConfigModal";
+import { VidiqConfigModal } from "./VidiqConfigModal";
 import {
   FlowProgressPanel,
   buildNanoBananaProThumbnailPrompt,
@@ -54,6 +56,7 @@ import {
   Zap,
   AudioLines,
   SlidersHorizontal,
+  TrendingUp,
 } from "lucide-react";
 
 export interface StreamState {
@@ -1260,6 +1263,8 @@ export function ChatsPanel({
   const [voiceCatalog, setVoiceCatalog] = useState<ElevenLabsVoiceDto[]>([]);
   const [flowModalOpen, setFlowModalOpen] = useState(false);
   const [flowConfig, setFlowConfig] = useState<UserFlowConfigDto | null>(null);
+  const [vidiqModalOpen, setVidiqModalOpen] = useState(false);
+  const [vidiqConfig, setVidiqConfig] = useState<UserVidiqConfigDto | null>(null);
   const [fetchedFlowProgress, setFetchedFlowProgress] =
     useState<FlowProgressSnapshotDto | null>(null);
   const [selectedProjectRelDir, setSelectedProjectRelDir] = useState<string | null>(null);
@@ -1286,6 +1291,13 @@ export function ChatsPanel({
     authApi
       .getFlowConfig(voiceTargetUserId)
       .then((res) => setFlowConfig(res))
+      .catch(() => {});
+  }, [user?.id, voiceTargetUserId]);
+
+  useEffect(() => {
+    authApi
+      .getVidiqConfig(voiceTargetUserId)
+      .then((res) => setVidiqConfig(res))
       .catch(() => {});
   }, [user?.id, voiceTargetUserId]);
 
@@ -3167,9 +3179,9 @@ export function ChatsPanel({
               className="max-h-[200px] min-h-[56px] w-full resize-none bg-transparent px-3.5 pb-1.5 pt-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
             />
 
-            {/* Row 2: Integrated Action Bar (Attach, Quick Prompts, Visible ElevenLabs Voice Pill, Send) */}
-            <div className="flex items-center justify-between gap-1.5 border-t border-zinc-800/70 bg-zinc-950/40 px-2 py-1.5">
-              <div className="flex min-w-0 flex-1 items-center gap-1">
+            {/* Row 2: Integrated Action Bar (Attach, Quick Prompts, Flow/Voice/vidIQ Pills, Send) */}
+            <div className="flex items-end justify-between gap-1.5 border-t border-zinc-800/70 bg-zinc-950/40 px-2 py-1.5">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -3234,7 +3246,7 @@ export function ChatsPanel({
                     type="button"
                     onClick={() => setFlowModalOpen(true)}
                     title="Choose Google Flow Video Model (Veo 3.1-Lite / Omni 1.1 / Omni 1.2), Image-to-Video & Audio Mode (Images FREE)"
-                    className="inline-flex h-8 min-w-0 flex-1 max-w-[200px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 text-[11px] font-semibold text-fuchsia-200 transition hover:border-fuchsia-400/70 hover:bg-fuchsia-500/25 sm:max-w-[240px]"
+                    className="inline-flex h-8 min-w-[115px] flex-1 max-w-[200px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 text-[11px] font-semibold text-fuchsia-200 transition hover:border-fuchsia-400/70 hover:bg-fuchsia-500/25 sm:max-w-[240px]"
                   >
                     <Sparkles className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
                     <span className="min-w-0 flex-1 truncate text-left">
@@ -3283,6 +3295,30 @@ export function ChatsPanel({
                     <SlidersHorizontal className="h-3 w-3 shrink-0 text-cyan-300/80" />
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setVidiqModalOpen(true)}
+                  title={
+                    vidiqConfig?.linked
+                      ? `vidIQ Connected (${vidiqConfig.keyHint || "linked"}) — click to test, update, or unlink`
+                      : "Link vidIQ API Key for live YouTube outliers, hooks & title checks (Motion + Flow)"
+                  }
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 text-[11px] font-semibold transition ${
+                    vidiqConfig?.linked
+                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:border-emerald-400/70 hover:bg-emerald-500/25"
+                      : "border-zinc-700/80 bg-zinc-900/70 text-zinc-300 hover:border-sky-500/50 hover:bg-sky-500/15 hover:text-sky-200"
+                  }`}
+                >
+                  <TrendingUp
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      vidiqConfig?.linked ? "text-emerald-400" : "text-sky-400"
+                    }`}
+                  />
+                  <span>{vidiqConfig?.linked ? "vidIQ" : "Link vidIQ"}</span>
+                  {vidiqConfig?.linked && (
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                  )}
+                </button>
               </div>
 
               <button
@@ -3344,6 +3380,16 @@ export function ChatsPanel({
             targetUserId={voiceTargetUserId}
             onClose={() => setFlowModalOpen(false)}
             onSaved={(updated) => setFlowConfig(updated)}
+          />
+        )}
+
+        {vidiqModalOpen && (
+          <VidiqConfigModal
+            initialConfig={vidiqConfig}
+            targetUserId={voiceTargetUserId}
+            channelLabel={activeChannelUser?.channelName || activeChannelUser?.username}
+            onClose={() => setVidiqModalOpen(false)}
+            onSaved={(updated) => setVidiqConfig(updated)}
           />
         )}
       </div>

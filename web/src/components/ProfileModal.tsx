@@ -27,8 +27,10 @@ import {
   Gift,
   Copy,
   Share2,
+  TrendingUp,
 } from "lucide-react";
 import { VoiceConfigModal } from "./VoiceConfigModal";
+import { VidiqConfigModal } from "./VidiqConfigModal";
 
 type ProfileTab = "profile" | "credits" | "security";
 
@@ -63,6 +65,7 @@ export function ProfileModal({
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [vidiqModalOpen, setVidiqModalOpen] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
 
   const isAdmin = user.role === "ADMIN";
@@ -403,6 +406,27 @@ export function ProfileModal({
                 <span>ElevenLabs Voice ID &amp; Config</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => setVidiqModalOpen(true)}
+                className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-semibold transition ${
+                  user.vidiqLinked
+                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                    : "border-sky-500/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+                }`}
+              >
+                <TrendingUp
+                  className={`h-3.5 w-3.5 ${
+                    user.vidiqLinked ? "text-emerald-300" : "text-sky-300"
+                  }`}
+                />
+                <span>
+                  {user.vidiqLinked
+                    ? `vidIQ Connected (${user.vidiqKeyHint || "Linked"})`
+                    : "Link vidIQ API Key (YouTube Coach)"}
+                </span>
+              </button>
+
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-zinc-300">
                   Channel / Brand Name
@@ -689,6 +713,26 @@ export function ProfileModal({
               elevenLabsModelId: effective.modelId,
             });
             setSavedMsg(`Saved ElevenLabs Voice (${effective.voiceId})!`);
+          }}
+        />
+      )}
+
+      {vidiqModalOpen && (
+        <VidiqConfigModal
+          channelLabel={user.channelName || user.username}
+          onClose={() => setVidiqModalOpen(false)}
+          onSaved={(updated) => {
+            onUpdated({
+              ...user,
+              vidiqLinked: updated.linked,
+              vidiqKeyHint: updated.keyHint,
+              vidiqLinkedAt: updated.linkedAt,
+            });
+            setSavedMsg(
+              updated.linked
+                ? `vidIQ connected (${updated.keyHint || "verified"})!`
+                : "vidIQ API key unlinked."
+            );
           }}
         />
       )}

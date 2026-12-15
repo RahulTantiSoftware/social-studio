@@ -14,7 +14,7 @@ services:
       - ALLOWED_WORKSPACE_ROOT=/workspace
       - AGY_CLI_BRAIN_DIR=/home/studio/.gemini/antigravity-cli/brain
       - SOCIAL_STUDIO_REMOTION_ROOT=/opt/remotion-studio
-      - MAX_CONCURRENT_TURNS=${MAX_CONCURRENT_TURNS:-2}
+      - MAX_CONCURRENT_TURNS=${MAX_CONCURRENT_TURNS:-4}
       - FLOW_BROWSER_CDP_URL=${FLOW_BROWSER_CDP_URL:-http://flow-browser:9222}
       - FLOW_STAGING_DIR=/flow-staging
     volumes:
@@ -32,8 +32,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "${WORKER_CPUS:-4.0}"
-          memory: "${WORKER_MEMORY:-8G}"
+          cpus: "${WORKER_CPUS:-6.0}"
+          memory: "${WORKER_MEMORY:-9G}"
 
   flow-browser:
     image: social-studio-flow-browser:latest

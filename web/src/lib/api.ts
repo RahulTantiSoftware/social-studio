@@ -43,6 +43,9 @@ export interface UserDto {
   flowGenerationMode?: "IMAGE_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
   flowScenesGenerated?: number;
   flowCreditsUsed?: number;
+  vidiqLinked?: boolean;
+  vidiqKeyHint?: string | null;
+  vidiqLinkedAt?: string | null;
   deletedAt?: string | null;
   purgeAt?: string | null;
   createdAt: string;
@@ -266,7 +269,58 @@ export const authApi = {
         body: JSON.stringify(payload),
       }
     ),
+  getVidiqConfig: (userId?: string) =>
+    apiFetch<UserVidiqConfigDto>(
+      userId
+        ? `/api/auth/vidiq/config?userId=${encodeURIComponent(userId)}`
+        : "/api/auth/vidiq/config"
+    ),
+  updateVidiqConfig: (
+    payload: { apiKey: string; verify?: boolean },
+    userId?: string
+  ) =>
+    apiFetch<UserVidiqConfigDto>(
+      userId
+        ? `/api/auth/vidiq/config?userId=${encodeURIComponent(userId)}`
+        : "/api/auth/vidiq/config",
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }
+    ),
+  verifyVidiqConfig: (userId?: string) =>
+    apiFetch<UserVidiqConfigDto>(
+      userId
+        ? `/api/auth/vidiq/verify?userId=${encodeURIComponent(userId)}`
+        : "/api/auth/vidiq/verify",
+      {
+        method: "POST",
+      }
+    ),
+  deleteVidiqConfig: (userId?: string) =>
+    apiFetch<UserVidiqConfigDto>(
+      userId
+        ? `/api/auth/vidiq/config?userId=${encodeURIComponent(userId)}`
+        : "/api/auth/vidiq/config",
+      {
+        method: "DELETE",
+      }
+    ),
 };
+
+export interface UserVidiqConfigDto {
+  targetUserId: string | null;
+  channelName: string | null;
+  username: string | null;
+  linked: boolean;
+  keyHint: string | null;
+  linkedAt: string | null;
+  workerOnline: boolean;
+  verified?: boolean;
+  error?: string | null;
+  balanceSummary?: string | null;
+  channelsSummary?: string | null;
+}
 
 export interface FlowModelOptionDto {
   id: "VEO_3_1_LITE" | "OMNI_1_1" | "OMNI_1_2" | string;

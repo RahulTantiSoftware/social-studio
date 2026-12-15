@@ -33,6 +33,10 @@ const flowCdpGates = new Map();
 
 const DEFAULT_CDP_UPSTREAM = (process.env.FLOW_BROWSER_CDP_URL || "http://flow-browser:9222").replace(/\/+$/, "");
 const DEFAULT_STAGING_DIR = path.resolve(process.env.FLOW_STAGING_DIR || "/flow-staging");
+const LONG_FORM_MAX_SCENES_PER_TURN = Math.max(
+  20,
+  Number.parseInt(process.env.FLOW_MAX_SCENES_PER_TURN || "250", 10) || 250
+);
 
 const ALLOWED_FLOW_HOST_RE = /^(flow\.google\.com|labs\.google|.+\.labs\.google|.+\.flow\.google\.com)$/i;
 
@@ -62,6 +66,10 @@ export function isPathInsideDir(childPath, parentDir) {
 }
 
 export function inspectCdpClientCommand(msg, { budget, allowedUploadDir }) {
+  const method = String(msg?.method || "");
+  if (method === "Target.detachFromTarget") {
+    return { allowed: true };
+  }
   if (!budget || !budget.enabled) {
     return {
       allowed: false,
@@ -76,7 +84,6 @@ export function inspectCdpClientCommand(msg, { budget, allowedUploadDir }) {
       message: budget.creditBlockMessage || "Insufficient Studio Credits for Google Flow.",
     };
   }
-  const method = String(msg?.method || "");
   const params = msg?.params && typeof msg.params === "object" ? msg.params : {};
 
   if (method === "Page.navigate" || method === "Target.createTarget") {
@@ -127,6 +134,16 @@ export function registerFlowTurnBudget(
   if (!token) return;
   const turnSlug = String(token).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "turn";
   const strictImageOnly = Boolean(imageOnly);
+  const safeCreditsPerScene = strictImageOnly ? 0 : Math.max(50, Number(creditsPerScene) || 500);
+  const safeRemainingCredits = Math.max(0, Number(remainingCredits) || 0);
+  const isUnlimited = Boolean(unlimited);
+  const requestedMaxScenes = Math.max(0, Number(maxScenes) || 0);
+  // Lift legacy 20-scene per-turn clamp for 20–25 min long-form stories while ALWAYS enforcing exact real credit balance!
+  const effectiveMaxScenes = strictImageOnly
+    ? 0
+    : isUnlimited
+    ? Math.max(requestedMaxScenes, LONG_FORM_MAX_SCENES_PER_TURN)
+    : Math.min(LONG_FORM_MAX_SCENES_PER_TURN, Math.floor(safeRemainingCredits / Math.max(1, safeCreditsPerScene)));
   flowTurnBudgets.set(token, {
     enabled: Boolean(enabled),
     imageOnly: strictImageOnly,
@@ -134,10 +151,10 @@ export function registerFlowTurnBudget(
     modelLabel: strictImageOnly ? "Nano Banana 2.1 (Free Image Fallback)" : String(modelLabel || "Veo 3.1-Lite"),
     audioMode: String(audioMode || "ELEVENLABS_VO").toUpperCase(),
     generationMode: strictImageOnly ? "IMAGE_ONLY" : String(generationMode || "IMAGE_TO_VIDEO").toUpperCase(),
-    creditsPerScene: strictImageOnly ? 0 : Math.max(50, Number(creditsPerScene) || 500),
-    remainingCredits: Math.max(0, Number(remainingCredits) || 0),
-    unlimited: Boolean(unlimited),
-    maxScenes: strictImageOnly ? 0 : Math.max(0, Number(maxScenes) || 0),
+    creditsPerScene: safeCreditsPerScene,
+    remainingCredits: safeRemainingCredits,
+    unlimited: isUnlimited,
+    maxScenes: effectiveMaxScenes,
     scenesGenerated: 0,
     imagesGenerated: 0,
     creditsCharged: 0,
@@ -698,6 +715,7 @@ const __dirname = path.dirname(__filename);
 export function ensureFlowMcpConfig({ configPath = path.join(os.homedir(), ".gemini", "config", "mcp_config.json") } = {}) {
   try {
     const launcherPath = path.join(__dirname, "flowMcpLauncher.mjs");
+    const vidiqLauncherPath = path.join(__dirname, "vidiqMcpLauncher.mjs");
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     let existing = {};
     if (fs.existsSync(configPath)) {
@@ -734,6 +752,11 @@ export function ensureFlowMcpConfig({ configPath = path.join(os.homedir(), ".gem
         timeoutSeconds: 300,
         enabledTools: [...eagerTools, "close_page", "hover", "handle_dialog"],
         tools: toolsMap,
+      },
+      vidiq: {
+        command: "node",
+        args: [vidiqLauncherPath],
+        timeoutSeconds: 60,
       },
     };
     const nextCfg = { ...existing, mcpServers: nextServers };
@@ -1039,7 +1062,7 @@ export function startFlowProxy({
       // 4b. Wave Preflight Credit Gate BEFORE triggering a parallel batch of 3-4 Flow videos!
       if (req.method === "POST" && pathname === "/api/flow/preflight-batch") {
         const body = await readJsonBody(req);
-        const count = Math.max(1, Math.min(8, Number(body.count || (Array.isArray(body.sceneIndices) ? body.sceneIndices.length : 1))));
+        const count = Math.max(1, Math.min(16, Number(body.count || (Array.isArray(body.sceneIndices) ? body.sceneIndices.length : 1))));
         const gate = evaluateFlowSceneGate(budget);
         if (!gate.allowed) {
           if (gate.status === 402) {

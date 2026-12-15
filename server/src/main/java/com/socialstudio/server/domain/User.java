@@ -192,6 +192,16 @@ public class User {
     @Column(length = 24)
     private String flowElevenLabsVoiceEnergy;
 
+    /** Per-user encrypted vidIQ MCP API key (`https://mcp.vidiq.com/mcp`) + safe masked hint. */
+    @Column(length = 512)
+    private String vidiqApiKeyEnc;
+
+    @Column(length = 48)
+    private String vidiqApiKeyHint;
+
+    @Column
+    private Instant vidiqLinkedAt;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -480,4 +490,17 @@ public class User {
 
     public String getFlowElevenLabsVoiceEnergy() { return flowElevenLabsVoiceEnergy; }
     public void setFlowElevenLabsVoiceEnergy(String flowElevenLabsVoiceEnergy) { this.flowElevenLabsVoiceEnergy = flowElevenLabsVoiceEnergy; }
+
+    public String getVidiqApiKeyEnc() { return vidiqApiKeyEnc; }
+    public void setVidiqApiKeyEnc(String vidiqApiKeyEnc) { this.vidiqApiKeyEnc = vidiqApiKeyEnc; }
+
+    public String getVidiqApiKeyHint() { return vidiqApiKeyHint; }
+    public void setVidiqApiKeyHint(String vidiqApiKeyHint) { this.vidiqApiKeyHint = vidiqApiKeyHint; }
+
+    public Instant getVidiqLinkedAt() { return vidiqLinkedAt; }
+    public void setVidiqLinkedAt(Instant vidiqLinkedAt) { this.vidiqLinkedAt = vidiqLinkedAt; }
+
+    public boolean isVidiqLinked() {
+        return vidiqApiKeyEnc != null && !vidiqApiKeyEnc.isBlank();
+    }
 }

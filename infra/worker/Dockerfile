@@ -19,6 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpango1.0-dev \
     pkg-config \
     sox \
+    unzip \
     fonts-noto-core \
     fonts-noto-extra \
     fonts-dejavu-core \
@@ -90,11 +91,17 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
 
 # Pre-install official Chrome DevTools MCP for gated Google Flow automation (zero runtime download wait)
 RUN npm install --prefix /home/studio/.flow-mcp --no-audit --no-fund chrome-devtools-mcp@latest
-ENV CHROME_DEVTOOLS_MCP_BIN=/home/studio/.flow-mcp/node_modules/.bin/chrome-devtools-mcp \
+# Pre-install open-source HyperFrames + GSAP + Three.js for agency-grade motion graphics (Apache 2.0, local render)
+RUN mkdir -p /home/studio/hyperframes-studio && cd /home/studio/hyperframes-studio && npm init -y >/dev/null && npm install --no-audit --no-fund hyperframes@0.10.40 gsap three
+ENV PATH="/home/studio/hyperframes-studio/node_modules/.bin:${PATH}" \
+    HYPERFRAMES_STUDIO_ROOT="/home/studio/hyperframes-studio" \
+    HYPERFRAMES_BROWSER_PATH="/opt/remotion-studio/node_modules/.remotion/chrome-headless-shell/158.0.8127.2-remotion-v3/linux64/chrome-headless-shell-linux64/chrome-headless-shell" \
+    CHROME_DEVTOOLS_MCP_BIN=/home/studio/.flow-mcp/node_modules/.bin/chrome-devtools-mcp \
     FLOW_BROWSER_CDP_URL=http://flow-browser:9222 \
     FLOW_STAGING_DIR=/flow-staging
 
 COPY --chown=studio:studio pc-connector/src ./src
 COPY --chown=studio:studio pc-connector/train-all-prompt-engineers.mjs pc-connector/test-router.mjs ./
+ENV MAX_CONCURRENT_TURNS=4
 
 CMD ["node", "src/index.js"]

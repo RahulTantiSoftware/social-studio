@@ -4,6 +4,7 @@ import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
 import com.socialstudio.server.billing.ElevenLabsConfigService;
 import com.socialstudio.server.billing.FlowConfigService;
+import com.socialstudio.server.billing.VidiqConfigService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.ChatMessage;
 import com.socialstudio.server.domain.User;
@@ -123,6 +124,7 @@ public class ConversationController {
     private final CreditCheckoutService creditCheckoutService;
     private final ElevenLabsConfigService elevenLabsConfigService;
     private final FlowConfigService flowConfigService;
+    private final VidiqConfigService vidiqConfigService;
 
     public ConversationController(
             UserConversationRepository conversationRepository,
@@ -136,7 +138,8 @@ public class ConversationController {
             CreditService creditService,
             CreditCheckoutService creditCheckoutService,
             ElevenLabsConfigService elevenLabsConfigService,
-            FlowConfigService flowConfigService
+            FlowConfigService flowConfigService,
+            VidiqConfigService vidiqConfigService
     ) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
@@ -150,6 +153,7 @@ public class ConversationController {
         this.creditCheckoutService = creditCheckoutService;
         this.elevenLabsConfigService = elevenLabsConfigService;
         this.flowConfigService = flowConfigService;
+        this.vidiqConfigService = vidiqConfigService;
     }
 
     @GetMapping("/connector/status")
@@ -1087,6 +1091,8 @@ public class ConversationController {
             }
         }
 
+        String resolvedVidiqKey = vidiqConfigService.resolveWorkerKeyOrNull(convOwner);
+
         Map<String, Object> chatPayload = new LinkedHashMap<>();
         chatPayload.put("type", "chat.send");
         chatPayload.put("requestId", requestId);
@@ -1104,6 +1110,14 @@ public class ConversationController {
         chatPayload.put("flowMode", isFlowChat);
         if (resolvedFlowConfig != null) {
             chatPayload.put("flowConfig", resolvedFlowConfig);
+        }
+        if (resolvedVidiqKey != null && !resolvedVidiqKey.isBlank()) {
+            Map<String, Object> vidiqPayload = new LinkedHashMap<>();
+            vidiqPayload.put("apiKey", resolvedVidiqKey);
+            if (convOwner.getVidiqApiKeyHint() != null) {
+                vidiqPayload.put("keyHint", convOwner.getVidiqApiKeyHint());
+            }
+            chatPayload.put("vidiqConfig", vidiqPayload);
         }
         chatPayload.put("promptHubMode", isAnyPromptHub);
         chatPayload.put("autoRoute", isAnyPromptHub);

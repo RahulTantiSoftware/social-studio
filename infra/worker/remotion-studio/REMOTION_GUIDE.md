@@ -7,7 +7,7 @@
 - **NEVER use raw Python `PIL.ImageDraw` rectangles/trapezoids/lines** to draw scenes, machines, or UI cards!
 
 ## Zero-Install 2-Command Workflow (Any Workspace)
-Every required package (`remotion`, `react`, `react-dom`, `lucide-react`, `@remotion/media-utils`, Chromium) is pre-installed at `/opt/remotion-studio/node_modules`. Do **NOT** run `npm install` inside your project folder!
+Every required package (`remotion`, `react`, `react-dom`, `lucide-react`, `@remotion/media-utils`, `@remotion/transitions`, `@remotion/shapes`, `@remotion/paths`, `@remotion/layout-utils`, `@remotion/motion-blur`, Chromium) is pre-installed at `/opt/remotion-studio/node_modules`. Do **NOT** run `npm install` inside your project folder!
 
 1. Write `./src/Root.tsx` (calling `registerRoot(RemotionRoot)` and defining `<Composition id="MainVideo" width={1080} height={1920} fps={30} ... />`).
    - Load workspace images/photos/videos cleanly via `staticFile("filename.png")` by passing `--public ./assets`.

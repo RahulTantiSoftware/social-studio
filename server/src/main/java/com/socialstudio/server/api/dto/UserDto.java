@@ -39,6 +39,9 @@ public record UserDto(
         String flowGenerationMode,
         long flowScenesGenerated,
         long flowCreditsUsed,
+        boolean vidiqLinked,
+        String vidiqKeyHint,
+        Instant vidiqLinkedAt,
         Instant deletedAt,
         Instant purgeAt,
         Instant createdAt
@@ -80,6 +83,9 @@ public record UserDto(
                 u.getFlowGenerationMode(),
                 u.getFlowScenesGenerated(),
                 u.getFlowCreditsUsed(),
+                u.isVidiqLinked(),
+                u.isVidiqLinked() ? u.getVidiqApiKeyHint() : null,
+                u.isVidiqLinked() ? u.getVidiqLinkedAt() : null,
                 u.getDeletedAt(),
                 u.getPurgeAt(),
                 u.getCreatedAt()

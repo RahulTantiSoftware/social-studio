@@ -3,6 +3,7 @@ package com.socialstudio.server.api;
 import com.socialstudio.server.api.dto.UserDto;
 import com.socialstudio.server.billing.ElevenLabsConfigService;
 import com.socialstudio.server.billing.FlowConfigService;
+import com.socialstudio.server.billing.VidiqConfigService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.UserRepository;
@@ -51,6 +52,7 @@ public class AuthController {
     private final LoginRateLimiterService rateLimiter;
     private final ElevenLabsConfigService elevenLabsConfigService;
     private final FlowConfigService flowConfigService;
+    private final VidiqConfigService vidiqConfigService;
     private final ConnectorHubService connectorHubService;
     private final int maxUsers;
     private final int defaultDailyVideos;
@@ -64,6 +66,7 @@ public class AuthController {
             LoginRateLimiterService rateLimiter,
             ElevenLabsConfigService elevenLabsConfigService,
             FlowConfigService flowConfigService,
+            VidiqConfigService vidiqConfigService,
             ConnectorHubService connectorHubService,
             @Value("${app.studio.max-users:50}") int maxUsers,
             @Value("${app.studio.default-daily-videos:4}") int defaultDailyVideos,
@@ -76,6 +79,7 @@ public class AuthController {
         this.rateLimiter = rateLimiter;
         this.elevenLabsConfigService = elevenLabsConfigService;
         this.flowConfigService = flowConfigService;
+        this.vidiqConfigService = vidiqConfigService;
         this.connectorHubService = connectorHubService;
         this.maxUsers = Math.max(1, maxUsers);
         this.defaultDailyVideos = Math.max(1, defaultDailyVideos);
@@ -325,6 +329,87 @@ public class AuthController {
         String targetId = resolveVoiceTargetUserId(principal, userId);
         User updated = flowConfigService.updateUserFlowConfig(targetId, req);
         return flowConfigService.buildUserFlowPayload(updated);
+    }
+
+    @GetMapping("/vidiq/config")
+    public Map<String, Object> getMyVidiqConfig(
+            @AuthenticationPrincipal User principal,
+            @RequestParam(required = false) String userId
+    ) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        String targetId = resolveVoiceTargetUserId(principal, userId);
+        User fresh = userRepository.findById(targetId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        return vidiqConfigService.buildUserVidiqPayload(fresh, connectorHubService.getStatus().online());
+    }
+
+    @PutMapping("/vidiq/config")
+    @PatchMapping("/vidiq/config")
+    public Map<String, Object> updateMyVidiqConfig(
+            @AuthenticationPrincipal User principal,
+            @RequestParam(required = false) String userId,
+            @RequestBody VidiqConfigService.UpdateVidiqConfigInput req
+    ) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        String targetId = resolveVoiceTargetUserId(principal, userId);
+        boolean verify = req == null || req.verify() == null || Boolean.TRUE.equals(req.verify());
+        VidiqConfigService.LinkVidiqResult res = vidiqConfigService.linkUserKeyWithVerification(
+                targetId,
+                req != null ? req.apiKey() : null,
+                verify
+        );
+        Map<String, Object> out = vidiqConfigService.buildUserVidiqPayload(
+                res.user(),
+                connectorHubService.getStatus().online()
+        );
+        out.put("verified", res.verification().verified());
+        if (res.verification().balanceSummary() != null) {
+            out.put("balanceSummary", res.verification().balanceSummary());
+        }
+        if (res.verification().channelsSummary() != null) {
+            out.put("channelsSummary", res.verification().channelsSummary());
+        }
+        return out;
+    }
+
+    @PostMapping("/vidiq/verify")
+    public Map<String, Object> verifyMyVidiqConfig(
+            @AuthenticationPrincipal User principal,
+            @RequestParam(required = false) String userId
+    ) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        String targetId = resolveVoiceTargetUserId(principal, userId);
+        User fresh = userRepository.findById(targetId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        VidiqConfigService.VidiqVerifyResult check = vidiqConfigService.verifyStoredUserKey(fresh);
+        Map<String, Object> out = vidiqConfigService.buildUserVidiqPayload(
+                fresh,
+                connectorHubService.getStatus().online()
+        );
+        out.put("verified", check.verified());
+        if (check.error() != null) out.put("error", check.error());
+        if (check.balanceSummary() != null) out.put("balanceSummary", check.balanceSummary());
+        if (check.channelsSummary() != null) out.put("channelsSummary", check.channelsSummary());
+        return out;
+    }
+
+    @DeleteMapping("/vidiq/config")
+    public Map<String, Object> deleteMyVidiqConfig(
+            @AuthenticationPrincipal User principal,
+            @RequestParam(required = false) String userId
+    ) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        String targetId = resolveVoiceTargetUserId(principal, userId);
+        User updated = vidiqConfigService.unlinkUserKey(targetId);
+        return vidiqConfigService.buildUserVidiqPayload(updated, connectorHubService.getStatus().online());
     }
 
     private Map<String, Object> buildUserElevenLabsPayload(User user) {

@@ -96,6 +96,10 @@ function normalizeStatus(raw) {
 }
 
 function parsePartNums(partKey, fallbackScene, fallbackPart) {
+  const mh = String(partKey || "").match(/hook[_\-. ]*p(\d+)/i);
+  if (mh) {
+    return { sceneNumber: 0, partNumber: Number.parseInt(mh[1], 10) };
+  }
   const m = String(partKey || "").match(/s(\d+)[_\-. ]*p(\d+)/i);
   if (m) {
     return { sceneNumber: Number.parseInt(m[1], 10), partNumber: Number.parseInt(m[2], 10) };
@@ -105,6 +109,37 @@ function parsePartNums(partKey, fallbackScene, fallbackPart) {
     return { sceneNumber: Number.parseInt(m2[1], 10), partNumber: Number.parseInt(m2[2], 10) };
   }
   return { sceneNumber: fallbackScene, partNumber: fallbackPart };
+}
+
+/**
+ * Normalizes both top-level `manifest.scenes` and `manifest.zones.{instant_0_00_viral_hook, main_documentary}` schemas.
+ */
+function extractManifestSceneEntries(manifest) {
+  const entries = [];
+  const hookBeats = manifest?.zones?.instant_0_00_viral_hook?.beats;
+  if (Array.isArray(hookBeats) && hookBeats.length > 0) {
+    entries.push([
+      "scene_00_hook",
+      {
+        scene_number: 0,
+        title: "0:00 Instant Viral Hook (hook_p01–hook_p02)",
+        parts: hookBeats,
+      },
+    ]);
+  }
+  const rawScenes = manifest?.scenes || manifest?.zones?.main_documentary?.scenes;
+  if (Array.isArray(rawScenes)) {
+    rawScenes.forEach((sc, idx) => {
+      if (!sc || typeof sc !== "object") return;
+      const key = sc.scene_key || sc.scene_id || `scene_${String(idx + 1).padStart(2, "0")}`;
+      entries.push([key, sc]);
+    });
+  } else if (rawScenes && typeof rawScenes === "object") {
+    for (const [key, sc] of Object.entries(rawScenes)) {
+      if (sc && typeof sc === "object") entries.push([key, sc]);
+    }
+  }
+  return entries;
 }
 
 function formatTimeSec(sec) {
@@ -157,15 +192,10 @@ function summarizeManifestOption(entry, resolvedCwd, scope, isLatest) {
       (scope === "MOTION" ? "Motion Studio Video" : "Google Flow Story")
   );
   const titleEn = String(manifest.title_en || "");
-  const rawScenes = manifest.scenes;
-  const sceneEntries = Array.isArray(rawScenes)
-    ? rawScenes
-    : rawScenes && typeof rawScenes === "object"
-    ? Object.values(rawScenes)
-    : [];
+  const sceneEntries = extractManifestSceneEntries(manifest);
   let totalPartsInManifest = 0;
   let completedParts = 0;
-  for (const sc of sceneEntries) {
+  for (const [, sc] of sceneEntries) {
     if (!sc || typeof sc !== "object") continue;
     const rawParts = sc.parts;
     const partList = Array.isArray(rawParts)
@@ -176,12 +206,12 @@ function summarizeManifestOption(entry, resolvedCwd, scope, isLatest) {
     for (const p of partList) {
       if (!p || typeof p !== "object") continue;
       totalPartsInManifest += 1;
-      if (normalizeStatus(p.status) === "done") completedParts += 1;
+      if (normalizeStatus(p.status || p.video_status) === "done") completedParts += 1;
     }
   }
   const totalPartsPlanned = Math.max(
     totalPartsInManifest,
-    Number(manifest.total_parts_planned || manifest.totalPartsPlanned || 0)
+    Number(manifest.total_parts_planned || manifest.totalPartsPlanned || manifest.total_beats_planned || 0)
   );
   const overallPct =
     totalPartsPlanned > 0
@@ -448,10 +478,11 @@ export function buildFlowProgressSnapshot(
       : Object.entries(bible.characters);
     for (const [k, c] of entries) {
       if (!c || typeof c !== "object") continue;
-      const sheetKey = c.id || (k.startsWith("char_") ? k : `char_${k}`);
+      const cleanCharKey = String(c.id || k).replace(/^@/, "");
+      const sheetKey = cleanCharKey.startsWith("char_") ? cleanCharKey : `char_${cleanCharKey}`;
       seenCharIds.add(sheetKey.toLowerCase());
       const sheet = refSheetsObj[sheetKey] || refSheetsObj[k] || null;
-      const refPath = sheet?.path || c.reference_sheet || "";
+      const refPath = sheet?.path || c.reference_sheet || c.shared_asset_path || "";
       const imgInfo = resolveIndexedFile(refPath, sheetKey, ingredientsIdx);
       const imageRelPath = imgInfo ? toRelNoStat(imgInfo.absPath) : "";
       const imageMtimeMs = imgInfo ? imgInfo.mtimeMs : null;
@@ -528,16 +559,18 @@ export function buildFlowProgressSnapshot(
   // Build normalized environments list
   const environments = [];
   const seenEnvIds = new Set();
-  if (bible?.environments && typeof bible.environments === "object") {
-    const entries = Array.isArray(bible.environments)
-      ? bible.environments.map((e, i) => [e.id || `env_${i + 1}`, e])
-      : Object.entries(bible.environments);
+  const bibleEnvs = bible?.environments || bible?.environments_single_use_anti_clone;
+  if (bibleEnvs && typeof bibleEnvs === "object") {
+    const entries = Array.isArray(bibleEnvs)
+      ? bibleEnvs.map((e, i) => [String(e.id || e.env_id || `env_${i + 1}`).replace(/^@/, ""), e])
+      : Object.entries(bibleEnvs);
     for (const [k, e] of entries) {
       if (!e || typeof e !== "object") continue;
-      const sheetKey = e.id || (k.startsWith("env_") ? k : `env_${k}`);
+      const rawSheetId = String(e.id || e.env_id || (k.startsWith("env_") ? k : `env_${k}`)).replace(/^@/, "");
+      const sheetKey = rawSheetId;
       seenEnvIds.add(sheetKey.toLowerCase());
       const sheet = refSheetsObj[sheetKey] || refSheetsObj[k] || null;
-      const refPath = sheet?.path || e.reference_plate || e.reference_sheet || "";
+      const refPath = sheet?.path || e.file_path || e.reference_plate || e.reference_sheet || "";
       const imgInfo = resolveIndexedFile(refPath, sheetKey, ingredientsIdx);
       const imageRelPath = imgInfo ? toRelNoStat(imgInfo.absPath) : "";
       const imageMtimeMs = imgInfo ? imgInfo.mtimeMs : null;
@@ -748,13 +781,8 @@ export function buildFlowProgressSnapshot(
   }
   const primaryThumbnail = thumbnails[0] || null;
 
-  // Normalize scenes -> parts hierarchy
-  const rawScenes = manifest.scenes;
-  const sceneEntries = Array.isArray(rawScenes)
-    ? rawScenes.map((sc, idx) => [sc.scene_key || `scene_${String(idx + 1).padStart(2, "0")}`, sc])
-    : rawScenes && typeof rawScenes === "object"
-    ? Object.entries(rawScenes)
-    : [];
+  // Normalize scenes -> parts hierarchy (supports both top-level manifest.scenes and zones.{instant_0_00_viral_hook, main_documentary})
+  const sceneEntries = extractManifestSceneEntries(manifest);
 
   let runningSec = 0;
   let totalPartsInManifest = 0;
@@ -764,10 +792,17 @@ export function buildFlowProgressSnapshot(
 
   const scenes = sceneEntries.map(([sceneKey, sc], sIdx) => {
     const numMatch = String(sceneKey).match(/(\d+)/);
-    const sceneNumber = Number(sc?.scene_number || (numMatch ? Number.parseInt(numMatch[1], 10) : sIdx + 1));
+    const sceneNumber = sc?.scene_number !== undefined
+      ? Number(sc.scene_number)
+      : numMatch
+      ? Number.parseInt(numMatch[1], 10)
+      : sIdx + 1;
     const rawParts = sc?.parts;
     const partEntries = Array.isArray(rawParts)
-      ? rawParts.map((p, pIdx) => [p.part_key || `s${String(sceneNumber).padStart(2, "0")}_p${String(pIdx + 1).padStart(2, "0")}`, p])
+      ? rawParts.map((p, pIdx) => [
+          p.part_key || p.clip_id || p.part_id || `s${String(sceneNumber).padStart(2, "0")}_p${String(pIdx + 1).padStart(2, "0")}`,
+          p,
+        ])
       : rawParts && typeof rawParts === "object"
       ? Object.entries(rawParts)
       : [];
@@ -776,19 +811,19 @@ export function buildFlowProgressSnapshot(
     let sceneInProgress = 0;
     const parts = partEntries.map(([partKey, p], pIdx) => {
       const nums = parsePartNums(partKey, sceneNumber, pIdx + 1);
-      const partStatus = normalizeStatus(p?.status);
+      const partStatus = normalizeStatus(p?.status || p?.video_status || p?.image_status);
       const activeStage = String(p?.active_stage || "").trim().toLowerCase();
-      const rawType = String(p?.type || "NARRATOR").trim();
+      const rawType = String(p?.type || p?.audio_tag || "NARRATOR").replace(/^\[+|\]+$/g, "").trim();
       const isDialogue = /^dialogue/i.test(rawType);
       const speakerName = isDialogue
         ? rawType.replace(/^dialogue\s*:?\s*/i, "").trim() || "Character"
         : "Narrator (Female)";
 
-      const sfInfo = resolveIndexedFile(
-        p?.start_frame || "",
-        `s${String(nums.sceneNumber).padStart(2, "0")}_p${String(nums.partNumber).padStart(2, "0")}_start`,
-        ingredientsIdx
-      );
+      const sfPrefix =
+        nums.sceneNumber === 0
+          ? `hook_p${String(nums.partNumber).padStart(2, "0")}_start`
+          : `s${String(nums.sceneNumber).padStart(2, "0")}_p${String(nums.partNumber).padStart(2, "0")}_start`;
+      const sfInfo = resolveIndexedFile(p?.start_frame || "", sfPrefix, ingredientsIdx);
       const startFrameRelPath = sfInfo ? toRelNoStat(sfInfo.absPath) : "";
       const startFrameMtimeMs = sfInfo ? sfInfo.mtimeMs : null;
       const startFrameDone = Boolean(startFrameRelPath || partStatus === "done");
@@ -813,7 +848,7 @@ export function buildFlowProgressSnapshot(
       totalPartsInManifest += 1;
 
       const startSec = runningSec;
-      const dur = Number(p?.flow_duration_sec || 8);
+      const dur = Number(p?.flow_duration_sec || p?.duration_sec || 8);
       runningSec += 8;
       const timeRange = p?.time_range || p?.timecode || `${formatTimeSec(startSec)}–${formatTimeSec(startSec + 8)}`;
 
@@ -821,16 +856,16 @@ export function buildFlowProgressSnapshot(
         partKey,
         sceneNumber: nums.sceneNumber,
         partNumber: nums.partNumber,
-        label: `Part ${nums.sceneNumber}.${nums.partNumber}`,
+        label: String(p?.part_id || `Part ${nums.sceneNumber}.${nums.partNumber}`),
         timeRange,
         type: rawType,
         speakerKind: isDialogue ? "DIALOGUE" : "NARRATOR",
         speakerName,
-        tag: String(p?.tag || p?.beat_tag || ""),
-        spokenHindi: String(p?.spoken_hindi || p?.script || ""),
+        tag: String(p?.tag || p?.beat_tag || p?.beat_type || ""),
+        spokenHindi: String(p?.spoken_hindi || p?.vo_hi || p?.script || ""),
         status: partStatus,
         activeStage,
-        cameraAngle: String(p?.camera_angle || ""),
+        cameraAngle: String(p?.camera_angle || p?.camera_shot || ""),
         continuityMethod: String(p?.continuity_method || ""),
         flowDurationSec: Number(p?.flow_duration_sec || 0) || null,
         narratorDurationSec: Number(p?.narrator_duration_sec || 0) || null,
@@ -892,7 +927,7 @@ export function buildFlowProgressSnapshot(
   );
   const totalPartsPlanned = Math.max(
     totalPartsInManifest,
-    Number(bible?.format?.total_parts_planned || manifest.total_parts_planned || 0)
+    Number(bible?.format?.total_parts_planned || manifest.total_parts_planned || manifest.total_beats_planned || 0)
   );
 
   const allRefCount = characters.length + environments.length;
