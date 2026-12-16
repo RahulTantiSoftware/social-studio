@@ -206,7 +206,7 @@ public class ConversationController {
                 p.setTitle(brand + " — Prompt Studio");
                 p.setChatType("PROMPT_ENGINEER");
                 p.setExecutionMode(conv.getExecutionMode() != null ? conv.getExecutionMode() : "LOCAL");
-                p.setModel("gemini-4-neon-low");
+                p.setModel("gemini-4-neon-medium");
                 p.setWatchedVideoDir(conv.getWatchedVideoDir());
                 conversationRepository.save(p);
                 syncNeeded = true;
@@ -339,7 +339,7 @@ public class ConversationController {
                 created.setTitle(brand + " — Prompt Studio");
                 created.setChatType("PROMPT_ENGINEER");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-4-neon-low");
+                created.setModel("gemini-4-neon-medium");
                 promptEngConv = conversationRepository.save(created);
                 syncNeeded = true;
             } else {
@@ -404,7 +404,7 @@ public class ConversationController {
             fp.setTitle(brand + " — Flow Prompt Studio");
             fp.setChatType("FLOW_PROMPT");
             fp.setExecutionMode(execMode);
-            fp.setModel("gemini-4-neon-low");
+            fp.setModel("gemini-4-neon-medium");
             fp.setWatchedVideoDir(videoConv.getWatchedVideoDir());
             conversationRepository.save(fp);
             createdAny = true;
@@ -1071,7 +1071,7 @@ public class ConversationController {
         String promptEngineerModel = conversationRepository.findByAgyConversationId(promptRouterAgyId)
                 .map(UserConversation::getModel)
                 .filter(m -> m != null && !m.isBlank())
-                .orElse("gemini-4-neon-low");
+                .orElse("gemini-4-neon-medium");
         String recentAssistantContext = "";
         if (isAnyPromptHub) {
             if (conv.getModel() != null && !conv.getModel().isBlank()) {

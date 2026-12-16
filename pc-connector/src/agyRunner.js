@@ -692,7 +692,7 @@ export async function trainAllThreeStudioChats({
       chatType: "PROMPT_ENGINEER",
       label: "Prompt Engineer",
       linkedKey: `prompt-eng-${conversationId}`,
-      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-low",
+      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-medium",
       role: "HIDDEN_PROMPT_ENGINEER",
       prompt: [
         `SYSTEM TRAINING - ${brand} PROMPT ENGINEER (${PROMPT_ENGINEER_VERSION}):`,
@@ -892,7 +892,7 @@ export async function trainAllThreeFlowChats({
       chatType: "FLOW_PROMPT",
       label: "Flow Prompt Hub",
       linkedKey: `flow-prompt-${conversationId}`,
-      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-low",
+      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-medium",
       role: "HIDDEN_PROMPT_ENGINEER",
       prompt: [
         `SYSTEM TRAINING - ${brand} GOOGLE FLOW PROMPT ENGINEER (${PROMPT_ENGINEER_VERSION}):`,
@@ -1864,7 +1864,7 @@ export async function runAgyTurn({
 
   const targetCliId = saved?.cliConversationId || (isRemote || isAnalyze || isPromptEng ? null : conversationId);
   const rawModel = (model && String(model).trim()) || saved?.model || localSaved?.model || null;
-  const targetModel = rawModel && /^gemini-3\.8-flash/i.test(rawModel) ? "gemini-4-neon-low" : rawModel;
+  const targetModel = rawModel && /^gemini-3\.8-flash/i.test(rawModel) ? "gemini-4-neon-medium" : rawModel;
 
   let effectivePrompt = prompt;
   if (Array.isArray(attachments) && attachments.length > 0) {

@@ -477,7 +477,7 @@ public class PaymentController {
                 created.setTitle(brand + " — Prompt Engineer");
                 created.setChatType("PROMPT_ENGINEER");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-4-neon-low");
+                created.setModel("gemini-4-neon-medium");
                 created.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
                 conversationRepository.save(created);
                 syncNeeded = true;

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Trains (or freshly upgrades) EVERY user workspace's Prompt Engineer (`prompt-eng-*`)
- * session in `.cli-sessions.json` to Senior Prompt Engineer v2 (anti-drift, mutually exclusive
- * routing matrix, Hinglish/English boundary exemplars, concise <260-word rewrite budget).
+ * Trains (or freshly upgrades) EVERY real Prompt Engineer (`prompt-eng-*` & `flow-prompt-*`)
+ * session in `.cli-sessions.json` to Senior Prompt Engineer v3 (Zero-Loss User-Intent Architecture,
+ * gemini-4-neon-medium, mutually exclusive routing matrix, Hinglish/English boundary exemplars,
+ * and workspace-aware FLOW_AGENTS.md / AGENTS.md / VIRAL_SCRIPT_PLAYBOOK.md grounding).
  *
  * Safe to run while other workspaces' VIDEO renders are active (never touches VIDEO/ANALYZE sessions).
  */
@@ -12,7 +13,7 @@ import { spawn } from "node:child_process";
 import { buildTrainingGuide, PROMPT_ENGINEER_VERSION } from "./src/promptEngineer.js";
 
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
-const MODEL = process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-low";
+const MODEL = process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-medium";
 
 function loadMap() {
   return JSON.parse(fs.readFileSync(SESSION_MAP_PATH, "utf8"));
@@ -88,38 +89,68 @@ function runOneTraining({ brand, cwd, prompt }) {
 
 async function main() {
   const map = loadMap();
-  const baseWorkspaces = [];
+  const routerTargets = new Map();
+
   for (const [key, entry] of Object.entries(map)) {
-    if (key.startsWith("prompt-eng-") || key.startsWith("analyze-") || key.endsWith(":REMOTE")) {
+    if (!entry?.cwd || !fs.existsSync(entry.cwd) || key.endsWith(":REMOTE")) {
       continue;
     }
-    if (!entry?.cwd || !fs.existsSync(entry.cwd)) {
-      console.warn(`[skip] Missing workspace dir for ${key}: ${entry?.cwd}`);
+    if (key.startsWith("flow-prompt-")) {
+      routerTargets.set(key, {
+        engKey: key,
+        isFlow: true,
+        cwd: entry.cwd,
+        brand: path.basename(entry.cwd),
+      });
       continue;
     }
-    baseWorkspaces.push({
-      baseKey: key,
-      engKey: `prompt-eng-${key}`,
-      cwd: entry.cwd,
-      brand: path.basename(entry.cwd),
-    });
+    if (
+      key.startsWith("prompt-eng-") &&
+      !key.startsWith("prompt-eng-flow-")
+    ) {
+      routerTargets.set(key, {
+        engKey: key,
+        isFlow: false,
+        cwd: entry.cwd,
+        brand: path.basename(entry.cwd),
+      });
+      continue;
+    }
+    if (
+      !key.startsWith("analyze-") &&
+      !key.startsWith("flow-analyze-") &&
+      !key.startsWith("flow-video-") &&
+      !key.startsWith("prompt-eng-")
+    ) {
+      const engKey = `prompt-eng-${key}`;
+      if (!routerTargets.has(engKey)) {
+        routerTargets.set(engKey, {
+          engKey,
+          isFlow: false,
+          cwd: entry.cwd,
+          brand: path.basename(entry.cwd),
+        });
+      }
+    }
   }
 
-  console.log(`Found ${baseWorkspaces.length} workspace(s) to train to Senior Prompt Engineer ${PROMPT_ENGINEER_VERSION}...`);
+  const targets = Array.from(routerTargets.values());
+  console.log(
+    `Found ${targets.length} Prompt Engineer router(s) to train to Senior Prompt Engineer ${PROMPT_ENGINEER_VERSION} (model=${MODEL})...`
+  );
   const guide = buildTrainingGuide();
   let passed = 0;
 
-  for (const ws of baseWorkspaces) {
-    const hasAgents = fs.existsSync(path.join(ws.cwd, "AGENTS.md"));
-    const hasGemini = fs.existsSync(path.join(ws.cwd, "GEMINI.md"));
+  for (const ws of targets) {
+    const readCandidates = ws.isFlow
+      ? ["FLOW_AGENTS.md", "VIRAL_SCRIPT_PLAYBOOK.md", "CLASS_10_MATH_ROADMAP.md", "GEMINI.md"]
+      : ["AGENTS.md", "VIRAL_SCRIPT_PLAYBOOK.md", "GEMINI.md"];
+    const readList = readCandidates.filter((f) => fs.existsSync(path.join(ws.cwd, f))).join(", ");
     const hasRefAssets = fs.existsSync(path.join(ws.cwd, "_ref_assets"));
-    const readList = [
-      ...(hasAgents ? ["AGENTS.md"] : []),
-      ...(hasGemini ? ["GEMINI.md"] : []),
-    ].join(" and ");
+    const readyToken = ws.isFlow ? "FLOW_PROMPT_READY" : "PROMPT_ENGINEER_READY";
 
     const prompt = [
-      `SYSTEM TRAINING - ${ws.brand} PROMPT ENGINEER (${PROMPT_ENGINEER_VERSION}):`,
+      `SYSTEM TRAINING - ${ws.brand} ${ws.isFlow ? "GOOGLE FLOW " : ""}PROMPT ENGINEER (${PROMPT_ENGINEER_VERSION}):`,
       `Workspace: ${ws.cwd} (${ws.brand}).`,
       readList
         ? `Read ${readList} in your current workspace right now (output NO preamble text while reading)${hasRefAssets ? " and note verified assets exist in ./_ref_assets/" : ""} to lock in this channel's exact brand, visual style, voiceover rules, and audience.`
@@ -127,10 +158,10 @@ async function main() {
       "",
       guide,
       "",
-      "After locking in all rules above, reply ONLY with: PROMPT_ENGINEER_READY.",
+      `After locking in all rules above, reply ONLY with: ${readyToken}`,
     ].join("\n");
 
-    console.log(`\n=== [${passed + 1}/${baseWorkspaces.length}] Training ${ws.engKey} (${ws.brand}, cwd=${ws.cwd}) ===`);
+    console.log(`\n=== [${passed + 1}/${targets.length}] Training ${ws.engKey} (${ws.brand}, cwd=${ws.cwd}) ===`);
     const res = await runOneTraining({ brand: ws.brand, cwd: ws.cwd, prompt });
     console.log(`EXIT=${res.code} CLI=${res.cliId || "none"} REPLY=${res.reply.slice(0, 160)}`);
 
@@ -140,7 +171,6 @@ async function main() {
       continue;
     }
 
-    // Re-read map right before saving so concurrent turns in other chats are never clobbered
     const latestMap = loadMap();
     const prev = latestMap[ws.engKey] || {};
     latestMap[ws.engKey] = {
@@ -157,8 +187,10 @@ async function main() {
     passed++;
   }
 
-  console.log(`\nTRAIN_ALL_PROMPT_ENGINEERS_DONE: ${passed}/${baseWorkspaces.length} upgraded to ${PROMPT_ENGINEER_VERSION}`);
-  if (passed !== baseWorkspaces.length) {
+  console.log(
+    `\nTRAIN_ALL_PROMPT_ENGINEERS_DONE: ${passed}/${targets.length} upgraded to ${PROMPT_ENGINEER_VERSION} (${MODEL})`
+  );
+  if (passed !== targets.length) {
     process.exit(1);
   }
 }

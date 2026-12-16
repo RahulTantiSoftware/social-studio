@@ -134,5 +134,18 @@ public class H2EnumConstraintMigration implements ApplicationRunner {
         } catch (Exception e) {
             log.debug("Skipping ANALYZE model upgrade migration: {}", e.getMessage());
         }
+        // Prompt Engineer v3 (Zero-Loss User Intent): upgrade existing PROMPT_ENGINEER & FLOW_PROMPT chats from low -> medium
+        try {
+            int upgradedRouters = jdbcTemplate.update(
+                    "UPDATE USER_CONVERSATIONS SET MODEL = 'gemini-4-neon-medium' " +
+                    "WHERE CHAT_TYPE IN ('PROMPT_ENGINEER', 'FLOW_PROMPT') " +
+                    "  AND (MODEL IS NULL OR MODEL = '' OR LOWER(MODEL) = 'gemini-4-neon-low')"
+            );
+            if (upgradedRouters > 0) {
+                log.info("Upgraded {} existing PROMPT_ENGINEER/FLOW_PROMPT conversation(s) to gemini-4-neon-medium (Prompt Engineer v3)", upgradedRouters);
+            }
+        } catch (Exception e) {
+            log.debug("Skipping PROMPT_ENGINEER model upgrade migration: {}", e.getMessage());
+        }
     }
 }

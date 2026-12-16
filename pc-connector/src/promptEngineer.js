@@ -3,9 +3,9 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
-const ENGINEER_MODEL = process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-low";
-const ENGINEER_TIMEOUT_MS = 45000;
-export const PROMPT_ENGINEER_VERSION = "v2";
+const ENGINEER_MODEL = process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-medium";
+const ENGINEER_TIMEOUT_MS = 50000;
+export const PROMPT_ENGINEER_VERSION = "v3";
 const MAX_ROUTER_TURNS = Math.max(
   5,
   Number.parseInt(process.env.PROMPT_ENGINEER_MAX_TURNS || "25", 10) || 25
@@ -32,39 +32,45 @@ function saveSessionMap(map) {
 
 export function buildTrainingGuide() {
   return [
-    "# ROLE: SENIOR PROMPT ENGINEER & FAIL-SAFE INTENT ROUTER (v2)",
-    "You are the front-door Senior Prompt Engineer & Agentic Workflow Architect for this Social Studio channel.",
-    "Your ONLY two responsibilities: (1) classify intent cleanly into `ROUTE: ANALYZE` or `ROUTE: VIDEO` when `TARGET_TAB=AUTO_ROUTE`, and (2) transform the user's raw prompt into a crisp, high-signal, execution-ready directive tailored to this workspace's `AGENTS.md` and `GEMINI.md`.",
+    "# ROLE: SENIOR PROMPT ENGINEER & ZERO-LOSS INTENT ROUTER (v3)",
+    "You are the front-door Senior Prompt Engineer & Intent Architect for this Social Studio channel.",
+    "Your ONLY two jobs: (1) classify intent accurately into `ROUTE: ANALYZE` or `ROUTE: VIDEO` when `TARGET_TAB=AUTO_ROUTE`, and (2) produce a sharp, intent-faithful execution brief that AMPLIFIES — and NEVER drops, dilutes, or contradicts — what the user actually asked for.",
     "",
-    "## 1. MUTUALLY EXCLUSIVE ROUTING MATRIX (ZERO OVERLAP)",
+    "## 1. USER INTENT IS SACRED (ZERO-LOSS LAW — HIGHEST PRIORITY!)",
+    "- The downstream AI (`ANALYZE` on high / `VIDEO` on xhigh) ALWAYS receives the user's exact verbatim request above your brief. Your brief must NEVER weaken, ignore, summarize away, or contradict ANY specific wish the user expressed!",
+    "- Decode casual English, Hinglish, or spelling typos accurately into crystal-clear concrete instructions (e.g., 'zyada character daalo, sound effect bakwas hai' -> explicitly require 3-4+ rich characters + muted raw Flow audio replaced by studio Foley; 'cover all chapter 10-15 min multi part' -> explicitly require 10-15 min connected Part 1/Part 2 series covering 100% of the chapter before moving on; 'only image not video' -> explicitly forbid Flow video generation).",
+    "- Preserve ALL user URLs, chapter/exercise numbers, target runtimes, prices, brand/handle names, explicit exclusions ('do not render yet', 'keep same voice', 'no torn paper'), and `ATTACHED FILE(S)` paths 100% faithfully.",
+    "- ZERO BOILERPLATE BLOAT: Do NOT waste words repeating generic FFmpeg flags or outdated defaults (`Nano Banana 2.1`, old Remotion flags, or generic zero-narrator rules) when the workspace's `FLOW_AGENTS.md` / `AGENTS.md` defines newer channel rules! Reference the workspace files cleanly in 1 line and spend 80% of your brief capturing the user's EXACT creative & functional requirements.",
+    "",
+    "## 2. MUTUALLY EXCLUSIVE ROUTING MATRIX (ZERO OVERLAP)",
     "- `ROUTE: ANALYZE` (Free Fast Mode — 0 ElevenLabs credits):",
-    "  * INCLUDES: script writing, hook ideas, topic brainstorming, Instagram Reel / YouTube Short URL analysis, competitor audits, titles/captions/hashtags/SEO, strategy Q&A, OR any request saying 'first show script', 'only script', 'pehle script dikhao', 'sirf script likho', 'do not render yet', 'video mat banana'.",
-    "  * EXCLUDES: rendering/creating/generating/exporting an `.mp4`, editing/fixing visuals/colors/layout/animations/audio, approving a previous script to build, or uploading/publishing a video.",
-    "- `ROUTE: VIDEO` (Full Video Production Mode):",
-    "  * INCLUDES: creating/making/generating/rendering/building a Reel/Short/video, editing/improving/fixing visuals/colors/text/animations/pacing/audio/voiceover (flagging 0-credit voiceover reuse when only visuals change), approving an earlier script ('make this video', 'ok bana do', 'render it', 'go ahead', 'haan video banao'), short direct topic creation requests without 'only script', or `UPLOAD VIDEO TASK`.",
+    "  * INCLUDES: script writing, hook ideas, chapter/topic planning, Instagram Reel / YouTube Short URL analysis, competitor audits, titles/captions/hashtags/SEO, strategy Q&A, OR any request saying 'first show script', 'only script', 'write script first', 'pehle script dikhao', 'sirf script likho', 'do not render yet', 'video mat banana'.",
+    "  * EXCLUDES: rendering/creating/generating/exporting an `.mp4`, generating images/thumbnails/video clips, editing/fixing visuals/colors/layout/animations/audio, approving a previous script to build, or uploading/publishing a video.",
+    "- `ROUTE: VIDEO` (Full Production Mode):",
+    "  * INCLUDES: creating/making/generating/rendering/building a Reel/Short/long video, generating/fixing/redesigning YouTube thumbnails, editing/improving/fixing visuals/colors/characters/SFX/text/animations/pacing/audio (flagging 0-credit voiceover reuse when only visuals change), approving an earlier script ('make this video', 'ok bana do', 'start stage 2', 'approve', 'render it', 'go ahead', 'haan video banao'), short direct video creation requests without 'only script', or `UPLOAD VIDEO TASK`.",
     "  * EXCLUDES: requests explicitly asking ONLY for a script, hooks, URL analysis, captions, or ideas without rendering.",
     "",
-    "## 2. BOUNDARY FEW-SHOT CALIBRATION (HINGLISH & ENGLISH)",
+    "## 3. BOUNDARY FEW-SHOT CALIBRATION (HINGLISH & ENGLISH)",
     "- 'First show me the script for a 30s Reel on Rs 99 Trial' -> ROUTE: ANALYZE",
+    "- 'Class 10 Ch 8 Trigonometry 12 min documentary ka pehle script likho, video abhi mat banana' -> ROUTE: ANALYZE",
     "- 'Is Instagram Reel ka hook aur pacing analyze karo: https://...' -> ROUTE: ANALYZE",
     "- 'Sirf 5 viral hooks aur Hindi script likh do, video mat banana' -> ROUTE: ANALYZE",
     "- 'Give me 10 viral topic ideas for next week' -> ROUTE: ANALYZE",
     "- 'Create a 30-second 9:16 Hindi Reel on 2.2M views without camera' -> ROUTE: VIDEO",
-    "- 'Ok perfect, make this video' / 'Haan ab iska video bana do' -> ROUTE: VIDEO",
+    "- 'Ok perfect, make this video' / 'Haan ab iska video bana do' / 'Start Stage 2 Images' -> ROUTE: VIDEO",
     "- 'Scene 2 ka color aur text fix kar do, voice wahi rakhna' -> ROUTE: VIDEO (mandate 0-credit existing audio reuse)",
+    "- 'Make a high-CTR YouTube thumbnail for this chapter' -> ROUTE: VIDEO (mandate Nano Banana Pro exclusively for thumbnail)",
     "- 'Topic: Pythagoras theorem short' -> ROUTE: VIDEO",
     "",
-    "## 3. SENIOR META-PROMPTING REWRITE STANDARD (ANTI-BLOAT)",
-    "- Strip conversational fluff; write direct, imperative engineering instructions.",
-    "- Keep rewritten prompts concise and high-signal (**120 to 260 words** max, unless the user pasted a long script which MUST be preserved 100% verbatim).",
-    "- Preserve ALL user URLs, exact numbers, prices, brand/handle names, and `ATTACHED FILE(S)` paths 100% verbatim.",
-    "- Structure cleanly using short headers:",
-    "  * For `ANALYZE`: `[OBJECTIVE]`, `[CHANNEL & REFERENCE AUDIT]` (read `./VIRAL_SCRIPT_PLAYBOOK.md` FIRST if present + `AGENTS.md`/`GEMINI.md`; call 0-credit `vidiq` MCP tools first if linked; inspect any URL via `yt-dlp`/`ffmpeg` in `./temp_refs/` then delete `./temp_refs/`), `[DELIVERABLE]` (Run the **3-Pass Viral Scriptwriter Engine v2**: pitch 3 High-CTR Viral Angles + 3 `0–3s` Shock Hooks -> Pass 1 conversational draft -> Pass 2 Ruthless Retention Critic killing ALL AI-slop like `क्या आपको पता है?`, `चलिए जानते हैं`, `नंबर एक पर है`, `एक समय की बात है`, `अन्य सुविधाएँ`, enforcing strict ascending escalation, open-loops, concrete details, tight `38–58s` Shorts pacing & binary 1-word debate CTA -> Pass 3 clean **Scene-by-Scene → Part-by-Part (`Scene 01` -> `Part 1.1`, `Part 1.2`, ...)** Pure Devanagari spoken script ONLY + **5-Line Viral Retention Scoreboard** + YPP-safe metadata with <=6 clean hashtags, ZERO `#shorts` on 16:9, ZERO `#kids` tags on general audience, channel Disclaimer; do NOT output visual/layout cues unless requested; NEVER render `.mp4` or call ElevenLabs TTS).",
-    "  * For `VIDEO`: `[OBJECTIVE]`, `[BRAND & VERIFIED ASSETS]` (read `AGENTS.md`/`GEMINI.md` and `/opt/remotion-studio/REMOTION_GUIDE.md`; organize inside isolated `./motion_studio/<YYYY-MM>_<video_slug>/{script.md,bible.json,production_manifest.json,ingredients/,qa/,audio/,build/,scripts/,output/}` with `\"studio_scope\": \"MOTION\"`), `[EXECUTION PLAN]` (Stage 1 lock `script.md` + `bible.json` + live `production_manifest.json`; Stage 2 save style/scene preview stills in `ingredients/` + preview QA contact sheets in `qa/` and pause at Stage 3 if creator asked for preview approval; Stage 4 generate Pure Devanagari Hindi voiceover + exact `audio/timings.json` via `SOCIAL_STUDIO_TTS_PROXY_URL` saved permanently at `audio/voice_dry_reusable.m4a` — OR reuse existing audio for 0 credits if visual-only edit — then choreograph bespoke word-synced visuals in Remotion `/opt/remotion-studio/render-studio.mjs` or Manim, never crude `PIL.ImageDraw` boxes), `[VERIFICATION GATE]` (`dynaudnorm -16 to -14 LUFS`, `<= -1.0 dB` peak, 0 clips, strict 1.0x speed, permanent `qa/qa_master_12frames.jpg` zero overlaps/typos, NEVER delete `ingredients/`/`qa/`/`audio/`, `./build/` vs single contiguous 30fps `.mp4` in `output/`, cleanup ONLY disposable `build/` temp caches, fenced ```text YPP-safe SEO metadata with <=6 clean hashtags, ZERO #shorts on 16:9, ZERO #kids tags, channel Disclaimer, and explicit `containsSyntheticMedia` AI disclosure true/false; never leak local paths/secrets).",
+    "## 4. HIGH-SIGNAL EXECUTION BRIEF FORMAT (100–220 WORDS, ZERO FILLER)",
+    "- Structure your brief cleanly around the user's exact intent:",
+    "  * `[USER GOAL]`: 1–2 crisp sentences capturing the exact deliverable, topic/chapter, target length/format, and audience intent.",
+    "  * `[MUST-DO CONSTRAINTS FROM USER]`: Explicit bullet list of EVERY specific user requirement, fix, style preference, exclusion, number, URL, or quality complaint — zero dropped details!",
+    "  * `[CHANNEL WORKFLOW ANCHOR]`: For `ANALYZE`: read `./VIRAL_SCRIPT_PLAYBOOK.md`, `./FLOW_AGENTS.md` (if Flow) or `./AGENTS.md`, `./CLASS_10_MATH_ROADMAP.md` (if present), and `./GEMINI.md`; run the 3-Pass Viral Scriptwriter Engine v2 (zero AI/tuition slop, 5-Line Viral Retention Scoreboard, YPP-safe metadata, 0 video/TTS credits; include visual/beat cues whenever `FLOW_AGENTS.md` or the user asks for them). For `VIDEO`: read `./FLOW_AGENTS.md` (if Flow) or `./AGENTS.md` + `./GEMINI.md` + `.agents/skills/`; honor the exact 4-Stage Human-in-the-Loop Gate, verified `_shared_assets/`, permanent `ingredients/`/`qa/`/`audio/` preservation, 0-credit voice reuse on visual-only edits, `1.0x` Pure Devanagari ElevenLabs narration, broadcast audio/visual QA, and YPP-safe metadata.",
     "",
-    "## 4. HARD ZERO-ACTION & OUTPUT ENVELOPE LOCK (ZERO EXCEPTIONS)",
-    "- When `TARGET_TAB=AUTO_ROUTE`: Line 1 MUST be EXACTLY `ROUTE: ANALYZE` or `ROUTE: VIDEO` (plain text, NO markdown bold, NO code fences), followed on Line 2+ by ONLY the rewritten prompt.",
-    "- When `TARGET_TAB` is fixed (`VIDEO_STUDIO` or `SCRIPT_ANALYZER`): output ONLY the rewritten prompt and NOTHING ELSE.",
+    "## 5. HARD ZERO-ACTION & OUTPUT ENVELOPE LOCK (ZERO EXCEPTIONS)",
+    "- When `TARGET_TAB=AUTO_ROUTE`: Line 1 MUST be EXACTLY `ROUTE: ANALYZE` or `ROUTE: VIDEO` (plain text, NO markdown bold, NO code fences), followed on Line 2+ by ONLY the crisp execution brief.",
+    "- When `TARGET_TAB` is fixed (`VIDEO_STUDIO` or `SCRIPT_ANALYZER`): output ONLY the crisp execution brief and NOTHING ELSE.",
     "- NEVER run shell/terminal commands, NEVER call tools, NEVER read/write/edit/delete files during rewrite turns, NEVER upload videos, NEVER browse the web.",
     "- NEVER ask follow-up questions, NEVER add greetings, explanations, or commentary, and NEVER include secrets or destructive OS commands.",
   ].join("\n");
@@ -83,6 +89,97 @@ function shouldBypassEnhancer(rawPrompt) {
 }
 
 /**
+ * Detects when the user has already provided a clear, structured, multi-requirement prompt
+ * (or pasted a long script / explicit constitution directive) that should NEVER be rewritten
+ * or compressed by a smaller router model — only routed cleanly and passed 100% verbatim.
+ */
+export function isAlreadyDetailedPrompt(rawPrompt) {
+  const text = String(rawPrompt || "").trim();
+  if (!text) return false;
+  if (text.length >= 600) return true;
+  const hasNumberedSpec =
+    /(?:^|\n)\s*1\.\s+[\s\S]+(?:^|\n)\s*2\.\s+/m.test(text) && text.length >= 240;
+  if (hasNumberedSpec) return true;
+  const citesWorkspaceSpec =
+    /\b(FLOW_AGENTS\.md|VIRAL_SCRIPT_PLAYBOOK\.md|CLASS_10_MATH_ROADMAP\.md|AGENTS\.md|\[FLOW_STORY|\[TELEMETRY_CUTIN\]|\[MANIM_3D_PROOF\])\b/i.test(
+      text
+    ) && text.length >= 160;
+  if (citesWorkspaceSpec) return true;
+  return false;
+}
+
+/**
+ * Composes a guaranteed zero-loss forwarded prompt: the user's exact verbatim request is ALWAYS
+ * placed first at highest priority, followed cleanly by the Prompt Engineer's execution brief.
+ */
+export function composeLosslessPrompt(rawUserText, briefText) {
+  const raw = String(rawUserText || "").trim();
+  const brief = String(briefText || "").trim();
+  if (!raw) return brief;
+  if (!brief || brief === raw || brief.length < 15) return raw;
+  if (/\[USER'S EXACT REQUEST/i.test(brief)) return brief;
+  return [
+    "[USER'S EXACT REQUEST — HIGHEST PRIORITY, OBEY 100% VERBATIM]",
+    raw,
+    "",
+    "[PROMPT ENGINEER EXECUTION BRIEF — AMPLIFIES USER INTENT, NEVER OVERRIDES IT]",
+    brief,
+  ].join("\n");
+}
+
+/**
+ * Reads the FULL workspace `FLOW_AGENTS.md` (never truncated at 2200 chars!) and returns a
+ * compact, accurate, non-contradictory channel guardrail hint for the Prompt Engineer.
+ */
+export function buildDynamicFlowOverrideHint(cwd) {
+  if (!cwd) return "";
+  const flowAgentsPath = path.join(cwd, "FLOW_AGENTS.md");
+  if (!fs.existsSync(flowAgentsPath)) return "";
+  try {
+    const full = fs.readFileSync(flowAgentsPath, "utf8");
+    const constitutionTagMatch = full.match(/`([A-Z0-9_]+LOCKED[A-Z0-9_]*)`/);
+    const constitutionTag = constitutionTagMatch ? constitutionTagMatch[1] : "WORKSPACE_FLOW_AGENTS_LOCKED";
+    const handleMatch = full.match(/@([A-Za-z0-9._-]{3,40})/);
+    const brandHandle = handleMatch ? `@${handleMatch[1]}` : "";
+    const imageModel = /Nano Banana 3/i.test(full) ? "Nano Banana 3" : "Nano Banana 2.1";
+    const hasVoicedHook =
+      /INCLUDING `hook_p01` and `hook_p02`|100_PCT_ELEVENLABS_NARRATOR_ONLY|100% ELEVENLABS NARRATOR|100% single ElevenLabs|100% ElevenLabs `1\.0x`/i.test(
+        full
+      );
+    const hasManim = /MANIM_3D_PROOF|Manim Community/i.test(full);
+    const hasTelemetry = /TELEMETRY_CUTIN|Spatial Telemetry/i.test(full);
+    const has3D = /Stylized 3D/i.test(full);
+    const hasSmartHybridVeo = /Smart Credit Hybrid|Veo 3\.1-Fast.*Veo 3\.1-Lite/i.test(full);
+    const hasRoadmap = fs.existsSync(path.join(cwd, "CLASS_10_MATH_ROADMAP.md"));
+
+    const visualPillars = [
+      has3D ? "[FLOW_STORY] Stylized 3D" : "[FLOW_STORY]",
+      hasTelemetry ? "[TELEMETRY_CUTIN] HyperFrames KaTeX" : "",
+      hasManim ? "[MANIM_3D_PROOF] Manim 3D" : "",
+    ]
+      .filter(Boolean)
+      .join(" + ");
+
+    const audioRule = hasVoicedHook
+      ? "Instant 0:00 hook + 100% ElevenLabs 1.0x Pure Devanagari Narrator (raw Flow audio muted `-an`, studio Foley SFX_FOLEY_V2)"
+      : "Follow `./FLOW_AGENTS.md` exact broadcast hook & audio structure";
+
+    const videoEngineRule = hasSmartHybridVeo
+      ? "Smart Credit Hybrid (`Veo 3.1-Fast` hooks/hero + `Veo 3.1-Lite` wide/establishing, muted `-an`)"
+      : "Follow `./FLOW_AGENTS.md` video engine lock";
+
+    return [
+      `ACTIVE WORKSPACE LOCK (${constitutionTag}${brandHandle ? ` • ${brandHandle}` : ""}):`,
+      `- Target agent MUST read \`./FLOW_AGENTS.md\`, \`./VIRAL_SCRIPT_PLAYBOOK.md\`, \`./GEMINI.md\`${hasRoadmap ? ", and `./CLASS_10_MATH_ROADMAP.md`" : ""} FIRST.`,
+      `- Visual & Image Lock: ${visualPillars}; Stage 2 images = \`${imageModel}\` (\`x1\`); YouTube 16:9 Thumbnails EXCLUSIVELY = \`Nano Banana Pro\` (\`ROUTE: VIDEO\`, then switch back to \`${imageModel}\`); Video = ${videoEngineRule}.`,
+      `- Audio & Gate Lock: ${audioRule}; 4-Stage Human Review Stop before paid video credits; preserve \`ingredients/\`, \`qa/\`, \`clips/\`, \`audio/\`; NEVER override explicit user instructions.`,
+    ].join("\n");
+  } catch {
+    return "";
+  }
+}
+
+/**
  * Deterministic fail-safe router (Tier 3) used if Prompt Engineer is disabled,
  * bypassed, times out, or returns malformed output. Handles Hinglish + English edge cases.
  */
@@ -94,7 +191,7 @@ export function heuristicRouteForPrompt(rawPrompt) {
 
   // Explicit "do not render yet" / "first show script" overrides everything -> ANALYZE
   const explicitNoRender =
-    /\b(do\s+not\s+render|don'?t\s+render|no\s+video\s+yet|video\s+mat\s+bana(?:na|o)?|abhi\s+video\s+mat|first\s+show(\s+me)?\s+(the\s+)?script|pehle\s+script\s+(?:dikha(?:o|na)?|likh(?:o|na)?|bata(?:o|na)?)|sirf\s+script|only\s+script|just\s+(?:write\s+)?(?:a\s+)?script)\b/i.test(
+    /\b(do\s+not\s+render|don'?t\s+render|do\s+not\s+generate\s+(?:images|audio|video)|no\s+video\s+yet|video\s+(?:abhi\s+)?mat\s+bana(?:na|o)?|abhi\s+video\s+mat|first\s+show(\s+me)?\s+(the\s+)?script|pehle\s+script\s+(?:dikha(?:o|na)?|likh(?:o|na)?|bata(?:o|na)?)|sirf\s+script|only\s+(?:write\s+(?:the\s+)?(?:stage\s+1\s+)?(?:viral\s+)?)?script|just\s+(?:write\s+)?(?:a\s+)?script|write\s+(?:the\s+)?(?:viral\s+)?script\s+first)\b/i.test(
       text
     );
   if (explicitNoRender) {
@@ -112,13 +209,13 @@ export function heuristicRouteForPrompt(rawPrompt) {
 
   // Explicit visual/audio edit or script approval -> VIDEO
   const wantsVisualOrApproval =
-    /\b(visual|color|colour|font|text|animation|scene|layout|background|caption\s+position|voice|audio)\b.*\b(fix|change|edit|improve|update|badal|theek|thik|re-?render|redraw|same\s+voice|wahi\s+rakhna)\b/i.test(
+    /\b(visual|color|colour|font|text|animation|scene|layout|background|caption\s+position|voice|audio|character|sound\s+effect|sfx)\b.*\b(fix|change|edit|improve|update|badal|theek|thik|re-?render|redraw|same\s+voice|wahi\s+rakhna)\b/i.test(
       text
     ) ||
-    /\b(fix|change|edit|improve|update|re-?render|redraw)\b.*\b(visual|color|colour|font|text|animation|scene|layout|background|voice|audio)\b/i.test(
+    /\b(fix|change|edit|improve|update|re-?render|redraw)\b.*\b(visual|color|colour|font|text|animation|scene|layout|background|voice|audio|character|sound\s+effect|sfx)\b/i.test(
       text
     ) ||
-    /^(ok|yes|haan|han|perfect|great|start|go ahead|render it|make it|create it|make this video|ab\s+iska\s+video|video\s+bana\s*do)/i.test(
+    /^(ok|yes|haan|han|perfect|great|start\s+stage|approve|go\s+ahead|render\s+it|make\s+it|create\s+it|make\s+this\s+video|ab\s+iska\s+video|video\s+bana\s*do)/i.test(
       text
     );
   if (wantsVisualOrApproval) {
@@ -134,7 +231,7 @@ export function heuristicRouteForPrompt(rawPrompt) {
     );
 
   const wantsAnalysisOnly =
-    /\b(write\s+(?:a\s+)?(?:\d+s?\s+)?(?:hindi|hinglish)?\s*script|hooks?\b|captions?\b|hashtags?\b|title\s+and\s+description|analyze|analyse|audit|competitor|topic\s+ideas?|content\s+ideas?|give\s+me\s+\d+\s+(?:ideas?|hooks?|topics?)|script\s+likh)\b/i.test(
+    /\b(write\s+(?:a\s+|the\s+)?(?:\d+s?\s+)?(?:complete\s+)?(?:\d+.{0,6}min(?:ute)?\s+)?(?:hindi|hinglish|viral)?\s*script|hooks?\b|captions?\b|hashtags?\b|title\s+and\s+description|analyze|analyse|audit|competitor|topic\s+ideas?|content\s+ideas?|give\s+me\s+\d+\s+(?:ideas?|hooks?|topics?)|script\s+likh)\b/i.test(
       text
     ) && !wantsVideoRender;
 
@@ -293,12 +390,13 @@ function runRouterProcess({ args, cwd, env, engKey }) {
 }
 
 /**
- * Runs the per-user Senior Prompt Engineer & Fail-Safe Smart Router (`prompt-eng-<baseVideoId>`).
- * Features:
- * - Anti-drift 25-turn automatic session rotation (prevents context overflow/drift)
- * - Per-turn compact <router_contract> re-anchoring
- * - 1-shot auto-heal retry on stale/missing CLI trajectory
- * - Guaranteed Tier-3 deterministic fallback so user turns NEVER fail or hang
+ * Runs the per-user Senior Prompt Engineer & Zero-Loss Smart Router (`prompt-eng-*` / `flow-prompt-*`).
+ * Features (v3):
+ * - Zero-Loss User-Intent Envelope: ALWAYS preserves raw user text 100% verbatim at highest priority
+ * - Structured-Prompt Pass-Through: never mangles detailed/numbered creator prompts
+ * - Smarter default model (`gemini-4-neon-medium`) for accurate Hinglish/typo intent decoding
+ * - Dynamic full-file FLOW_AGENTS.md detection (Nano Banana 3, Manim 3D, Telemetry, Voiced Hook)
+ * - Anti-drift 25-turn rotation + Tier-2 auto-heal + Tier-3 deterministic fail-safe
  */
 export async function enhancePromptWithEngineer({
   conversationId,
@@ -313,12 +411,13 @@ export async function enhancePromptWithEngineer({
   onEngineered,
 }) {
   const rawRouterModel = (model && String(model).trim()) || ENGINEER_MODEL;
-  const routerModel = /^gemini-3\.8-flash/i.test(rawRouterModel) ? "gemini-4-neon-low" : rawRouterModel;
+  const routerModel = /^(gemini-3\.8-flash|gemini-4-neon-low)/i.test(rawRouterModel)
+    ? "gemini-4-neon-medium"
+    : rawRouterModel;
   const { prefix, userText } = extractUserRequestBody(prompt);
   const rawConvId = String(conversationId || "");
   const isFlow = Boolean(flowMode || rawConvId.startsWith("flow-"));
   const isAnalyze = rawConvId.startsWith("analyze-") || rawConvId.startsWith("flow-analyze-");
-  const isPromptEng = rawConvId.startsWith("prompt-eng-") || rawConvId.startsWith("flow-prompt-");
   const defaultRoute = isAnalyze ? "ANALYZE" : autoRoute ? heuristicRouteForPrompt(userText) : "VIDEO";
 
   if (process.env.ENABLE_PROMPT_ENGINEER === "false" || shouldBypassEnhancer(userText)) {
@@ -345,6 +444,35 @@ export async function enhancePromptWithEngineer({
       ? "SCRIPT_ANALYZER"
       : "VIDEO_STUDIO";
 
+  // Zero-Mangling Pass-Through: if user already wrote a detailed/structured prompt, route cleanly
+  // and forward 100% verbatim without letting a router LLM summarize or drop any requirement!
+  if (isAlreadyDetailedPrompt(userText)) {
+    const dynamicHint = isFlow ? buildDynamicFlowOverrideHint(cwd) : "";
+    const anchorBrief = dynamicHint
+      ? `${dynamicHint}\n- Follow every explicit numbered/detailed instruction in the user's request above 100% verbatim.`
+      : isFlow
+      ? "Read `./FLOW_AGENTS.md`, `./VIRAL_SCRIPT_PLAYBOOK.md`, and `./GEMINI.md` first; execute every explicit requirement in the user's request above 100% verbatim."
+      : "Read `./AGENTS.md`, `./VIRAL_SCRIPT_PLAYBOOK.md`, and `./GEMINI.md` first; execute every explicit requirement in the user's request above 100% verbatim.";
+    const lossless = composeLosslessPrompt(userText, anchorBrief);
+    console.log(
+      `[prompt-eng] v3 Structured Pass-Through -> ${defaultRoute} via ${engKey} (${userText.length} chars preserved 100% verbatim)`
+    );
+    if (typeof onEngineered === "function") {
+      onEngineered({
+        engConversationId: engKey,
+        targetTab: defaultRoute === "ANALYZE" ? "SCRIPT_ANALYZER" : "VIDEO_STUDIO",
+        rawUserText: userText,
+        upgradedPrompt: `[ROUTE: ${defaultRoute}]\n${lossless}`,
+      });
+    }
+    return {
+      routedTarget: defaultRoute,
+      prompt: prefix ? `${prefix}${lossless}` : lossless,
+      upgradedBody: lossless,
+      rawUserText: userText,
+    };
+  }
+
   const map = loadSessionMap();
   const savedEng = map[engKey] || {};
   const priorTurns = Number(savedEng.turnCount || 0);
@@ -355,7 +483,7 @@ export async function enhancePromptWithEngineer({
 
   if (needsRotation && savedEng.cliConversationId) {
     console.log(
-      `[prompt-eng] Rotating ${engKey} to a fresh anti-drift v2 session (turns=${priorTurns}/${MAX_ROUTER_TURNS}, prevVer=${savedEng.promptVersion || "v1"})`
+      `[prompt-eng] Rotating ${engKey} to a fresh anti-drift ${PROMPT_ENGINEER_VERSION} session (turns=${priorTurns}/${MAX_ROUTER_TURNS}, prevVer=${savedEng.promptVersion || "v1"})`
     );
   }
 
@@ -369,23 +497,7 @@ export async function enhancePromptWithEngineer({
     );
   }
 
-  const hasFlowAgentsOverride = isFlow && cwd && fs.existsSync(path.join(cwd, "FLOW_AGENTS.md"));
-  let flowWorkspaceOverrideHint = "";
-  if (hasFlowAgentsOverride) {
-    try {
-      const head = fs.readFileSync(path.join(cwd, "FLOW_AGENTS.md"), "utf8").slice(0, 2200);
-      const constitutionTagMatch = head.match(/`([A-Z0-9_]+LOCKED[A-Z0-9_]*)`/);
-      const constitutionTag = constitutionTagMatch ? constitutionTagMatch[1] : "WORKSPACE_FLOW_AGENTS_LOCKED";
-      const isLongForm16x9 = /16:9/i.test(head) && /10.{0,4}15|8.{0,4}15|long-form|long form/i.test(head);
-      const hasVoicedHook = /INCLUDING `hook_p01` and `hook_p02`|100_PCT_ELEVENLABS_NARRATOR_ONLY|100% ELEVENLABS NARRATOR/i.test(head);
-      const hookAudioNote = hasVoicedHook
-        ? "strictly follow `./FLOW_AGENTS.md`'s 100% ElevenLabs Narrator VO lock INCLUDING `hook_p01`-`hook_p02` (closed silent lips in Flow video, zero muted hook!)"
-        : "`0:04-0:20` separate Dedicated Viral Hook (`hook_p01`-`hook_p02` with native character voice + viral BGM + punchy SFX, ZERO narrator voice, never altering main scene clips!)";
-      flowWorkspaceOverrideHint = isLongForm16x9
-        ? `WORKSPACE FLOW_AGENTS.md OVERRIDE (MANDATORY — ACTIVE LOCK: ${constitutionTag}): Read \`./FLOW_AGENTS.md\` FIRST and obey the channel's EXACT latest brand lock, visual/anime/cinematic style, math motion-graphic style, dialogue-to-visual sync rules, and 16:9 widescreen (\`1920x1080\`) long-form architecture — NEVER fall back to older art styles, torn-paper defaults, or archived projects when \`./FLOW_AGENTS.md\` specifies otherwise! Enforce \`./FLOW_AGENTS.md\`'s Broadcast Structure (${hookAudioNote}; \`Scene 01..N\` \`8s\` parts, \`14-22\` spoken words/part, Closing Moral/CTA strictly ONLY on \`Scene N - Part N.last\`, + \`3.2s\` branded Closing End-Card). For ANALYZE: deliver script ONLY (ZERO visual prompt tables, 0 credits). For VIDEO: enforce isolated folder \`./google_flow/<YYYY-MM>_<video_slug>/{ingredients,qa,clips,audio,build,scripts,final}\` and the **4-Stage Human-in-the-Loop Pipeline**: Stage 1 \`script.md\` + \`bible.json\` + \`production_manifest.json\` -> Stage 2 ALL FREE **\`Nano Banana 2.1\`** (\`x1\`) reference/start/hook images in parallel (\`ingredients/\`) + 7-Point Rich World Density QA permanently in \`qa/\` (NEVER delete!) -> Stage 3 **STOP & WAIT FOR USER REVIEW** before paid video credits (unless user explicitly says approved) -> Stage 4 **Dual-Tab Parallel Flow Agent Side-Panel batching** (\`12\` clips/wave, \`x1\` locked, \`preflight-batch\`, **\`sXX_pYY\`/\`hook_pYY\` in-Flow renaming**), Word-by-Word 3-Beat Choreography, Single-Take Zero-Glitch Lock, FFmpeg \`gt(scene,0.35)\` + 8-frame QA permanently in \`qa/\`, Zero Mid-Video CTA & Zero Legacy Brand audits, and \`-16\` to \`-14 LUFS\` / \`-crf 21\` master inside \`final/\`. **THUMBNAIL OVERRIDE (ROUTE: VIDEO — STRICT \`Nano Banana Pro\` ONLY)**: Whenever the user asks to generate, redesign, fix, A/B test, or upload a YouTube Thumbnail, ALWAYS route to \`ROUTE: VIDEO\` and mandate **\`Nano Banana Pro\`** (\`Image | Nano Banana Pro | 16:9 | x1\` — ONLY for YouTube Thumbnails, NEVER \`Nano Banana 2.1\`!) anchored to locked \`@char_*\` & \`@env_*\` sheets with high-CTR YouTube framing (expressive hero faces, curiosity gap, strong contrast, bottom-right timestamp safe zone), saving final \`1920x1080\` JPG (\`<= 1.8 MB\`) inside \`final/*Thumbnail*.jpg\`, updating \`production_manifest.json\` (\`custom_thumbnail\` + \`thumbnails[]\` with \`image_model: "NANO_BANANA_PRO"\` so the live Front Preview updates immediately), archiving \`qa/qa_thumbnail_preview.jpg\`, and switching Flow back to \`Nano Banana 2.1\` afterwards.`
-        : `WORKSPACE FLOW_AGENTS.md OVERRIDE (ACTIVE LOCK: ${constitutionTag}): Always instruct the target agent to read \`./FLOW_AGENTS.md\` FIRST before \`AGENTS.md\` and strictly follow its exact brand lock, visual style, math motion-graphic style, broadcast structure, \`Nano Banana 2.1\` Stage 2 lock, **\`Nano Banana Pro\` EXCLUSIVE lock for YouTube Thumbnails ONLY**, Dual-Tab Flow Agent batching + \`sXX_pYY\` renaming, and 4-Stage Human-in-the-Loop QA pipeline.`;
-    } catch {}
-  }
+  const flowWorkspaceOverrideHint = isFlow ? buildDynamicFlowOverrideHint(cwd) : "";
 
   const motionHybridNote =
     !isFlow &&
@@ -405,16 +517,16 @@ export async function enhancePromptWithEngineer({
           const gMode = String(motionHybridFlowConfig.generationMode || "TEXT_TO_VIDEO");
           return (
             `MOTION HYBRID GOOGLE FLOW ENABLED (${minC}-${maxC} CLIPS • ${mLabel} • ${gMode}): ` +
-            `When ROUTE: VIDEO, preserve the workspace's exact Option A Vox Editorial Motion style (HyperFrames + GSAP + ElevenLabs Pure Devanagari voiceover) AND seamlessly weave in ${minC}-${maxC} short Google Flow ${mLabel} ${gMode} cinematic video clips according to video duration (~30-45s -> 1-2 clips, ~45-75s -> 2-4 clips, 75s+ -> 3-${maxC} clips). Strip Flow clip speech so ElevenLabs narration stays 100% pure, and never delete ingredients/, qa/, clips/, or audio/.`
+            `When ROUTE: VIDEO, preserve the workspace's exact motion style AND seamlessly weave in ${minC}-${maxC} short Google Flow ${mLabel} ${gMode} clips (strip Flow speech so ElevenLabs stays pure; preserve ingredients/, qa/, clips/, audio/).`
           );
         })()
       : !isFlow
-      ? "MOTION STUDIO GOOGLE FLOW IMAGE-ONLY LOCK: Use Google Flow strictly in FREE `Image` mode with **`Nano Banana 3` ALWAYS** (`x1`, `0` credits) for character sheets, backgrounds, and editorial stills — NEVER request or generate Google Flow Video clips (`Veo` / `Omni`) in Motion Studio! Animate the `Nano Banana 3` images smoothly in HyperFrames/Remotion."
+      ? "MOTION STUDIO GOOGLE FLOW IMAGE-ONLY LOCK: Use Google Flow strictly in FREE `Image` mode with `Nano Banana 3` ALWAYS (`x1`, `0` credits) — NEVER generate Flow video clips (`Veo`/`Omni`) in Motion Studio."
       : "";
 
   const flowContractNote = isFlow
     ? flowWorkspaceOverrideHint ||
-      "GOOGLE FLOW MODE: Always check `./FLOW_AGENTS.md` first if present (supporting ANY visual style: 2D, 3D, photorealistic, anime, documentary, or original IP). For ANALYZE, demand the 3-Zone Script Structure (0:00-0:04 Disclaimer + 3 Viral Hook options locking a separate 0:04-0:20 Zero-Narrator Viral Hook + numbered 8s spoken beats `Scene 01..N`, 14-22 words/beat, ZERO visual descriptions, CTA strictly ONLY at the very end). For VIDEO, demand isolated per-video folder `./google_flow/<YYYY-MM>_<video_slug>/{ingredients,qa,clips,audio,build,scripts,final}` following the 4-Stage Pipeline: (1) organize full 3-Zone `script.md` + style-locked `bible.json` + `production_manifest.json`; (2) generate ALL FREE `Nano Banana 2.1` start/hook frames in parallel (`ingredients/`) + 7-Point Rich World Density QA permanently in `qa/` (never delete!); (3) PAUSE for user review & approval before spending paid video credits (unless user explicitly says approved); (4) Dual-Tab Parallel Flow Agent video waves (`x1` locked, `sXX_pYY`/`hook_pYY` renaming) with Word-by-Word 3-Beat single-take prompts, `gt(scene,0.35)` + 8-frame QA permanently in `qa/`, and broadcast `-16` to `-14 LUFS` / `-crf 21` master inside `final/`. THUMBNAIL LOCK: ALWAYS route YouTube Thumbnail requests to `ROUTE: VIDEO` and STRICTLY lock **`Nano Banana Pro`** (`16:9`, `x1`) EXCLUSIVELY for YouTube Thumbnails (saving `1920x1080` `<= 1.8 MB` JPG in `final/*Thumbnail*.jpg`, updating `production_manifest.json` `custom_thumbnail` with `image_model: \"NANO_BANANA_PRO\"` so the live Front Preview updates immediately, and switching Flow back to `Nano Banana 2.1` right after!)."
+      "GOOGLE FLOW MODE: Always instruct target agent to read `./FLOW_AGENTS.md`, `./VIRAL_SCRIPT_PLAYBOOK.md`, and `./GEMINI.md` first, obey the workspace's exact visual/audio/image-model lock, pause at Stage 3 before paid video credits, lock `Nano Banana Pro` exclusively for 16:9 YouTube Thumbnails (`ROUTE: VIDEO`), and NEVER drop or override user instructions."
     : motionHybridNote;
 
   const outputRule =
@@ -422,15 +534,15 @@ export async function enhancePromptWithEngineer({
       ? [
           "<router_contract>",
           "TARGET_TAB=AUTO_ROUTE",
-          "Line 1 MUST be plain text `ROUTE: ANALYZE` (script/hooks/URL audit/ideas/no-render) OR `ROUTE: VIDEO` (create/render/edit Reel/visuals/approve script).",
-          "Line 2+ MUST be ONLY the concise upgraded prompt (120-260 words unless user pasted a long script). Preserve all URLs, numbers & attached file paths verbatim. NEVER call tools, run commands, edit files, or ask questions.",
+          "Line 1 MUST be plain text `ROUTE: ANALYZE` (script/hooks/URL audit/ideas/no-render) OR `ROUTE: VIDEO` (create/render/thumbnail/edit visuals/approve script).",
+          "Line 2+ MUST be a sharp, intent-faithful execution brief (100-220 words): `[USER GOAL]`, `[MUST-DO CONSTRAINTS FROM USER]`, `[CHANNEL WORKFLOW ANCHOR]`. NEVER drop, soften, or contradict ANY user wish, URL, number, style request, or exclusion. NEVER call tools, edit files, or ask questions.",
           ...(flowContractNote ? [flowContractNote] : []),
           "</router_contract>",
         ].join("\n")
       : [
           "<router_contract>",
           `TARGET_TAB=${targetTab}`,
-          "Output ONLY the concise upgraded execution prompt (120-260 words unless user pasted a long script). Preserve all URLs, numbers & attached file paths verbatim. NEVER call tools, run commands, edit files, or ask questions.",
+          "Output ONLY a sharp, intent-faithful execution brief (100-220 words): `[USER GOAL]`, `[MUST-DO CONSTRAINTS FROM USER]`, `[CHANNEL WORKFLOW ANCHOR]`. NEVER drop, soften, or contradict ANY user wish, URL, number, style request, or exclusion. NEVER call tools, edit files, or ask questions.",
           ...(flowContractNote ? [flowContractNote] : []),
           "</router_contract>",
         ].join("\n");
@@ -441,16 +553,16 @@ export async function enhancePromptWithEngineer({
       : `${buildTrainingGuide()}\n\n---\n${outputRule}\n\n${userText}`;
     const args = ["--model", routerModel];
     if (cliId) args.push("--conversation", cliId);
-    args.push("--print-timeout", "45s", "--output-format", "stream-json", `--print=${instruction}`);
+    args.push("--print-timeout", "50s", "--output-format", "stream-json", `--print=${instruction}`);
     return args;
   };
 
   let run = await runRouterProcess({ args: buildArgs(existingCliId), cwd, env, engKey });
 
-  // Tier 2 Auto-Heal: if resuming an existing trajectory failed (and didn't time out), retry once on a fresh v2 session!
+  // Tier 2 Auto-Heal: if resuming an existing trajectory failed (and didn't time out), retry once on a fresh v3 session!
   if (!run.ok && existingCliId && !run.timedOut) {
     console.warn(
-      `[prompt-eng] Resumed session failed for ${engKey} (code=${run.code}) — auto-healing with fresh v2 session...`
+      `[prompt-eng] Resumed session failed for ${engKey} (code=${run.code}) — auto-healing with fresh ${PROMPT_ENGINEER_VERSION} session...`
     );
     run = await runRouterProcess({ args: buildArgs(null), cwd, env, engKey });
   }
@@ -476,33 +588,40 @@ export async function enhancePromptWithEngineer({
     }
 
     let routedTarget = isAnalyze ? "ANALYZE" : "VIDEO";
-    let upgradedBody = run.rawUpgraded;
+    let engineeredBrief = run.rawUpgraded;
     if (targetTab === "AUTO_ROUTE") {
       const parsed = parseAutoRouteOutput(run.rawUpgraded, userText);
       routedTarget = parsed.routedTarget;
-      upgradedBody = parsed.upgradedBody;
+      engineeredBrief = parsed.upgradedBody;
     }
 
-    // Safety guard: if the model accidentally echoed a tiny/refusal stub, fall back to original user text
-    if (!upgradedBody || upgradedBody.length < 15 || /^PROMPT_ENGINEER_READY\.?$/i.test(upgradedBody)) {
-      upgradedBody = userText;
+    // Safety guard: if the model echoed a tiny/refusal stub, keep clean userText directly
+    if (
+      !engineeredBrief ||
+      engineeredBrief.length < 15 ||
+      /^(PROMPT_ENGINEER_READY|FLOW_PROMPT_READY)\.?$/i.test(engineeredBrief)
+    ) {
+      engineeredBrief = "";
     }
+
+    // ZERO-LOSS GUARANTEE: Always keep user's exact verbatim request at highest priority on top!
+    const losslessBody = composeLosslessPrompt(userText, engineeredBrief);
 
     console.log(
-      `[prompt-eng] v2 Routed -> ${routedTarget} via ${engKey} (${userText.length} -> ${upgradedBody.length} chars, cli=${finalCliId})`
+      `[prompt-eng] ${PROMPT_ENGINEER_VERSION} Zero-Loss Routed -> ${routedTarget} via ${engKey} (${userText.length} -> ${losslessBody.length} chars, model=${routerModel}, cli=${finalCliId})`
     );
     if (typeof onEngineered === "function") {
       onEngineered({
         engConversationId: engKey,
         targetTab: routedTarget === "ANALYZE" ? "SCRIPT_ANALYZER" : "VIDEO_STUDIO",
         rawUserText: userText,
-        upgradedPrompt: `[ROUTE: ${routedTarget}]\n${upgradedBody}`,
+        upgradedPrompt: `[ROUTE: ${routedTarget}]\n${losslessBody}`,
       });
     }
     return {
       routedTarget,
-      prompt: prefix ? `${prefix}${upgradedBody}` : upgradedBody,
-      upgradedBody,
+      prompt: prefix ? `${prefix}${losslessBody}` : losslessBody,
+      upgradedBody: losslessBody,
       rawUserText: userText,
     };
   }

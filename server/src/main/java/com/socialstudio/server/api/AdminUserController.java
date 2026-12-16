@@ -393,7 +393,7 @@ public class AdminUserController {
             pe.setTitle(brand + " — Prompt Engineer");
             pe.setChatType("PROMPT_ENGINEER");
             pe.setExecutionMode("LOCAL");
-            pe.setModel("gemini-4-neon-low");
+            pe.setModel("gemini-4-neon-medium");
             pe.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
             conversationRepository.save(pe);
             syncNeeded = true;
@@ -810,7 +810,7 @@ public class AdminUserController {
             fp.setTitle(brand + " — Flow Prompt Studio");
             fp.setChatType("FLOW_PROMPT");
             fp.setExecutionMode(execMode);
-            fp.setModel("gemini-4-neon-low");
+            fp.setModel("gemini-4-neon-medium");
             fp.setWatchedVideoDir(watched);
             conversationRepository.save(fp);
             createdAny = true;
