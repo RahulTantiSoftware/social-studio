@@ -325,8 +325,8 @@ public class FlowConfigService {
         cfg.put("enabled", true);
         cfg.put("hybridMotion", true);
         cfg.put("imageOnly", imageOnlyFallback);
-        cfg.put("model", imageOnlyFallback ? "NANO_BANANA_2_1_IMAGE_ONLY" : model);
-        cfg.put("modelLabel", imageOnlyFallback ? "Nano Banana 2.1 (Free Image Fallback)" : labelForModel(model));
+        cfg.put("model", imageOnlyFallback ? "NANO_BANANA_3_IMAGE_ONLY" : model);
+        cfg.put("modelLabel", imageOnlyFallback ? "Nano Banana 3 (Free Image Mode)" : labelForModel(model));
         cfg.put("flowUiLabel", uiLabelForModel(model));
         cfg.put("audioMode", AUDIO_ELEVENLABS_VO);
         cfg.put("generationMode", generationMode);

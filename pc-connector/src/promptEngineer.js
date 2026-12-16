@@ -408,6 +408,8 @@ export async function enhancePromptWithEngineer({
             `When ROUTE: VIDEO, preserve the workspace's exact Option A Vox Editorial Motion style (HyperFrames + GSAP + ElevenLabs Pure Devanagari voiceover) AND seamlessly weave in ${minC}-${maxC} short Google Flow ${mLabel} ${gMode} cinematic video clips according to video duration (~30-45s -> 1-2 clips, ~45-75s -> 2-4 clips, 75s+ -> 3-${maxC} clips). Strip Flow clip speech so ElevenLabs narration stays 100% pure, and never delete ingredients/, qa/, clips/, or audio/.`
           );
         })()
+      : !isFlow
+      ? "MOTION STUDIO GOOGLE FLOW IMAGE-ONLY LOCK: Use Google Flow strictly in FREE `Image` mode with **`Nano Banana 3` ALWAYS** (`x1`, `0` credits) for character sheets, backgrounds, and editorial stills — NEVER request or generate Google Flow Video clips (`Veo` / `Omni`) in Motion Studio! Animate the `Nano Banana 3` images smoothly in HyperFrames/Remotion."
       : "";
 
   const flowContractNote = isFlow

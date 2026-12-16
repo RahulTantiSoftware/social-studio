@@ -69,18 +69,18 @@ public class DataInitializer implements CommandLineRunner {
             seedMetaReviewerAccount();
         }
 
-        seedBrainoraMotionHybridFlowDefault();
+        lockBrainoraMotionToImageOnly();
     }
 
-    private void seedBrainoraMotionHybridFlowDefault() {
+    private void lockBrainoraMotionToImageOnly() {
         userRepository.findByUsernameIgnoreCase("sandeep").ifPresent(sandeep -> {
-            if (sandeep.getMotionFlowEnabledRaw() == null) {
-                sandeep.setMotionFlowEnabled(true);
-                sandeep.setMotionFlowModel("OMNI_1_2_FLASH");
-                sandeep.setMotionFlowGenerationMode("TEXT_TO_VIDEO");
-                sandeep.setMotionFlowMaxClips(5);
+            if (sandeep.getMotionFlowEnabledRaw() == null
+                    || (sandeep.isMotionFlowEnabled()
+                        && "OMNI_1_2_FLASH".equalsIgnoreCase(sandeep.getMotionFlowModel())
+                        && "TEXT_TO_VIDEO".equalsIgnoreCase(sandeep.getMotionFlowGenerationMode()))) {
+                sandeep.setMotionFlowEnabled(false);
                 userRepository.save(sandeep);
-                log.info("Enabled Motion Hybrid Google Flow (Omni 1.2 Flash, TEXT_TO_VIDEO, 1-5 clips) for @{}", sandeep.getUsername());
+                log.info("Locked @{} Motion Chat to FREE Google Flow Image-Only mode (Nano Banana 3, zero paid Flow video clips)", sandeep.getUsername());
             }
         });
     }

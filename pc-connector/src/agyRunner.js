@@ -166,10 +166,10 @@ function buildChildEnv({
     env.SOCIAL_STUDIO_FLOW_SESSION_TOKEN = flowSessionToken;
     env.SOCIAL_STUDIO_FLOW_IMAGE_ONLY = strictImageOnly ? "true" : "false";
     env.SOCIAL_STUDIO_FLOW_MODEL = strictImageOnly
-      ? "NANO_BANANA_2_1_IMAGE_ONLY"
+      ? "NANO_BANANA_3_IMAGE_ONLY"
       : String(flowConfig.model || "VEO_3_1_LITE");
     env.SOCIAL_STUDIO_FLOW_MODEL_LABEL = strictImageOnly
-      ? "Nano Banana 2.1 (Free Image Fallback)"
+      ? "Nano Banana 3 (Free Image Mode)"
       : String(flowConfig.modelLabel || "Veo 3.1-Lite");
     env.SOCIAL_STUDIO_FLOW_AUDIO_MODE = String(flowConfig.audioMode || "ELEVENLABS_VO");
     env.SOCIAL_STUDIO_FLOW_GEN_MODE = strictImageOnly
@@ -353,7 +353,7 @@ export function buildProductionAgentsMd({ brand, username, contentNiche, targetD
     "  - Disk-lock `script.md` organized cleanly as `Scene 01..N` -> `Part X.Y` (matching the Studio UI Scene -> Part hierarchy), lock `bible.json` (visual theme, palette, typography, recurring characters/icons/backgrounds), and write **`production_manifest.json`** with `\"studio_scope\": \"MOTION\"`, `title_hi`, `story_slug`, `format` (`9:16 (1080x1920, 30fps)` or `16:9 (1920x1080, 30fps)`), `total_scenes_planned`, `total_parts_planned`, `characters`, `environments`, `scenes`, and `parts`.",
     "- **STAGE 2 — Visual Style Sheets, Scene Preview Stills & QA Contact Sheets (`0` Credits — HARD BAN ON SVG STICK FIGURES!)**:",
     "  - Generate genuine AI-illustrated character/style/environment sheets (`ingredients/char_*.png`/`*.jpg`, `ingredients/env_*.jpg`) using `image-generator` in small waves of 1–2 (avoiding HTTP 503 capacity errors) and clean scene preview stills (`ingredients/sXX_pYY_start.jpg`), stitch contact sheets into `qa/qa_characters_env.jpg` & `qa/qa_sXX_starts.jpg`, and update `production_manifest.json` so the creator immediately sees visual previews inside the **Sheets**, **QA**, and **Drive Folder** viewer.",
-    "  - **HARD ZERO-STICK-FIGURE BAN & GOOGLE FLOW WEB IMAGE FALLBACK:** NEVER hand-code human characters as crude React/SVG `<circle>`/`<rect>`/`<path>` stick figures or puppets — even when asked for animated characters, ALWAYS animate genuine AI-generated PNG cutouts in Remotion (breathing, sway, spring pop-in, zoom, glow, floating tool/badge motion). If `image-generator` hits temporary HTTP 503, pause 20–30s and retry sequentially (1–2 at a time). If `image-generator` is **still unavailable after retries**, STOP cleanly before rendering and **ask the creator if they want to generate the missing images using Google Flow Web (`flow.google.com`, Image mode with `Nano Banana 2.1` — `0` credits)** instead; once confirmed, use `flow-browser` MCP in **Image mode ONLY** (NEVER paid Veo video) to generate & save the missing images into `ingredients/` and continue!",
+    "  - **HARD ZERO-STICK-FIGURE BAN & GOOGLE FLOW `Nano Banana 3` IMAGE-ONLY MODE:** NEVER hand-code human characters as crude React/SVG `<circle>`/`<rect>`/`<path>` stick figures or puppets — even when asked for animated characters, ALWAYS animate genuine AI-generated PNG cutouts/stills in HyperFrames/Remotion (Ken Burns, breathing, sway, spring pop-in, zoom, glow). Use `flow-browser` MCP at `https://flow.google.com/` strictly in **FREE Image mode (`Image` | `Nano Banana 3` ALWAYS | `x1` | `0` credits — NEVER paid Video/Veo/Omni!)** or `image-generator` (1–2 at a time) to generate crisp character sheets & scene stills directly into `ingredients/`!",
     "- **STAGE 3 — Review Gate (Pause When Requested or Long-Form)**:",
     "  - If the creator asked for previews first / step-by-step approval, or for multi-scene long-form Motion projects (`> 2 min` without explicit direct-render instruction), PAUSE after Stage 2 previews & QA sheets so the creator can inspect & click **Approve Sheets** before spending ElevenLabs TTS credits. For standard direct-render Reels/Shorts, mark Stage 3 approved and proceed straight to Stage 4 while still preserving all `ingredients/` & `qa/` previews!",
     "- **STAGE 4 — Reusable Voiceover, Word-Synced Motion Render, Broadcast Master & 12-Frame QA**:",
@@ -2044,8 +2044,8 @@ export async function runAgyTurn({
       ? {
           enabled: true,
           imageOnly: true,
-          model: "NANO_BANANA_2_1_IMAGE_ONLY",
-          modelLabel: "Nano Banana 2.1 (Free Image Fallback)",
+          model: "NANO_BANANA_3_IMAGE_ONLY",
+          modelLabel: "Nano Banana 3 (Free Image Mode)",
           audioMode: "ELEVENLABS_VO",
           generationMode: "IMAGE_ONLY",
           creditsPerScene: 0,
@@ -2072,9 +2072,10 @@ export async function runAgyTurn({
 
   if (motionImageFallbackEnabled) {
     const flowImgHint =
-      "\n\n[FREE GOOGLE FLOW IMAGE FALLBACK BRIDGE ACTIVE (0 CREDITS — IMAGE MODE ONLY)]: " +
-      "Your `flow-browser` MCP bridge is live and gated to `https://flow.google.com/` strictly for FREE Image generation (`Image` mode + `Nano Banana 2.1`, `x1`, 0 credits) ONLY if built-in `image-generator` fails with persistent HTTP 503 AND the creator approves Flow Web fallback. NEVER trigger paid Video/Veo (hard-blocked with HTTP 403). " +
-      "After downloading each generated image in Chrome, move it cleanly into your workspace via `POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/collect-image` (or `/api/flow/collect-images-batch`) with header `X-Flow-Session: $SOCIAL_STUDIO_FLOW_SESSION_TOKEN` and JSON `{\"targetPath\":\"motion_studio/<slug>/ingredients/<filename>.png\"}` (and check `GET $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/health` if needed).";
+      "\n\n[FREE GOOGLE FLOW IMAGE-ONLY BRIDGE ACTIVE (0 CREDITS — IMAGE MODE WITH NANO BANANA 3 ALWAYS, ZERO VIDEO!)]: " +
+      "Your `flow-browser` MCP bridge is live and gated to `https://flow.google.com/` strictly for FREE **Image** generation (`Image` mode | **`Nano Banana 3` ALWAYS** | `x1` | `0` credits — NEVER `Nano Banana 2.1` and NEVER Video/Veo/Omni, which is hard-blocked with HTTP 403!). " +
+      "Use `Nano Banana 3` images for editorial scene stills, character cutouts, and backgrounds animated smoothly in HyperFrames/Remotion. " +
+      "After downloading each generated image in Chrome, move it cleanly into your workspace via `POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/collect-image` (or `/api/flow/collect-images-batch`) with header `X-Flow-Session: $SOCIAL_STUDIO_FLOW_SESSION_TOKEN` and JSON `{\"targetPath\":\"motion_studio/<slug>/ingredients/<filename>.png\"}` (check `GET $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/health` if needed).";
     effectivePrompt = `${effectivePrompt}${flowImgHint}`;
   }
 

@@ -154,8 +154,8 @@ export function registerFlowTurnBudget(
     enabled: Boolean(enabled),
     imageOnly: strictImageOnly,
     hybridMotion: isHybridMotion,
-    model: strictImageOnly ? "NANO_BANANA_2_1_IMAGE_ONLY" : String(model || "VEO_3_1_LITE").toUpperCase(),
-    modelLabel: strictImageOnly ? "Nano Banana 2.1 (Free Image Fallback)" : String(modelLabel || "Veo 3.1-Lite"),
+    model: strictImageOnly ? "NANO_BANANA_3_IMAGE_ONLY" : String(model || "VEO_3_1_LITE").toUpperCase(),
+    modelLabel: strictImageOnly ? "Nano Banana 3 (Free Image Mode)" : String(modelLabel || "Veo 3.1-Lite"),
     audioMode: String(audioMode || "ELEVENLABS_VO").toUpperCase(),
     generationMode: strictImageOnly ? "IMAGE_ONLY" : String(generationMode || "IMAGE_TO_VIDEO").toUpperCase(),
     creditsPerScene: safeCreditsPerScene,
@@ -681,7 +681,7 @@ export function evaluateFlowSceneGate(budget) {
       status: 403,
       code: "FLOW_IMAGE_ONLY_MODE",
       message:
-        "This Motion Studio session only allows FREE Google Flow Image mode (Nano Banana 2.1, 0 credits). Paid Veo/video generation is blocked.",
+        "This Motion Studio session only allows FREE Google Flow Image mode (Nano Banana 3, 0 credits). Paid Video/Veo/Omni generation is blocked.",
     };
   }
   if (!budget.unlimited) {
