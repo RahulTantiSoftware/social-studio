@@ -234,3 +234,69 @@ test("Motion Hybrid Flow budget enforces Omni 1.2 Flash Text-to-Video and strict
     clearFlowTurnBudget(token);
   }
 });
+
+test("buildFlowProgressSnapshot groups top-level manifest.parts[] and populates spoken_hi script lines under scenes", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ss-flow-flat-parts-"));
+  try {
+    const proj = path.join(tmpRoot, "google_flow", "2026-12_ch8_demo");
+    fs.mkdirSync(path.join(proj, "ingredients"), { recursive: true });
+    fs.writeFileSync(path.join(proj, "ingredients", "hook_p01_start.jpg"), "fakejpg");
+    fs.writeFileSync(
+      path.join(proj, "production_manifest.json"),
+      JSON.stringify({
+        studio_scope: "GOOGLE_FLOW",
+        story_slug: "2026-12_ch8_demo",
+        title_hi: "Trigonometry Ch 8",
+        total_scenes_planned: 2,
+        total_parts_planned: 3,
+        scenes: [
+          { scene_id: "hook", title: "Hook", parts_count: 1 },
+          { scene_id: "scene_01", title: "Scene 01", parts_count: 2 },
+        ],
+        parts: [
+          {
+            id: "hook_p01",
+            section: "Hook",
+            part: "H.1",
+            time_range: "0:00–0:08",
+            pillar: "FLOW_STORY | FAST",
+            spoken_hi: "माउंट एवरेस्ट कैसे नापा गया?",
+            start_frame: "ingredients/hook_p01_start.jpg",
+            status: "pending",
+          },
+          {
+            id: "s01_p01",
+            section: "Scene 01",
+            part: "1.1",
+            time_range: "0:08–0:16",
+            pillar: "FLOW_STORY | LITE",
+            spoken_hi: "तब न कोई सैटेलाइट था।",
+            status: "pending",
+          },
+          {
+            id: "s01_p02",
+            section: "Scene 01",
+            part: "1.2",
+            time_range: "0:16–0:24",
+            pillar: "TELEMETRY_CUTIN",
+            spoken_hi: "इसी जादू का नाम है ट्रिग्नोमेट्री।",
+            status: "pending",
+          },
+        ],
+      })
+    );
+
+    const snap = buildFlowProgressSnapshot(tmpRoot, { studioScope: "FLOW" });
+    assert.ok(snap);
+    assert.equal(snap.scenes.length, 2);
+    assert.equal(snap.scenes[0].sceneNumber, 0);
+    assert.equal(snap.scenes[0].parts.length, 1);
+    assert.equal(snap.scenes[0].parts[0].spokenHindi, "माउंट एवरेस्ट कैसे नापा गया?");
+    assert.equal(snap.scenes[0].parts[0].tag, "FLOW_STORY | FAST");
+    assert.equal(snap.scenes[1].sceneNumber, 1);
+    assert.equal(snap.scenes[1].parts.length, 2);
+    assert.equal(snap.scenes[1].parts[1].spokenHindi, "इसी जादू का नाम है ट्रिग्नोमेट्री।");
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

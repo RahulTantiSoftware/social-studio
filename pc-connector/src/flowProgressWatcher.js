@@ -112,7 +112,8 @@ function parsePartNums(partKey, fallbackScene, fallbackPart) {
 }
 
 /**
- * Normalizes both top-level `manifest.scenes` and `manifest.zones.{instant_0_00_viral_hook, main_documentary}` schemas.
+ * Normalizes top-level `manifest.scenes`, `manifest.zones.{instant_0_00_viral_hook, main_documentary}`,
+ * AND flat top-level `manifest.parts[]` (grouping parts into their matching scenes automatically).
  */
 function extractManifestSceneEntries(manifest) {
   const entries = [];
@@ -132,13 +133,88 @@ function extractManifestSceneEntries(manifest) {
     rawScenes.forEach((sc, idx) => {
       if (!sc || typeof sc !== "object") return;
       const key = sc.scene_key || sc.scene_id || `scene_${String(idx + 1).padStart(2, "0")}`;
-      entries.push([key, sc]);
+      const isHookKey = /^hook/i.test(String(key)) || /^hook\b/i.test(String(sc.title || ""));
+      const normalizedSc = isHookKey && sc.scene_number === undefined
+        ? { ...sc, scene_number: 0 }
+        : { ...sc };
+      entries.push([key, normalizedSc]);
     });
   } else if (rawScenes && typeof rawScenes === "object") {
     for (const [key, sc] of Object.entries(rawScenes)) {
-      if (sc && typeof sc === "object") entries.push([key, sc]);
+      if (!sc || typeof sc !== "object") continue;
+      const isHookKey = /^hook/i.test(String(key)) || /^hook\b/i.test(String(sc.title || ""));
+      const normalizedSc = isHookKey && sc.scene_number === undefined
+        ? { ...sc, scene_number: 0 }
+        : { ...sc };
+      entries.push([key, normalizedSc]);
     }
   }
+
+  // Group top-level `manifest.parts` (Array or Object) into scenes when scenes don't already embed nested `parts`
+  const topPartsRaw = manifest?.parts;
+  const topPartsList = Array.isArray(topPartsRaw)
+    ? topPartsRaw
+    : topPartsRaw && typeof topPartsRaw === "object"
+    ? Object.entries(topPartsRaw).map(([k, v]) => (v && typeof v === "object" ? { part_key: k, ...v } : null)).filter(Boolean)
+    : [];
+
+  if (topPartsList.length > 0) {
+    const hasNestedParts = entries.some(([, sc]) => {
+      const rp = sc?.parts;
+      return Array.isArray(rp) ? rp.length > 0 : Boolean(rp && typeof rp === "object" && Object.keys(rp).length > 0);
+    });
+    if (!hasNestedParts) {
+      const sceneByNum = new Map();
+      entries.forEach(([key, sc], idx) => {
+        const numMatch = String(key).match(/(\d+)/);
+        const sNum =
+          sc.scene_number !== undefined
+            ? Number(sc.scene_number)
+            : /^hook/i.test(String(key))
+            ? 0
+            : numMatch
+            ? Number.parseInt(numMatch[1], 10)
+            : idx + 1;
+        sc.scene_number = sNum;
+        if (!Array.isArray(sc.parts)) sc.parts = [];
+        sceneByNum.set(sNum, sc);
+      });
+
+      const resolvePartSceneNum = (p) => {
+        if (p.scene_number !== undefined && p.scene_number !== null) return Number(p.scene_number);
+        const keyHint = String(p.id || p.part_key || p.clip_id || p.part_id || "");
+        const secHint = String(p.section || p.scene_id || p.scene || "");
+        const partHint = String(p.part || "");
+        if (/^hook/i.test(keyHint) || /^hook/i.test(secHint) || /^h\.\d+/i.test(partHint)) return 0;
+        const mKey = keyHint.match(/s(\d+)[_\-. ]*p(\d+)/i);
+        if (mKey) return Number.parseInt(mKey[1], 10);
+        const mSec = secHint.match(/(\d+)/);
+        if (mSec) return Number.parseInt(mSec[1], 10);
+        const mPart = partHint.match(/^(\d+)\.(\d+)/);
+        if (mPart) return Number.parseInt(mPart[1], 10);
+        return 1;
+      };
+
+      for (const p of topPartsList) {
+        if (!p || typeof p !== "object") continue;
+        const sNum = resolvePartSceneNum(p);
+        let targetScene = sceneByNum.get(sNum);
+        if (!targetScene) {
+          const newKey = sNum === 0 ? "scene_00_hook" : `scene_${String(sNum).padStart(2, "0")}`;
+          targetScene = {
+            scene_number: sNum,
+            title: String(p.section || (sNum === 0 ? "Hook" : `Scene ${String(sNum).padStart(2, "0")}`)),
+            parts: [],
+          };
+          sceneByNum.set(sNum, targetScene);
+          entries.push([newKey, targetScene]);
+        }
+        targetScene.parts.push(p);
+      }
+      entries.sort((a, b) => Number(a[1]?.scene_number ?? 999) - Number(b[1]?.scene_number ?? 999));
+    }
+  }
+
   return entries;
 }
 
@@ -671,6 +747,7 @@ export function buildFlowProgressSnapshot(
     const raw = String(rawModel || "").trim();
     const combined = `${raw} ${fallbackPath}`.toLowerCase();
     if (/nano[\s_-]*banana[\s_-]*pro|nb[\s_-]*pro/i.test(combined)) return "Nano Banana Pro";
+    if (/nano[\s_-]*banana[\s_-]*3|nb3/i.test(combined)) return "Nano Banana 3";
     if (/nano[\s_-]*banana[\s_-]*2[._-]?1|nb21/i.test(combined)) return "Nano Banana 2.1";
     if (/nano[\s_-]*banana[\s_-]*lite/i.test(combined)) return "Nano Banana Lite";
     return raw || "";
@@ -794,13 +871,15 @@ export function buildFlowProgressSnapshot(
     const numMatch = String(sceneKey).match(/(\d+)/);
     const sceneNumber = sc?.scene_number !== undefined
       ? Number(sc.scene_number)
+      : /^hook/i.test(String(sceneKey))
+      ? 0
       : numMatch
       ? Number.parseInt(numMatch[1], 10)
       : sIdx + 1;
     const rawParts = sc?.parts;
     const partEntries = Array.isArray(rawParts)
       ? rawParts.map((p, pIdx) => [
-          p.part_key || p.clip_id || p.part_id || `s${String(sceneNumber).padStart(2, "0")}_p${String(pIdx + 1).padStart(2, "0")}`,
+          p.part_key || p.clip_id || p.part_id || p.id || (sceneNumber === 0 ? `hook_p${String(pIdx + 1).padStart(2, "0")}` : `s${String(sceneNumber).padStart(2, "0")}_p${String(pIdx + 1).padStart(2, "0")}`),
           p,
         ])
       : rawParts && typeof rawParts === "object"
@@ -856,13 +935,25 @@ export function buildFlowProgressSnapshot(
         partKey,
         sceneNumber: nums.sceneNumber,
         partNumber: nums.partNumber,
-        label: String(p?.part_id || `Part ${nums.sceneNumber}.${nums.partNumber}`),
+        label: String(p?.part_id || (p?.part ? `Part ${p.part}` : nums.sceneNumber === 0 ? `Hook H.${nums.partNumber}` : `Part ${nums.sceneNumber}.${nums.partNumber}`)),
         timeRange,
         type: rawType,
         speakerKind: isDialogue ? "DIALOGUE" : "NARRATOR",
         speakerName,
-        tag: String(p?.tag || p?.beat_tag || p?.beat_type || ""),
-        spokenHindi: String(p?.spoken_hindi || p?.vo_hi || p?.script || ""),
+        tag: String(p?.tag || p?.beat_tag || p?.beat_type || p?.pillar || ""),
+        spokenHindi: String(
+          p?.spoken_hindi ||
+            p?.spoken_hi ||
+            p?.vo_hi ||
+            p?.dialogue_hi ||
+            p?.narration_hi ||
+            p?.voiceover_hi ||
+            p?.script_line ||
+            p?.script ||
+            p?.dialogue ||
+            p?.narration ||
+            ""
+        ),
         status: partStatus,
         activeStage,
         cameraAngle: String(p?.camera_angle || p?.camera_shot || ""),
@@ -894,7 +985,7 @@ export function buildFlowProgressSnapshot(
     const qaStartsRelPath = qaStartsInfo ? toRelNoStat(qaStartsInfo.absPath) : "";
     const startFramesReadyInScene = parts.filter((pt) => Boolean(pt.startFrameRelPath)).length;
 
-    const totalSceneParts = Math.max(parts.length, Number(sc?.total_scene_parts || 0));
+    const totalSceneParts = Math.max(parts.length, Number(sc?.total_scene_parts || sc?.parts_count || 0));
     const sceneStatus =
       totalSceneParts > 0 && sceneDone >= totalSceneParts
         ? "done"
