@@ -70,8 +70,23 @@ class SocialAdminOAuthIntegrationTest {
                 .andReturn();
 
         String authUrl = extract(AUTH_URL_PATTERN, startRes.getResponse().getContentAsString());
+        assertThat(authUrl)
+                .doesNotContain("include_granted_scopes")
+                .doesNotContain("drive.file");
         String signedState = extractQueryParam(authUrl, "state");
         assertThat(signedState).isNotBlank();
+
+        // Google Drive OAuth URL must also isolate drive scopes (never merge youtube scopes via include_granted_scopes)
+        MvcResult driveStartRes = mockMvc.perform(get("/api/oauth/google_drive/start")
+                        .param("scope", "FLOW")
+                        .param("userId", creatorAId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String driveAuthUrl = extract(AUTH_URL_PATTERN, driveStartRes.getResponse().getContentAsString());
+        assertThat(driveAuthUrl)
+                .doesNotContain("include_granted_scopes")
+                .doesNotContain("youtube");
 
         var parsed = socialOAuthService.verifySignedState(signedState).orElseThrow();
         assertThat(parsed.userId()).isEqualTo(creatorAId);

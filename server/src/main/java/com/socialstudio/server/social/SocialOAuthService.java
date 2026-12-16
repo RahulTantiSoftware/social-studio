@@ -219,7 +219,6 @@ public class SocialOAuthService {
                     + "&response_type=code"
                     + "&scope=" + enc("https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly")
                     + "&access_type=offline"
-                    + "&include_granted_scopes=true"
                     + "&prompt=consent"
                     + "&state=" + enc(state);
             case GOOGLE_DRIVE -> "https://accounts.google.com/o/oauth2/v2/auth"
@@ -228,7 +227,6 @@ public class SocialOAuthService {
                     + "&response_type=code"
                     + "&scope=" + enc("https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email")
                     + "&access_type=offline"
-                    + "&include_granted_scopes=true"
                     + "&prompt=consent"
                     + "&state=" + enc(state);
             case INSTAGRAM -> isDirectInstagramLoginConfigured()
