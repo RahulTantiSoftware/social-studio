@@ -182,6 +182,35 @@ export function TeamPanel({
     }
   }
 
+  async function toggleMotionHybridFlow(u: UserDto) {
+    const nextEnabled = !Boolean(u.motionFlowEnabled);
+    setUpdatingSubId(u.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminUsersApi.update(u.id, {
+        motionFlowEnabled: nextEnabled,
+        ...(nextEnabled
+          ? {
+              motionFlowModel: u.motionFlowModel || "OMNI_1_2_FLASH",
+              motionFlowGenerationMode: u.motionFlowGenerationMode || "TEXT_TO_VIDEO",
+              motionFlowMaxClips: u.motionFlowMaxClips || 5,
+            }
+          : {}),
+      });
+      setNotice(
+        nextEnabled
+          ? `Enabled Hybrid Google Flow inside Motion Chat for @${u.username} (Omni 1.2 Flash • Text-to-Video • 1–5 clips).`
+          : `Disabled Hybrid Google Flow in Motion Chat for @${u.username}.`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update Motion Hybrid Flow");
+    } finally {
+      setUpdatingSubId(null);
+    }
+  }
+
   async function trainFlowStudioForUser(u: UserDto) {
     setUpdatingSubId(u.id);
     setError(null);
@@ -1134,6 +1163,34 @@ export function TeamPanel({
                         {u.flowStudioEnabled ? "Lock Flow" : "Enable Flow"}
                       </button>
                     )}
+                  </div>
+                </div>
+
+                {/* Motion Chat Hybrid Google Flow (1-5 Omni 1.2 Flash Text-to-Video B-Roll Clips) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-2 text-[11px]">
+                  <span className="min-w-0 flex-1 text-zinc-400">
+                    Motion Chat Flow Clips:{" "}
+                    <strong className={u.motionFlowEnabled ? "text-sky-300" : "text-zinc-500"}>
+                      {u.motionFlowEnabled
+                        ? `On (${u.motionFlowModel === "OMNI_1_2_FLASH" ? "Omni 1.2 Flash" : u.motionFlowModel || "Omni 1.2 Flash"} • ${
+                            u.motionFlowGenerationMode === "TEXT_TO_VIDEO" ? "T2V" : u.motionFlowGenerationMode || "T2V"
+                          } • 1–${u.motionFlowMaxClips || 5} clips)`
+                        : "Off (Pure Motion Graphics)"}
+                    </strong>
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={updatingSubId === u.id}
+                      onClick={() => toggleMotionHybridFlow(u)}
+                      className={`whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition disabled:opacity-50 ${
+                        u.motionFlowEnabled
+                          ? "border border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
+                          : "bg-sky-600/90 text-white hover:bg-sky-500"
+                      }`}
+                    >
+                      {u.motionFlowEnabled ? "Disable Motion Flow" : "Enable Motion Flow"}
+                    </button>
                   </div>
                 </div>
 

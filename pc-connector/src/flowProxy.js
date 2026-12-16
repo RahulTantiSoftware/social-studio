@@ -118,6 +118,7 @@ export function registerFlowTurnBudget(
   {
     enabled = false,
     imageOnly = false,
+    hybridMotion = false,
     model = "VEO_3_1_LITE",
     modelLabel = "Veo 3.1-Lite",
     audioMode = "ELEVENLABS_VO",
@@ -134,19 +135,25 @@ export function registerFlowTurnBudget(
   if (!token) return;
   const turnSlug = String(token).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "turn";
   const strictImageOnly = Boolean(imageOnly);
+  const isHybridMotion = Boolean(!strictImageOnly && hybridMotion);
   const safeCreditsPerScene = strictImageOnly ? 0 : Math.max(50, Number(creditsPerScene) || 500);
   const safeRemainingCredits = Math.max(0, Number(remainingCredits) || 0);
   const isUnlimited = Boolean(unlimited);
   const requestedMaxScenes = Math.max(0, Number(maxScenes) || 0);
-  // Lift legacy 20-scene per-turn clamp for 20–25 min long-form stories while ALWAYS enforcing exact real credit balance!
+  // Lift legacy 20-scene per-turn clamp for long-form Flow stories, while strictly honoring 1-N clip caps for Hybrid Motion!
   const effectiveMaxScenes = strictImageOnly
     ? 0
+    : isHybridMotion && requestedMaxScenes > 0
+    ? (isUnlimited
+        ? requestedMaxScenes
+        : Math.min(requestedMaxScenes, Math.floor(safeRemainingCredits / Math.max(1, safeCreditsPerScene))))
     : isUnlimited
     ? Math.max(requestedMaxScenes, LONG_FORM_MAX_SCENES_PER_TURN)
     : Math.min(LONG_FORM_MAX_SCENES_PER_TURN, Math.floor(safeRemainingCredits / Math.max(1, safeCreditsPerScene)));
   flowTurnBudgets.set(token, {
     enabled: Boolean(enabled),
     imageOnly: strictImageOnly,
+    hybridMotion: isHybridMotion,
     model: strictImageOnly ? "NANO_BANANA_2_1_IMAGE_ONLY" : String(model || "VEO_3_1_LITE").toUpperCase(),
     modelLabel: strictImageOnly ? "Nano Banana 2.1 (Free Image Fallback)" : String(modelLabel || "Veo 3.1-Lite"),
     audioMode: String(audioMode || "ELEVENLABS_VO").toUpperCase(),
@@ -818,6 +825,7 @@ export function startFlowProxy({
           cdpGateActive: Boolean(gate),
           config: {
             imageOnly: Boolean(budget.imageOnly),
+            hybridMotion: Boolean(budget.hybridMotion),
             model: budget.model,
             modelLabel: budget.modelLabel,
             audioMode: budget.audioMode,

@@ -60,7 +60,11 @@ public class AdminUserController {
             Integer dailyVideoLimit,
             Integer maxVideoMinutes,
             Boolean resetElevenLabsCredits,
-            Boolean flowStudioEnabled
+            Boolean flowStudioEnabled,
+            Boolean motionFlowEnabled,
+            String motionFlowModel,
+            String motionFlowGenerationMode,
+            Integer motionFlowMaxClips
     ) {}
 
     public record TransferFlowStudioRequest(
@@ -221,6 +225,18 @@ public class AdminUserController {
             boolean wasEnabled = user.isFlowStudioEnabled();
             user.setFlowStudioEnabled(request.flowStudioEnabled());
             newlyEnabledFlow = !wasEnabled && Boolean.TRUE.equals(request.flowStudioEnabled());
+        }
+        if (request.motionFlowEnabled() != null) {
+            user.setMotionFlowEnabled(request.motionFlowEnabled());
+        }
+        if (request.motionFlowModel() != null && !request.motionFlowModel().isBlank()) {
+            user.setMotionFlowModel(com.socialstudio.server.billing.FlowConfigService.normalizeModel(request.motionFlowModel()));
+        }
+        if (request.motionFlowGenerationMode() != null && !request.motionFlowGenerationMode().isBlank()) {
+            user.setMotionFlowGenerationMode(com.socialstudio.server.billing.FlowConfigService.normalizeGenerationMode(request.motionFlowGenerationMode()));
+        }
+        if (request.motionFlowMaxClips() != null) {
+            user.setMotionFlowMaxClips(request.motionFlowMaxClips());
         }
         User saved = userRepository.save(user);
         if (newlyEnabledFlow) {

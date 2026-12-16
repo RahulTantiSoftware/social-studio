@@ -200,3 +200,37 @@ test("Flow imageOnly fallback mode enforces 0 video credits and hard-blocks paid
     clearFlowTurnBudget(token);
   }
 });
+
+test("Motion Hybrid Flow budget enforces Omni 1.2 Flash Text-to-Video and strict 1-5 clip limit even for unlimited/admin", () => {
+  const token = "test-motion-hybrid-flow-token";
+  try {
+    registerFlowTurnBudget(token, {
+      enabled: true,
+      imageOnly: false,
+      hybridMotion: true,
+      model: "OMNI_1_2_FLASH",
+      modelLabel: "Omni 1.2 Flash",
+      generationMode: "TEXT_TO_VIDEO",
+      creditsPerScene: 750,
+      remainingCredits: 100000,
+      unlimited: true,
+      maxScenes: 5,
+      cwd: process.cwd(),
+    });
+    const budget = getFlowTurnStatus(token);
+    assert.ok(budget);
+    assert.equal(budget.hybridMotion, true);
+    assert.equal(budget.model, "OMNI_1_2_FLASH");
+    assert.equal(budget.generationMode, "TEXT_TO_VIDEO");
+    assert.equal(budget.maxScenes, 5);
+
+    assert.equal(evaluateFlowSceneGate(budget).allowed, true);
+    budget.scenesGenerated = 5;
+    const capGate = evaluateFlowSceneGate(budget);
+    assert.equal(capGate.allowed, false);
+    assert.equal(capGate.status, 429);
+    assert.equal(capGate.code, "FLOW_TURN_SCENE_LIMIT");
+  } finally {
+    clearFlowTurnBudget(token);
+  }
+});

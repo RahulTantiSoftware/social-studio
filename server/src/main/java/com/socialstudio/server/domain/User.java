@@ -149,7 +149,7 @@ public class User {
     @Column
     private Boolean flowStudioEnabled = false;
 
-    /** Selected Google Flow video model: VEO_3_1_LITE (default), OMNI_1_1, or OMNI_1_2. */
+    /** Selected Google Flow video model: VEO_3_1_LITE (default), OMNI_1_1, OMNI_1_2, or OMNI_1_2_FLASH. */
     @Column(length = 32)
     private String flowModel = "VEO_3_1_LITE";
 
@@ -157,9 +157,22 @@ public class User {
     @Column(length = 24)
     private String flowAudioMode = "ELEVENLABS_VO";
 
-    /** Selected Google Flow generation mode: IMAGE_TO_VIDEO (default high quality) or INGREDIENTS_TO_VIDEO. */
+    /** Selected Google Flow generation mode: IMAGE_TO_VIDEO (default), TEXT_TO_VIDEO, or INGREDIENTS_TO_VIDEO. */
     @Column(length = 32)
     private String flowGenerationMode = "IMAGE_TO_VIDEO";
+
+    /** Per-user Motion Studio hybrid Google Flow B-roll gate (1-5 clips blended into Motion Studio videos). */
+    @Column
+    private Boolean motionFlowEnabled;
+
+    @Column(length = 32)
+    private String motionFlowModel = "OMNI_1_2_FLASH";
+
+    @Column(length = 32)
+    private String motionFlowGenerationMode = "TEXT_TO_VIDEO";
+
+    @Column
+    private Integer motionFlowMaxClips = 5;
 
     @Column
     private Long flowScenesGenerated = 0L;
@@ -447,10 +460,70 @@ public class User {
     }
 
     public String getFlowGenerationMode() {
-        return "INGREDIENTS_TO_VIDEO".equalsIgnoreCase(flowGenerationMode) ? "INGREDIENTS_TO_VIDEO" : "IMAGE_TO_VIDEO";
+        if ("INGREDIENTS_TO_VIDEO".equalsIgnoreCase(flowGenerationMode)) return "INGREDIENTS_TO_VIDEO";
+        if ("TEXT_TO_VIDEO".equalsIgnoreCase(flowGenerationMode)) return "TEXT_TO_VIDEO";
+        return "IMAGE_TO_VIDEO";
     }
     public void setFlowGenerationMode(String flowGenerationMode) {
-        this.flowGenerationMode = "INGREDIENTS_TO_VIDEO".equalsIgnoreCase(flowGenerationMode) ? "INGREDIENTS_TO_VIDEO" : "IMAGE_TO_VIDEO";
+        if ("INGREDIENTS_TO_VIDEO".equalsIgnoreCase(flowGenerationMode)) {
+            this.flowGenerationMode = "INGREDIENTS_TO_VIDEO";
+        } else if ("TEXT_TO_VIDEO".equalsIgnoreCase(flowGenerationMode)) {
+            this.flowGenerationMode = "TEXT_TO_VIDEO";
+        } else {
+            this.flowGenerationMode = "IMAGE_TO_VIDEO";
+        }
+    }
+
+    public Boolean getMotionFlowEnabledRaw() {
+        return motionFlowEnabled;
+    }
+
+    public boolean isMotionFlowEnabled() {
+        return Boolean.TRUE.equals(motionFlowEnabled);
+    }
+
+    public void setMotionFlowEnabled(Boolean motionFlowEnabled) {
+        this.motionFlowEnabled = Boolean.TRUE.equals(motionFlowEnabled);
+    }
+
+    public String getMotionFlowModel() {
+        if (motionFlowModel == null || motionFlowModel.isBlank()) return "OMNI_1_2_FLASH";
+        return motionFlowModel.trim().toUpperCase();
+    }
+
+    public void setMotionFlowModel(String motionFlowModel) {
+        this.motionFlowModel = (motionFlowModel != null && !motionFlowModel.isBlank())
+                ? motionFlowModel.trim().toUpperCase()
+                : "OMNI_1_2_FLASH";
+    }
+
+    public String getMotionFlowGenerationMode() {
+        if ("INGREDIENTS_TO_VIDEO".equalsIgnoreCase(motionFlowGenerationMode)) return "INGREDIENTS_TO_VIDEO";
+        if ("IMAGE_TO_VIDEO".equalsIgnoreCase(motionFlowGenerationMode)) return "IMAGE_TO_VIDEO";
+        return "TEXT_TO_VIDEO";
+    }
+
+    public void setMotionFlowGenerationMode(String motionFlowGenerationMode) {
+        if ("INGREDIENTS_TO_VIDEO".equalsIgnoreCase(motionFlowGenerationMode)) {
+            this.motionFlowGenerationMode = "INGREDIENTS_TO_VIDEO";
+        } else if ("IMAGE_TO_VIDEO".equalsIgnoreCase(motionFlowGenerationMode)) {
+            this.motionFlowGenerationMode = "IMAGE_TO_VIDEO";
+        } else {
+            this.motionFlowGenerationMode = "TEXT_TO_VIDEO";
+        }
+    }
+
+    public int getMotionFlowMaxClips() {
+        if (motionFlowMaxClips == null || motionFlowMaxClips <= 0) return 5;
+        return Math.max(1, Math.min(10, motionFlowMaxClips));
+    }
+
+    public void setMotionFlowMaxClips(Integer motionFlowMaxClips) {
+        if (motionFlowMaxClips == null) {
+            this.motionFlowMaxClips = 5;
+        } else {
+            this.motionFlowMaxClips = Math.max(1, Math.min(10, motionFlowMaxClips));
+        }
     }
 
     public long getFlowScenesGenerated() {

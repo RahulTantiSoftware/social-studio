@@ -38,11 +38,15 @@ export interface UserDto {
   acquisitionSource?: string | null;
   referralCount?: number;
   flowStudioEnabled?: boolean;
-  flowModel?: "VEO_3_1_LITE" | "OMNI_1_1" | "OMNI_1_2" | string;
+  flowModel?: "VEO_3_1_LITE" | "OMNI_1_2_FLASH" | "OMNI_1_1" | "OMNI_1_2" | string;
   flowAudioMode?: "ELEVENLABS_VO" | "NATIVE_LIPSYNC" | string;
-  flowGenerationMode?: "IMAGE_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
+  flowGenerationMode?: "IMAGE_TO_VIDEO" | "TEXT_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
   flowScenesGenerated?: number;
   flowCreditsUsed?: number;
+  motionFlowEnabled?: boolean;
+  motionFlowModel?: string;
+  motionFlowGenerationMode?: string;
+  motionFlowMaxClips?: number;
   vidiqLinked?: boolean;
   vidiqKeyHint?: string | null;
   vidiqLinkedAt?: string | null;
@@ -323,7 +327,7 @@ export interface UserVidiqConfigDto {
 }
 
 export interface FlowModelOptionDto {
-  id: "VEO_3_1_LITE" | "OMNI_1_1" | "OMNI_1_2" | string;
+  id: "VEO_3_1_LITE" | "OMNI_1_2_FLASH" | "OMNI_1_1" | "OMNI_1_2" | string;
   label: string;
   flowUiLabel: string;
   creditsPerScene: number;
@@ -333,6 +337,7 @@ export interface FlowModelOptionDto {
 
 export interface FlowPricingConfigDto {
   veo31LiteCredits: number;
+  omni12FlashCredits?: number;
   omni11Credits: number;
   omni12Credits: number;
   imageCredits: number;
@@ -340,10 +345,10 @@ export interface FlowPricingConfigDto {
 
 export interface UserFlowConfigDto {
   enabled: boolean;
-  model: "VEO_3_1_LITE" | "OMNI_1_1" | "OMNI_1_2" | string;
+  model: "VEO_3_1_LITE" | "OMNI_1_2_FLASH" | "OMNI_1_1" | "OMNI_1_2" | string;
   modelLabel: string;
   audioMode: "ELEVENLABS_VO" | "NATIVE_LIPSYNC" | string;
-  generationMode: "IMAGE_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
+  generationMode: "IMAGE_TO_VIDEO" | "TEXT_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
   creditsPerScene: number;
   imageCredits: number;
   flowScenesGenerated: number;
@@ -353,9 +358,9 @@ export interface UserFlowConfigDto {
 }
 
 export interface UpdateUserFlowConfigPayload {
-  model?: "VEO_3_1_LITE" | "OMNI_1_1" | "OMNI_1_2" | string;
+  model?: "VEO_3_1_LITE" | "OMNI_1_2_FLASH" | "OMNI_1_1" | "OMNI_1_2" | string;
   audioMode?: "ELEVENLABS_VO" | "NATIVE_LIPSYNC" | string;
-  generationMode?: "IMAGE_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
+  generationMode?: "IMAGE_TO_VIDEO" | "TEXT_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
 }
 
 export interface AdminFlowPricingResponseDto {
@@ -732,6 +737,10 @@ export const adminUsersApi = {
       maxVideoMinutes?: number;
       resetElevenLabsCredits?: boolean;
       flowStudioEnabled?: boolean;
+      motionFlowEnabled?: boolean;
+      motionFlowModel?: string;
+      motionFlowGenerationMode?: string;
+      motionFlowMaxClips?: number;
     }
   ) =>
     apiFetch<UserDto>(`/api/admin/users/${id}`, {
@@ -1530,6 +1539,7 @@ export const adminCreditsApi = {
     apiFetch<AdminFlowPricingResponseDto>("/api/admin/credits/flow-pricing"),
   updateFlowPricing: (payload: {
     veo31LiteCredits?: number;
+    omni12FlashCredits?: number;
     omni11Credits?: number;
     omni12Credits?: number;
   }) =>

@@ -1455,13 +1455,17 @@ async function spawnAgyProcess({
     cwd,
   });
 
+  const isHybridMotionFlow = Boolean(!flowMode && flowConfig?.enabled && !flowConfig?.imageOnly);
   const isFlowImageOnly = Boolean(!flowMode && flowConfig?.enabled && flowConfig?.imageOnly);
   const flowSessionToken =
-    (flowMode || isFlowImageOnly) && flowConfig?.enabled ? crypto.randomUUID().replace(/-/g, "") : "";
+    (flowMode || isHybridMotionFlow || isFlowImageOnly) && flowConfig?.enabled
+      ? crypto.randomUUID().replace(/-/g, "")
+      : "";
   let flowCdpUrl = "";
   if (flowSessionToken) {
     registerFlowTurnBudget(flowSessionToken, {
       ...flowConfig,
+      hybridMotion: isHybridMotionFlow || Boolean(flowConfig?.hybridMotion),
       imageOnly: isFlowImageOnly || Boolean(flowConfig?.imageOnly),
       conversationId: ttsConversationId || linkedConversationId,
       requestId,
@@ -1484,7 +1488,7 @@ async function spawnAgyProcess({
   }
 
   console.log(
-    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${flowMode ? ` [FLOW:${flowConfig?.model || "VEO_3_1_LITE"}${flowCdpUrl ? " cdp=GATED" : ""}]` : isFlowImageOnly ? ` [FLOW_IMAGE_ONLY${flowCdpUrl ? " cdp=GATED" : ""}]` : ""}${vidiqConfig?.apiKey ? " [vidiq=LINKED]" : ""}${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}]${elevenLabsConfig?.voiceId ? `[voice=${elevenLabsConfig.voiceId}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
+    `[agy] Running turn ${requestId} [${isRemote ? "REMOTE" : "LOCAL"}]${flowMode ? ` [FLOW:${flowConfig?.model || "VEO_3_1_LITE"}${flowCdpUrl ? " cdp=GATED" : ""}]` : isHybridMotionFlow ? ` [MOTION_FLOW:${flowConfig?.model || "OMNI_1_2_FLASH"}:${flowConfig?.generationMode || "TEXT_TO_VIDEO"} max=${flowConfig?.maxScenes || 5}${flowCdpUrl ? " cdp=GATED" : ""}]` : isFlowImageOnly ? ` [FLOW_IMAGE_ONLY${flowCdpUrl ? " cdp=GATED" : ""}]` : ""}${vidiqConfig?.apiKey ? " [vidiq=LINKED]" : ""}${model ? ` [model=${model}]` : ""}${safeMaxMins > 0 ? ` [max=${safeMaxMins}m]` : ""}[credits=${unlimitedCredits ? "UNLIMITED" : safeRemainingCredits}]${elevenLabsConfig?.voiceId ? `[voice=${elevenLabsConfig.voiceId}]` : ""} on ${cliConversationId ? `cli=${cliConversationId}` : "new session"} (linked=${linkedConversationId}, cwd=${cwd})`
   );
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   const child = spawn(agyBin, args, {
@@ -1864,6 +1868,7 @@ export async function runAgyTurn({
         model: (promptEngineerModel && String(promptEngineerModel).trim()) || (isPromptEng ? targetModel : null),
         autoRoute: Boolean((isHub || autoRoute) && !isAnalyze),
         flowMode: isFlow,
+        motionHybridFlowConfig: !isFlow && flowConfig?.enabled && !flowConfig?.imageOnly ? flowConfig : null,
         onStatus,
         // Never pollute the user-facing Prompt Hub chat with legacy [Auto-Rewrite] debug bubbles
         onEngineered: isHub ? undefined : onPromptEngineered,
@@ -2024,26 +2029,31 @@ export async function runAgyTurn({
 
   const isVideoExecutionTurn = (!isPromptEng || isHub) && routedTargetChoice !== "ANALYZE" && !isAnalyze;
   const effectiveFlowMode = isFlow && isVideoExecutionTurn;
+  const motionHybridFlowEnabled = Boolean(
+    !isFlow && isVideoExecutionTurn && flowConfig?.enabled && !flowConfig?.imageOnly
+  );
   const motionImageFallbackEnabled =
     !isFlow &&
+    !motionHybridFlowEnabled &&
     isVideoExecutionTurn &&
     process.env.ENABLE_MOTION_FLOW_IMAGE_FALLBACK !== "false";
-  let effectiveFlowConfig = effectiveFlowMode
-    ? flowConfig
-    : motionImageFallbackEnabled
-    ? {
-        enabled: true,
-        imageOnly: true,
-        model: "NANO_BANANA_2_1_IMAGE_ONLY",
-        modelLabel: "Nano Banana 2.1 (Free Image Fallback)",
-        audioMode: "ELEVENLABS_VO",
-        generationMode: "IMAGE_ONLY",
-        creditsPerScene: 0,
-        remainingCredits: effectiveRemainingCredits,
-        unlimited: effectiveUnlimitedCredits,
-        maxScenes: 0,
-      }
-    : null;
+  let effectiveFlowConfig =
+    effectiveFlowMode || motionHybridFlowEnabled
+      ? flowConfig
+      : motionImageFallbackEnabled
+      ? {
+          enabled: true,
+          imageOnly: true,
+          model: "NANO_BANANA_2_1_IMAGE_ONLY",
+          modelLabel: "Nano Banana 2.1 (Free Image Fallback)",
+          audioMode: "ELEVENLABS_VO",
+          generationMode: "IMAGE_ONLY",
+          creditsPerScene: 0,
+          remainingCredits: effectiveRemainingCredits,
+          unlimited: effectiveUnlimitedCredits,
+          maxScenes: 0,
+        }
+      : null;
 
   // Lift legacy 20-scene server cap in both flowConfig and prompt text when real credit balance affords long-form stories
   if (effectiveFlowMode && effectiveFlowConfig && effectiveFlowConfig.enabled && !effectiveFlowConfig.imageOnly) {

@@ -28,6 +28,14 @@ const FALLBACK_MODELS: FlowModelOptionDto[] = [
     description: "Fast 6–8s Image-to-Video with crisp motion & lowest credit cost",
   },
   {
+    id: "OMNI_1_2_FLASH",
+    label: "Omni 1.2 Flash",
+    flowUiLabel: "Omni 1.2 Flash",
+    creditsPerScene: 750,
+    badge: "Fast Flash • T2V & B-Roll",
+    description: "High-speed 6–8s Omni 1.2 Flash for Text-to-Video & Motion hybrid B-roll",
+  },
+  {
     id: "OMNI_1_1",
     label: "Omni 1.1",
     flowUiLabel: "Omni 1.1",
@@ -205,7 +213,7 @@ export function FlowConfigModal({
             <div className="text-[11px] font-semibold text-zinc-300">
               Visual Consistency Pipeline
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <button
                 type="button"
                 onClick={() => setGenerationMode("IMAGE_TO_VIDEO")}
@@ -224,7 +232,28 @@ export function FlowConfigModal({
                   )}
                 </div>
                 <p className="mt-1 text-[10px] leading-snug text-zinc-400">
-                  Default High Quality: FREE 9:16 scene keyframe first, then animate
+                  FREE scene keyframe first, then animate
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setGenerationMode("TEXT_TO_VIDEO")}
+                className={`rounded-2xl border p-2.5 text-left transition ${
+                  generationMode === "TEXT_TO_VIDEO"
+                    ? "border-sky-400/60 bg-sky-500/15"
+                    : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-700"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold text-white">
+                    Text → Video
+                  </span>
+                  {generationMode === "TEXT_TO_VIDEO" && (
+                    <Check className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  )}
+                </div>
+                <p className="mt-1 text-[10px] leading-snug text-zinc-400">
+                  Direct prompt-to-video (ideal for Omni 1.2 Flash)
                 </p>
               </button>
               <button
@@ -238,14 +267,14 @@ export function FlowConfigModal({
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[11px] font-bold text-white">
-                    Ingredients → Video
+                    Ingredients
                   </span>
                   {generationMode === "INGREDIENTS_TO_VIDEO" && (
                     <Check className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
                   )}
                 </div>
                 <p className="mt-1 text-[10px] leading-snug text-zinc-400">
-                  Direct multi-image character &amp; wardrobe ingredients in Flow
+                  Multi-image character &amp; dress locks
                 </p>
               </button>
             </div>

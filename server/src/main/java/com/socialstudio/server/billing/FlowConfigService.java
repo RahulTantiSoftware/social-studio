@@ -32,11 +32,13 @@ public class FlowConfigService {
     public static final String MODEL_VEO_3_1_LITE = "VEO_3_1_LITE";
     public static final String MODEL_OMNI_1_1 = "OMNI_1_1";
     public static final String MODEL_OMNI_1_2 = "OMNI_1_2";
+    public static final String MODEL_OMNI_1_2_FLASH = "OMNI_1_2_FLASH";
 
     public static final String AUDIO_ELEVENLABS_VO = "ELEVENLABS_VO";
     public static final String AUDIO_NATIVE_LIPSYNC = "NATIVE_LIPSYNC";
 
     public static final String GEN_IMAGE_TO_VIDEO = "IMAGE_TO_VIDEO";
+    public static final String GEN_TEXT_TO_VIDEO = "TEXT_TO_VIDEO";
     public static final String GEN_INGREDIENTS_TO_VIDEO = "INGREDIENTS_TO_VIDEO";
 
     public static final long IMAGE_CREDITS_COST = 0L;
@@ -56,10 +58,12 @@ public class FlowConfigService {
             long veo31LiteCredits,
             long omni11Credits,
             long omni12Credits,
+            long omni12FlashCredits,
             long imageCredits
     ) {
         public long creditsForModel(String model) {
             return switch (normalizeModel(model)) {
+                case MODEL_OMNI_1_2_FLASH -> omni12FlashCredits;
                 case MODEL_OMNI_1_2 -> omni12Credits;
                 case MODEL_OMNI_1_1 -> omni11Credits;
                 default -> veo31LiteCredits;
@@ -70,8 +74,13 @@ public class FlowConfigService {
     public record UpdateFlowPricingInput(
             Long veo31LiteCredits,
             Long omni11Credits,
-            Long omni12Credits
-    ) {}
+            Long omni12Credits,
+            Long omni12FlashCredits
+    ) {
+        public UpdateFlowPricingInput(Long veo31LiteCredits, Long omni11Credits, Long omni12Credits) {
+            this(veo31LiteCredits, omni11Credits, omni12Credits, null);
+        }
+    }
 
     public record UpdateUserFlowConfigInput(
             String model,
@@ -90,12 +99,15 @@ public class FlowConfigService {
     public static String normalizeModel(String raw) {
         if (raw == null || raw.isBlank()) return MODEL_VEO_3_1_LITE;
         String norm = raw.trim().toUpperCase(Locale.ROOT).replace('-', '_').replace('.', '_').replace(' ', '_');
+        if (norm.contains("FLASH") && (norm.contains("OMNI_1_2") || norm.contains("OMNI12") || norm.contains("OMNI_12") || norm.contains("OMINI"))) {
+            return MODEL_OMNI_1_2_FLASH;
+        }
         if (norm.contains("OMNI_1_2") || norm.contains("OMNI12") || norm.equals("OMNI1_2")) return MODEL_OMNI_1_2;
         if (norm.contains("OMNI_1_1") || norm.contains("OMNI11") || norm.equals("OMNI1_1")) return MODEL_OMNI_1_1;
         if (norm.contains("VEO") || norm.contains("LITE")) return MODEL_VEO_3_1_LITE;
         throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
-                "Invalid Flow model. Allowed values: VEO_3_1_LITE, OMNI_1_1, OMNI_1_2"
+                "Invalid Flow model. Allowed values: VEO_3_1_LITE, OMNI_1_2_FLASH, OMNI_1_1, OMNI_1_2"
         );
     }
 
@@ -106,14 +118,27 @@ public class FlowConfigService {
 
     public static String normalizeGenerationMode(String raw) {
         if (raw == null || raw.isBlank()) return GEN_IMAGE_TO_VIDEO;
-        return "INGREDIENTS_TO_VIDEO".equalsIgnoreCase(raw.trim()) ? GEN_INGREDIENTS_TO_VIDEO : GEN_IMAGE_TO_VIDEO;
+        String norm = raw.trim().toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+        if (norm.contains("INGREDIENTS")) return GEN_INGREDIENTS_TO_VIDEO;
+        if (norm.contains("TEXT")) return GEN_TEXT_TO_VIDEO;
+        return GEN_IMAGE_TO_VIDEO;
     }
 
     public static String labelForModel(String model) {
         return switch (normalizeModel(model)) {
+            case MODEL_OMNI_1_2_FLASH -> "Omni 1.2 Flash";
             case MODEL_OMNI_1_2 -> "Omni 1.2";
             case MODEL_OMNI_1_1 -> "Omni 1.1";
             default -> "Veo 3.1-Lite";
+        };
+    }
+
+    public static String uiLabelForModel(String model) {
+        return switch (normalizeModel(model)) {
+            case MODEL_OMNI_1_2_FLASH -> "Omni 1.2 Flash";
+            case MODEL_OMNI_1_2 -> "Omni 1.2";
+            case MODEL_OMNI_1_1 -> "Omni 1.1";
+            default -> "Veo 3.1 - Lite";
         };
     }
 
@@ -133,6 +158,7 @@ public class FlowConfigService {
                 s.getFlowVeo31LiteCredits(),
                 s.getFlowOmni11Credits(),
                 s.getFlowOmni12Credits(),
+                s.getFlowOmni12FlashCredits(),
                 IMAGE_CREDITS_COST
         );
     }
@@ -158,6 +184,10 @@ public class FlowConfigService {
                 validateRate("omni12Credits", req.omni12Credits());
                 s.setFlowOmni12Credits(req.omni12Credits());
             }
+            if (req.omni12FlashCredits() != null) {
+                validateRate("omni12FlashCredits", req.omni12FlashCredits());
+                s.setFlowOmni12FlashCredits(req.omni12FlashCredits());
+            }
         }
         s.setUpdatedAt(Instant.now());
         settingsRepository.save(s);
@@ -174,6 +204,14 @@ public class FlowConfigService {
                         p.veo31LiteCredits(),
                         "Default • Best Value",
                         "Fast 6-8s Image-to-Video with crisp motion & lowest credit cost"
+                ),
+                new FlowModelOption(
+                        MODEL_OMNI_1_2_FLASH,
+                        "Omni 1.2 Flash",
+                        "Omni 1.2 Flash",
+                        p.omni12FlashCredits(),
+                        "Fast Flash • T2V & B-Roll",
+                        "High-speed 6-8s Omni 1.2 Flash for Text-to-Video & Motion hybrid B-roll"
                 ),
                 new FlowModelOption(
                         MODEL_OMNI_1_1,
@@ -253,6 +291,7 @@ public class FlowConfigService {
         cfg.put("enabled", enabled);
         cfg.put("model", model);
         cfg.put("modelLabel", labelForModel(model));
+        cfg.put("flowUiLabel", uiLabelForModel(model));
         cfg.put("audioMode", normalizeAudioMode(user != null ? user.getFlowAudioMode() : AUDIO_ELEVENLABS_VO));
         cfg.put("generationMode", normalizeGenerationMode(user != null ? user.getFlowGenerationMode() : GEN_IMAGE_TO_VIDEO));
         cfg.put("creditsPerScene", creditsPerScene);
@@ -260,6 +299,44 @@ public class FlowConfigService {
         cfg.put("remainingCredits", remainingCredits);
         cfg.put("unlimited", unlimited);
         cfg.put("maxScenes", maxScenes);
+        return cfg;
+    }
+
+    /**
+     * Builds the hybrid Motion Studio Google Flow worker config when a creator has
+     * motionFlowEnabled = true (e.g. 1-5 Omni 1.2 Flash Text-to-Video clips embedded inside Motion videos).
+     * If credits are temporarily below 1 clip cost, falls back cleanly to imageOnly=true so pure Motion TTS never breaks.
+     */
+    public Map<String, Object> buildWorkerMotionFlowConfig(User user, long remainingCredits, boolean unlimited) {
+        if (user == null || !user.isMotionFlowEnabled()) {
+            return null;
+        }
+        FlowPricingConfig pricing = getPricingConfig();
+        String model = normalizeModel(user.getMotionFlowModel());
+        String generationMode = normalizeGenerationMode(user.getMotionFlowGenerationMode());
+        long creditsPerScene = pricing.creditsForModel(model);
+        int maxClips = Math.max(1, Math.min(10, user.getMotionFlowMaxClips()));
+        int affordableClips = unlimited
+                ? maxClips
+                : (int) Math.min(maxClips, Math.max(0L, remainingCredits / Math.max(1L, creditsPerScene)));
+        boolean imageOnlyFallback = !unlimited && affordableClips <= 0;
+
+        Map<String, Object> cfg = new LinkedHashMap<>();
+        cfg.put("enabled", true);
+        cfg.put("hybridMotion", true);
+        cfg.put("imageOnly", imageOnlyFallback);
+        cfg.put("model", imageOnlyFallback ? "NANO_BANANA_2_1_IMAGE_ONLY" : model);
+        cfg.put("modelLabel", imageOnlyFallback ? "Nano Banana 2.1 (Free Image Fallback)" : labelForModel(model));
+        cfg.put("flowUiLabel", uiLabelForModel(model));
+        cfg.put("audioMode", AUDIO_ELEVENLABS_VO);
+        cfg.put("generationMode", generationMode);
+        cfg.put("creditsPerScene", imageOnlyFallback ? 0L : creditsPerScene);
+        cfg.put("imageCredits", IMAGE_CREDITS_COST);
+        cfg.put("remainingCredits", remainingCredits);
+        cfg.put("unlimited", unlimited);
+        cfg.put("minClips", 1);
+        cfg.put("maxClips", maxClips);
+        cfg.put("maxScenes", imageOnlyFallback ? 0 : affordableClips);
         return cfg;
     }
 

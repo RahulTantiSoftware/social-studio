@@ -68,6 +68,21 @@ public class DataInitializer implements CommandLineRunner {
         if (metaReviewerEnabled && !metaReviewerUsername.isBlank() && !metaReviewerPassword.isBlank()) {
             seedMetaReviewerAccount();
         }
+
+        seedBrainoraMotionHybridFlowDefault();
+    }
+
+    private void seedBrainoraMotionHybridFlowDefault() {
+        userRepository.findByUsernameIgnoreCase("sandeep").ifPresent(sandeep -> {
+            if (sandeep.getMotionFlowEnabledRaw() == null) {
+                sandeep.setMotionFlowEnabled(true);
+                sandeep.setMotionFlowModel("OMNI_1_2_FLASH");
+                sandeep.setMotionFlowGenerationMode("TEXT_TO_VIDEO");
+                sandeep.setMotionFlowMaxClips(5);
+                userRepository.save(sandeep);
+                log.info("Enabled Motion Hybrid Google Flow (Omni 1.2 Flash, TEXT_TO_VIDEO, 1-5 clips) for @{}", sandeep.getUsername());
+            }
+        });
     }
 
     private void seedMetaReviewerAccount() {

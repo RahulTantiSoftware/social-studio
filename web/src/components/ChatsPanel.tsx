@@ -3255,7 +3255,11 @@ export function ChatsPanel({
                       ).toLocaleString()}cr`}
                     </span>
                     <span className="hidden shrink-0 rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-bold text-emerald-300 sm:inline">
-                      {flowConfig?.generationMode === "INGREDIENTS_TO_VIDEO" ? "ING" : "I2V"}
+                      {flowConfig?.generationMode === "INGREDIENTS_TO_VIDEO"
+                        ? "ING"
+                        : flowConfig?.generationMode === "TEXT_TO_VIDEO"
+                        ? "T2V"
+                        : "I2V"}
                     </span>
                     <SlidersHorizontal className="h-3 w-3 shrink-0 text-fuchsia-300/80" />
                   </button>

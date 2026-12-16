@@ -60,6 +60,9 @@ public class StudioSettings {
     @Column
     private Long flowOmni12Credits = 1200L;
 
+    @Column
+    private Long flowOmni12FlashCredits = 750L;
+
     @Column(nullable = false)
     private Instant updatedAt = Instant.now();
 
@@ -115,6 +118,13 @@ public class StudioSettings {
     }
     public void setFlowOmni12Credits(Long flowOmni12Credits) {
         this.flowOmni12Credits = (flowOmni12Credits != null && flowOmni12Credits > 0) ? flowOmni12Credits : 1200L;
+    }
+
+    public long getFlowOmni12FlashCredits() {
+        return flowOmni12FlashCredits != null && flowOmni12FlashCredits > 0 ? flowOmni12FlashCredits : 750L;
+    }
+    public void setFlowOmni12FlashCredits(Long flowOmni12FlashCredits) {
+        this.flowOmni12FlashCredits = (flowOmni12FlashCredits != null && flowOmni12FlashCredits > 0) ? flowOmni12FlashCredits : 750L;
     }
 
     public Instant getUpdatedAt() { return updatedAt; }

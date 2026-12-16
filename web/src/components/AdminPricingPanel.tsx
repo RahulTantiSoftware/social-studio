@@ -116,6 +116,7 @@ export function AdminPricingPanel({
 
   // Admin-configurable Google Flow model credit rates (per 6-8s scene; images = 0 FREE)
   const [flowVeoLiteInput, setFlowVeoLiteInput] = useState("500");
+  const [flowOmni12FlashInput, setFlowOmni12FlashInput] = useState("750");
   const [flowOmni11Input, setFlowOmni11Input] = useState("900");
   const [flowOmni12Input, setFlowOmni12Input] = useState("1200");
   const [savingFlowPricing, setSavingFlowPricing] = useState(false);
@@ -146,6 +147,7 @@ export function AdminPricingPanel({
       setCoupons(c);
       if (flowP?.pricing) {
         setFlowVeoLiteInput(String(flowP.pricing.veo31LiteCredits ?? 500));
+        setFlowOmni12FlashInput(String(flowP.pricing.omni12FlashCredits ?? 750));
         setFlowOmni11Input(String(flowP.pricing.omni11Credits ?? 900));
         setFlowOmni12Input(String(flowP.pricing.omni12Credits ?? 1200));
       }
@@ -1406,10 +1408,12 @@ export function AdminPricingPanel({
                   try {
                     const updated = await adminCreditsApi.updateFlowPricing({
                       veo31LiteCredits: Math.max(50, Number(flowVeoLiteInput) || 500),
+                      omni12FlashCredits: Math.max(50, Number(flowOmni12FlashInput) || 750),
                       omni11Credits: Math.max(50, Number(flowOmni11Input) || 900),
                       omni12Credits: Math.max(50, Number(flowOmni12Input) || 1200),
                     });
                     setFlowVeoLiteInput(String(updated.pricing.veo31LiteCredits));
+                    setFlowOmni12FlashInput(String(updated.pricing.omni12FlashCredits ?? 750));
                     setFlowOmni11Input(String(updated.pricing.omni11Credits));
                     setFlowOmni12Input(String(updated.pricing.omni12Credits));
                     setNotice("Saved Google Flow credit rates (images remain FREE).");
@@ -1425,10 +1429,10 @@ export function AdminPricingPanel({
                 <span>Save Rates</span>
               </button>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <label className="space-y-1 rounded-xl border border-zinc-800 bg-zinc-950/70 p-2">
                 <span className="block text-[10px] font-semibold text-emerald-300">
-                  Veo 3.1-Lite (Default)
+                  Veo 3.1-Lite
                 </span>
                 <input
                   type="number"
@@ -1436,6 +1440,20 @@ export function AdminPricingPanel({
                   max={50000}
                   value={flowVeoLiteInput}
                   onChange={(e) => setFlowVeoLiteInput(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs font-bold text-white"
+                />
+                <span className="block text-[9px] text-zinc-500">cr / 6–8s scene</span>
+              </label>
+              <label className="space-y-1 rounded-xl border border-zinc-800 bg-zinc-950/70 p-2">
+                <span className="block text-[10px] font-semibold text-sky-300">
+                  Omni 1.2 Flash
+                </span>
+                <input
+                  type="number"
+                  min={50}
+                  max={50000}
+                  value={flowOmni12FlashInput}
+                  onChange={(e) => setFlowOmni12FlashInput(e.target.value)}
                   className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs font-bold text-white"
                 />
                 <span className="block text-[9px] text-zinc-500">cr / 6–8s scene</span>

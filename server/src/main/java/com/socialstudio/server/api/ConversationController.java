@@ -1021,6 +1021,15 @@ public class ConversationController {
         } else if (isAnalyzeDirect) {
             wrappedPrompt = promptSafetyService.wrapForAnalyzerExecution(prompt, maxVideoMinutes);
         } else {
+            // If creator has Motion Hybrid Google Flow enabled (e.g. Brainora 1-5 Omni 1.2 Flash Text-to-Video B-roll clips),
+            // authorize the hybrid Flow budget while keeping Motion Studio's HyperFrames + ElevenLabs VO workflow active!
+            if (convOwner.isMotionFlowEnabled()) {
+                resolvedFlowConfig = flowConfigService.buildWorkerMotionFlowConfig(
+                        convOwner,
+                        creditCharge.remainingCredits(),
+                        creditCharge.unlimited()
+                );
+            }
             // Both PROMPT_ENGINEER (front-door hub) and VIDEO carry full Video execution guardrails;
             // if Prompt Engineer decides ROUTE: ANALYZE, worker swaps in analyzePromptPrefix automatically.
             wrappedPrompt = promptSafetyService.wrapForSafeExecution(
@@ -1028,7 +1037,8 @@ public class ConversationController {
                     maxVideoMinutes,
                     creditCharge.remainingCredits(),
                     creditCharge.unlimited(),
-                    resolvedElevenLabs
+                    resolvedElevenLabs,
+                    resolvedFlowConfig
             );
         }
 

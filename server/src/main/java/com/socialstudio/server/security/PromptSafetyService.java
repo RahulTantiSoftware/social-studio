@@ -187,6 +187,19 @@ public class PromptSafetyService {
             boolean unlimitedCredits,
             java.util.Map<String, Object> elevenLabsConfig
     ) {
+        return wrapForSafeExecution(
+                safeUserPrompt, maxVideoMinutes, remainingCredits, unlimitedCredits, elevenLabsConfig, null
+        );
+    }
+
+    public String wrapForSafeExecution(
+            String safeUserPrompt,
+            int maxVideoMinutes,
+            long remainingCredits,
+            boolean unlimitedCredits,
+            java.util.Map<String, Object> elevenLabsConfig,
+            java.util.Map<String, Object> motionFlowConfig
+    ) {
         String voiceClause = "";
         if (elevenLabsConfig != null && !elevenLabsConfig.isEmpty()) {
             String vid = String.valueOf(elevenLabsConfig.getOrDefault("voiceId", "FZkK3TvQ0pjyDmT8fzIW"));
@@ -226,6 +239,7 @@ public class PromptSafetyService {
                         + "\" (LEGACY v2/v2.5 model: NEVER put bracketed tags like [excited] in TTS text; also available via SOCIAL_STUDIO_ELEVENLABS_* env vars and enforced by SOCIAL_STUDIO_TTS_PROXY_URL).\n";
             }
         }
+        String motionFlowClause = buildMotionHybridFlowClause(motionFlowConfig, unlimitedCredits);
         return "[SOCIAL_STUDIO_VIDEO_DIRECTOR_MODE]\n"
                 + "ROLE: You are a Senior AI Video Production Director & Motion-Graphics Choreographer operating inside Social Studio.\n"
                 + "WORKFLOW BEST PRACTICES:\n"
@@ -242,7 +256,41 @@ public class PromptSafetyService {
                 + durationRuleClause(maxVideoMinutes)
                 + creditBudgetClause(remainingCredits, unlimitedCredits)
                 + voiceClause
+                + motionFlowClause
                 + "\nUser request: " + safeUserPrompt.trim();
+    }
+
+    private String buildMotionHybridFlowClause(java.util.Map<String, Object> motionFlowConfig, boolean unlimitedCredits) {
+        if (motionFlowConfig == null || !Boolean.TRUE.equals(motionFlowConfig.get("enabled"))) {
+            return "";
+        }
+        if (Boolean.TRUE.equals(motionFlowConfig.get("imageOnly"))) {
+            return "";
+        }
+        String flowModel = String.valueOf(motionFlowConfig.getOrDefault("model", "OMNI_1_2_FLASH"));
+        String flowModelLabel = String.valueOf(motionFlowConfig.getOrDefault("flowUiLabel",
+                motionFlowConfig.getOrDefault("modelLabel", "Omni 1.2 Flash")));
+        String genMode = String.valueOf(motionFlowConfig.getOrDefault("generationMode", "TEXT_TO_VIDEO"));
+        long creditsPerScene = motionFlowConfig.get("creditsPerScene") instanceof Number n ? n.longValue() : 750L;
+        int maxClips = motionFlowConfig.get("maxClips") instanceof Number n ? n.intValue() : 5;
+        int maxScenes = motionFlowConfig.get("maxScenes") instanceof Number n ? n.intValue() : maxClips;
+        int allowedThisTurn = Math.max(1, Math.min(maxClips, maxScenes));
+
+        String modeNote = "TEXT_TO_VIDEO".equalsIgnoreCase(genMode)
+                ? "Generation Mode = `TEXT_TO_VIDEO` (**Text to Video** in Google Flow — prompt-only generation without uploading start images unless creator explicitly requests a reference frame)."
+                : "INGREDIENTS_TO_VIDEO".equalsIgnoreCase(genMode)
+                ? "Generation Mode = `INGREDIENTS_TO_VIDEO` (use locked `@char_*` / `@env_*` ingredients)."
+                : "Generation Mode = `IMAGE_TO_VIDEO` (start-frame keyframe -> animated clip).";
+
+        String billingNote = unlimitedCredits
+                ? "Admin Unlimited tracking active (" + creditsPerScene + " cr/clip tracked)."
+                : "Cost = " + creditsPerScene + " cr/clip (up to " + allowedThisTurn + " clip(s) affordable this turn).";
+
+        return "10. MOTION STUDIO + HYBRID GOOGLE FLOW VIDEO B-ROLL ENABLED (1-" + allowedThisTurn + " CLIPS ACCORDING TO VIDEO!):\n"
+                + "    - Google Flow (`flow-browser` MCP + `$SOCIAL_STUDIO_FLOW_PROXY_URL`) is ENABLED inside Motion Studio to make your video MORE cinematic!\n"
+                + "    - Model & Mode LOCK: Select **Video** | **" + flowModelLabel + "** (`" + flowModel + "`) | `" + genMode + "` (" + modeNote + ") | matching aspect ratio (`9:16` for Shorts/Reels, `16:9` for widescreen) | `720p` | `x1` | silent (`Return silent videos` ON / strip raw clip audio in FFmpeg so ElevenLabs voiceover stays 100% pure). " + billingNote + "\n"
+                + "    - SMART CLIP COUNT (`1-" + allowedThisTurn + "` MAX): Choose the exact clip count dynamically to fit the video duration & impact (`30-45s` Short -> `1-2` clips; `45-75s` Short -> `2-4` clips; `75s+` or multi-subject video -> `3-" + allowedThisTurn + "` clips). NEVER exceed " + allowedThisTurn + " Flow clips per video! Reserve Google Flow clips strictly for high-impact visual hooks (`0:00-0:04`) and dynamic cinematic action/atmosphere moments while keeping data/salary slips, rankings, charts, labels, and maps in crisp `0`-credit HyperFrames Option A Motion Graphics.\n"
+                + "    - REQUIRED GATE & COMPOSITING: Call `GET $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/health` and `POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/preflight-batch` (`{count}`) BEFORE generating; name/collect clips cleanly via `POST /api/flow/collect-scene` or `collect-scenes-batch` into `./motion_studio/<slug>/clips/flow_clip_01.mp4`..; run `ffmpeg -i clip.mp4 -vf \"select='gt(scene,0.35)',showinfo\" -f null -` jump-cut check; keep all generated clips (`ingredients/`, `qa/`, `clips/`, `audio/` never deleted!); and composite the muted Flow `<video>` clips cleanly inside HyperFrames + GSAP (torn-paper cinema frames or full-bleed kinetic B-roll beats + Option A overlays + `SFX_FOLEY_V2`) synced to `audio/timings.json`!\n";
     }
 
     /**

@@ -72,6 +72,9 @@ class FlowStudioIntegrationTest {
     @Autowired
     private SocialAccountRepository socialAccountRepository;
 
+    @Autowired
+    private com.socialstudio.server.security.PromptSafetyService promptSafetyService;
+
     private MockMvc mockMvc;
 
     private static final Pattern TOKEN_PATTERN = Pattern.compile("\"token\":\"([^\"]+)\"");
@@ -645,6 +648,73 @@ class FlowStudioIntegrationTest {
                 .andExpect(jsonPath("$.length()").value(0));
         assertThat(socialAccountRepository.findByUserId(srcUserId)).hasSize(1);
         assertThat(socialAccountRepository.findByUserId(srcUserId).get(0).getAccountName()).isEqualTo("brainora@gmail.com");
+    }
+
+    @Test
+    void motionHybridFlowSupportsOmni12FlashTextToVideoAndStrict1To5ClipCap() throws Exception {
+        String adminToken = login("admin", "admin123");
+
+        // Model & mode normalization for Omni 1.2 Flash + Text to Video
+        assertThat(FlowConfigService.normalizeModel("Omni 1.2 Flash")).isEqualTo(FlowConfigService.MODEL_OMNI_1_2_FLASH);
+        assertThat(FlowConfigService.normalizeModel("omini 1.2 flash")).isEqualTo(FlowConfigService.MODEL_OMNI_1_2_FLASH);
+        assertThat(FlowConfigService.normalizeModel("Omni 1.2")).isEqualTo(FlowConfigService.MODEL_OMNI_1_2);
+        assertThat(FlowConfigService.normalizeGenerationMode("Text to Video")).isEqualTo(FlowConfigService.GEN_TEXT_TO_VIDEO);
+        assertThat(FlowConfigService.normalizeGenerationMode("TEXT_TO_VIDEO")).isEqualTo(FlowConfigService.GEN_TEXT_TO_VIDEO);
+
+        MvcResult created = mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"motion_hybrid_creator\",\"password\":\"secret123\",\"channelName\":\"BrainoraTest\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.motionFlowEnabled").value(false))
+                .andReturn();
+        String creatorId = extract(ID_PATTERN, created.getResponse().getContentAsString());
+
+        // Enable Motion Hybrid Google Flow with Omni 1.2 Flash + Text to Video + max 5 clips
+        mockMvc.perform(patch("/api/admin/users/" + creatorId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motionFlowEnabled\":true,\"motionFlowModel\":\"OMNI_1_2_FLASH\",\"motionFlowGenerationMode\":\"TEXT_TO_VIDEO\",\"motionFlowMaxClips\":5}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.motionFlowEnabled").value(true))
+                .andExpect(jsonPath("$.motionFlowModel").value("OMNI_1_2_FLASH"))
+                .andExpect(jsonPath("$.motionFlowGenerationMode").value("TEXT_TO_VIDEO"))
+                .andExpect(jsonPath("$.motionFlowMaxClips").value(5));
+
+        User updated = userRepository.findById(creatorId).orElseThrow();
+
+        // When balance >= 750 cr * 3 = 2250 -> maxScenes is capped at min(5, 3) = 3, imageOnly=false
+        Map<String, Object> cfgLowBal = flowConfigService.buildWorkerMotionFlowConfig(updated, 2250L, false);
+        assertThat(cfgLowBal).isNotNull();
+        assertThat(cfgLowBal.get("hybridMotion")).isEqualTo(true);
+        assertThat(cfgLowBal.get("imageOnly")).isEqualTo(false);
+        assertThat(cfgLowBal.get("model")).isEqualTo("OMNI_1_2_FLASH");
+        assertThat(cfgLowBal.get("generationMode")).isEqualTo("TEXT_TO_VIDEO");
+        assertThat(cfgLowBal.get("maxClips")).isEqualTo(5);
+        assertThat(cfgLowBal.get("maxScenes")).isEqualTo(3);
+
+        // When balance is huge -> maxScenes is STILL strictly capped at 5
+        Map<String, Object> cfgHighBal = flowConfigService.buildWorkerMotionFlowConfig(updated, 100_000L, false);
+        assertThat(cfgHighBal.get("maxScenes")).isEqualTo(5);
+
+        // When balance < 1 clip (e.g. 400 cr TTS-only) -> falls back gracefully to imageOnly=true
+        Map<String, Object> cfgTtsOnly = flowConfigService.buildWorkerMotionFlowConfig(updated, 400L, false);
+        assertThat(cfgTtsOnly.get("imageOnly")).isEqualTo(true);
+        assertThat(cfgTtsOnly.get("maxScenes")).isEqualTo(0);
+
+        String wrappedWithHybrid = promptSafetyService.wrapForSafeExecution(
+                "Govt job first salary short", 0, 50_000L, false, null, cfgHighBal
+        );
+        assertThat(wrappedWithHybrid)
+                .contains("MOTION STUDIO + HYBRID GOOGLE FLOW VIDEO B-ROLL ENABLED")
+                .contains("Omni 1.2 Flash")
+                .contains("TEXT_TO_VIDEO")
+                .contains("1-5");
+
+        String wrappedWithoutHybrid = promptSafetyService.wrapForSafeExecution(
+                "Govt job first salary short", 0, 50_000L, false, null, null
+        );
+        assertThat(wrappedWithoutHybrid).doesNotContain("MOTION STUDIO + HYBRID GOOGLE FLOW VIDEO B-ROLL ENABLED");
     }
 
     private String login(String username, String password) throws Exception {

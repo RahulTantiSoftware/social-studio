@@ -308,6 +308,7 @@ export async function enhancePromptWithEngineer({
   model = null,
   autoRoute = false,
   flowMode = false,
+  motionHybridFlowConfig = null,
   onStatus,
   onEngineered,
 }) {
@@ -386,10 +387,33 @@ export async function enhancePromptWithEngineer({
     } catch {}
   }
 
+  const motionHybridNote =
+    !isFlow &&
+    motionHybridFlowConfig?.enabled &&
+    !motionHybridFlowConfig?.imageOnly
+      ? (() => {
+          const minC = Math.max(1, Number(motionHybridFlowConfig.minClips || 1));
+          const maxC = Math.max(
+            minC,
+            Number(motionHybridFlowConfig.maxScenes || motionHybridFlowConfig.maxClips || 5)
+          );
+          const mLabel = String(
+            motionHybridFlowConfig.flowUiLabel ||
+              motionHybridFlowConfig.modelLabel ||
+              "Omni 1.2 Flash"
+          );
+          const gMode = String(motionHybridFlowConfig.generationMode || "TEXT_TO_VIDEO");
+          return (
+            `MOTION HYBRID GOOGLE FLOW ENABLED (${minC}-${maxC} CLIPS • ${mLabel} • ${gMode}): ` +
+            `When ROUTE: VIDEO, preserve the workspace's exact Option A Vox Editorial Motion style (HyperFrames + GSAP + ElevenLabs Pure Devanagari voiceover) AND seamlessly weave in ${minC}-${maxC} short Google Flow ${mLabel} ${gMode} cinematic video clips according to video duration (~30-45s -> 1-2 clips, ~45-75s -> 2-4 clips, 75s+ -> 3-${maxC} clips). Strip Flow clip speech so ElevenLabs narration stays 100% pure, and never delete ingredients/, qa/, clips/, or audio/.`
+          );
+        })()
+      : "";
+
   const flowContractNote = isFlow
     ? flowWorkspaceOverrideHint ||
       "GOOGLE FLOW MODE: Always check `./FLOW_AGENTS.md` first if present (supporting ANY visual style: 2D, 3D, photorealistic, anime, documentary, or original IP). For ANALYZE, demand the 3-Zone Script Structure (0:00-0:04 Disclaimer + 3 Viral Hook options locking a separate 0:04-0:20 Zero-Narrator Viral Hook + numbered 8s spoken beats `Scene 01..N`, 14-22 words/beat, ZERO visual descriptions, CTA strictly ONLY at the very end). For VIDEO, demand isolated per-video folder `./google_flow/<YYYY-MM>_<video_slug>/{ingredients,qa,clips,audio,build,scripts,final}` following the 4-Stage Pipeline: (1) organize full 3-Zone `script.md` + style-locked `bible.json` + `production_manifest.json`; (2) generate ALL FREE `Nano Banana 2.1` start/hook frames in parallel (`ingredients/`) + 7-Point Rich World Density QA permanently in `qa/` (never delete!); (3) PAUSE for user review & approval before spending paid video credits (unless user explicitly says approved); (4) Dual-Tab Parallel Flow Agent video waves (`x1` locked, `sXX_pYY`/`hook_pYY` renaming) with Word-by-Word 3-Beat single-take prompts, `gt(scene,0.35)` + 8-frame QA permanently in `qa/`, and broadcast `-16` to `-14 LUFS` / `-crf 21` master inside `final/`. THUMBNAIL LOCK: ALWAYS route YouTube Thumbnail requests to `ROUTE: VIDEO` and STRICTLY lock **`Nano Banana Pro`** (`16:9`, `x1`) EXCLUSIVELY for YouTube Thumbnails (saving `1920x1080` `<= 1.8 MB` JPG in `final/*Thumbnail*.jpg`, updating `production_manifest.json` `custom_thumbnail` with `image_model: \"NANO_BANANA_PRO\"` so the live Front Preview updates immediately, and switching Flow back to `Nano Banana 2.1` right after!)."
-    : "";
+    : motionHybridNote;
 
   const outputRule =
     targetTab === "AUTO_ROUTE"
