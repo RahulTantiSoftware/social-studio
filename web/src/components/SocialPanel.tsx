@@ -70,6 +70,7 @@ function PlatformIcon({ platform }: { platform: SocialPlatform }) {
 export function SocialPanel({
   isAdmin,
   targetUserId,
+  canConnectForTarget = false,
   viewingUserLabel,
   metaPublishingEnabled,
   flowStudioEnabled = false,
@@ -81,6 +82,7 @@ export function SocialPanel({
 }: {
   isAdmin: boolean;
   targetUserId?: string;
+  canConnectForTarget?: boolean;
   viewingUserLabel?: string;
   metaPublishingEnabled?: boolean;
   flowStudioEnabled?: boolean;
@@ -91,6 +93,7 @@ export function SocialPanel({
   onPickComplete?: (connectedName?: string) => void;
 }) {
   const isViewingAnotherUser = Boolean(targetUserId);
+  const canConnectOAuth = !isViewingAnotherUser || canConnectForTarget;
   const canUseMeta = metaPublishingEnabled ?? true;
   const [activeStudio, setActiveStudio] = useState<StudioScope>(
     flowStudioEnabled && initialStudio === "FLOW" ? "FLOW" : "MOTION"
@@ -236,7 +239,11 @@ export function SocialPanel({
     setError(null);
     setConnecting(platform);
     try {
-      const { authUrl } = await socialApi.startOAuth(platform, effectiveStudio);
+      const { authUrl } = await socialApi.startOAuth(
+        platform,
+        effectiveStudio,
+        isViewingAnotherUser ? targetUserId : undefined
+      );
       window.location.href = authUrl;
     } catch (err) {
       setError(err instanceof Error ? err.message : "OAuth sign-in not configured yet");
@@ -255,10 +262,18 @@ export function SocialPanel({
   return (
     <div className="space-y-5 overflow-x-hidden">
       {isViewingAnotherUser && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-          Viewing connected social &amp; Google Drive accounts for{" "}
-          <strong className="text-white">{viewingUserLabel || "selected user"}</strong>.
-          To connect new OAuth accounts, the creator signs in from their own session.
+        <div
+          className={`rounded-xl border px-3 py-2 text-[11px] ${
+            canConnectForTarget
+              ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-200"
+              : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+          }`}
+        >
+          {canConnectForTarget ? "Managing" : "Viewing"} connected social &amp; Google Drive accounts for{" "}
+          <strong className="text-white">{viewingUserLabel || "selected user"}</strong>.{" "}
+          {canConnectForTarget
+            ? "New OAuth connections save directly to this channel."
+            : "To connect new OAuth accounts, the creator signs in from their own session."}
         </div>
       )}
       {oauthNotice && (
@@ -432,9 +447,9 @@ export function SocialPanel({
                 ) : (
                   <button
                     onClick={() => handleOAuthConnect(p.platform)}
-                    disabled={connecting === p.platform || isViewingAnotherUser}
+                    disabled={connecting === p.platform || !canConnectOAuth}
                     title={
-                      isViewingAnotherUser
+                      !canConnectOAuth
                         ? "Creator must sign in with their own account to connect OAuth"
                         : undefined
                     }

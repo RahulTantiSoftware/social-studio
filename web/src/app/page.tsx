@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   adminUsersApi,
@@ -85,15 +85,20 @@ export default function HomePage() {
   const [viewAsUserMode, setViewAsUserMode] = useState(false);
   const [viewAsMenuOpen, setViewAsMenuOpen] = useState(false);
   const [viewAsSearch, setViewAsSearch] = useState("");
+  const pendingOAuthUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const reqTab = params.get("tab") as Tab | null;
     const reqStudio = (params.get("studio") || "").trim().toUpperCase();
+    const reqUserId = params.get("userId")?.trim();
     const connected = params.get("connected");
     const oauthErr = params.get("oauth_error");
     const pick = params.get("pick");
+    if (reqUserId) {
+      pendingOAuthUserIdRef.current = reqUserId;
+    }
     if (reqStudio === "FLOW" || reqStudio === "MOTION") {
       setSocialStudio(reqStudio);
     }
@@ -144,7 +149,16 @@ export default function HomePage() {
     authApi
       .me()
       .then((me) => {
+        const targetOAuthUserId = pendingOAuthUserIdRef.current;
+        pendingOAuthUserIdRef.current = null;
         setUser(me);
+        if (
+          me.role === "ADMIN" &&
+          targetOAuthUserId &&
+          targetOAuthUserId !== me.id
+        ) {
+          setViewingUserId(targetOAuthUserId);
+        }
         return connectorApi.status().then(setConnectorStatus).catch(() => {});
       })
       .catch(() => router.replace("/login"))
@@ -391,7 +405,10 @@ export default function HomePage() {
       ? adminUsers.find((u) => u.id === viewingUserId) || null
       : null;
   const effectiveUser: UserDto = viewingUser || user;
-  const activeTargetUserId: string | undefined = viewingUser ? viewingUser.id : undefined;
+  const activeTargetUserId: string | undefined =
+    isRealAdmin && viewingUserId && viewingUserId !== user.id
+      ? viewingUserId
+      : undefined;
   const isPreviewingOtherOrUserUi = Boolean(isRealAdmin && (viewingUser || viewAsUserMode));
   const effectiveFlowStudioEnabled = Boolean(effectiveUser.flowStudioEnabled);
   const isMetaReviewer = effectiveUser.username.toLowerCase() === "metareviewer";
@@ -624,6 +641,7 @@ export default function HomePage() {
           <SocialPanel
             isAdmin={isRealAdmin && !viewAsUserMode}
             targetUserId={activeTargetUserId}
+            canConnectForTarget={isRealAdmin}
             viewingUserLabel={
               viewingUser
                 ? `${viewingUser.channelName || viewingUser.username} (@${viewingUser.username})`

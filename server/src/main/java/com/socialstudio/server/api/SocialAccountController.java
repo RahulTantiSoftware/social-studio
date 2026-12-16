@@ -5,6 +5,7 @@ import com.socialstudio.server.domain.SocialAccount;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.PublishJobRepository;
 import com.socialstudio.server.repository.SocialAccountRepository;
+import com.socialstudio.server.repository.UserRepository;
 import com.socialstudio.server.social.SocialOAuthService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -64,17 +65,20 @@ public class SocialAccountController {
 
     private final SocialAccountRepository socialAccountRepository;
     private final PublishJobRepository publishJobRepository;
+    private final UserRepository userRepository;
     private final SocialOAuthService oauthService;
     private final ConnectorHubService connectorHubService;
 
     public SocialAccountController(
             SocialAccountRepository socialAccountRepository,
             PublishJobRepository publishJobRepository,
+            UserRepository userRepository,
             SocialOAuthService oauthService,
             ConnectorHubService connectorHubService
     ) {
         this.socialAccountRepository = socialAccountRepository;
         this.publishJobRepository = publishJobRepository;
+        this.userRepository = userRepository;
         this.oauthService = oauthService;
         this.connectorHubService = connectorHubService;
     }
@@ -124,16 +128,18 @@ public class SocialAccountController {
     public Map<String, String> startOAuth(
             @AuthenticationPrincipal User user,
             @PathVariable String platform,
-            @RequestParam(defaultValue = "MOTION") String scope
+            @RequestParam(defaultValue = "MOTION") String scope,
+            @RequestParam(required = false) String userId
     ) {
+        User targetUser = resolveTargetUser(user, userId);
         SocialAccount.Platform p = parsePlatform(platform);
         String targetScope = SocialAccount.normalizeScope(scope);
         if (SocialAccount.SCOPE_FLOW.equals(targetScope)
                 && user.getRole() != User.Role.ADMIN
-                && !user.isFlowStudioEnabled()) {
+                && !targetUser.isFlowStudioEnabled()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Google Flow Studio is not enabled for your account");
         }
-        String authUrl = oauthService.buildAuthorizationUrl(user, p, targetScope);
+        String authUrl = oauthService.buildAuthorizationUrl(targetUser, p, targetScope);
         return Map.of("authUrl", authUrl, "studioScope", targetScope);
     }
 
@@ -147,16 +153,24 @@ public class SocialAccountController {
     ) throws IOException {
         SocialAccount.Platform p = parsePlatform(platform);
         String frontend = oauthService.getFrontendUrl();
-        String stateScope = oauthService.verifySignedState(state)
+        var parsedState = oauthService.verifySignedState(state);
+        String stateScope = parsedState
                 .map(SocialOAuthService.StatePayload::studioScope)
                 .orElse(SocialAccount.SCOPE_MOTION);
+        String stateUserId = parsedState
+                .map(SocialOAuthService.StatePayload::userId)
+                .filter(id -> id != null && !id.isBlank())
+                .orElse(null);
         String studioParam = "&studio=" + URLEncoder.encode(stateScope, StandardCharsets.UTF_8);
+        String userParam = stateUserId != null
+                ? "&userId=" + URLEncoder.encode(stateUserId, StandardCharsets.UTF_8)
+                : "";
         if (error != null && !error.isBlank()) {
-            response.sendRedirect(frontend + "/?tab=social" + studioParam + "&oauth_error=" + URLEncoder.encode(error, StandardCharsets.UTF_8));
+            response.sendRedirect(frontend + "/?tab=social" + studioParam + userParam + "&oauth_error=" + URLEncoder.encode(error, StandardCharsets.UTF_8));
             return;
         }
         if (code == null || code.isBlank() || state == null || state.isBlank()) {
-            response.sendRedirect(frontend + "/?tab=social" + studioParam + "&oauth_error=missing_code_or_state");
+            response.sendRedirect(frontend + "/?tab=social" + studioParam + userParam + "&oauth_error=missing_code_or_state");
             return;
         }
         try {
@@ -164,18 +178,22 @@ public class SocialAccountController {
             String resolvedStudio = "&studio=" + URLEncoder.encode(
                     SocialAccount.normalizeScope(outcome.studioScope()), StandardCharsets.UTF_8);
             if (outcome.pendingPickId() != null) {
-                response.sendRedirect(frontend + "/?tab=social" + resolvedStudio + "&pick=" + URLEncoder.encode(outcome.pendingPickId(), StandardCharsets.UTF_8));
+                response.sendRedirect(frontend + "/?tab=social" + resolvedStudio + userParam + "&pick=" + URLEncoder.encode(outcome.pendingPickId(), StandardCharsets.UTF_8));
             } else {
+                String ownerId = outcome.connectedAccount() != null && outcome.connectedAccount().getUser() != null
+                        ? outcome.connectedAccount().getUser().getId()
+                        : stateUserId;
                 if (p == SocialAccount.Platform.GOOGLE_DRIVE) {
-                    String ownerId = outcome.connectedAccount() != null && outcome.connectedAccount().getUser() != null
-                            ? outcome.connectedAccount().getUser().getId()
-                            : null;
                     connectorHubService.requestMediaRescanForUser(ownerId);
                 }
-                response.sendRedirect(frontend + "/?tab=social" + resolvedStudio + "&connected=" + p.name());
+                String connectedUserParam = ownerId != null && !ownerId.isBlank()
+                        ? "&userId=" + URLEncoder.encode(ownerId, StandardCharsets.UTF_8)
+                        : userParam;
+                response.sendRedirect(frontend + "/?tab=social" + resolvedStudio + connectedUserParam + "&connected=" + p.name());
             }
         } catch (Exception e) {
-            response.sendRedirect(frontend + "/?tab=social" + studioParam + "&oauth_error=" + URLEncoder.encode(e.getMessage(), StandardCharsets.UTF_8));
+            String msg = e.getMessage() != null && !e.getMessage().isBlank() ? e.getMessage() : "oauth_callback_failed";
+            response.sendRedirect(frontend + "/?tab=social" + studioParam + userParam + "&oauth_error=" + URLEncoder.encode(msg, StandardCharsets.UTF_8));
         }
     }
 
@@ -216,16 +234,18 @@ public class SocialAccountController {
     @ResponseStatus(HttpStatus.CREATED)
     public SocialAccountDto connectManual(
             @AuthenticationPrincipal User user,
+            @RequestParam(required = false) String userId,
             @Valid @RequestBody ManualConnectRequest req
     ) {
+        User targetUser = resolveTargetUser(user, userId);
         String targetScope = SocialAccount.normalizeScope(req.studioScope());
         if (SocialAccount.SCOPE_FLOW.equals(targetScope)
                 && user.getRole() != User.Role.ADMIN
-                && !user.isFlowStudioEnabled()) {
+                && !targetUser.isFlowStudioEnabled()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Google Flow Studio is not enabled for your account");
         }
         SocialAccount saved = oauthService.saveEncryptedAccount(
-                user,
+                targetUser,
                 req.platform(),
                 req.platformAccountId().trim(),
                 req.accountName().trim(),
@@ -235,9 +255,20 @@ public class SocialAccountController {
                 targetScope
         );
         if (req.platform() == SocialAccount.Platform.GOOGLE_DRIVE) {
-            connectorHubService.requestMediaRescanForUser(user.getId());
+            connectorHubService.requestMediaRescanForUser(targetUser.getId());
         }
         return SocialAccountDto.from(saved);
+    }
+
+    private User resolveTargetUser(User actor, String userId) {
+        if (userId == null || userId.isBlank() || userId.trim().equals(actor.getId())) {
+            return actor;
+        }
+        if (actor.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only admins can connect social accounts for another user");
+        }
+        return userRepository.findById(userId.trim())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Target user not found"));
     }
 
     @GetMapping("/social/accounts/{id}/meta-summary")

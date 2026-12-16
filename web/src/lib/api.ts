@@ -895,9 +895,15 @@ export const socialApi = {
   },
   metaSummary: (id: string) =>
     apiFetch<MetaAccountSummaryDto>(`/api/social/accounts/${id}/meta-summary`),
-  startOAuth: (platform: SocialPlatform, scope: StudioScope = "MOTION") =>
+  startOAuth: (
+    platform: SocialPlatform,
+    scope: StudioScope = "MOTION",
+    userId?: string
+  ) =>
     apiFetch<{ authUrl: string; studioScope?: StudioScope }>(
-      `/api/oauth/${platform.toLowerCase()}/start?scope=${encodeURIComponent(scope)}`
+      `/api/oauth/${platform.toLowerCase()}/start?scope=${encodeURIComponent(scope)}${
+        userId ? `&userId=${encodeURIComponent(userId)}` : ""
+      }`
     ),
   getPendingSelection: (pickId: string) =>
     apiFetch<PendingOAuthSelectionDto>(`/api/social/oauth/pending/${pickId}`),
