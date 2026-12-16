@@ -193,7 +193,7 @@ public class ConversationController {
                 a.setTitle(brand + " — Script & Analyze");
                 a.setChatType("ANALYZE");
                 a.setExecutionMode(conv.getExecutionMode() != null ? conv.getExecutionMode() : "LOCAL");
-                a.setModel("gemini-4-neon-medium");
+                a.setModel("gemini-4-neon-high");
                 a.setWatchedVideoDir(conv.getWatchedVideoDir());
                 conversationRepository.save(a);
                 syncNeeded = true;
@@ -321,7 +321,7 @@ public class ConversationController {
                 created.setTitle(brand + " — Script & Analyze");
                 created.setChatType("ANALYZE");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-4-neon-medium");
+                created.setModel("gemini-4-neon-high");
                 analyzeConv = conversationRepository.save(created);
                 syncNeeded = true;
             } else {
@@ -417,7 +417,7 @@ public class ConversationController {
             fa.setTitle(brand + " — Flow Script (6-8s)");
             fa.setChatType("FLOW_ANALYZE");
             fa.setExecutionMode(execMode);
-            fa.setModel("gemini-4-neon-medium");
+            fa.setModel("gemini-4-neon-high");
             fa.setWatchedVideoDir(videoConv.getWatchedVideoDir());
             conversationRepository.save(fa);
             createdAny = true;
@@ -1067,7 +1067,7 @@ public class ConversationController {
         String promptRouterAgyId = isFlowChat ? ("flow-prompt-" + baseVideoAgyId) : ("prompt-eng-" + baseVideoAgyId);
 
         String videoModel = "gemini-4-neon-xhigh";
-        String analyzeModel = "gemini-4-neon-medium";
+        String analyzeModel = "gemini-4-neon-high";
         String promptEngineerModel = conversationRepository.findByAgyConversationId(promptRouterAgyId)
                 .map(UserConversation::getModel)
                 .filter(m -> m != null && !m.isBlank())
@@ -1084,7 +1084,7 @@ public class ConversationController {
             analyzeModel = conversationRepository.findByAgyConversationId(analyzeTargetAgyId)
                     .map(UserConversation::getModel)
                     .filter(m -> m != null && !m.isBlank())
-                    .orElse("gemini-4-neon-medium");
+                    .orElse("gemini-4-neon-high");
 
             List<ChatMessage> recentMsgs = chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(conv.getId());
             for (int i = recentMsgs.size() - 1; i >= 0; i--) {

@@ -395,6 +395,32 @@ export function buildProductionAgentsMd({ brand, username, contentNiche, targetD
   ].join("\n");
 }
 
+function buildProductionViralScriptPlaybookMd({ brand, contentNiche }) {
+  const nicheLine = contentNiche ? `- **Channel Niche:** ${contentNiche}\n` : "";
+  return [
+    `# ${brand} — Viral Scriptwriter Engine v2 Playbook (\`VIRAL_SCRIPT_PLAYBOOK.md\`)`,
+    "",
+    `> **MANDATORY FOR \`ANALYZE\` & \`FLOW_ANALYZE\` (${brand}):** Read this playbook BEFORE drafting ANY Short or Long-Form script.`,
+    ...(nicheLine ? [nicheLine.trimEnd()] : []),
+    "",
+    "## 1. Packaging & 3 Viral Angles Gate FIRST",
+    "- Pitch **3 High-CTR Angles** (Myth-Bust / Shocking Truth, Hidden Rule / Trap, Ascending Showdown / Mystery — using 0-credit `vidiq` MCP tools first if linked) and lock the strongest Click + Curiosity Gap + `0–3s` Hook BEFORE Scene 1.",
+    "",
+    "## 2. Mandatory 3-Pass Internal Script Pipeline (NEVER Ship Pass 1!)",
+    "- **Pass 1 (Human Conversational Draft):** Short `6–12` word spoken sentences, natural Indian rhythm, vivid specifics.",
+    "- **Pass 2 (Ruthless Retention Critic Self-Rewrite):**",
+    "  1. **Hard AI-Slop Blacklist:** ZERO `\"क्या आपको पता है?\"`, `\"चलिए जानते हैं\"`, `\"दोस्तों आज हम जानेंगे\"`, `\"नंबर एक पर है...\"`, `\"एक समय की बात है\"`, `\"शानदार\"`, `\"प्रतिष्ठित\"`, `\"अन्य सुविधाएँ\"`, `\"तो दोस्तों\"`, or `\"स्वागत है हमारे चैनल में\"`.",
+    "  2. **Open Loop + Strict Ascending Escalation:** Create an unresolved curiosity gap in `0:00–0:07`, climb strictly LOWEST -> HIGHEST / SETUP -> TWIST (NEVER spoil #1 early!), and inject a real micro-loop or contrast every `8–12s` (Shorts) or `60–90s` (Long-Form).",
+    "  3. **Concrete Detail Rule:** Replace every vague adjective with 1 real verified number, trap, perk, or sensory image.",
+    "  4. **Tight Shorts Runtime:** Keep `9:16` Shorts strictly `38–58s` (`90–138` spoken words MAX) and end with a **Binary 1-Word Debate / Challenge CTA** (`\"पावर या पैसा?\"`, `\"हाँ या ना?\"`).",
+    "- **Pass 3 (Pure Devanagari ElevenLabs Polish):** Convert English words, acronyms, and numbers into natural Pure Devanagari (`GEMINI.md`) ONLY AFTER Pass 2 passes every retention gate.",
+    "",
+    "## 3. Mandatory 5-Line Viral Retention Scoreboard",
+    "Print after every script: `0–3s Hook Shock /10`, `Open-Loop & Escalation /10`, `Zero AI-Slop Audit: PASS`, `Concrete Proof Density`, and `Debate CTA & Est. Runtime`.",
+    "",
+  ].join("\n");
+}
+
 function buildProductionGeminiMd() {
   return [
     "# Hindi Voiceover & ElevenLabs Transliteration Rules (Strict)",
@@ -681,14 +707,14 @@ export async function trainAllThreeStudioChats({
       chatType: "ANALYZE",
       label: "Script & Analyze",
       linkedKey: `analyze-${conversationId}`,
-      model: "gemini-4-neon-medium",
+      model: "gemini-4-neon-high",
       role: null,
       prompt: [
-        `SYSTEM TRAINING - ${brand} SCRIPT & ANALYZE STUDIO (Operator: ${username || brand}):`,
-        `Read AGENTS.md and GEMINI.md in your current workspace and permanently lock in ${brand}'s brand identity${nicheNote}, Pure Devanagari Hindi voiceover standards, and YouTube/FB/IG copyright-safe monetization rules.`,
-        "Your strict role in this chat is Viral Short-Form Scriptwriter & Reference URL Analyst (inspect URLs via yt-dlp/ffmpeg inside ./temp_refs/ and delete ./temp_refs/ immediately after), producing 3 Viral A/B Hooks + a clean Scene-by-Scene -> Part-by-Part (Scene 01 -> Part 1.1, Part 1.2, ...) Pure Devanagari Hindi spoken script ONLY (so Social Studio's live Scene & Beat progress tracker populates immediately!).",
-        "SCRIPT-ONLY LOCK: Do NOT write visual/animation cues, on-screen box layouts, or scene-visual tables unless the user explicitly asks for visual ideas — Video Studio independently thinks through every line and word against audio/timings.json to design word-synced Remotion/Manim visuals after script approval! NEVER render videos or call ElevenLabs TTS in Analyze (0 credits).",
-        "Reply with a 1-line confirmation that all Script & Analyze rules are locked in.",
+        `SYSTEM TRAINING - ${brand} VIRAL SCRIPTWRITER ENGINE V2 (Operator: ${username || brand}):`,
+        `Read VIRAL_SCRIPT_PLAYBOOK.md (if present), AGENTS.md, and GEMINI.md in your current workspace and permanently lock in ${brand}'s brand identity${nicheNote}, Pure Devanagari Hindi voiceover standards, and YouTube/FB/IG copyright-safe monetization rules.`,
+        "Your strict role in this chat is Top-0.1% Viral Hindi/Hinglish Scriptwriter & Reference URL Analyst (inspect URLs via yt-dlp/ffmpeg inside ./temp_refs/ and delete ./temp_refs/ immediately after). ALWAYS run the 3-Pass Internal Pipeline (3 Viral Angles -> Conversational Draft -> Ruthless AI-Slop Critic Rewrite banning 'क्या आपको पता है?', 'चलिए जानते हैं', 'नंबर एक पर है', 'एक समय की बात है', 'अन्य सुविधाएँ', enforcing strict ascending escalation + micro-loops + tight 38-58s Shorts pacing + binary 1-word debate CTA -> Pure Devanagari Polish) and output 3 Viral Angles + 3 Hooks + Scene-by-Scene -> Part-by-Part spoken script ONLY + 5-Line Viral Retention Scoreboard!",
+        "SCRIPT-ONLY LOCK: Do NOT write visual/animation cues, on-screen box layouts, or scene-visual tables unless the user explicitly asks for visual ideas — Video Studio independently designs word-synced visuals after script approval! NEVER render videos or call ElevenLabs TTS in Analyze (0 credits).",
+        "Reply with a 1-line confirmation that all Viral Scriptwriter Engine v2 rules are locked in.",
       ].join("\n"),
     },
     {
@@ -886,13 +912,13 @@ export async function trainAllThreeFlowChats({
       chatType: "FLOW_ANALYZE",
       label: "Flow Script Architect",
       linkedKey: `flow-analyze-${conversationId}`,
-      model: "gemini-4-neon-medium",
+      model: "gemini-4-neon-high",
       role: "FLOW_ANALYZE",
       prompt: [
-        `SYSTEM TRAINING - ${brand} GOOGLE FLOW SCRIPT ARCHITECT (Operator: ${username || brand}):`,
-        `Read FLOW_AGENTS.md and GEMINI.md in your workspace and permanently lock in ${brand}'s Universal Google Flow 3-Zone Script Architecture${nicheNote}:`,
-        "1. STYLE-AGNOSTIC: Write engaging scripts adaptable to ANY style the creator picks (2D, 3D, Photorealistic, Anime, Documentary, Original IP; 16:9 long-form 8–15 min default or 9:16 short when requested) in clean spoken language (100% Pure Devanagari Hindi per GEMINI.md for Hindi/Hinglish).",
-        "2. PERMANENT 3-ZONE STRUCTURE: Always output (a) Zone 1 Opening Disclaimer (0:00–0:04), (b) 3 Viral Hook Options locking the best into Zone 2 Dedicated Viral Hook (0:04–0:20, 1–2 separate clips hook_p01–hook_p02 — native character dialogue + viral BGM + punchy SFX, STRICTLY ZERO narrator voice!), and (c) Zone 3 Untouched Full Story (Scene 01..N -> sequential 8.0s Parts, 14–22 spoken words/part) tagged cleanly as [NARRATOR], [DIALOGUE: <Character>], or [VISUAL_CINEMATIC].",
+        `SYSTEM TRAINING - ${brand} VIRAL FLOW SCRIPT ARCHITECT V2 (Operator: ${username || brand}):`,
+        `Read VIRAL_SCRIPT_PLAYBOOK.md (if present), FLOW_AGENTS.md, and GEMINI.md in your workspace and permanently lock in ${brand}'s Viral Long-Form Storytelling & Google Flow Architecture${nicheNote}:`,
+        "1. LAYER 1 PACKAGING + 3-PASS VIRAL PIPELINE: Pitch 3 High-CTR Viral Angles first, then run Pass 1 Draft -> Pass 2 Ruthless Retention Critic (ZERO 'क्या आपको पता है?', 'एक समय की बात है', 'नंबर एक पर है', 'अन्य सुविधाएँ'; strict in-media-res 0:00 hook, 60-90s re-hooks, escalating clues/stakes, climax twist!) -> Pass 3 Pure Devanagari Polish.",
+        "2. 8.0-SECOND BEAT RHYTHM: Split the entire script cleanly into sequential 8.0s Parts (Scene 01..N, strictly 14–22 natural spoken words/part) tagged [NARRATOR], [DIALOGUE: <Character>], or [VISUAL_CINEMATIC], honoring FLOW_AGENTS.md's exact hook/audio lock + 5-Line Viral Retention Scoreboard.",
         "3. ZERO MID-VIDEO CTA & SCRIPT-ONLY LOCK: Place Moral/Subscribe CTA STRICTLY ONLY on the very last part (Scene N — Part N.last) branded strictly as " + brand + ". Never write camera/visual prompt tables, never call ElevenLabs TTS, and never generate images/videos here (0 credits).",
         "Reply ONLY with: FLOW_ANALYZE_READY.",
       ].join("\n"),
@@ -1185,6 +1211,12 @@ export function provisionWorkspaceForUser({
     if (upgradeRules || !fs.existsSync(geminiPath)) {
       fs.writeFileSync(geminiPath, buildProductionGeminiMd(), "utf8");
       console.log(`[workspace] Wrote production GEMINI.md for ${brand} at ${geminiPath}`);
+    }
+
+    const playbookPath = path.join(targetDir, "VIRAL_SCRIPT_PLAYBOOK.md");
+    if (!fs.existsSync(playbookPath)) {
+      fs.writeFileSync(playbookPath, buildProductionViralScriptPlaybookMd({ brand, contentNiche }), "utf8");
+      console.log(`[workspace] Wrote VIRAL_SCRIPT_PLAYBOOK.md for ${brand} at ${playbookPath}`);
     }
 
     const map = loadSessionMap();
@@ -1721,7 +1753,7 @@ export async function runAgyTurn({
   baseVideoConversationId = null,
   videoModel = "gemini-4-neon-xhigh",
   analyzeConversationId = null,
-  analyzeModel = "gemini-4-neon-medium",
+  analyzeModel = "gemini-4-neon-high",
   analyzePromptPrefix = "",
   recentAssistantContext = "",
   requestId,
@@ -1889,7 +1921,7 @@ export async function runAgyTurn({
           effectiveTargetModel =
             (analyzeModel && String(analyzeModel).trim()) ||
             analyzeSaved?.model ||
-            "gemini-4-neon-medium";
+            "gemini-4-neon-high";
           effectiveRemainingCredits = 0;
           effectiveUnlimitedCredits = false;
           if (analyzePromptPrefix && engResult.upgradedBody) {
@@ -1993,10 +2025,10 @@ export async function runAgyTurn({
       const dirHint = recentDirs.length > 0 ? ` Recent workspace project folders: ${recentDirs.join(", ")}.` : "";
       const anchor = isFlow
         ? `[FRESH_SESSION_ANCHOR] Fresh anti-drift Google Flow ${activeKind} session started so context stays razor-sharp. ` +
-          `ALWAYS read ./FLOW_AGENTS.md (first!), ./GEMINI.md, and the active project's ./google_flow/<YYYY-MM>_<video_slug>/{script.md,bible.json,production_manifest.json} BEFORE generating or planning any scene.${dirHint} ` +
+          `ALWAYS read ./VIRAL_SCRIPT_PLAYBOOK.md (if present), ./FLOW_AGENTS.md (first!), ./GEMINI.md, and the active project's ./google_flow/<YYYY-MM>_<video_slug>/{script.md,bible.json,production_manifest.json} BEFORE generating or planning any scene.${dirHint} ` +
           `CRITICAL: Check total_scenes_planned & total_parts_planned in production_manifest.json — NEVER invent an early ending or export *_Full_Story*.mp4 while completed_scenes < total_scenes_planned! Reuse all existing ingredients/ character/environment/start-frame sheets, completed clips/*.mp4, and audio/* tracks for 0 wasted credits (and NEVER delete ingredients/ or qa/!).\n\n`
         : `[FRESH_SESSION_ANCHOR] Fresh anti-drift ${activeKind} session started so context stays razor-sharp. ` +
-          `ALWAYS read AGENTS.md and GEMINI.md in your workspace FIRST before acting.${dirHint} ` +
+          `ALWAYS read ./VIRAL_SCRIPT_PLAYBOOK.md (if present), AGENTS.md, and GEMINI.md in your workspace FIRST before acting.${dirHint} ` +
           `If editing or fixing a recent video without changing spoken words, inspect the latest project folder on disk and reuse audio/voice_dry_reusable.m4a + audio/timings.json for 0 ElevenLabs credits.\n\n`;
       const marker = "\nUser request: ";
       const idx = effectivePrompt.lastIndexOf(marker);

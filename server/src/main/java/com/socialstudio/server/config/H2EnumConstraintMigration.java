@@ -121,5 +121,18 @@ public class H2EnumConstraintMigration implements ApplicationRunner {
         } catch (Exception e) {
             log.debug("Skipping Flow media isolation repair: {}", e.getMessage());
         }
+        // Viral Scriptwriter Engine v2: upgrade existing ANALYZE & FLOW_ANALYZE chats from medium -> high for stronger scripts
+        try {
+            int upgradedAnalyzers = jdbcTemplate.update(
+                    "UPDATE USER_CONVERSATIONS SET MODEL = 'gemini-4-neon-high' " +
+                    "WHERE CHAT_TYPE IN ('ANALYZE', 'FLOW_ANALYZE') " +
+                    "  AND (MODEL IS NULL OR MODEL = '' OR LOWER(MODEL) = 'gemini-4-neon-medium')"
+            );
+            if (upgradedAnalyzers > 0) {
+                log.info("Upgraded {} existing ANALYZE/FLOW_ANALYZE conversation(s) to gemini-4-neon-high (Viral Scriptwriter v2)", upgradedAnalyzers);
+            }
+        } catch (Exception e) {
+            log.debug("Skipping ANALYZE model upgrade migration: {}", e.getMessage());
+        }
     }
 }

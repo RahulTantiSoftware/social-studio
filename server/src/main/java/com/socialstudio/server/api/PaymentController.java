@@ -461,7 +461,7 @@ public class PaymentController {
                 created.setTitle(brand + " — Script & Analyze");
                 created.setChatType("ANALYZE");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-4-neon-medium");
+                created.setModel("gemini-4-neon-high");
                 created.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
                 conversationRepository.save(created);
                 syncNeeded = true;

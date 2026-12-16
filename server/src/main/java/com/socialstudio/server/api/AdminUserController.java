@@ -381,7 +381,7 @@ public class AdminUserController {
             analyze.setTitle(brand + " — Script & Analyze");
             analyze.setChatType("ANALYZE");
             analyze.setExecutionMode("LOCAL");
-            analyze.setModel("gemini-4-neon-medium");
+            analyze.setModel("gemini-4-neon-high");
             analyze.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
             conversationRepository.save(analyze);
             syncNeeded = true;
@@ -822,7 +822,7 @@ public class AdminUserController {
             fa.setTitle(brand + " — Flow Script (8s)");
             fa.setChatType("FLOW_ANALYZE");
             fa.setExecutionMode(execMode);
-            fa.setModel("gemini-4-neon-medium");
+            fa.setModel("gemini-4-neon-high");
             fa.setWatchedVideoDir(watched);
             conversationRepository.save(fa);
             createdAny = true;

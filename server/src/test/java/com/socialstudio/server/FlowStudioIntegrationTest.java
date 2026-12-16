@@ -715,6 +715,21 @@ class FlowStudioIntegrationTest {
                 "Govt job first salary short", 0, 50_000L, false, null, null
         );
         assertThat(wrappedWithoutHybrid).doesNotContain("MOTION STUDIO + HYBRID GOOGLE FLOW VIDEO B-ROLL ENABLED");
+
+        // Viral Scriptwriter Engine v2 prompt verification (both Motion ANALYZE and Flow FLOW_ANALYZE)
+        String analyzeWrapped = promptSafetyService.wrapForAnalyzerExecution("Top 5 govt jobs salary", 0);
+        assertThat(analyzeWrapped)
+                .contains("VIRAL_SCRIPTWRITER_ENGINE_V2")
+                .contains("VIRAL_SCRIPT_PLAYBOOK.md")
+                .contains("HARD AI-SLOP BLACKLIST")
+                .contains("5-Line Viral Retention Scoreboard");
+
+        String flowAnalyzeWrapped = promptSafetyService.wrapForFlowAnalyzerExecution("Bihar Home Guard 9668", 0);
+        assertThat(flowAnalyzeWrapped)
+                .contains("VIRAL_SCRIPTWRITER_ENGINE_V2")
+                .contains("VIRAL_SCRIPT_PLAYBOOK.md")
+                .contains("90-SECOND RE-HOOKS")
+                .contains("5-Line Viral Retention Scoreboard");
     }
 
     private String login(String username, String password) throws Exception {

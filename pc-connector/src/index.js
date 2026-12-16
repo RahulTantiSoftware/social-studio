@@ -927,7 +927,7 @@ function connect() {
         baseVideoConversationId = null,
         videoModel = "gemini-4-neon-xhigh",
         analyzeConversationId = null,
-        analyzeModel = "gemini-4-neon-medium",
+        analyzeModel = "gemini-4-neon-high",
         analyzePromptPrefix = "",
         recentAssistantContext = "",
       } = msg;
@@ -985,7 +985,7 @@ function connect() {
           baseVideoConversationId: baseVideoConversationId || null,
           videoModel: videoModel || "gemini-4-neon-xhigh",
           analyzeConversationId: analyzeConversationId || null,
-          analyzeModel: analyzeModel || "gemini-4-neon-medium",
+          analyzeModel: analyzeModel || "gemini-4-neon-high",
           analyzePromptPrefix: analyzePromptPrefix || "",
           recentAssistantContext: recentAssistantContext || "",
           requestId,
