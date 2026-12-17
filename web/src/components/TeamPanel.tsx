@@ -33,17 +33,24 @@ import {
 
 const MODEL_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Auto (PC Default)" },
+  { value: "gemini-4-hydrogen-xhigh", label: "Gemini 4 Hydrogen (XHigh)" },
+  { value: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" },
+  { value: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium)" },
+  { value: "gemini-4-hydrogen-low", label: "Gemini 4 Hydrogen (Low)" },
   { value: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)" },
   { value: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)" },
   { value: "gemini-4-carbon-low", label: "Gemini 4 Carbon (Low)" },
+  { value: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
+  { value: "claude-sonnet-5-5-medium", label: "Claude Sonnet 5.5 (Medium)" },
+  { value: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
+  { value: "claude-opus-5-5-medium", label: "Claude Opus 5.5 (Medium)" },
   { value: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
   { value: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
   { value: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
   { value: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)" },
-  { value: "gemini-4-hydrogen-xhigh", label: "Gemini 4 Hydrogen (XHigh)" },
-  { value: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" },
-  { value: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
-  { value: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
+  { value: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" },
+  { value: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)" },
+  { value: "gemini-pro-orchestrator-argon", label: "Orchestrator (Argon)" },
 ];
 
 export function TeamPanel({
@@ -471,6 +478,30 @@ export function TeamPanel({
     }
   }
 
+  async function handleSetBulkModels(
+    convs: ConversationDto[],
+    model: string,
+    scopeLabel: string
+  ) {
+    const valid = convs.filter((c) => Boolean(c?.id));
+    if (valid.length === 0) return;
+    setError(null);
+    try {
+      const updatedList = await Promise.all(
+        valid.map((c) => conversationsApi.setModel(c.id, model))
+      );
+      const updatedById = new Map(updatedList.map((u) => [u.id, u]));
+      setAllConvs((prev) => prev.map((c) => updatedById.get(c.id) || c));
+      setNotice(
+        `${scopeLabel} (${valid.length} chats) switched to ${
+          MODEL_OPTIONS.find((m) => m.value === model)?.label || model || "Auto"
+        }.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to bulk update chat models");
+    }
+  }
+
   async function toggleActive(u: UserDto) {
     try {
       await adminUsersApi.update(u.id, { active: !u.active });
@@ -717,8 +748,74 @@ export function TeamPanel({
               (c) =>
                 (c.chatType || "VIDEO") === "VIDEO" &&
                 !c.agyConversationId.startsWith("analyze-") &&
-                !c.agyConversationId.startsWith("prompt-eng-")
+                !c.agyConversationId.startsWith("prompt-eng-") &&
+                !c.agyConversationId.startsWith("flow-")
             );
+            const flowPromptConv = userConvs.find(
+              (c) =>
+                c.chatType === "FLOW_PROMPT" ||
+                c.agyConversationId.startsWith("flow-prompt-")
+            );
+            const flowAnalyzeConv = userConvs.find(
+              (c) =>
+                c.chatType === "FLOW_ANALYZE" ||
+                c.agyConversationId.startsWith("flow-analyze-")
+            );
+            const flowVideoConv = userConvs.find(
+              (c) =>
+                c.chatType === "FLOW_VIDEO" ||
+                c.agyConversationId.startsWith("flow-video-")
+            );
+            const motionModelRows = [
+              {
+                key: "PROMPT",
+                label: "Prompt",
+                conv: promptConv,
+                defaultModel: "gemini-4-neon-medium",
+                badgeCls: "border-violet-500/35 bg-violet-500/15 text-violet-300",
+              },
+              {
+                key: "ANALYZE",
+                label: "Analyze",
+                conv: analyzeConv,
+                defaultModel: "gemini-4-neon-high",
+                badgeCls: "border-sky-500/35 bg-sky-500/15 text-sky-300",
+              },
+              {
+                key: "VIDEO",
+                label: "Video",
+                conv: videoConv,
+                defaultModel: "gemini-4-neon-xhigh",
+                badgeCls: "border-indigo-500/35 bg-indigo-500/15 text-indigo-300",
+              },
+            ];
+            const flowModelRows = [
+              {
+                key: "FLOW_PROMPT",
+                label: "Flow Prompt",
+                conv: flowPromptConv,
+                defaultModel: "gemini-4-neon-medium",
+                badgeCls: "border-amber-500/35 bg-amber-500/15 text-amber-300",
+              },
+              {
+                key: "FLOW_ANALYZE",
+                label: "Flow Analyze",
+                conv: flowAnalyzeConv,
+                defaultModel: "gemini-4-neon-high",
+                badgeCls: "border-cyan-500/35 bg-cyan-500/15 text-cyan-300",
+              },
+              {
+                key: "FLOW_VIDEO",
+                label: "Flow Video",
+                conv: flowVideoConv,
+                defaultModel: "gemini-4-neon-xhigh",
+                badgeCls: "border-fuchsia-500/35 bg-fuchsia-500/15 text-fuchsia-300",
+              },
+            ];
+            const allEditableConvs = [
+              ...motionModelRows.map((r) => r.conv),
+              ...flowModelRows.map((r) => r.conv),
+            ].filter((c): c is ConversationDto => Boolean(c));
             const linked = videoConv || userConvs[0];
             const isEditingConv = assigningUserId === u.id;
             const isSub = u.subscribed !== false;
@@ -1299,72 +1396,96 @@ export function TeamPanel({
                       </div>
                     </div>
 
-                    <div className="space-y-1.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                          AI Models (3 Chats)
-                        </span>
-                        <span className="whitespace-nowrap text-[10px] text-zinc-500">
-                          Prompt → Analyze → Video
-                        </span>
-                      </div>
+                    <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                      {allEditableConvs.length > 1 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-2">
+                          <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-amber-200">
+                            Quick Switch All ({allEditableConvs.length} Chats)
+                          </span>
+                          <select
+                            aria-label={`@${u.username} bulk AI model`}
+                            value=""
+                            onChange={(e) => {
+                              if (!e.target.value) return;
+                              handleSetBulkModels(
+                                allEditableConvs,
+                                e.target.value,
+                                `@${u.username}`
+                              );
+                            }}
+                            className="min-w-0 flex-1 max-w-[215px] rounded-xl border border-amber-500/35 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-amber-200 focus:border-amber-400 focus:outline-none"
+                          >
+                            <option value="">Switch all {allEditableConvs.length} chats to...</option>
+                            {MODEL_OPTIONS.filter((opt) => Boolean(opt.value)).map((opt) => (
+                              <option key={`bulk-${opt.value}`} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
                       {[
                         {
-                          key: "PROMPT",
-                          label: "Prompt",
-                          conv: promptConv,
-                          defaultModel: "gemini-4-neon-low",
-                          badgeCls:
-                            "border-violet-500/35 bg-violet-500/15 text-violet-300",
+                          title: "Motion AI Models (3 Chats)",
+                          subtitle: "Prompt → Analyze → Video",
+                          rows: motionModelRows,
+                          selectCls: "text-indigo-200 focus:border-indigo-500",
                         },
-                        {
-                          key: "ANALYZE",
-                          label: "Analyze",
-                          conv: analyzeConv,
-                          defaultModel: "gemini-4-neon-medium",
-                          badgeCls:
-                            "border-sky-500/35 bg-sky-500/15 text-sky-300",
-                        },
-                        {
-                          key: "VIDEO",
-                          label: "Video",
-                          conv: videoConv || linked,
-                          defaultModel: "gemini-4-neon-xhigh",
-                          badgeCls:
-                            "border-indigo-500/35 bg-indigo-500/15 text-indigo-300",
-                        },
-                      ].map((row) =>
-                        row.conv ? (
-                          <div
-                            key={row.key}
-                            className="flex items-center justify-between gap-2"
-                          >
-                            <span
-                              className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${row.badgeCls}`}
-                            >
-                              {row.label}
+                        ...(flowModelRows.some((r) => Boolean(r.conv))
+                          ? [
+                              {
+                                title: "Google Flow AI Models (3 Chats)",
+                                subtitle: "Flow Prompt → Flow Analyze → Flow Video",
+                                rows: flowModelRows,
+                                selectCls: "text-fuchsia-200 focus:border-fuchsia-500",
+                              },
+                            ]
+                          : []),
+                      ].map((group) => (
+                        <div key={group.title} className="space-y-1.5 pt-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                              {group.title}
                             </span>
-                            <select
-                              aria-label={`@${u.username} ${row.label} chat AI model`}
-                              value={row.conv.model || row.defaultModel}
-                              onChange={(e) =>
-                                handleSetModel(
-                                  row.conv!.id,
-                                  e.target.value,
-                                  `@${u.username} ${row.label}`
-                                )
-                              }
-                              className="min-w-0 flex-1 max-w-[215px] rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-indigo-200 focus:border-indigo-500 focus:outline-none"
-                            >
-                              {MODEL_OPTIONS.map((opt) => (
-                                <option key={opt.value || "auto"} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
+                            <span className="hidden shrink-0 whitespace-nowrap text-[10px] text-zinc-500 sm:inline">
+                              {group.subtitle}
+                            </span>
                           </div>
-                        ) : null
-                      )}
+                          {group.rows.map((row) =>
+                            row.conv ? (
+                              <div
+                                key={row.key}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span
+                                  className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${row.badgeCls}`}
+                                >
+                                  {row.label}
+                                </span>
+                                <select
+                                  aria-label={`@${u.username} ${row.label} chat AI model`}
+                                  value={row.conv.model || row.defaultModel}
+                                  onChange={(e) =>
+                                    handleSetModel(
+                                      row.conv!.id,
+                                      e.target.value,
+                                      `@${u.username} ${row.label}`
+                                    )
+                                  }
+                                  className={`min-w-0 flex-1 max-w-[215px] rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium focus:outline-none ${group.selectCls}`}
+                                >
+                                  {MODEL_OPTIONS.map((opt) => (
+                                    <option key={opt.value || "auto"} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            ) : null
+                          )}
+                        </div>
+                      ))}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <span className="inline-flex items-center gap-1.5 text-zinc-400">
