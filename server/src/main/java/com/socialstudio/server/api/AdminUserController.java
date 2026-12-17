@@ -73,7 +73,8 @@ public class AdminUserController {
             Boolean moveSocialAccounts,
             Boolean disableFlowOnSource,
             String sourceWorkspaceFolder,
-            String targetWorkspaceFolder
+            String targetWorkspaceFolder,
+            Boolean clearTargetExistingFlow
     ) {}
 
     private final UserRepository userRepository;
@@ -558,10 +559,22 @@ public class AdminUserController {
                 movedConversations++;
                 movedMessages += msgCount;
             } else if (srcConv != null) {
-                // Target already had a Flow conversation row: merge all messages & media from source -> target cleanly
+                // Target already had a Flow conversation row: optionally clear target's old Flow messages first (archive/reset) or merge
+                boolean clearOld = Boolean.TRUE.equals(req.clearTargetExistingFlow());
+                if (clearOld) {
+                    List<ChatMessage> oldDstMsgs = chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(dstConv.getId());
+                    if (!oldDstMsgs.isEmpty()) {
+                        chatMessageRepository.deleteAll(oldDstMsgs);
+                        chatMessageRepository.flush();
+                    }
+                    if (srcConv.getModel() != null && !srcConv.getModel().isBlank()) {
+                        dstConv.setModel(srcConv.getModel());
+                    }
+                }
                 List<ChatMessage> srcMsgs = chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(srcConv.getId());
                 for (ChatMessage msg : srcMsgs) {
-                    if (msg.getSourceTurnId() != null && !msg.getSourceTurnId().isBlank()
+                    if (!clearOld
+                            && msg.getSourceTurnId() != null && !msg.getSourceTurnId().isBlank()
                             && chatMessageRepository.existsByConversationIdAndSourceTurnId(dstConv.getId(), msg.getSourceTurnId())) {
                         chatMessageRepository.delete(msg);
                         continue;
@@ -590,6 +603,20 @@ public class AdminUserController {
 
         UserConversation targetFlowVideoConv = conversationRepository.findByAgyConversationId("flow-video-" + targetBaseId)
                 .orElse(null);
+
+        // 2b. If replacing/archiving target's old Flow Studio, clear target's pre-existing FLOW MediaAssets (keeps MOTION 100% intact)
+        if (Boolean.TRUE.equals(req.clearTargetExistingFlow())) {
+            List<MediaAsset> oldTargetAssets = mediaAssetRepository.findByUserIdOrderByCreatedAtDesc(target.getId());
+            for (MediaAsset oldAsset : oldTargetAssets) {
+                if (!SocialAccount.SCOPE_FLOW.equals(oldAsset.resolveStudioScope())) {
+                    continue;
+                }
+                publishJobRepository.deleteByMediaAssetId(oldAsset.getId());
+                publishJobRepository.flush();
+                mediaAssetRepository.delete(oldAsset);
+            }
+            mediaAssetRepository.flush();
+        }
 
         // 3. Transfer ALL Flow MediaAssets from source -> target (rewriting workspace folder paths cleanly)
         int movedMediaAssets = 0;
@@ -671,6 +698,9 @@ public class AdminUserController {
 
         if (!sourceBaseId.isBlank()) {
             connectorHubService.clearFlowProgressForBase(sourceBaseId);
+        }
+        if (Boolean.TRUE.equals(req.clearTargetExistingFlow()) && targetBaseId != null && !targetBaseId.isBlank()) {
+            connectorHubService.clearFlowProgressForBase(targetBaseId);
         }
         connectorHubService.sendSyncConfig();
 

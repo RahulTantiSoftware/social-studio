@@ -798,6 +798,7 @@ export const adminUsersApi = {
     disableFlowOnSource?: boolean;
     sourceWorkspaceFolder?: string;
     targetWorkspaceFolder?: string;
+    clearTargetExistingFlow?: boolean;
   }) =>
     apiFetch<Record<string, unknown>>("/api/admin/users/transfer-flow-studio", {
       method: "POST",

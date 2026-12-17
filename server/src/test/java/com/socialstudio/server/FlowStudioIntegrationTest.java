@@ -651,6 +651,113 @@ class FlowStudioIntegrationTest {
     }
 
     @Test
+    void transferFlowStudioClearTargetExistingFlowReplacesOldFlowChatAndKeepsMotionIntact() throws Exception {
+        String adminToken = login("admin", "admin123");
+
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"math_src\",\"password\":\"secret123\",\"channelName\":\"Rivaansh_Prep_Math\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"prep_dst\",\"password\":\"secret123\",\"channelName\":\"RivaanshPrep\"}"))
+                .andExpect(status().isCreated());
+
+        String srcId = userRepository.findByUsername("math_src").orElseThrow().getId();
+        String dstId = userRepository.findByUsername("prep_dst").orElseThrow().getId();
+        String dstToken = login("prep_dst", "secret123");
+
+        // Enable Flow on BOTH source and target, and provision chats on both
+        mockMvc.perform(patch("/api/admin/users/" + srcId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"flowStudioEnabled\":true}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/api/admin/users/" + dstId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"flowStudioEnabled\":true}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/conversations/link")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agyConversationId\":\"math-base\",\"title\":\"Math Video\",\"userId\":\"" + srcId + "\",\"watchedVideoDir\":\"/workspace/Rivaansh_Prep_Math/output\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/conversations/link")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agyConversationId\":\"prep-base\",\"title\":\"Prep Video\",\"userId\":\"" + dstId + "\",\"watchedVideoDir\":\"/workspace/RivaanshPrep/output\"}"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/admin/conversations/by-user/" + srcId).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/admin/conversations/by-user/" + dstId).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        // Seed OLD Flow message & asset on target, PLUS target Motion asset
+        UserConversation dstFlowPrompt = conversationRepository.findByAgyConversationId("flow-prompt-prep-base").orElseThrow();
+        ChatMessage oldMsg = new ChatMessage();
+        oldMsg.setConversation(dstFlowPrompt);
+        oldMsg.setRole(ChatMessage.Role.USER);
+        oldMsg.setContent("Old Everest video prompt");
+        oldMsg.setSourceTurnId("old-turn-1");
+        chatMessageRepository.save(oldMsg);
+
+        connectorHubService.registerDetectedMedia(
+                "flow-video-prep-base", "/workspace/RivaanshPrep/google_flow/2026-12_old_everest/final/Old_Everest.mp4",
+                600, "1920x1080", "16:9", 200_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
+        );
+        connectorHubService.registerDetectedMedia(
+                "prep-base", "/workspace/RivaanshPrep/motion_studio/2026-12_reel/output/Keep_Motion_9x16.mp4",
+                45, "1080x1920", "9:16", 9_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
+        );
+
+        // Seed NEW Math Flow message & asset on source
+        UserConversation srcFlowPrompt = conversationRepository.findByAgyConversationId("flow-prompt-math-base").orElseThrow();
+        ChatMessage newMsg = new ChatMessage();
+        newMsg.setConversation(srcFlowPrompt);
+        newMsg.setRole(ChatMessage.Role.USER);
+        newMsg.setContent("Ch 8 Trigonometry NCERT Part 1");
+        newMsg.setSourceTurnId("math-turn-1");
+        chatMessageRepository.save(newMsg);
+
+        connectorHubService.registerDetectedMedia(
+                "flow-video-math-base", "/workspace/Rivaansh_Prep_Math/google_flow/2026-12_ch8_trig/final/Ch8_Trig.mp4",
+                880, "1920x1080", "16:9", 450_000_000L, 30.0, "h264", "aac", System.currentTimeMillis()
+        );
+
+        // Transfer with clearTargetExistingFlow=true & moveSocialAccounts=false
+        mockMvc.perform(post("/api/admin/users/transfer-flow-studio")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceUserId\":\"math_src\",\"targetUserId\":\"prep_dst\",\"clearTargetExistingFlow\":true,\"moveSocialAccounts\":false,\"disableFlowOnSource\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(true))
+                .andExpect(jsonPath("$.movedConversations").value(3))
+                .andExpect(jsonPath("$.movedMessages").value(1))
+                .andExpect(jsonPath("$.movedMediaAssets").value(1));
+
+        // Target Flow prompt chat has ONLY new Math message (old Everest message removed!)
+        List<ChatMessage> merged = chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(
+                conversationRepository.findByAgyConversationId("flow-prompt-prep-base").orElseThrow().getId()
+        );
+        assertThat(merged).hasSize(1);
+        assertThat(merged.get(0).getContent()).isEqualTo("Ch 8 Trigonometry NCERT Part 1");
+
+        // Target FLOW gallery has ONLY Ch8_Trig.mp4 (rewritten to /workspace/RivaanshPrep/), while MOTION keeps Keep_Motion_9x16.mp4!
+        mockMvc.perform(get("/api/media?scope=FLOW").header("Authorization", "Bearer " + dstToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].fileName").value("Ch8_Trig.mp4"));
+        mockMvc.perform(get("/api/media?scope=MOTION").header("Authorization", "Bearer " + dstToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].fileName").value("Keep_Motion_9x16.mp4"));
+    }
+
+    @Test
     void motionHybridFlowSupportsOmni12FlashTextToVideoAndStrict1To5ClipCap() throws Exception {
         String adminToken = login("admin", "admin123");
 
