@@ -8,8 +8,8 @@ spring:
     name: social-studio-server
   servlet:
     multipart:
-      max-file-size: 20MB
-      max-request-size: 25MB
+      max-file-size: 85MB
+      max-request-size: 90MB
   datasource:
     url: ${DB_URL:jdbc:h2:file:./data/socialdb;DB_CLOSE_ON_EXIT=FALSE;AUTO_RECONNECT=TRUE}
     driver-class-name: ${DB_DRIVER:org.h2.Driver}

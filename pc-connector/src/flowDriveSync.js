@@ -26,8 +26,10 @@ import path from "node:path";
 const FLOW_ROOT_DIR_NAMES = ["google_flow", "flow_projects", "flow_stories"];
 const MOTION_ROOT_DIR_NAMES = ["motion_studio", "motion_projects"];
 const IMAGE_EXT_RE = /\.(jpg|jpeg|png|webp)$/i;
+const VIDEO_EXT_RE = /\.mp4$/i;
 const STATE_FILENAME = ".drive-sync-state.json";
 const MAX_ASSET_BYTES = 24 * 1024 * 1024;
+const MAX_SHORT_VIDEO_BYTES = 80 * 1024 * 1024;
 const NO_DRIVE_BACKOFF_MS = 5 * 60 * 1000;
 const UPLOAD_CONCURRENCY = 2;
 
@@ -43,6 +45,7 @@ function mimeTypeForFile(fileName) {
   if (lower.endsWith(".json")) return "application/json";
   if (lower.endsWith(".md")) return "text/markdown";
   if (lower.endsWith(".txt")) return "text/plain";
+  if (lower.endsWith(".mp4")) return "video/mp4";
   return "application/octet-stream";
 }
 
@@ -102,6 +105,19 @@ export function classifyStoryAssetSubPath(relPathFromStoryDir) {
     return null;
   }
 
+  if (topDir === "shorts") {
+    // Linked 9:16 Shorts belonging to this 16:9 Long Video -> 07_Linked_Shorts[/short_XX]
+    const middleDirs = parts.slice(1, -1).map((d) => d.toLowerCase());
+    if (middleDirs.some((d) => d === "build" || d === "clips" || d === "audio" || d === "scripts")) {
+      return null;
+    }
+    if (VIDEO_EXT_RE.test(lowerFile) || IMAGE_EXT_RE.test(lowerFile) || lowerFile.endsWith(".md")) {
+      const shortFolder = parts.length >= 3 ? parts[1] : "";
+      return shortFolder ? `07_Linked_Shorts/${shortFolder}` : "07_Linked_Shorts";
+    }
+    return null;
+  }
+
   return null;
 }
 
@@ -153,7 +169,8 @@ async function collectStoryAssets(storyDir) {
     const absPath = path.join(storyDir, relPath);
     try {
       const st = await fsp.stat(absPath);
-      if (!st.isFile() || st.size <= 0 || st.size > MAX_ASSET_BYTES) return;
+      const maxBytes = VIDEO_EXT_RE.test(absPath) ? MAX_SHORT_VIDEO_BYTES : MAX_ASSET_BYTES;
+      if (!st.isFile() || st.size <= 0 || st.size > maxBytes) return;
       assets.push({
         relPath: relPath.replace(/\\/g, "/"),
         absPath,
@@ -174,7 +191,7 @@ async function collectStoryAssets(storyDir) {
   }
 
   // Organized subdirectories
-  for (const dirName of ["ingredients", "qa", "thumbnails", "final"]) {
+  for (const dirName of ["ingredients", "qa", "thumbnails", "final", "shorts"]) {
     const subDir = path.join(storyDir, dirName);
     let entries;
     try {
@@ -183,8 +200,37 @@ async function collectStoryAssets(storyDir) {
       continue;
     }
     for (const ent of entries) {
-      if (!ent.isFile() || ent.name.startsWith(".")) continue;
-      await tryAddFile(`${dirName}/${ent.name}`);
+      if (ent.name.startsWith(".")) continue;
+      if (ent.isFile()) {
+        await tryAddFile(`${dirName}/${ent.name}`);
+      } else if (dirName === "shorts" && ent.isDirectory()) {
+        // Also collect nested shorts/short_01/{*.mp4, script.md, final/*.mp4, qa/*.jpg, ingredients/*.jpg}
+        const nestedDir = path.join(subDir, ent.name);
+        let nestedEntries;
+        try {
+          nestedEntries = await fsp.readdir(nestedDir, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        for (const ne of nestedEntries) {
+          if (ne.name.startsWith(".")) continue;
+          if (ne.isFile()) {
+            await tryAddFile(`${dirName}/${ent.name}/${ne.name}`);
+          } else if (ne.isDirectory() && /^(final|output|qa|ingredients)$/i.test(ne.name)) {
+            let deepEntries;
+            try {
+              deepEntries = await fsp.readdir(path.join(nestedDir, ne.name), { withFileTypes: true });
+            } catch {
+              continue;
+            }
+            for (const de of deepEntries) {
+              if (de.isFile() && !de.name.startsWith(".")) {
+                await tryAddFile(`${dirName}/${ent.name}/${ne.name}/${de.name}`);
+              }
+            }
+          }
+        }
+      }
     }
     await new Promise((r) => setImmediate(r));
   }

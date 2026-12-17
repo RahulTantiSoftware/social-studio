@@ -804,8 +804,8 @@ public class ConversationController {
         if (body == null || body.length == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Empty file body");
         }
-        if (body.length > 25 * 1024 * 1024) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Asset exceeds 25 MB limit");
+        if (body.length > 85 * 1024 * 1024) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Asset exceeds 85 MB limit");
         }
         return connectorHubService.uploadFlowAssetToDrive(
                 conversationId, videoFolder, subPath, fileName, contentType, body, studioScope);

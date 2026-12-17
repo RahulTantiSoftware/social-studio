@@ -487,6 +487,27 @@ export interface FlowProgressThumbnailDto {
   isPrimary?: boolean;
 }
 
+export interface FlowProgressLinkedShortDto {
+  id: string;
+  title: string;
+  fileName: string;
+  relPath: string;
+  shortSubDir?: string;
+  aspectRatio?: string;
+  status: "done" | "script_ready" | "in_progress" | "pending";
+  sizeBytes?: number | null;
+  mtimeMs?: number | null;
+  driveFileId?: string | null;
+  posterRelPath?: string;
+  posterMtimeMs?: number | null;
+  posterDriveFileId?: string | null;
+  linkedLongTitle?: string;
+  linkedLongSlug?: string;
+  linkedLongYoutubeId?: string;
+  sourceWindow?: string;
+  hookText?: string;
+}
+
 export interface FlowDriveSyncStatusDto {
   videoFolderName?: string | null;
   videoFolderUrl?: string | null;
@@ -509,6 +530,7 @@ export interface FlowProgressVideoOptionDto {
   overallPct: number;
   updatedAt: string;
   hasThumbnail?: boolean;
+  linkedShortsCount?: number;
   driveFolderUrl?: string | null;
   isLatest?: boolean;
   isCurrent?: boolean;
@@ -542,6 +564,10 @@ export interface FlowProgressSnapshotDto {
   qaSheets?: FlowProgressQaSheetDto[];
   thumbnails?: FlowProgressThumbnailDto[];
   primaryThumbnail?: FlowProgressThumbnailDto | null;
+  linkedShorts?: FlowProgressLinkedShortDto[];
+  linkedShortsCount?: number;
+  linkedShortsScriptRelPath?: string | null;
+  linkedLongYoutubeId?: string;
   assetCount?: number;
   steps: FlowProgressStepDto[];
   scenes: FlowProgressSceneDto[];

@@ -24,6 +24,7 @@ import { FlowConfigModal } from "./FlowConfigModal";
 import { VidiqConfigModal } from "./VidiqConfigModal";
 import {
   FlowProgressPanel,
+  buildLinkedShortsPrompt,
   buildNanoBananaProThumbnailPrompt,
 } from "./FlowProgressPanel";
 import { getShortModelLabel, VoiceConfigModal } from "./VoiceConfigModal";
@@ -132,14 +133,19 @@ const FLOW_QUICK_PROMPTS = [
     template: buildNanoBananaProThumbnailPrompt({ variantCount: 2, includeText: true }),
   },
   {
+    label: "Linked 9:16 Shorts (4 Clips)",
+    icon: Film,
+    template: buildLinkedShortsPrompt({ shortCount: 4, scriptFirst: true }),
+  },
+  {
     label: "New 16:9 Story Script",
     icon: FileText,
-    template: "Write a high-retention 10–12 minute 16:9 Hindi moral story script (Opening Disclaimer + Dedicated Zero-Narrator Viral Hook + Scene 01..15 x 8s Parts, script only — 0 credits) on the topic: ",
+    template: "Write a high-retention 10–15 minute 16:9 viral documentary/story script (Instant 0:00 Hook + Scene 01..15 x 8s Parts, script only — 0 credits) on the topic: ",
   },
   {
     label: "Generate Stage 2 Sheets (Free)",
     icon: Film,
-    template: "Generate Stage 1 (script.md, bible.json, production_manifest.json) and Stage 2 FREE Nano Banana 2.1 character sheets, environment plates, and scene start-frame images with permanent qa/ contact sheets — then PAUSE at Stage 3 for my review before any paid video credits.",
+    template: "Generate Stage 1 (script.md, bible.json, production_manifest.json) and Stage 2 FREE Nano Banana 3 character sheets, environment plates, and scene start-frame images with permanent qa/ contact sheets — then PAUSE at Stage 3 for my review before any paid video credits.",
   },
 ];
 
@@ -147,7 +153,12 @@ const FLOW_ANALYZER_QUICK_PROMPTS = [
   {
     label: "New 16:9 Story Script",
     icon: FileText,
-    template: "Write a 10–12 minute 16:9 Hindi story script (Opening Disclaimer + 3 Viral Cold-Open Hook Options locking a Zero-Narrator Viral Hook + Scene 01..15 sequential 8s parts, Pure Devanagari Hindi) on the topic: ",
+    template: "Write a 10–15 minute 16:9 viral documentary/story script (Instant 0:00 Hook + 3 Viral Angle Options + Scene 01..15 sequential 8s parts, Pure Devanagari Hindi, 0 credits) on the topic: ",
+  },
+  {
+    label: "4 Linked 9:16 Shorts Scripts",
+    icon: Film,
+    template: buildLinkedShortsPrompt({ shortCount: 4, scriptFirst: true }),
   },
   {
     label: "Upgrade Viral Hook",
@@ -2764,7 +2775,9 @@ export function ChatsPanel({
                                 disabled={!pcOnline || sending}
                                 onClick={() => {
                                   setPromptInput(
-                                    "Create and render the final 9:16 HD video using the approved script above!"
+                                    isFlowMode
+                                      ? "Start Stage 1 & Stage 2 ONLY in 16:9 widescreen (fresh Nano Banana 3 Story Image Sheets first — pause at Stage 3 for my approval before any paid video credits) using the approved script above!"
+                                      : "Create and render the final 9:16 HD video using the approved script above!"
                                   );
                                   setTimeout(() => textareaRef.current?.focus(), 60);
                                 }}

@@ -6,6 +6,7 @@ import {
   type ChatMessageDto,
   type FlowProgressCharacterDto,
   type FlowProgressEnvironmentDto,
+  type FlowProgressLinkedShortDto,
   type FlowProgressPartDto,
   type FlowProgressQaSheetDto,
   type FlowProgressSceneDto,
@@ -32,6 +33,7 @@ import {
   ImagePlus,
   Images,
   Layers,
+  Link2,
   Loader2,
   MapPin,
   Maximize2,
@@ -40,6 +42,7 @@ import {
   Play,
   RotateCcw,
   Search,
+  Smartphone,
   Sparkles,
   Upload,
   Users,
@@ -49,7 +52,7 @@ import {
 } from "lucide-react";
 
 type PartFilter = "all" | "done" | "pending" | "narrator" | "dialogue";
-type SheetGalleryTab = "characters" | "environments" | "qa" | "frames" | "thumbnails";
+type SheetGalleryTab = "characters" | "environments" | "qa" | "frames" | "thumbnails" | "shorts";
 
 interface LightboxImageItem {
   id: string;
@@ -133,11 +136,49 @@ export function buildNanoBananaProThumbnailPrompt({
   const customLine = cleanDir ? ` Extra visual direction: ${cleanDir}.` : "";
 
   return [
-    `Generate a high-CTR YouTube 16:9 Thumbnail for ${storyRef} using STRICTLY **Nano Banana Pro** ONLY (Image | Model: Nano Banana Pro | 16:9 | x1 — ONLY use Nano Banana Pro for YouTube Thumbnails, NEVER Nano Banana 2.1 or Lite!).`,
+    `Generate a high-CTR YouTube 16:9 Thumbnail for ${storyRef} using STRICTLY **Nano Banana Pro** ONLY (Image | Model: Nano Banana Pro | 16:9 | x1 — ONLY use Nano Banana Pro for YouTube Thumbnails, NEVER Nano Banana 3 or Lite!).`,
     countLine,
     `Anchor strictly to the story's locked @char_* & @env_* assets from bible.json so characters match the video 100%, but maximize click-through rate: dramatic expressive close-up/medium hero faces (40–55% frame presence), peak emotional suspense/curiosity gap, vivid warm-vs-cool cinematic lighting and color contrast readable even at small mobile YouTube feed size.`,
     textLine + customLine,
-    `Export crisp 1920x1080 JPG (<= 1.8 MB), save desktop+mobile feed legibility check in qa/qa_thumbnail_preview.jpg, update production_manifest.json (custom_thumbnail + thumbnails[] with "image_model": "NANO_BANANA_PRO" and "image_model_ui_label": "Nano Banana Pro") so the live Front Preview updates immediately, and switch Google Flow's Image model right back to Nano Banana 2.1 afterwards.`,
+    `Export crisp 1920x1080 JPG (<= 1.8 MB), save desktop+mobile feed legibility check in qa/qa_thumbnail_preview.jpg, update production_manifest.json (custom_thumbnail + thumbnails[] with "image_model": "NANO_BANANA_PRO" and "image_model_ui_label": "Nano Banana Pro") so the live Front Preview updates immediately, and switch Google Flow's Image model right back to Nano Banana 3 afterwards.`,
+  ].join(" ");
+}
+
+export function buildLinkedShortsPrompt({
+  titleHi,
+  storySlug,
+  shortCount = 4,
+  scriptFirst = true,
+  customFocus = "",
+  linkedLongYoutubeId = "",
+}: {
+  titleHi?: string;
+  storySlug?: string;
+  shortCount?: 2 | 3 | 4;
+  scriptFirst?: boolean;
+  customFocus?: string;
+  linkedLongYoutubeId?: string;
+}): string {
+  const safeSlug = (storySlug || "<active_video_slug>").trim();
+  const folderPath = `./google_flow/${safeSlug}/shorts/`;
+  const longRef = titleHi
+    ? `"${titleHi}" (${safeSlug}${linkedLongYoutubeId ? `, YouTube ID: ${linkedLongYoutubeId}` : ""})`
+    : `our active 16:9 long video (${safeSlug})`;
+  const focusNote = customFocus.trim() ? ` Specific focus/topics: ${customFocus.trim()}.` : "";
+
+  if (scriptFirst) {
+    return [
+      `ONLY write and show me the ${shortCount} linked 9:16 viral Shorts scripts FIRST — DO NOT generate any images, audio, or video yet (0 credits)!`,
+      `1. Folder Lock: Keep all ${shortCount} Shorts strictly linked inside ${folderPath} (create subfolders short_01/..short_0${shortCount}/ and save the combined script at ${folderPath}shorts_${shortCount}_scripts.md — DO NOT create a separate disconnected top-level project folder!).`,
+      `2. Link to Long Video (Related Video Funnel): Every Short is linked to our parent 16:9 long video ${longRef}. Read ./VIRAL_SCRIPT_PLAYBOOK.md, ./FLOW_AGENTS.md, and ./GEMINI.md first.`,
+      `3. Write ${shortCount} completely distinct, standalone 9:16 (38–50s, 90–125 spoken Pure Devanagari words each) viral Hindi scripts covering the most important concepts from ${longRef} with zero repetitive templates, instant 0:00 pattern-interrupt hooks, 9:16 fresh Nano Banana 3 / Manim / KaTeX visual plan, 3-second comment challenge, and a natural Related Video CTA pointing back to the 16:9 masterclass.${focusNote}`,
+      `4. Include the 5-Line Viral Retention Scoreboard + YPP-safe Shorts metadata (#shorts, <= 5 hashtags, Not Made for Kids, AI use = No, Related Video link reminder) and STOP for my approval before Stage 2 image generation.`,
+    ].join("\n");
+  }
+
+  return [
+    `Start Stage 2 fresh 9:16 Nano Banana 3 visual sheets for the approved ${shortCount} Linked Shorts of ${longRef} inside ${folderPath} (short_01/..short_0${shortCount}/ — DO NOT create a separate top-level folder!).`,
+    `Generate 100% fresh 9:16 (1080x1920) Nano Banana 3 start-frames with safe zones (x=64..940, y=190..1540), save QA sheets inside ${folderPath}, update production_manifest.json linked_shorts[], and PAUSE for my visual approval before spending any paid video credits.${focusNote}`,
   ].join(" ");
 }
 
@@ -713,6 +754,11 @@ export function FlowProgressPanel({
   const [thumbIncludeText, setThumbIncludeText] = useState(true);
   const [thumbHeadline, setThumbHeadline] = useState("");
   const [thumbCustomDir, setThumbCustomDir] = useState("");
+  const [linkedShortsOpen, setLinkedShortsOpen] = useState(true);
+  const [shortsModalOpen, setShortsModalOpen] = useState(false);
+  const [shortsCount, setShortsCount] = useState<2 | 3 | 4>(4);
+  const [shortsScriptFirst, setShortsScriptFirst] = useState(true);
+  const [shortsCustomFocus, setShortsCustomFocus] = useState("");
 
   useEffect(() => {
     if (openThumbModalSignal > 0 && !isMotion) {
@@ -851,6 +897,9 @@ export function FlowProgressPanel({
     const environments: FlowProgressEnvironmentDto[] = progress?.environments || [];
     const qaSheets: FlowProgressQaSheetDto[] = progress?.qaSheets || [];
     const thumbnails: FlowProgressThumbnailDto[] = progress?.thumbnails || [];
+    const linkedShorts: FlowProgressLinkedShortDto[] = progress?.linkedShorts || [];
+    const linkedLongYoutubeId: string = progress?.linkedLongYoutubeId || "";
+    const linkedShortsScriptRelPath: string | null = progress?.linkedShortsScriptRelPath || null;
 
     const fallbackSteps: FlowProgressStepDto[] = isMotion
       ? [
@@ -1040,6 +1089,9 @@ export function FlowProgressPanel({
       environments,
       qaSheets,
       thumbnails,
+      linkedShorts,
+      linkedLongYoutubeId,
+      linkedShortsScriptRelPath,
       scenes,
       hasManifest: Boolean(progress),
     };
@@ -1165,7 +1217,7 @@ export function FlowProgressPanel({
         fallbackUrl: urls.fallback,
         driveViewUrl: urls.driveViewUrl,
         fileName: th.fileName,
-        fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate/upgrade ONLY the YouTube Thumbnail (${th.fileName}) using STRICTLY **Nano Banana Pro** ONLY (Image | Nano Banana Pro | 16:9 | x1 — never Nano Banana 2.1 for thumbnails!) keeping locked @char_* & @env_* faces sharp, saving 1920x1080 <= 1.8 MB in final/, updating production_manifest.json custom_thumbnail (image_model: "NANO_BANANA_PRO") so Front Preview updates, and switching Flow back to Nano Banana 2.1 afterwards. Fix/improvement needed: `,
+        fixPrompt: `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate/upgrade ONLY the YouTube Thumbnail (${th.fileName}) using STRICTLY **Nano Banana Pro** ONLY (Image | Nano Banana Pro | 16:9 | x1 — never Nano Banana 3 for thumbnails!) keeping locked @char_* & @env_* faces sharp, saving 1920x1080 <= 1.8 MB in final/, updating production_manifest.json custom_thumbnail (image_model: "NANO_BANANA_PRO") so Front Preview updates, and switching Flow back to Nano Banana 3 afterwards. Fix/improvement needed: `,
       } satisfies LightboxImageItem,
     };
   });
@@ -1202,13 +1254,38 @@ export function FlowProgressPanel({
     }
   }
 
+  function handleConfirmGenerateShorts(sendImmediately: boolean) {
+    if (!merged) return;
+    const promptText = buildLinkedShortsPrompt({
+      titleHi: merged.titleHi,
+      storySlug: merged.storySlug,
+      shortCount: shortsCount,
+      scriptFirst: shortsScriptFirst,
+      customFocus: shortsCustomFocus,
+      linkedLongYoutubeId: merged.linkedLongYoutubeId,
+    });
+    setShortsModalOpen(false);
+    if (sendImmediately && onSendPrompt && canSendNow) {
+      onSendPrompt(promptText);
+    } else if (onQuickPrompt) {
+      onQuickPrompt(
+        promptText,
+        shortsScriptFirst
+          ? `Loaded Script-First prompt for ${shortsCount} Linked 9:16 Shorts (0 credits) — tap Send!`
+          : `Loaded Stage 2 visual prompt for ${shortsCount} Linked 9:16 Shorts — tap Send!`
+      );
+    }
+  }
+
+  const linkedShortsItems = merged.linkedShorts || [];
   const totalRefSheetsCount = merged.characters.length + merged.environments.length;
   const totalVisualAssetsCount =
     charItems.length +
     envItems.length +
     qaSheetItems.length +
     startFrameItems.length +
-    thumbnailItems.length;
+    thumbnailItems.length +
+    linkedShortsItems.length;
   const canOpenSheets = Boolean(
     conversationId && (totalVisualAssetsCount > 0 || totalRefSheetsCount > 0)
   );
@@ -1554,6 +1631,11 @@ export function FlowProgressPanel({
                           Thumb
                         </span>
                       )}
+                      {Boolean(v.linkedShortsCount && v.linkedShortsCount > 0) && (
+                        <span className="shrink-0 whitespace-nowrap rounded bg-sky-500/15 px-1 text-[8px] font-semibold text-sky-300">
+                          Shorts ({v.linkedShortsCount})
+                        </span>
+                      )}
                     </div>
                   </div>
                 </button>
@@ -1762,6 +1844,179 @@ export function FlowProgressPanel({
                   <ImagePlus className="h-3 w-3 shrink-0" />
                   <span>Generate Thumbnail</span>
                 </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Linked 9:16 Shorts Funnel Strip (Attached to Active 16:9 Google Flow Long Video!) */}
+      {!isMotion && (
+        <div className="border-t border-sky-500/20 bg-gradient-to-r from-zinc-950 via-sky-950/15 to-zinc-950 px-2.5 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <Smartphone className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <span className="truncate text-[10px] font-bold uppercase tracking-wide text-sky-200">
+                Linked 9:16 Shorts
+              </span>
+              <span className="shrink-0 whitespace-nowrap rounded-full border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
+                {linkedShortsItems.length} {linkedShortsItems.length === 1 ? "Short" : "Shorts"}
+              </span>
+              <span
+                title={`Related Video Funnel -> ${merged.titleHi}`}
+                className="hidden min-w-0 max-w-[180px] items-center gap-1 truncate rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-medium text-emerald-200 sm:inline-flex"
+              >
+                <Link2 className="h-2.5 w-2.5 shrink-0" />
+                <span className="truncate">Related: {merged.titleHi}</span>
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {(onQuickPrompt || onSendPrompt) && (
+                <button
+                  type="button"
+                  onClick={() => setShortsModalOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-gradient-to-r from-sky-600 to-cyan-500 px-2 py-1 text-[10px] font-bold text-white shadow-sm transition hover:brightness-110"
+                >
+                  <Smartphone className="h-3 w-3 shrink-0" />
+                  <span>{linkedShortsItems.length > 0 ? "+ Linked Shorts" : "Create Linked Shorts"}</span>
+                </button>
+              )}
+              {linkedShortsItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLinkedShortsOpen((v) => !v)}
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900/90 px-1.5 py-1 text-[9px] font-medium text-zinc-300 hover:bg-zinc-800"
+                >
+                  <span>{linkedShortsOpen ? "Hide" : "Show"}</span>
+                  {linkedShortsOpen ? (
+                    <ChevronDown className="h-2.5 w-2.5" />
+                  ) : (
+                    <ChevronRight className="h-2.5 w-2.5" />
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {linkedShortsOpen && linkedShortsItems.length > 0 && (
+            <div className="mt-2 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[9px] text-emerald-200/90 sm:hidden">
+                <Link2 className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
+                <span className="min-w-0 flex-1 truncate">
+                  Related Video: {merged.titleHi}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {linkedShortsItems.slice(0, 4).map((sh) => {
+                  const driveViewUrl = sh.driveFileId
+                    ? `https://drive.google.com/file/d/${encodeURIComponent(sh.driveFileId)}/view`
+                    : null;
+                  const driveDownloadUrl = sh.driveFileId
+                    ? `https://drive.google.com/uc?export=download&id=${encodeURIComponent(sh.driveFileId)}`
+                    : null;
+                  const relatedChecklist = [
+                    `Short File: ${sh.fileName}`,
+                    `Linked Long Video (Set as YouTube Studio "Related Video"): ${sh.linkedLongTitle || merged.titleHi}`,
+                    sh.linkedLongYoutubeId
+                      ? `Long Video Link: https://www.youtube.com/watch?v=${sh.linkedLongYoutubeId}`
+                      : `Long Video Folder: ./google_flow/${sh.linkedLongSlug || merged.storySlug}/`,
+                    `YouTube Studio Settings: Category = Education • Audience = Not Made for Kids • AI use = No • Add #shorts in description`,
+                  ].join("\n");
+                  const sizeLabel = formatThumbBytes(sh.sizeBytes);
+                  return (
+                    <div
+                      key={sh.id + sh.relPath}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/90 bg-zinc-900/75 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="shrink-0 whitespace-nowrap rounded bg-sky-500/20 px-1 py-0.5 font-mono text-[8px] font-bold text-sky-200">
+                            9:16
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-[10px] font-bold text-white">
+                            {sh.title}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[9px] text-zinc-400">
+                          <span className="truncate font-mono">{sh.fileName}</span>
+                          {sizeLabel && <span className="shrink-0 whitespace-nowrap">• {sizeLabel}</span>}
+                          <span
+                            className={`shrink-0 whitespace-nowrap rounded px-1 py-0.2 text-[8px] font-semibold ${
+                              sh.status === "done"
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : "bg-amber-500/15 text-amber-200"
+                            }`}
+                          >
+                            {sh.status === "done" ? "Ready" : "Script Ready"}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {driveViewUrl ? (
+                          <a
+                            href={driveViewUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Watch / Open Linked Short in Google Drive"
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[9px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                          >
+                            <Play className="h-2.5 w-2.5 shrink-0" />
+                            <span>Watch</span>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleTriggerDriveSync}
+                            disabled={isDriveSyncing}
+                            title="Sync Linked Shorts to Google Drive (07_Linked_Shorts/)"
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800/80 px-2 py-1 text-[9px] font-semibold text-zinc-300 hover:bg-zinc-700 disabled:opacity-50"
+                          >
+                            <CloudUpload className="h-2.5 w-2.5 shrink-0 text-sky-300" />
+                            <span>Sync</span>
+                          </button>
+                        )}
+                        {driveDownloadUrl && (
+                          <a
+                            href={driveDownloadUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Download 9:16 Short MP4 from Google Drive"
+                            className="inline-flex shrink-0 items-center rounded-lg border border-emerald-500/40 bg-emerald-500/15 p-1 text-emerald-200 hover:bg-emerald-500/25"
+                          >
+                            <Download className="h-2.5 w-2.5" />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => copyLine(`short-rel-${sh.id}`, relatedChecklist)}
+                          title="Copy YouTube Related Video Link & Upload Checklist"
+                          className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-1.5 py-1 text-[9px] font-semibold text-zinc-200 hover:border-emerald-500/50 hover:text-emerald-200"
+                        >
+                          {copiedKey === `short-rel-${sh.id}` ? (
+                            <Check className="h-2.5 w-2.5 text-emerald-400" />
+                          ) : (
+                            <Link2 className="h-2.5 w-2.5 text-emerald-300" />
+                          )}
+                          <span>{copiedKey === `short-rel-${sh.id}` ? "Copied" : "Link"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {linkedShortsItems.length > 0 && canOpenSheets && (
+                <div className="flex items-center justify-between gap-2 pt-0.5 text-[9px] text-zinc-400">
+                  <span className="truncate font-mono">
+                    Folder: ./google_flow/{merged.storySlug}/shorts/
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openSheetsGallery("shorts")}
+                    className="shrink-0 whitespace-nowrap font-semibold text-sky-300 hover:text-sky-200"
+                  >
+                    Open Shorts Drawer ({linkedShortsItems.length}) →
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -2503,7 +2758,6 @@ export function FlowProgressPanel({
           )}
         </div>
       )}
-
       {/* Visual Character, Environment & Start-Frame Sheets Gallery Modal */}
       {sheetsOpen && (
         <div
@@ -2580,72 +2834,82 @@ export function FlowProgressPanel({
               </div>
             )}
 
-            {/* Tab Switcher (Mobile-Safe: Chars | Envs | QA | Frames | Thumb in Flow mode) */}
-            <div
-              className={`grid gap-1 border-b border-zinc-800/80 bg-zinc-900/50 p-2 ${
-                !isMotion ? "grid-cols-5" : "grid-cols-4"
-              }`}
-            >
+            {/* Tab Switcher (Mobile-Safe Scrollable Pill Bar: Chars | Envs | QA | Frames | Thumb | Shorts) */}
+            <div className="flex items-center gap-1 overflow-x-auto border-b border-zinc-800/80 bg-zinc-900/50 p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <button
                 type="button"
                 onClick={() => setSheetsTab("characters")}
-                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
+                className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "characters"
                     ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/45"
                     : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
                 }`}
               >
                 <Users className="h-3 w-3 shrink-0" />
-                <span className="truncate">Chars ({merged.characters.length})</span>
+                <span>Chars ({merged.characters.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSheetsTab("environments")}
-                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
+                className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "environments"
                     ? "bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/45"
                     : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
                 }`}
               >
                 <MapPin className="h-3 w-3 shrink-0" />
-                <span className="truncate">Envs ({merged.environments.length})</span>
+                <span>Envs ({merged.environments.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSheetsTab("qa")}
-                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
+                className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "qa"
                     ? "bg-violet-500/20 text-violet-200 ring-1 ring-violet-500/45"
                     : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
                 }`}
               >
                 <Layers className="h-3 w-3 shrink-0" />
-                <span className="truncate">QA ({qaSheetItems.length})</span>
+                <span>QA ({qaSheetItems.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSheetsTab("frames")}
-                className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
+                className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "frames"
                     ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/45"
                     : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
                 }`}
               >
                 <Images className="h-3 w-3 shrink-0" />
-                <span className="truncate">Frames ({startFrameItems.length})</span>
+                <span>Frames ({startFrameItems.length})</span>
               </button>
               {!isMotion && (
                 <button
                   type="button"
                   onClick={() => setSheetsTab("thumbnails")}
-                  className={`inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
+                  className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                     sheetsTab === "thumbnails"
                       ? "bg-fuchsia-500/20 text-fuchsia-200 ring-1 ring-fuchsia-500/45"
                       : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
                   }`}
                 >
                   <ImagePlus className="h-3 w-3 shrink-0" />
-                  <span className="truncate">Thumb ({thumbnailItems.length})</span>
+                  <span>Thumb ({thumbnailItems.length})</span>
+                </button>
+              )}
+              {!isMotion && (
+                <button
+                  type="button"
+                  onClick={() => setSheetsTab("shorts")}
+                  className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
+                    sheetsTab === "shorts"
+                      ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-500/45"
+                      : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                  }`}
+                >
+                  <Smartphone className="h-3 w-3 shrink-0" />
+                  <span>Shorts ({linkedShortsItems.length})</span>
                 </button>
               )}
             </div>
@@ -3006,6 +3270,164 @@ export function FlowProgressPanel({
                   )}
                 </div>
               )}
+
+              {sheetsTab === "shorts" && !isMotion && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-100">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1.5 font-bold text-white">
+                        <Link2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        <span className="truncate">Related Video Funnel → {merged.titleHi}</span>
+                      </div>
+                      <div className="text-[10px] text-sky-200/80">
+                        Stored in <code className="font-mono">./google_flow/{merged.storySlug}/shorts/</code> &amp; synced to Google Drive <code className="font-mono">07_Linked_Shorts/</code>.
+                      </div>
+                    </div>
+                    {(onQuickPrompt || onSendPrompt) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSheetsOpen(false);
+                          setShortsModalOpen(true);
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-gradient-to-r from-sky-600 to-cyan-500 px-2.5 py-1 text-[10px] font-bold text-white hover:brightness-110"
+                      >
+                        <Smartphone className="h-3 w-3 shrink-0" />
+                        <span>+ Create Linked Shorts</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {linkedShortsItems.length === 0 ? (
+                    <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
+                      No linked <code>9:16</code> Shorts inside <code>shorts/</code> yet for this long video. Click <strong>+ Create Linked Shorts</strong> above to draft 2–4 YPP-safe Shorts scripts first!
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {linkedShortsItems.map((sh) => {
+                        const driveViewUrl = sh.driveFileId
+                          ? `https://drive.google.com/file/d/${encodeURIComponent(sh.driveFileId)}/view`
+                          : null;
+                        const driveDownloadUrl = sh.driveFileId
+                          ? `https://drive.google.com/uc?export=download&id=${encodeURIComponent(sh.driveFileId)}`
+                          : null;
+                        const posterUrls = sh.posterRelPath
+                          ? resolveImageUrls(sh.posterRelPath, sh.posterMtimeMs, sh.posterDriveFileId)
+                          : null;
+                        const sizeLabel = formatThumbBytes(sh.sizeBytes);
+                        const checklist = [
+                          `Short: ${sh.fileName}`,
+                          `Set YouTube Studio "Related Video" to: ${sh.linkedLongTitle || merged.titleHi}`,
+                          sh.linkedLongYoutubeId
+                            ? `Long Video URL: https://www.youtube.com/watch?v=${sh.linkedLongYoutubeId}`
+                            : `Long Video Project: ./google_flow/${sh.linkedLongSlug || merged.storySlug}/`,
+                          `Settings: Education | Hindi | Not Made for Kids | AI use = No`,
+                        ].join("\n");
+                        return (
+                          <div
+                            key={sh.id + sh.relPath}
+                            className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75"
+                          >
+                            {posterUrls?.primary && (
+                              <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800 bg-black">
+                                <SheetImage
+                                  src={posterUrls.primary}
+                                  fallbackSrc={posterUrls.fallback}
+                                  alt={sh.title}
+                                  className="h-full w-full object-cover"
+                                />
+                              </div>
+                            )}
+                            <div className="space-y-2 p-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="shrink-0 whitespace-nowrap rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-sky-200">
+                                      9:16
+                                    </span>
+                                    <span className="truncate text-xs font-bold text-white">
+                                      {sh.title}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-400">
+                                    {sh.fileName} {sizeLabel ? `• ${sizeLabel}` : ""}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                                    sh.status === "done"
+                                      ? "bg-emerald-500/15 text-emerald-300"
+                                      : "bg-amber-500/15 text-amber-200"
+                                  }`}
+                                >
+                                  {sh.status === "done" ? "Ready" : "Script Ready"}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-[10px] text-emerald-200">
+                                <Link2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                                <span className="min-w-0 flex-1 truncate">
+                                  Related Video: {sh.linkedLongTitle || merged.titleHi}
+                                </span>
+                              </div>
+                              {sh.hookText && (
+                                <p className="line-clamp-2 text-[10px] leading-relaxed text-zinc-300">
+                                  {sh.hookText}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                {driveViewUrl ? (
+                                  <a
+                                    href={driveViewUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                                  >
+                                    <Play className="h-3 w-3" />
+                                    <span>Watch in Drive</span>
+                                  </a>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={handleTriggerDriveSync}
+                                    disabled={isDriveSyncing}
+                                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
+                                  >
+                                    <CloudUpload className="h-3 w-3 text-sky-300" />
+                                    <span>Sync to Drive</span>
+                                  </button>
+                                )}
+                                {driveDownloadUrl && (
+                                  <a
+                                    href={driveDownloadUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                                  >
+                                    <Download className="h-3 w-3" />
+                                    <span>Download</span>
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => copyLine(`drawer-short-${sh.id}`, checklist)}
+                                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-emerald-500/45 hover:text-emerald-200"
+                                >
+                                  {copiedKey === `drawer-short-${sh.id}` ? (
+                                    <Check className="h-3 w-3 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="h-3 w-3" />
+                                  )}
+                                  <span>{copiedKey === `drawer-short-${sh.id}` ? "Copied" : "Copy Related Info"}</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Bottom Approve / Close Footer */}
@@ -3343,6 +3765,163 @@ export function FlowProgressPanel({
                   {onSendPrompt && canSendNow
                     ? "Generate Now (Nano Banana Pro)"
                     : "Load Nano Banana Pro Prompt"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Linked 9:16 Shorts Builder Modal (Script-First + Linked to Parent 16:9 Long Video!) */}
+      {shortsModalOpen && !isMotion && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
+          onClick={() => setShortsModalOpen(false)}
+        >
+          <div
+            className="flex w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-sky-500/35 bg-zinc-950 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-gradient-to-r from-sky-950/50 via-zinc-900 to-cyan-950/35 px-4 py-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <Smartphone className="h-4 w-4 shrink-0 text-sky-400" />
+                  <h3 className="truncate text-sm font-bold text-white">
+                    Linked 9:16 Shorts Builder
+                  </h3>
+                  <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[9px] font-bold text-emerald-200">
+                    YPP-Safe Funnel
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-[10px] text-zinc-400">
+                  Linked Long Video: {merged.titleHi}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortsModalOpen(false)}
+                className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="space-y-3 p-4">
+              <div className="flex items-center gap-1.5 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-[10px] text-sky-100">
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <span className="min-w-0 flex-1 truncate font-mono">
+                  ./google_flow/{merged.storySlug}/shorts/
+                </span>
+              </div>
+
+              {/* Count selector */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold text-zinc-300">
+                  Number of Linked Shorts (2–4 recommended for YPP safety)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {([2, 3, 4] as const).map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => setShortsCount(cnt)}
+                      className={`rounded-2xl border p-2 text-center transition ${
+                        shortsCount === cnt
+                          ? "border-sky-400/75 bg-sky-500/15 text-white"
+                          : "border-zinc-800 bg-zinc-900/70 text-zinc-300 hover:border-zinc-700"
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{cnt} Shorts</div>
+                      <div className="text-[9px] text-zinc-400">
+                        {cnt === 2 ? "Safest minimal" : cnt === 3 ? "Balanced funnel" : "Full chapter"}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Step selector */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold text-zinc-300">
+                  Workflow Stage
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShortsScriptFirst(true)}
+                    className={`rounded-2xl border p-2.5 text-left transition ${
+                      shortsScriptFirst
+                        ? "border-emerald-400/70 bg-emerald-500/15"
+                        : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-700"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-bold text-white">1. Scripts First (0 cr)</span>
+                      {shortsScriptFirst && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />}
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-zinc-400">
+                      Review all {shortsCount} scripts before generating any images
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShortsScriptFirst(false)}
+                    className={`rounded-2xl border p-2.5 text-left transition ${
+                      !shortsScriptFirst
+                        ? "border-sky-400/70 bg-sky-500/15"
+                        : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-700"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-bold text-white">2. Fresh 9:16 Visuals</span>
+                      {!shortsScriptFirst && <Check className="h-3.5 w-3.5 shrink-0 text-sky-300" />}
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-zinc-400">
+                      Generate free Nano Banana 3 start-frames for approved scripts
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Custom concepts */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold text-zinc-300">
+                  Key Concepts to Cover (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={shortsCustomFocus}
+                  onChange={(e) => setShortsCustomFocus(e.target.value)}
+                  placeholder="Optional: e.g. 1) Everest Hook, 2) Angle Swap Trap, 3) 5-Finger Scanner, 4) 5-Mark Ex 8.3 Proof..."
+                  className="w-full resize-none rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-900/80 px-4 py-2.5">
+              <button
+                type="button"
+                onClick={() => handleConfirmGenerateShorts(false)}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700"
+              >
+                <Pencil className="h-3 w-3" />
+                <span>Edit in Chat</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmGenerateShorts(Boolean(onSendPrompt && canSendNow))}
+                className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-sky-600 to-cyan-500 px-3 py-1.5 text-[11px] font-bold text-white shadow-md transition hover:brightness-110"
+              >
+                <Smartphone className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {onSendPrompt && canSendNow
+                    ? shortsScriptFirst
+                      ? `Write ${shortsCount} Linked Scripts (0 cr)`
+                      : `Generate ${shortsCount} 9:16 Visual Sheets`
+                    : `Load ${shortsCount} Linked Shorts Prompt`}
                 </span>
               </button>
             </div>

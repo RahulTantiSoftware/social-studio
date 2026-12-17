@@ -300,3 +300,48 @@ test("buildFlowProgressSnapshot groups top-level manifest.parts[] and populates 
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("Linked 9:16 Shorts inside google_flow/<slug>/shorts/ are discovered, linked to parent long video, and classified to 07_Linked_Shorts on Drive", () => {
+  assert.equal(classifyStoryAssetSubPath("shorts/teaser_01_everest_9x16.mp4"), "07_Linked_Shorts");
+  assert.equal(classifyStoryAssetSubPath("shorts/short_01/ch8_short01_9x16.mp4"), "07_Linked_Shorts/short_01");
+  assert.equal(classifyStoryAssetSubPath("shorts/shorts_4_scripts.md"), "07_Linked_Shorts");
+  assert.equal(classifyStoryAssetSubPath("shorts/short_01/build/temp.mp4"), null);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ss-flow-linked-shorts-"));
+  try {
+    const proj = path.join(tmpRoot, "google_flow", "2026-12_ch8_trig");
+    fs.mkdirSync(path.join(proj, "shorts", "short_01", "qa"), { recursive: true });
+    fs.writeFileSync(path.join(proj, "shorts", "teaser_01_everest_9x16.mp4"), "fake-mp4-data");
+    fs.writeFileSync(path.join(proj, "shorts", "shorts_4_scripts.md"), "# 4 Scripts\n");
+    fs.writeFileSync(path.join(proj, "shorts", "short_01", "script.md"), "# Short 1\n");
+    fs.writeFileSync(path.join(proj, "shorts", "short_01", "qa", "preview.jpg"), "fake-jpg");
+    fs.writeFileSync(
+      path.join(proj, "production_manifest.json"),
+      JSON.stringify({
+        studio_scope: "GOOGLE_FLOW",
+        story_slug: "2026-12_ch8_trig",
+        title_hi: "Class 10 Trigonometry Part 1",
+        youtube_video_id: "ytCh8LongId",
+        scenes: [{ scene_id: "scene_01", title: "Scene 01", parts: [] }],
+      })
+    );
+
+    const snap = buildFlowProgressSnapshot(tmpRoot, "flow-video-base1", false, "FLOW");
+    assert.ok(snap);
+    assert.equal(snap.linkedShortsCount, 2);
+    assert.equal(snap.linkedLongYoutubeId, "ytCh8LongId");
+    assert.ok(snap.linkedShortsScriptRelPath && snap.linkedShortsScriptRelPath.endsWith("shorts_4_scripts.md"));
+    const mp4Short = snap.linkedShorts.find((s) => s.fileName === "teaser_01_everest_9x16.mp4");
+    assert.ok(mp4Short);
+    assert.equal(mp4Short.status, "done");
+    assert.equal(mp4Short.linkedLongTitle, "Class 10 Trigonometry Part 1");
+    assert.equal(mp4Short.linkedLongYoutubeId, "ytCh8LongId");
+    const scriptShort = snap.linkedShorts.find((s) => s.id === "short_01");
+    assert.ok(scriptShort);
+    assert.equal(scriptShort.status, "script_ready");
+    assert.ok(scriptShort.posterRelPath.endsWith("preview.jpg"));
+    assert.equal(snap.availableVideos[0].linkedShortsCount, 1);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

@@ -297,6 +297,32 @@ function summarizeManifestOption(entry, resolvedCwd, scope, isLatest) {
     manifest.custom_thumbnail ||
       (Array.isArray(manifest.thumbnails) && manifest.thumbnails.length > 0)
   );
+  let linkedShortsCount = 0;
+  try {
+    const shDir = path.join(manifestDir, "shorts");
+    if (fs.existsSync(shDir)) {
+      for (const ent of fs.readdirSync(shDir, { withFileTypes: true })) {
+        if (ent.name.startsWith(".")) continue;
+        if (ent.isFile() && /\.mp4$/i.test(ent.name)) {
+          linkedShortsCount += 1;
+        } else if (ent.isDirectory()) {
+          const subPath = path.join(shDir, ent.name);
+          const subHasMp4 = fs
+            .readdirSync(subPath, { withFileTypes: true })
+            .some(
+              (s) =>
+                (s.isFile() && /\.mp4$/i.test(s.name)) ||
+                (s.isDirectory() &&
+                  /^(final|output)$/i.test(s.name) &&
+                  fs.readdirSync(path.join(subPath, s.name)).some((f) => /\.mp4$/i.test(f)))
+            );
+          if (subHasMp4) linkedShortsCount += 1;
+        }
+      }
+    }
+  } catch {
+    // ignore missing shorts dir
+  }
   const driveState = readJsonSafe(path.join(manifestDir, ".drive-sync-state.json"));
   const driveFolderUrl = driveState?.videoFolderUrl || null;
 
@@ -314,6 +340,7 @@ function summarizeManifestOption(entry, resolvedCwd, scope, isLatest) {
     overallPct: Math.max(0, Math.min(100, overallPct)),
     updatedAt: new Date(entry.mtimeMs).toISOString(),
     hasThumbnail,
+    linkedShortsCount,
     driveFolderUrl,
     isLatest: Boolean(isLatest),
   };
@@ -435,8 +462,23 @@ export function buildFlowProgressSnapshot(
   const audioDir = path.join(manifestDir, "audio");
   const finalDir = path.join(manifestDir, "final");
   const thumbnailsDir = path.join(manifestDir, "thumbnails");
+  const shortsDir = path.join(manifestDir, "shorts");
   const driveStatePath = path.join(manifestDir, ".drive-sync-state.json");
   const driveStateMtimeMs = statMtimeMsSafe(driveStatePath);
+  let shortsFingerprintSig = String(statMtimeMsSafe(shortsDir));
+  try {
+    if (fs.existsSync(shortsDir)) {
+      const subSig = fs
+        .readdirSync(shortsDir, { withFileTypes: true })
+        .filter((e) => !e.name.startsWith("."))
+        .map((e) => `${e.name}:${statMtimeMsSafe(path.join(shortsDir, e.name))}`)
+        .sort()
+        .join(",");
+      if (subSig) shortsFingerprintSig += `:${subSig}`;
+    }
+  } catch {
+    // ignore
+  }
 
   // Fast mtime fingerprint check: returns cached snapshot in ~5ms on WSL2 9p if nothing changed!
   const baseId = String(flowConversationId || "").replace(/^(?:flow-video-|flow-prompt-|flow-analyze-|prompt-eng-|analyze-)/, "");
@@ -452,6 +494,7 @@ export function buildFlowProgressSnapshot(
     statMtimeMsSafe(audioDir),
     statMtimeMsSafe(finalDir),
     statMtimeMsSafe(thumbnailsDir),
+    shortsFingerprintSig,
     driveStateMtimeMs,
     isTurnRunning ? "1" : "0",
     isLatestVideo ? "1" : "0",
@@ -1153,6 +1196,170 @@ export function buildFlowProgressSnapshot(
     thumbnails.length +
     startFramesDone;
 
+  // Discover linked 9:16 Shorts inside <manifestDir>/shorts/ (and shorts/short_01..04/ + manifest.linked_shorts/teaser_shorts)
+  const linkedLongTitle = String(
+    manifest.title_hi || manifest.title_en || manifest.story_slug || path.basename(manifestDir)
+  );
+  const linkedLongSlug = String(manifest.story_slug || path.basename(manifestDir));
+  const linkedLongYoutubeId = String(
+    manifest.youtube_video_id ||
+      manifest.youtubeVideoId ||
+      manifest.custom_thumbnail?.youtube_video_id ||
+      primaryThumbnail?.youtubeVideoId ||
+      ""
+  ).trim();
+  const linkedShorts = [];
+  const seenShortKeys = new Set();
+  let linkedShortsScriptRelPath = null;
+
+  const manifestShortMetaByFile = new Map();
+  const rawManifestShorts = manifest.linked_shorts || manifest.teaser_shorts || manifest.shorts;
+  if (Array.isArray(rawManifestShorts)) {
+    for (const ms of rawManifestShorts) {
+      if (!ms || typeof ms !== "object") continue;
+      const keyName = path.basename(String(ms.file || ms.path || ms.id || "")).toLowerCase();
+      if (keyName) manifestShortMetaByFile.set(keyName, ms);
+    }
+  }
+
+  const pickPosterInDir = (dir) => {
+    for (const candidateSub of ["qa", "ingredients", ""]) {
+      const scanDir = candidateSub ? path.join(dir, candidateSub) : dir;
+      try {
+        if (!fs.existsSync(scanDir)) continue;
+        const img = fs
+          .readdirSync(scanDir, { withFileTypes: true })
+          .find((e) => e.isFile() && /\.(jpg|jpeg|png|webp)$/i.test(e.name));
+        if (img) {
+          const abs = path.join(scanDir, img.name);
+          return {
+            posterRelPath: toRelNoStat(abs),
+            posterMtimeMs: statMtimeMsSafe(abs) || null,
+            posterDriveFileId: lookupDriveFileId(abs),
+          };
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return { posterRelPath: "", posterMtimeMs: null, posterDriveFileId: null };
+  };
+
+  if (scope === "FLOW" && fs.existsSync(shortsDir)) {
+    try {
+      const topEntries = fs.readdirSync(shortsDir, { withFileTypes: true });
+      for (const ent of topEntries) {
+        if (ent.name.startsWith(".")) continue;
+        const full = path.join(shortsDir, ent.name);
+        if (ent.isFile() && /\.md$/i.test(ent.name) && /script/i.test(ent.name) && !linkedShortsScriptRelPath) {
+          linkedShortsScriptRelPath = toRelNoStat(full) || null;
+        }
+        if (ent.isFile() && /\.mp4$/i.test(ent.name)) {
+          const relPath = toRelNoStat(full);
+          const key = relPath.toLowerCase();
+          if (!relPath || seenShortKeys.has(key)) continue;
+          seenShortKeys.add(key);
+          let stSize = 0;
+          let stMtime = 0;
+          try {
+            const st = fs.statSync(full);
+            stSize = Number(st.size || 0);
+            stMtime = Math.floor(st.mtimeMs);
+          } catch {}
+          const meta = manifestShortMetaByFile.get(ent.name.toLowerCase()) || {};
+          const niceTitle =
+            meta.title ||
+            ent.name
+              .replace(/\.mp4$/i, "")
+              .replace(/[_-]+/g, " ")
+              .replace(/\b9x16\b/gi, "")
+              .trim();
+          linkedShorts.push({
+            id: String(meta.id || ent.name.replace(/\.[^.]+$/, "")),
+            title: String(niceTitle || ent.name),
+            fileName: ent.name,
+            relPath,
+            shortSubDir: "shorts",
+            aspectRatio: "9:16",
+            status: "done",
+            sizeBytes: stSize || null,
+            mtimeMs: stMtime || null,
+            driveFileId: lookupDriveFileId(full),
+            posterRelPath: "",
+            posterMtimeMs: null,
+            posterDriveFileId: null,
+            linkedLongTitle,
+            linkedLongSlug,
+            linkedLongYoutubeId,
+            sourceWindow: String(meta.window || meta.source_window || meta.time_range || ""),
+            hookText: String(meta.hook || meta.summary || ""),
+          });
+        } else if (ent.isDirectory() && !/^(build|clips|audio|scripts|tmp|temp)$/i.test(ent.name)) {
+          // Nested short_01/ .. short_04/
+          const subEntries = fs.readdirSync(full, { withFileTypes: true });
+          let mp4Abs = null;
+          let scriptAbs = null;
+          for (const se of subEntries) {
+            if (se.name.startsWith(".")) continue;
+            const sFull = path.join(full, se.name);
+            if (se.isFile() && /\.mp4$/i.test(se.name)) mp4Abs = sFull;
+            if (se.isFile() && /\.md$/i.test(se.name)) scriptAbs = sFull;
+            if (se.isDirectory() && /^(final|output)$/i.test(se.name)) {
+              const deepMp4 = fs
+                .readdirSync(sFull, { withFileTypes: true })
+                .find((de) => de.isFile() && /\.mp4$/i.test(de.name));
+              if (deepMp4) mp4Abs = path.join(sFull, deepMp4.name);
+            }
+          }
+          const targetAbs = mp4Abs || scriptAbs;
+          if (!targetAbs) continue;
+          const relPath = toRelNoStat(targetAbs);
+          const key = relPath.toLowerCase();
+          if (!relPath || seenShortKeys.has(key)) continue;
+          seenShortKeys.add(key);
+          let stSize = 0;
+          let stMtime = 0;
+          try {
+            const st = fs.statSync(targetAbs);
+            stSize = Number(st.size || 0);
+            stMtime = Math.floor(st.mtimeMs);
+          } catch {}
+          const poster = pickPosterInDir(full);
+          const meta =
+            manifestShortMetaByFile.get(path.basename(targetAbs).toLowerCase()) ||
+            manifestShortMetaByFile.get(ent.name.toLowerCase()) ||
+            {};
+          linkedShorts.push({
+            id: String(meta.id || ent.name),
+            title: String(meta.title || ent.name.replace(/[_-]+/g, " ").trim()),
+            fileName: path.basename(targetAbs),
+            relPath,
+            shortSubDir: `shorts/${ent.name}`,
+            aspectRatio: "9:16",
+            status: mp4Abs ? "done" : "script_ready",
+            sizeBytes: mp4Abs ? stSize || null : null,
+            mtimeMs: stMtime || null,
+            driveFileId: lookupDriveFileId(targetAbs),
+            ...poster,
+            linkedLongTitle,
+            linkedLongSlug,
+            linkedLongYoutubeId,
+            sourceWindow: String(meta.window || meta.source_window || meta.time_range || ""),
+            hookText: String(meta.hook || meta.summary || ""),
+          });
+        }
+      }
+    } catch {
+      // ignore read errors
+    }
+  }
+  linkedShorts.sort(
+    (a, b) =>
+      (a.status === "done" ? 0 : 1) - (b.status === "done" ? 0 : 1) ||
+      (b.mtimeMs || 0) - (a.mtimeMs || 0) ||
+      a.id.localeCompare(b.id)
+  );
+
   const persistedDriveSync = driveState?.videoFolderUrl
     ? {
         videoFolderName: path.basename(manifestDir),
@@ -1293,6 +1500,10 @@ export function buildFlowProgressSnapshot(
     qaSheets,
     thumbnails,
     primaryThumbnail,
+    linkedShorts,
+    linkedShortsCount: linkedShorts.length,
+    linkedShortsScriptRelPath,
+    linkedLongYoutubeId,
     assetCount,
     driveSyncedCount: driveFilesByStoryRel.size,
     driveSync: persistedDriveSync,
@@ -1363,7 +1574,7 @@ export function scanLinkedFlowProgress(
       const availSig = (snapshot.availableVideos || [])
         .map((v) => `${v.storySlug}:${v.updatedAt}:${v.completedParts}`)
         .join(",");
-      const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.assetCount}|${snapshot.thumbnails?.length || 0}|${snapshot.primaryThumbnail?.mtimeMs || 0}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}|${availSig}`;
+      const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.assetCount}|${snapshot.thumbnails?.length || 0}|${snapshot.primaryThumbnail?.mtimeMs || 0}|${snapshot.linkedShortsCount || 0}|${snapshot.linkedShorts?.[0]?.mtimeMs || 0}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}|${availSig}`;
       if (lastSignatureByConv.get(seenKey) === sig) continue;
       lastSignatureByConv.set(seenKey, sig);
     }
