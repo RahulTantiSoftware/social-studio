@@ -33,6 +33,10 @@ import {
 
 const MODEL_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Auto (PC Default)" },
+  { value: "gemini-helium-xhigh", label: "Gemini Helium (XHigh)" },
+  { value: "gemini-helium-high", label: "Gemini Helium (High)" },
+  { value: "gemini-helium-medium", label: "Gemini Helium (Medium)" },
+  { value: "gemini-helium-low", label: "Gemini Helium (Low)" },
   { value: "gemini-4-hydrogen-xhigh", label: "Gemini 4 Hydrogen (XHigh)" },
   { value: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" },
   { value: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium)" },
