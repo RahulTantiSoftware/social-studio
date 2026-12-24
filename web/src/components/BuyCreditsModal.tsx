@@ -656,7 +656,7 @@ export function BuyCreditsModal({
           </div>
         )}
 
-        {/* VIP Pro 3D Long-Video (Google Flow Studio) Upsell Card */}
+        {/* VIP Google Flow Studio Upgrade Card */}
         {user.role !== "ADMIN" && !user.flowStudioEnabled && (
           <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-fuchsia-500/35 bg-gradient-to-r from-fuchsia-950/40 via-indigo-950/40 to-zinc-900 px-3.5 py-3">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -666,20 +666,20 @@ export function BuyCreditsModal({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate text-[11px] font-extrabold text-white">
-                    Pro 3D Long-Video Studio (VIP)
+                    Upgrade to Google Flow Studio
                   </span>
                   <span className="shrink-0 whitespace-nowrap rounded-full bg-fuchsia-500/25 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
-                    10–15 Min 3D
+                    PRO 3D
                   </span>
                 </div>
                 <p className="truncate text-[10px] text-zinc-300">
-                  16:9 Cinema Stories + Auto 2 Shorts + 4K Thumbnail • ₹1,999–₹2,999/mo
+                  10–15 Min Cinema Stories (Veo/Omni) + FREE Images + 4K Thumbnail
                 </p>
               </div>
             </div>
             <a
               href={`https://wa.me/917463954350?text=${encodeURIComponent(
-                `Hi Social Studio! I want to upgrade to Pro 3D Long-Video Studio (VIP Google Flow Access) for my channel "${
+                `Hi Social Studio! I want to upgrade to Google Flow Studio (VIP Pro 3D Long-Video Access) for my channel "${
                   user.channelName || user.username
                 }" (@${user.username}).`
               )}`}
@@ -687,7 +687,7 @@ export function BuyCreditsModal({
               rel="noopener noreferrer"
               className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-fuchsia-600 px-3 py-1.5 text-[10px] font-bold text-white shadow hover:bg-fuchsia-500"
             >
-              <span>Unlock VIP</span>
+              <span>Upgrade Now</span>
             </a>
           </div>
         )}

@@ -1273,6 +1273,7 @@ export function ChatsPanel({
   const [activeFlowVoiceCfg, setActiveFlowVoiceCfg] = useState<ElevenLabsVoiceConfigDto | null>(null);
   const [voiceCatalog, setVoiceCatalog] = useState<ElevenLabsVoiceDto[]>([]);
   const [flowModalOpen, setFlowModalOpen] = useState(false);
+  const [flowUpgradeModalOpen, setFlowUpgradeModalOpen] = useState(false);
   const [flowConfig, setFlowConfig] = useState<UserFlowConfigDto | null>(null);
   const [vidiqModalOpen, setVidiqModalOpen] = useState(false);
   const [vidiqConfig, setVidiqConfig] = useState<UserVidiqConfigDto | null>(null);
@@ -2354,24 +2355,24 @@ export function ChatsPanel({
 
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
-        {/* Top Studio Switcher Pill: Motion Studio (3 chats) vs Google Flow Studio (3 separate chats) */}
-        {hasFlowStudio && (
-          <div className="flex shrink-0 items-center justify-between gap-1.5 rounded-2xl border border-zinc-800/90 bg-zinc-900/90 p-1 text-[11px]">
-            <button
-              type="button"
-              onClick={() => {
-                const target = motionPromptConv || motionVideoConv;
-                if (target) openConversation(target, target.userId);
-              }}
-              className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
-                !isFlowMode
-                  ? "bg-indigo-600 text-white shadow-sm"
-                  : "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100"
-              }`}
-            >
-              <Film className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Motion Studio</span>
-            </button>
+        {/* Top Studio Switcher Pill: Motion Studio vs Google Flow Studio (or Upgrade CTA when Flow is locked) */}
+        <div className="flex shrink-0 items-center justify-between gap-1.5 rounded-2xl border border-zinc-800/90 bg-zinc-900/90 p-1 text-[11px]">
+          <button
+            type="button"
+            onClick={() => {
+              const target = motionPromptConv || motionVideoConv;
+              if (target) openConversation(target, target.userId);
+            }}
+            className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
+              !isFlowMode
+                ? "bg-indigo-600 text-white shadow-sm"
+                : "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100"
+            }`}
+          >
+            <Film className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Motion Studio</span>
+          </button>
+          {hasFlowStudio ? (
             <button
               type="button"
               onClick={() => {
@@ -2386,12 +2387,25 @@ export function ChatsPanel({
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">Google Flow</span>
-              <span className="shrink-0 rounded-full bg-black/25 px-1.5 py-0.5 text-[9px] font-bold">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-black/25 px-1.5 py-0.5 text-[9px] font-bold">
                 6–8s
               </span>
             </button>
-          </div>
-        )}
+          ) : (
+            <button
+              type="button"
+              onClick={() => setFlowUpgradeModalOpen(true)}
+              title="Upgrade to Google Flow Studio for 10–15 min 3D/Cinema AI stories"
+              className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-fuchsia-500/35 bg-gradient-to-r from-fuchsia-500/15 via-violet-500/15 to-indigo-500/15 px-2.5 py-1.5 font-semibold text-fuchsia-200 transition hover:border-fuchsia-400/70 hover:from-fuchsia-500/25 hover:to-indigo-500/25"
+            >
+              <Lock className="h-3 w-3 shrink-0 text-fuchsia-300" />
+              <span className="truncate">Google Flow</span>
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-fuchsia-600 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-sm">
+                Upgrade
+              </span>
+            </button>
+          )}
+        </div>
 
         {/* Compact Admin-Only Channel & Chat Mode Indicator */}
         {showAdminUi && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab || isFlowMode) && (
@@ -3412,6 +3426,127 @@ export function ChatsPanel({
             onClose={() => setFlowModalOpen(false)}
             onSaved={(updated) => setFlowConfig(updated)}
           />
+        )}
+
+        {flowUpgradeModalOpen && (
+          <div
+            onClick={() => setFlowUpgradeModalOpen(false)}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-fuchsia-500/40 bg-zinc-950 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-gradient-to-r from-fuchsia-950/50 via-indigo-950/40 to-zinc-950 px-4 py-3.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-fuchsia-500/20 text-fuchsia-300 ring-1 ring-fuchsia-500/40">
+                    <Crown className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="truncate text-sm font-extrabold text-white">
+                        Upgrade to Google Flow Studio
+                      </h3>
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-fuchsia-500/25 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
+                        PRO 3D
+                      </span>
+                    </div>
+                    <p className="truncate text-[11px] text-zinc-400">
+                      10–15 min Cinema Stories, 3D AI Videos &amp; Veo/Omni
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFlowUpgradeModalOpen(false)}
+                  className="shrink-0 rounded-xl border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4 text-xs">
+                <div className="space-y-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3">
+                  <div className="text-[11px] font-bold text-fuchsia-200">
+                    What unlocks with Google Flow Studio:
+                  </div>
+                  <ul className="space-y-2 text-[11px] text-zinc-300">
+                    <li className="flex items-start gap-2">
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <span>
+                        <strong className="text-white">Veo 3.1-Lite, Omni 1.1 &amp; Omni 1.2</strong> — smooth 6–8s AI video scenes with locked character &amp; outfit consistency.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <span>
+                        <strong className="text-white">FREE Nano Banana 3 Character &amp; Scene Keyframes</strong> — preview &amp; approve all story visuals at 0 credits before rendering video.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <span>
+                        <strong className="text-white">16:9 Long-Form + Linked 9:16 Shorts + 4K Thumbnail</strong> — complete YouTube monetization pipeline with separate Drive &amp; Channel publishing.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <span>
+                        <strong className="text-white">Studio-Managed Google Flow Access</strong> — zero Google AI Ultra setup needed on your side.
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-fuchsia-500/25 bg-fuchsia-500/10 px-3 py-2 text-[11px]">
+                  <span className="min-w-0 flex-1 text-fuchsia-100">
+                    VIP Pro Access • Instant Admin Activation
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap font-extrabold text-white">
+                    ₹1,999–₹2,999/mo
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 border-t border-zinc-800 bg-zinc-950 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                {onOpenBuyCredits ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFlowUpgradeModalOpen(false);
+                      onOpenBuyCredits();
+                    }}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+                  >
+                    <Zap className="h-3.5 w-3.5 text-amber-400" />
+                    <span>Buy Credits</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setFlowUpgradeModalOpen(false)}
+                    className="shrink-0 whitespace-nowrap rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:text-white"
+                  >
+                    Maybe Later
+                  </button>
+                )}
+                <a
+                  href={`https://wa.me/917463954350?text=${encodeURIComponent(
+                    `Hi Social Studio! I want to upgrade to Google Flow Studio (VIP Pro 3D Long-Video Access) for my channel "${
+                      activeChannelUser?.channelName || user?.channelName || user?.username || ""
+                    }" (@${activeChannelUser?.username || user?.username || ""}).`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-fuchsia-950/40 hover:from-fuchsia-500 hover:to-indigo-500"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>Upgrade on WhatsApp</span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                </a>
+              </div>
+            </div>
+          </div>
         )}
 
         {vidiqModalOpen && (
