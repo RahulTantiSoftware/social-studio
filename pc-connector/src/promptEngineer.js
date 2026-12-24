@@ -294,6 +294,10 @@ export function parseAutoRouteOutput(rawOutput, fallbackUserText) {
   };
 }
 
+function isInvalidModelSelectionError(text) {
+  return /invalid model selection|is not recognized as a known model or custom model/i.test(String(text || ""));
+}
+
 function runRouterProcess({ args, cwd, env, engKey }) {
   const agyBin = process.platform === "win32" ? "agy.exe" : "agy";
   return new Promise((resolve) => {
@@ -327,6 +331,7 @@ function runRouterProcess({ args, cwd, env, engKey }) {
     let stderrBuf = "";
     let accumulated = "";
     let explicitFinal = "";
+    let resultError = "";
     let discoveredId = "";
 
     const handleLine = (line) => {
@@ -350,6 +355,9 @@ function runRouterProcess({ args, cwd, env, engKey }) {
           }
           if (typeof obj.result.response === "string" && obj.result.response) {
             explicitFinal = obj.result.response;
+          }
+          if (typeof obj.result.error === "string" && obj.result.error) {
+            resultError = obj.result.error;
           }
         }
       } catch {
@@ -383,7 +391,7 @@ function runRouterProcess({ args, cwd, env, engKey }) {
         code,
         rawUpgraded,
         discoveredId,
-        stderr: stderrBuf.trim(),
+        stderr: [resultError, stderrBuf].filter(Boolean).join("\n").trim(),
       });
     });
   });
@@ -547,24 +555,42 @@ export async function enhancePromptWithEngineer({
           "</router_contract>",
         ].join("\n");
 
-  const buildArgs = (cliId) => {
+  const buildArgs = (cliId, modelOverride = routerModel) => {
     const instruction = cliId
       ? `${outputRule}\n\n${userText}`
       : `${buildTrainingGuide()}\n\n---\n${outputRule}\n\n${userText}`;
-    const args = ["--model", routerModel];
+    const args = [];
+    if (modelOverride) args.push("--model", modelOverride);
     if (cliId) args.push("--conversation", cliId);
     args.push("--print-timeout", "50s", "--output-format", "stream-json", `--print=${instruction}`);
     return args;
   };
 
-  let run = await runRouterProcess({ args: buildArgs(existingCliId), cwd, env, engKey });
+  let usedRouterModel = routerModel;
+  let run = await runRouterProcess({ args: buildArgs(existingCliId, usedRouterModel), cwd, env, engKey });
+
+  // Handle transient catalog fetch timeouts / unavailable router model before falling back to heuristic routing.
+  if (!run.ok && !run.timedOut && isInvalidModelSelectionError(run.stderr)) {
+    console.warn(
+      `[prompt-eng] Router model "${usedRouterModel}" rejected for ${engKey} — retrying once after 1500ms...`
+    );
+    await new Promise((r) => setTimeout(r, 1500));
+    run = await runRouterProcess({ args: buildArgs(existingCliId, usedRouterModel), cwd, env, engKey });
+    if (!run.ok && !run.timedOut && isInvalidModelSelectionError(run.stderr)) {
+      console.warn(
+        `[prompt-eng] Router model "${usedRouterModel}" still unavailable for ${engKey} — retrying with account default model...`
+      );
+      usedRouterModel = null;
+      run = await runRouterProcess({ args: buildArgs(existingCliId, null), cwd, env, engKey });
+    }
+  }
 
   // Tier 2 Auto-Heal: if resuming an existing trajectory failed (and didn't time out), retry once on a fresh v3 session!
   if (!run.ok && existingCliId && !run.timedOut) {
     console.warn(
       `[prompt-eng] Resumed session failed for ${engKey} (code=${run.code}) — auto-healing with fresh ${PROMPT_ENGINEER_VERSION} session...`
     );
-    run = await runRouterProcess({ args: buildArgs(null), cwd, env, engKey });
+    run = await runRouterProcess({ args: buildArgs(null, usedRouterModel), cwd, env, engKey });
   }
 
   if (run.ok) {
@@ -577,7 +603,7 @@ export async function enhancePromptWithEngineer({
         ...prev,
         cliConversationId: finalCliId,
         cwd: prev.cwd || cwd,
-        model: routerModel,
+        ...(usedRouterModel ? { model: usedRouterModel } : {}),
         role: "HIDDEN_PROMPT_ENGINEER",
         promptVersion: PROMPT_ENGINEER_VERSION,
         turnCount: nextTurnCount,

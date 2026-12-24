@@ -5,13 +5,16 @@ import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
 import com.socialstudio.server.billing.ElevenLabsConfigService;
 import com.socialstudio.server.billing.FlowConfigService;
+import com.socialstudio.server.billing.RazorpayOrderSyncService;
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.CreditPack;
 import com.socialstudio.server.domain.CreditTransaction;
+import com.socialstudio.server.domain.PaymentOrder;
 import com.socialstudio.server.domain.PromoCoupon;
 import com.socialstudio.server.domain.StudioSettings;
 import com.socialstudio.server.domain.User;
 import com.socialstudio.server.repository.CreditPackRepository;
+import com.socialstudio.server.repository.PaymentOrderRepository;
 import com.socialstudio.server.repository.PromoCouponRepository;
 import com.socialstudio.server.repository.UserRepository;
 import jakarta.validation.Valid;
@@ -91,7 +94,9 @@ public class AdminCreditController {
 
     private final CreditService creditService;
     private final CreditCheckoutService creditCheckoutService;
+    private final RazorpayOrderSyncService razorpayOrderSyncService;
     private final CreditPackRepository creditPackRepository;
+    private final PaymentOrderRepository paymentOrderRepository;
     private final PromoCouponRepository promoCouponRepository;
     private final ConnectorHubService connectorHubService;
     private final UserRepository userRepository;
@@ -101,7 +106,9 @@ public class AdminCreditController {
     public AdminCreditController(
             CreditService creditService,
             CreditCheckoutService creditCheckoutService,
+            RazorpayOrderSyncService razorpayOrderSyncService,
             CreditPackRepository creditPackRepository,
+            PaymentOrderRepository paymentOrderRepository,
             PromoCouponRepository promoCouponRepository,
             ConnectorHubService connectorHubService,
             UserRepository userRepository,
@@ -110,7 +117,9 @@ public class AdminCreditController {
     ) {
         this.creditService = creditService;
         this.creditCheckoutService = creditCheckoutService;
+        this.razorpayOrderSyncService = razorpayOrderSyncService;
         this.creditPackRepository = creditPackRepository;
+        this.paymentOrderRepository = paymentOrderRepository;
         this.promoCouponRepository = promoCouponRepository;
         this.connectorHubService = connectorHubService;
         this.userRepository = userRepository;
@@ -651,5 +660,33 @@ public class AdminCreditController {
                 "models", flowConfigService.getModelsCatalog(),
                 "imageCredits", FlowConfigService.IMAGE_CREDITS_COST
         );
+    }
+
+    @GetMapping("/orders/pending")
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> listPendingOrders() {
+        return paymentOrderRepository.findTop20ByStatusOrderByCreatedAtDesc(PaymentOrder.Status.CREATED)
+                .stream()
+                .map(o -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", o.getId());
+                    m.put("razorpayOrderId", o.getRazorpayOrderId());
+                    m.put("userId", o.getUser().getId());
+                    m.put("username", o.getUser().getUsername());
+                    m.put("channelName", o.getUser().getChannelName());
+                    m.put("packCode", o.getPackCode());
+                    m.put("packName", o.getPackName());
+                    m.put("creditsToGrant", o.getCreditsToGrant());
+                    m.put("amountInr", Math.round(o.getFinalAmountPaise() / 100.0f));
+                    m.put("status", o.getStatus().name());
+                    m.put("createdAt", o.getCreatedAt() != null ? o.getCreatedAt().toString() : null);
+                    return m;
+                })
+                .toList();
+    }
+
+    @PostMapping("/orders/{razorpayOrderId}/reconcile")
+    public Map<String, Object> reconcilePendingOrder(@PathVariable String razorpayOrderId) {
+        return razorpayOrderSyncService.reconcileOrderByRazorpayId(razorpayOrderId);
     }
 }

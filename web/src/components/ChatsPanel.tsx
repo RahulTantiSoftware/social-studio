@@ -1764,7 +1764,7 @@ export function ChatsPanel({
       } catch {
         // ignore transient poll error
       }
-    }, 5000);
+    }, 2500);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isTrainingStudio]);
@@ -2150,7 +2150,7 @@ export function ChatsPanel({
                 Training Your 3 AI Studio Chats...
               </h2>
               <p className="text-[11px] text-zinc-400">
-                One-time setup after payment (~30–45 sec) • Auto-unlocks when ready
+                One-time parallel setup after payment (~15–25 sec) • Auto-unlocks when ready
               </p>
             </div>
           </div>
@@ -3110,24 +3110,38 @@ export function ChatsPanel({
           {!isAdmin &&
             user &&
             (user.creditBalance ?? 0) < (isAnalyzeTab ? 100 : 1000) && (
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
-                <span className="inline-flex items-center gap-1.5">
+              <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+                <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <Zap className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                  <span>
-                    Low Studio Credits:{" "}
+                  <span className="truncate">
+                    Low Credits:{" "}
                     <strong>{(user.creditBalance ?? 0).toLocaleString()} cr</strong>{" "}
-                    left (need {isAnalyzeTab ? "100+" : "1,000+"} cr)
+                    left
                   </span>
                 </span>
-                {onOpenBuyCredits && (
-                  <button
-                    type="button"
-                    onClick={onOpenBuyCredits}
-                    className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-indigo-500"
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(
+                      `Main apne 3D AI Reels Social Studio se bana raha hoon! Sirf ₹99 mein 1st Reel trial + mere link se join karne par hum dono ko +300 FREE credits milenge:\n${
+                        typeof window !== "undefined" ? window.location.origin : "https://studio.rivaanshprep.com"
+                      }/login?ref=${encodeURIComponent(user.username)}`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25"
                   >
-                    Top Up Credits
-                  </button>
-                )}
+                    +300 Free
+                  </a>
+                  {onOpenBuyCredits && (
+                    <button
+                      type="button"
+                      onClick={onOpenBuyCredits}
+                      className="whitespace-nowrap rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-indigo-500"
+                    >
+                      Top Up
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 

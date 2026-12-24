@@ -472,9 +472,9 @@ export function buildProductionFlowAgentsMd({ brand, username, contentNiche, tar
     "- **STYLE-AGNOSTIC VISUAL DIRECTION (Supports ANY Style — 2D, 3D, Photorealistic, Anime, Claymation, Documentary, or Original IP!)**:",
     "  - **NEVER force a hardcoded art style unless the creator asked for it!** Adapt dynamically to whatever visual style the creator requests (e.g., *2D Cartoon / Panchatantra / Storybook*, *3D Pixar/Disney CGI*, *Photorealistic Cinematic Film*, *Anime / Manga*, *Dark Mythology / Horror*, *Sci-Fi*, *Documentary / Historical Explainer*, or *Original Brand IP*).",
     "  - Once the project's visual style is chosen in Stage 1, lock ONE crystal-clear **Global Visual Style String** inside `./google_flow/<YYYY-MM>_<video_slug>/bible.json` (always ending with `zero on-screen text, zero watermarks, cinematic lighting, rich layered depth`) and repeat it **verbatim** in EVERY Stage 2 image & Stage 4 video prompt so the entire film looks 100% unified from start to finish!",
-    "- **DUAL IMAGE MODEL LOCK (`Nano Banana 2.1` for Story Frames • `Nano Banana Pro` EXCLUSIVELY for YouTube Thumbnails!)**:",
-    "  - **Stage 2 Story Images (`char_*`, `env_*`, `sXX_pYY_start`, `hook_pYY_start`)**: ALWAYS select **`Nano Banana 2.1`** (`Image`, matching aspect ratio `16:9` or `9:16`, **`x1`** — `0` video credits!) for EVERY canonical character sheet, environment plate, scene start-frame, hook start-frame, and QA retake.",
-    "  - **YouTube Thumbnails ONLY (High-CTR Click Lock)**: STRICTLY select **`Nano Banana Pro`** (`Image`, **`Nano Banana Pro`**, `16:9`, **`x1`**) EXCLUSIVELY for YouTube Thumbnails (NEVER `Nano Banana 2.1` or `Nano Banana Lite`!) so thumbnails achieve maximum emotional expression, cinematic contrast, crisp detail, and higher YouTube click-through rate (CTR). Anchor every thumbnail to locked `@char_*` + `@env_*`, keep bottom-right safe for YouTube's duration pill, save final `1920x1080` JPG (`<= 1.8 MB`) inside `./google_flow/<YYYY-MM>_<video_slug>/final/<Brand>_<Story_Slug>_Thumbnail_16x9.jpg`, update `production_manifest.json` (`custom_thumbnail` + `thumbnails[]` with `\"image_model\": \"NANO_BANANA_PRO\"`, `\"image_model_ui_label\": \"Nano Banana Pro\"`) so the live Front Thumbnail Preview in chat updates immediately, archive `qa/qa_thumbnail_preview.jpg`, and **switch Google Flow right back to `Nano Banana 2.1` immediately afterwards**!",
+    "- **DUAL IMAGE MODEL LOCK (`Nano Banana 3` for Story Frames • `Nano Banana Pro` EXCLUSIVELY for YouTube Thumbnails!)**:",
+    "  - **Stage 2 Story Images (`char_*`, `env_*`, `sXX_pYY_start`, `hook_pYY_start`)**: ALWAYS select **`Nano Banana 3`** (`Image`, matching aspect ratio `16:9` or `9:16`, **`x1`** — `0` video credits!) for EVERY canonical character sheet, environment plate, scene start-frame, hook start-frame, and QA retake.",
+    "  - **YouTube Thumbnails ONLY (High-CTR Click Lock)**: STRICTLY select **`Nano Banana Pro`** (`Image`, **`Nano Banana Pro`**, `16:9`, **`x1`**) EXCLUSIVELY for YouTube Thumbnails (NEVER `Nano Banana 3` or `Nano Banana Lite`!) so thumbnails achieve maximum emotional expression, cinematic contrast, crisp detail, and higher YouTube click-through rate (CTR). Anchor every thumbnail to locked `@char_*` + `@env_*`, keep bottom-right safe for YouTube's duration pill, save final `1920x1080` JPG (`<= 1.8 MB`) inside `./google_flow/<YYYY-MM>_<video_slug>/final/<Brand>_<Story_Slug>_Thumbnail_16x9.jpg`, update `production_manifest.json` (`custom_thumbnail` + `thumbnails[]` with `\"image_model\": \"NANO_BANANA_PRO\"`, `\"image_model_ui_label\": \"Nano Banana Pro\"`) so the live Front Thumbnail Preview in chat updates immediately, archive `qa/qa_thumbnail_preview.jpg`, and **switch Google Flow right back to `Nano Banana 3` immediately afterwards**!",
     "- **Mandatory Rich World Density Rule (ZERO Sparse or Empty Frames!)**:",
     "  - Every frame — whether 2D, 3D, anime, or photorealistic — MUST look theatrical, richly populated, and visually alive across **foreground, mid-ground, and deep background**:",
     "    1. **Lively Background Life**: Natural crowds, passersby, villagers/citizens, or contextual life composed cleanly in depth without cluttering the foreground hero.",
@@ -518,7 +518,7 @@ export function buildProductionFlowAgentsMd({ brand, username, contentNiche, tar
     "",
     "### Chat 1: `FLOW_PROMPT` (Front-Door Hub & Smart Router)",
     "- Strictly classify & rewrite user requests into `ROUTE: ANALYZE` or `ROUTE: VIDEO` without running tools or asking questions.",
-    "- Preserve the creator's exact chosen style (2D, 3D, Realistic, Anime, Documentary, Original IP), language, URLs, numbers, and attachments verbatim while enforcing the **3-Zone Broadcast Structure**, **4-Stage Human-in-the-Loop Gate**, **`Nano Banana 2.1`**, **Dual-Tab Flow Agent batching + `sXX_pYY`/`hook_pYY` renaming**, and **permanent `ingredients/` + `qa/` archive**.",
+    "- Preserve the creator's exact chosen style (2D, 3D, Realistic, Anime, Documentary, Original IP), language, URLs, numbers, and attachments verbatim while enforcing the **3-Zone Broadcast Structure**, **4-Stage Human-in-the-Loop Gate**, **`Nano Banana 3`**, **Dual-Tab Flow Agent batching + `sXX_pYY`/`hook_pYY` renaming**, and **permanent `ingredients/` + `qa/` archive**.",
     "",
     "### Chat 2: `FLOW_ANALYZE` (Long-Form Script Architect — Script Only, `0` Credits)",
     "- Deliver: (1) **Opening Disclaimer (`0:00–0:04`)** note, (2) **3 Viral Cold-Open Hook Options** locking the strongest into **Dedicated Viral Hook (`0:04–0:20`, `hook_p01`–`hook_p02` — `[VIRAL_HOOK_DIALOGUE]` / visual VFX+BGM+SFX ONLY, ZERO narrator!)**, (3) **Story Arc, Cast & Environments Overview**, and (4) **Full Scene-by-Scene → 8-Second Part Script (`Scene 01`–`Scene N`)** where EVERY spoken beat is strictly timed for **8.0 seconds** (`14–22` natural spoken words; Pure Devanagari Hindi per `GEMINI.md` for Hindi/Hinglish videos, or clean native language if requested) and cleanly tagged `[NARRATOR]`, `[DIALOGUE: <CharacterName>]`, or `[VISUAL_CINEMATIC]`.",
@@ -534,9 +534,9 @@ export function buildProductionFlowAgentsMd({ brand, username, contentNiche, tar
     "### Step 1: Master Visual Bible (`./google_flow/<YYYY-MM>_<video_slug>/bible.json`)",
     "- Lock: (1) **Exact Global Visual Style String** (matching the creator's chosen 2D / 3D / Photorealistic / Anime / Original aesthetic), (2) **Every Recurring Character's Canonical Sheet** (age, build, relative height, face shape, skin tone, hairstyle/headgear, facial hair/marks/accessories, exact left/right accessory side, and **LOCKED FULL-BODY OUTFIT** + footwear), and (3) **Every Recurring Environment Plate** (layout, colors, architecture, lighting, key props).",
     "",
-    "### Step 2: Canonical `@` Assets & Batch Start Frames via Google Flow Agent (`0` Credits — `Nano Banana 2.1` LOCKED!)",
-    "1. Generate ALL FREE `x1` canonical character sheets (`ingredients/char_*.jpg`) and environment plates (`ingredients/env_*.jpg`) using **`Nano Banana 2.1`** and name them canonically inside the Flow project library (`@char_*`, `@env_*`).",
-    "2. **Batch ALL Scene & Hook Start Frames via Google Flow Agent Side Panel (`0` cr, `Nano Banana 2.1` LOCKED):** Toggle `Flow agent` ON -> `Use side panel`, verify `Image | Nano Banana 2.1 | 16:9 (or 9:16) | x1`, and send ONE structured Scene Image Batch Brief per scene (`sXX_p01_start`..`sXX_p06_start`) plus the Dedicated Viral Hook frames (`hook_p01_start`..`hook_p02_start`), referencing `@char_*` + `@env_*`, verbatim Global Style, and explicit character micro-trait locks. If Flow Agent returns `\"Something went wrong\"` on 6 images, NEVER spam Retry — split into 2 waves of 3 (`Parts X.1–X.3`, then `Parts X.4–X.6`).",
+    "### Step 2: Canonical `@` Assets & Batch Start Frames via Google Flow Agent (`0` Credits — `Nano Banana 3` LOCKED!)",
+    "1. Generate ALL FREE `x1` canonical character sheets (`ingredients/char_*.jpg`) and environment plates (`ingredients/env_*.jpg`) using **`Nano Banana 3`** and name them canonically inside the Flow project library (`@char_*`, `@env_*`).",
+    "2. **Batch ALL Scene & Hook Start Frames via Google Flow Agent Side Panel (`0` cr, `Nano Banana 3` LOCKED):** Toggle `Flow agent` ON -> `Use side panel`, verify `Image | Nano Banana 3 | 16:9 (or 9:16) | x1`, and send ONE structured Scene Image Batch Brief per scene (`sXX_p01_start`..`sXX_p06_start`) plus the Dedicated Viral Hook frames (`hook_p01_start`..`hook_p02_start`), referencing `@char_*` + `@env_*`, verbatim Global Style, and explicit character micro-trait locks. If Flow Agent returns `\"Something went wrong\"` on 6 images, NEVER spam Retry — split into 2 waves of 3 (`Parts X.1–X.3`, then `Parts X.4–X.6`).",
     "3. Collect all images via `POST /api/flow/collect-images-batch` (`0` cr) into `ingredients/`, stitch permanent contact sheets inside **`qa/qa_characters_env.jpg`**, **`qa/qa_viral_hook_starts.jpg`**, and **`qa/qa_sXX_starts.jpg`**, and inspect EVERY frame via `read_file` against the **7-Point Character, Word-by-Word & Rich World Density Checklist** (fixing any drift or sparse background while images are FREE and rebuilding the permanent `qa/` sheet!).",
     "",
     "### Step 3: MANDATORY Dual-Tab Parallel Google Flow Agent Side-Panel Video Batching (12 Clips / 2 Scenes Simultaneously)",
@@ -561,7 +561,7 @@ export function buildProductionFlowAgentsMd({ brand, username, contentNiche, tar
     "",
     "## 4. Mandatory 4-Stage Human-in-the-Loop Execution, Broadcast Mastering & YPP Packaging",
     "- **STAGE 1 (`0` cr)**: Create `./google_flow/<YYYY-MM>_<video_slug>/{ingredients,qa,clips,audio,build,scripts,final}`, lock full 3-Zone `script.md`, lock `bible.json`, and pre-populate ALL scenes/parts + hook beats in `production_manifest.json`.",
-    "- **STAGE 2 (`0` Video cr)**: Batch-generate ALL FREE `Nano Banana 2.1` reference sheets + scene start-frames + hook start-frames into `ingredients/` and archive ALL verified QA contact sheets permanently in `qa/`.",
+    "- **STAGE 2 (`0` Video cr)**: Batch-generate ALL FREE `Nano Banana 3` reference sheets + scene start-frames + hook start-frames into `ingredients/` and archive ALL verified QA contact sheets permanently in `qa/`.",
     "- **STAGE 3 (MANDATORY USER REVIEW STOP)**: Present a clear Stage 2 Image & QA review summary and **WAIT for explicit user approval** before calling `preflight-batch` or spending ANY paid video credits! *(Skip ONLY if the user explicitly says images are already approved / render videos now.)*",
     "- **STAGE 4 (Dual-Tab Videos, Hybrid Audio, Broadcast Master & YouTube Delivery)**:",
     "  1. Update `production_manifest.json` continuously (`in_progress` -> `completed` + `qa_passed: true`) so the live Studio progress bar updates in real time. NEVER finalize early while `completed_scenes < total_scenes_planned`!",
@@ -599,6 +599,7 @@ function runBackgroundTrainingTurn({ linkedKey, existingCliId, cwd, model, promp
 
     let stdoutBuf = "";
     let discoveredId = existingCliId || "";
+    let resultError = "";
     let settled = false;
 
     const finish = (ok) => {
@@ -637,8 +638,13 @@ function runBackgroundTrainingTurn({ linkedKey, existingCliId, cwd, model, promp
         if (obj.event === "init" && typeof obj.conversation_id === "string" && obj.conversation_id) {
           discoveredId = obj.conversation_id;
         }
-        if (obj.event === "result" && obj.result?.conversation_id) {
-          discoveredId = obj.result.conversation_id;
+        if (obj.event === "result" && obj.result) {
+          if (obj.result.conversation_id) {
+            discoveredId = obj.result.conversation_id;
+          }
+          if (typeof obj.result.error === "string" && obj.result.error) {
+            resultError = obj.result.error;
+          }
         }
       } catch {
         // ignore non-json
@@ -661,7 +667,7 @@ function runBackgroundTrainingTurn({ linkedKey, existingCliId, cwd, model, promp
 
     child.on("close", (code) => {
       if (stdoutBuf.trim()) handleLine(stdoutBuf);
-      finish(code === 0 && Boolean(discoveredId));
+      finish(code === 0 && !resultError && Boolean(discoveredId));
     });
   });
 }
@@ -740,96 +746,98 @@ export async function trainAllThreeStudioChats({
   const failedChats = [];
 
   try {
-    console.log(`[train] Starting 3-chat training for ${brand} (${conversationId}) in ${cwd}...`);
-    for (const target of targets) {
-      const map = loadSessionMap();
-      const existing = map[target.linkedKey];
-      if (!force && existing?.cliConversationId && existing?.trainedAt) {
-        console.log(`[train] Skipping already-trained ${target.linkedKey} (cli=${existing.cliConversationId})`);
-        trainedCount++;
+    console.log(`[train] Starting parallel 3-chat training for ${brand} (${conversationId}) in ${cwd}...`);
+    if (typeof onTrainingProgress === "function") {
+      onTrainingProgress({
+        conversationId,
+        completedChats: 0,
+        totalChats: targets.length,
+        chatType: "PROMPT_ENGINEER",
+        ok: true,
+        message: `Training all ${targets.length} AI chats in parallel (~20s)...`,
+      });
+    }
+
+    await Promise.all(
+      targets.map(async (target) => {
+        const map = loadSessionMap();
+        const existing = map[target.linkedKey];
+        if (!force && existing?.cliConversationId && existing?.trainedAt) {
+          console.log(`[train] Skipping already-trained ${target.linkedKey} (cli=${existing.cliConversationId})`);
+          trainedCount++;
+          if (typeof onTrainingProgress === "function") {
+            onTrainingProgress({
+              conversationId,
+              completedChats: trainedCount,
+              totalChats: targets.length,
+              chatType: target.chatType,
+              ok: true,
+              message: `${target.label} verified (${trainedCount}/${targets.length})`,
+            });
+          }
+          return;
+        }
+
+        // Wait briefly if an active user turn is running on this chat so we never collide
+        let waited = 0;
+        while (isTurnActive(target.linkedKey) && waited < 600) {
+          await new Promise((r) => setTimeout(r, 5000));
+          waited += 5;
+        }
+        if (isTurnActive(target.linkedKey)) {
+          console.warn(`[train] Skipping ${target.linkedKey} — active user turn still running`);
+          failedChats.push(target.chatType);
+          return;
+        }
+
+        activeTrainingKeys.add(target.linkedKey);
+        let res = { ok: false, cliConversationId: null };
+        try {
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            res = await runBackgroundTrainingTurn({
+              linkedKey: target.linkedKey,
+              existingCliId: existing?.cliConversationId || null,
+              cwd,
+              model: attempt === 1 ? target.model : null,
+              prompt: target.prompt,
+              role: target.role,
+            });
+            if (res.ok) break;
+            if (attempt < 2) {
+              console.warn(`[train] Retrying ${target.linkedKey} with account default model (attempt 2/2)...`);
+              await new Promise((r) => setTimeout(r, 1500));
+            }
+          }
+          console.log(
+            `[train] ${target.linkedKey}: ${res.ok ? "TRAINED" : "FAILED"} (cli=${res.cliConversationId || "none"})`
+          );
+          if (res.ok && res.cliConversationId && typeof onTrainedSession === "function") {
+            onTrainedSession({ linkedKey: target.linkedKey, cliConversationId: res.cliConversationId });
+          }
+        } finally {
+          activeTrainingKeys.delete(target.linkedKey);
+        }
+
+        if (res.ok) {
+          trainedCount++;
+        } else {
+          failedChats.push(target.chatType);
+        }
+
         if (typeof onTrainingProgress === "function") {
           onTrainingProgress({
             conversationId,
             completedChats: trainedCount,
             totalChats: targets.length,
             chatType: target.chatType,
-            ok: true,
-            message: `${target.label} verified (${trainedCount}/${targets.length})`,
+            ok: res.ok,
+            message: res.ok
+              ? `${target.label} trained (${trainedCount}/${targets.length})`
+              : `${target.label} training retry failed`,
           });
         }
-        continue;
-      }
-
-      if (typeof onTrainingProgress === "function") {
-        onTrainingProgress({
-          conversationId,
-          completedChats: trainedCount,
-          totalChats: targets.length,
-          chatType: target.chatType,
-          ok: true,
-          message: `Training ${target.label} (${trainedCount + 1}/${targets.length})...`,
-        });
-      }
-
-      // Wait briefly if an active user turn is running on this chat so we never collide
-      let waited = 0;
-      while (isTurnActive(target.linkedKey) && waited < 600) {
-        await new Promise((r) => setTimeout(r, 5000));
-        waited += 5;
-      }
-      if (isTurnActive(target.linkedKey)) {
-        console.warn(`[train] Skipping ${target.linkedKey} — active user turn still running`);
-        failedChats.push(target.chatType);
-        continue;
-      }
-
-      activeTrainingKeys.add(target.linkedKey);
-      let res = { ok: false, cliConversationId: null };
-      try {
-        for (let attempt = 1; attempt <= 2; attempt++) {
-          res = await runBackgroundTrainingTurn({
-            linkedKey: target.linkedKey,
-            existingCliId: existing?.cliConversationId || null,
-            cwd,
-            model: target.model,
-            prompt: target.prompt,
-            role: target.role,
-          });
-          if (res.ok) break;
-          if (attempt < 2) {
-            console.warn(`[train] Retrying ${target.linkedKey} (attempt 2/2)...`);
-            await new Promise((r) => setTimeout(r, 2000));
-          }
-        }
-        console.log(
-          `[train] ${target.linkedKey}: ${res.ok ? "TRAINED" : "FAILED"} (cli=${res.cliConversationId || "none"})`
-        );
-        if (res.ok && res.cliConversationId && typeof onTrainedSession === "function") {
-          onTrainedSession({ linkedKey: target.linkedKey, cliConversationId: res.cliConversationId });
-        }
-      } finally {
-        activeTrainingKeys.delete(target.linkedKey);
-      }
-
-      if (res.ok) {
-        trainedCount++;
-      } else {
-        failedChats.push(target.chatType);
-      }
-
-      if (typeof onTrainingProgress === "function") {
-        onTrainingProgress({
-          conversationId,
-          completedChats: trainedCount,
-          totalChats: targets.length,
-          chatType: target.chatType,
-          ok: res.ok,
-          message: res.ok
-            ? `${target.label} trained (${trainedCount}/${targets.length})`
-            : `${target.label} training retry failed`,
-        });
-      }
-    }
+      })
+    );
 
     const allTrained = trainedCount === targets.length;
     console.log(
@@ -903,8 +911,8 @@ export async function trainAllThreeFlowChats({
         "GOOGLE FLOW UNIVERSAL PRODUCTION CONTRACT:",
         "- Style-Agnostic: Support ANY visual style the creator asks for (2D cartoon, 3D Pixar/CGI, photorealistic cinematic, anime, claymation, documentary, mythology, horror, original IP) and both 16:9 Long-Form (default 8–15 min) or 9:16 Vertical when requested.",
         "- Permanent 3-Zone Broadcast Structure: Zone 1 (0:00–0:04 policy-safe Opening Disclaimer + BGM/SFX) -> Zone 2 (0:04–0:20 separate Dedicated Viral Hook hook_p01–hook_p02 with native character voice + viral BGM + punchy SFX, ZERO narrator!) -> Zone 3 (0:20 onward untouched Scene 01..N with hybrid narrator/dialogue/cinematic audio + Moral/Subscribe CTA ONLY on final part + 3.2s Branded Closing End-Card).",
-        "- Strict 4-Stage Pipeline inside ./google_flow/<YYYY-MM>_<video_slug>/: Stage 1 script.md + bible.json + production_manifest.json -> Stage 2 ALL FREE Nano Banana 2.1 images in ingredients/ + 7-Point Rich World Density QA permanently in qa/ -> Stage 3 MANDATORY user review pause before paid video credits -> Stage 4 Dual-Tab Parallel Flow Agent batching (12 clips/wave, x1 locked) with sXX_pYY/hook_pYY renaming, jump-cut gt(scene,0.35) + 8-frame QA, broadcast LUFS mastering (-16 to -14 LUFS, <= -1.0 dB peak, 0 clips) into final/.",
-        "- YouTube Thumbnails ONLY (ROUTE: VIDEO — STRICT Nano Banana Pro Lock): Always route thumbnail generation/redesign/upload requests to ROUTE: VIDEO and lock Nano Banana Pro (16:9, x1) EXCLUSIVELY for YouTube Thumbnails (never Nano Banana 2.1), saving final 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg and updating production_manifest.json custom_thumbnail with image_model NANO_BANANA_PRO so the Front Preview updates immediately, then switching Flow back to Nano Banana 2.1.",
+        "- Strict 4-Stage Pipeline inside ./google_flow/<YYYY-MM>_<video_slug>/: Stage 1 script.md + bible.json + production_manifest.json -> Stage 2 ALL FREE Nano Banana 3 images in ingredients/ + 7-Point Rich World Density QA permanently in qa/ -> Stage 3 MANDATORY user review pause before paid video credits -> Stage 4 Dual-Tab Parallel Flow Agent batching (12 clips/wave, x1 locked) with sXX_pYY/hook_pYY renaming, jump-cut gt(scene,0.35) + 8-frame QA, broadcast LUFS mastering (-16 to -14 LUFS, <= -1.0 dB peak, 0 clips) into final/.",
+        "- YouTube Thumbnails ONLY (ROUTE: VIDEO — STRICT Nano Banana Pro Lock): Always route thumbnail generation/redesign/upload requests to ROUTE: VIDEO and lock Nano Banana Pro (16:9, x1) EXCLUSIVELY for YouTube Thumbnails (never Nano Banana 3), saving final 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg and updating production_manifest.json custom_thumbnail with image_model NANO_BANANA_PRO so the Front Preview updates immediately, then switching Flow back to Nano Banana 3.",
         "Confirm you have read FLOW_AGENTS.md and locked all Google Flow routing rules by replying ONLY with: FLOW_PROMPT_READY.",
       ].join("\n"),
     },
@@ -933,9 +941,9 @@ export async function trainAllThreeFlowChats({
         `SYSTEM TRAINING - ${brand} GOOGLE FLOW VIDEO DIRECTOR (Operator: ${username || brand}):`,
         `Read FLOW_AGENTS.md and GEMINI.md in your workspace and permanently lock in ALL ${brand} Universal Google Flow Production Rules${nicheNote}:`,
         "1. STYLE-AGNOSTIC VISUAL BIBLE & 4-STAGE ISOLATED PIPELINE: Support ANY style requested (2D, 3D, Photorealistic, Anime, Documentary, Original IP) by locking one Global Visual Style String + canonical @char_* & @env_* sheets in ./google_flow/<YYYY-MM>_<video_slug>/bible.json alongside disk-locked script.md and live production_manifest.json.",
-        "2. STAGE 2 FREE NANO BANANA 2.1 + STAGE 3 HUMAN REVIEW GATE: Batch-generate ALL FREE Nano Banana 2.1 (x1) reference sheets, scene start-frames, and Dedicated Viral Hook start-frames into ingredients/, archive permanent 7-Point Rich World Density QA sheets in qa/ (NEVER delete ingredients/ or qa/!), and STOP for explicit user approval BEFORE spending ANY paid video credits.",
+        "2. STAGE 2 FREE NANO BANANA 3 + STAGE 3 HUMAN REVIEW GATE: Batch-generate ALL FREE Nano Banana 3 (x1) reference sheets, scene start-frames, and Dedicated Viral Hook start-frames into ingredients/, archive permanent 7-Point Rich World Density QA sheets in qa/ (NEVER delete ingredients/ or qa/!), and STOP for explicit user approval BEFORE spending ANY paid video credits.",
         "3. STAGE 4 DUAL-TAB FLOW AGENT BATCHING & ZERO-GLITCH QA: Run Dual-Tab Google Flow Agent Side-Panel parallel batches (12 clips / 2 scenes simultaneously, preflight-batch, x1 locked, policy-safe descriptive prompts), ALWAYS rename generated clips inside Flow as sXX_pYY / hook_pYY before downloading, enforce Word-by-Word 3-Beat Choreography + Single-Take Zero-Glitch Lock + Max 1 Last-Frame Hop, and run FFmpeg gt(scene,0.35) jump-cut + 8-frame dense QA (permanently archived in qa/).",
-        "4. PERMANENT 3-ZONE BROADCAST MASTER, NANO BANANA PRO THUMBNAILS & 0-CREDIT REMASTER: Assemble single-pass Zone 1 (4.0s Policy-Safe English Disclaimer for " + brand + " + BGM/SFX) -> Zone 2 (Separate Zero-Narrator Viral Hook hook_p01–hook_p02 + viral BGM/SFX) -> Zone 3 (Untouched Scenes 01..N Hybrid Audio: preserved native dialogues + ElevenLabs Narrator on [NARRATOR] beats + visual-cinematic beats + ducked BGM + " + brand + " Closing CTA ONLY on final part + 3.2s Closing End-Card) into final/ (1080p30 H.264 -crf 21 AAC 192k +faststart; -16 to -14 LUFS, <= -1.0 dB peak, 0 clips, 0 decode errors, Zero Mid-Video CTA & Zero Legacy Brand audits PASS). For YouTube Thumbnails ONLY, ALWAYS use Nano Banana Pro (16:9, x1, anchored to @char_* & @env_* for maximum CTR), save 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg, update production_manifest.json custom_thumbnail (image_model: NANO_BANANA_PRO) so the live Front Preview shows immediately, and switch Flow back to Nano Banana 2.1 after. Keep clips/audio/ingredients/qa permanently for 0-credit rebrands/remasters!",
+        "4. PERMANENT 3-ZONE BROADCAST MASTER, NANO BANANA PRO THUMBNAILS & 0-CREDIT REMASTER: Assemble single-pass Zone 1 (4.0s Policy-Safe English Disclaimer for " + brand + " + BGM/SFX) -> Zone 2 (Separate Zero-Narrator Viral Hook hook_p01–hook_p02 + viral BGM/SFX) -> Zone 3 (Untouched Scenes 01..N Hybrid Audio: preserved native dialogues + ElevenLabs Narrator on [NARRATOR] beats + visual-cinematic beats + ducked BGM + " + brand + " Closing CTA ONLY on final part + 3.2s Closing End-Card) into final/ (1080p30 H.264 -crf 21 AAC 192k +faststart; -16 to -14 LUFS, <= -1.0 dB peak, 0 clips, 0 decode errors, Zero Mid-Video CTA & Zero Legacy Brand audits PASS). For YouTube Thumbnails ONLY, ALWAYS use Nano Banana Pro (16:9, x1, anchored to @char_* & @env_* for maximum CTR), save 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg, update production_manifest.json custom_thumbnail (image_model: NANO_BANANA_PRO) so the live Front Preview shows immediately, and switch Flow back to Nano Banana 3 after. Keep clips/audio/ingredients/qa permanently for 0-credit rebrands/remasters!",
         "Reply ONLY with: FLOW_VIDEO_READY.",
       ].join("\n"),
     },
@@ -945,92 +953,94 @@ export async function trainAllThreeFlowChats({
   const failedChats = [];
 
   try {
-    console.log(`[train-flow] Starting 3-chat Google Flow training for ${brand} (${conversationId}) in ${cwd}...`);
-    for (const target of targets) {
-      const map = loadSessionMap();
-      const existing = map[target.linkedKey];
-      if (!force && existing?.cliConversationId && existing?.trainedAt && existing?.flowProfile === "UNIVERSAL_FLOW_STUDIO_V2") {
-        console.log(`[train-flow] Skipping already-trained ${target.linkedKey} (cli=${existing.cliConversationId})`);
-        trainedCount++;
+    console.log(`[train-flow] Starting parallel 3-chat Google Flow training for ${brand} (${conversationId}) in ${cwd}...`);
+    await Promise.all(
+      targets.map(async (target) => {
+        const map = loadSessionMap();
+        const existing = map[target.linkedKey];
+        if (!force && existing?.cliConversationId && existing?.trainedAt && existing?.flowProfile === "UNIVERSAL_FLOW_STUDIO_V2") {
+          console.log(`[train-flow] Skipping already-trained ${target.linkedKey} (cli=${existing.cliConversationId})`);
+          trainedCount++;
+          if (typeof onTrainingProgress === "function") {
+            onTrainingProgress({
+              conversationId: `flow-video-${conversationId}`,
+              completedChats: trainedCount,
+              totalChats: targets.length,
+              chatType: target.chatType,
+              ok: true,
+              message: `${target.label} verified (${trainedCount}/${targets.length})`,
+            });
+          }
+          return;
+        }
+
+        let waited = 0;
+        while (isTurnActive(target.linkedKey) && waited < 600) {
+          await new Promise((r) => setTimeout(r, 5000));
+          waited += 5;
+        }
+        if (isTurnActive(target.linkedKey)) {
+          console.warn(`[train-flow] Skipping ${target.linkedKey} — active user turn still running`);
+          failedChats.push(target.chatType);
+          return;
+        }
+
+        activeTrainingKeys.add(target.linkedKey);
+        let res = { ok: false, cliConversationId: null };
+        try {
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            res = await runBackgroundTrainingTurn({
+              linkedKey: target.linkedKey,
+              existingCliId: existing?.cliConversationId || null,
+              cwd,
+              model: attempt === 1 ? target.model : null,
+              prompt: target.prompt,
+              role: target.role,
+            });
+            if (res.ok) break;
+            if (attempt < 2) {
+              console.warn(`[train-flow] Retrying ${target.linkedKey} with account default model (attempt 2/2)...`);
+              await new Promise((r) => setTimeout(r, 1500));
+            }
+          }
+          if (res.ok && res.cliConversationId) {
+            const updatedMap = loadSessionMap();
+            updatedMap[target.linkedKey] = {
+              ...(updatedMap[target.linkedKey] || {}),
+              flowProfile: "UNIVERSAL_FLOW_STUDIO_V2",
+            };
+            saveSessionMap(updatedMap);
+            if (typeof onTrainedSession === "function") {
+              onTrainedSession({ linkedKey: target.linkedKey, cliConversationId: res.cliConversationId });
+            }
+          }
+          console.log(
+            `[train-flow] ${target.linkedKey}: ${res.ok ? "TRAINED" : "FAILED"} (cli=${res.cliConversationId || "none"})`
+          );
+        } finally {
+          activeTrainingKeys.delete(target.linkedKey);
+        }
+
+        if (res.ok) {
+          trainedCount++;
+        } else {
+          failedChats.push(target.chatType);
+        }
+
         if (typeof onTrainingProgress === "function") {
           onTrainingProgress({
             conversationId: `flow-video-${conversationId}`,
             completedChats: trainedCount,
             totalChats: targets.length,
             chatType: target.chatType,
-            ok: true,
-            message: `${target.label} verified (${trainedCount}/${targets.length})`,
+            ok: res.ok,
+            message: res.ok
+              ? `${target.label} trained (${trainedCount}/${targets.length})`
+              : `${target.label} training retry failed`,
           });
         }
-        continue;
-      }
-
-      let waited = 0;
-      while (isTurnActive(target.linkedKey) && waited < 600) {
-        await new Promise((r) => setTimeout(r, 5000));
-        waited += 5;
-      }
-      if (isTurnActive(target.linkedKey)) {
-        console.warn(`[train-flow] Skipping ${target.linkedKey} — active user turn still running`);
-        failedChats.push(target.chatType);
-        continue;
-      }
-
-      activeTrainingKeys.add(target.linkedKey);
-      let res = { ok: false, cliConversationId: null };
-      try {
-        for (let attempt = 1; attempt <= 2; attempt++) {
-          res = await runBackgroundTrainingTurn({
-            linkedKey: target.linkedKey,
-            existingCliId: existing?.cliConversationId || null,
-            cwd,
-            model: target.model,
-            prompt: target.prompt,
-            role: target.role,
-          });
-          if (res.ok) break;
-          if (attempt < 2) {
-            console.warn(`[train-flow] Retrying ${target.linkedKey} (attempt 2/2)...`);
-            await new Promise((r) => setTimeout(r, 2000));
-          }
-        }
-        if (res.ok && res.cliConversationId) {
-          const updatedMap = loadSessionMap();
-          updatedMap[target.linkedKey] = {
-            ...(updatedMap[target.linkedKey] || {}),
-            flowProfile: "UNIVERSAL_FLOW_STUDIO_V2",
-          };
-          saveSessionMap(updatedMap);
-          if (typeof onTrainedSession === "function") {
-            onTrainedSession({ linkedKey: target.linkedKey, cliConversationId: res.cliConversationId });
-          }
-        }
-        console.log(
-          `[train-flow] ${target.linkedKey}: ${res.ok ? "TRAINED" : "FAILED"} (cli=${res.cliConversationId || "none"})`
-        );
-      } finally {
-        activeTrainingKeys.delete(target.linkedKey);
-      }
-
-      if (res.ok) {
-        trainedCount++;
-      } else {
-        failedChats.push(target.chatType);
-      }
-
-      if (typeof onTrainingProgress === "function") {
-        onTrainingProgress({
-          conversationId: `flow-video-${conversationId}`,
-          completedChats: trainedCount,
-          totalChats: targets.length,
-          chatType: target.chatType,
-          ok: res.ok,
-          message: res.ok
-            ? `${target.label} trained (${trainedCount}/${targets.length})`
-            : `${target.label} training retry failed`,
-        });
-      }
-    }
+      })
+    );
 
     const allTrained = trainedCount === targets.length;
     console.log(
@@ -1422,6 +1432,10 @@ function extractStreamEvent(line) {
   }
 }
 
+function isInvalidModelSelectionError(text) {
+  return /invalid model selection|is not recognized as a known model or custom model/i.test(String(text || ""));
+}
+
 async function spawnAgyProcess({
   linkedConversationId,
   ttsConversationId = null,
@@ -1440,6 +1454,7 @@ async function spawnAgyProcess({
   vidiqConfig = null,
   requestId,
   allowFallback,
+  modelFallbackStage = 0,
   onStatus,
   onChunk,
   onDone,
@@ -1603,11 +1618,14 @@ async function spawnAgyProcess({
     }
 
     const combinedErr = (resultError || stderrBuf || "").trim();
+    const hasResultFailure = Boolean(resultError) && !accumulated.trim() && !explicitFinal.trim();
+    const failed = code !== 0 || hasResultFailure;
     const isNotFound = /trajectory not found|not_found|conversation\s+.*not found/i.test(combinedErr);
+    const isInvalidModel = isInvalidModelSelectionError([resultError, stderrBuf].filter(Boolean).join("\n"));
 
     // Desktop IDE conversations aren't in the CLI trajectory store — auto-create a
     // persistent CLI session mapped to this linkedConversationId and retry once!
-    if (code !== 0 && isNotFound && allowFallback) {
+    if (failed && isNotFound && allowFallback) {
       console.warn(
         `[agy] Conversation ${cliConversationId} is not in CLI store (Desktop IDE trajectory). Creating persistent CLI session in ${cwd}...`
       );
@@ -1629,6 +1647,7 @@ async function spawnAgyProcess({
         vidiqConfig,
         requestId,
         allowFallback: false,
+        modelFallbackStage,
         onStatus,
         onChunk,
         onDone,
@@ -1637,7 +1656,56 @@ async function spawnAgyProcess({
       return;
     }
 
-    if (code === 0) {
+    // Transient DNS/fetchUserInfo timeouts can leave agy's remote model catalog empty at startup,
+    // or an account tier may not expose the selected model. Note: `agy --output-format stream-json`
+    // exits with code 0 even when result.status === "ERROR", so check `failed` (not `code !== 0`).
+    // Retry once with the same model after a short backoff, then fall back once to the CLI default model.
+    if (failed && isInvalidModel && !accumulated.trim() && !explicitFinal.trim() && model && modelFallbackStage < 2) {
+      const retrySameModel = modelFallbackStage === 0;
+      const nextModel = retrySameModel ? model : null;
+      const delayMs = retrySameModel ? 2500 : 500;
+      console.warn(
+        retrySameModel
+          ? `[agy] Model "${model}" unrecognized on startup (possible catalog timeout) — retrying in ${delayMs}ms...`
+          : `[agy] Model "${model}" still unavailable for this account — falling back to account default model (omitting --model)...`
+      );
+      if (typeof onStatus === "function") {
+        onStatus(
+          retrySameModel
+            ? `Model ${model} not loaded yet — retrying...`
+            : `Model ${model} unavailable on this account — using default model...`
+        );
+      }
+      setTimeout(() => {
+        spawnAgyProcess({
+          linkedConversationId,
+          ttsConversationId,
+          sessionKey,
+          cliConversationId,
+          cwd,
+          model: nextModel,
+          prompt,
+          executionMode,
+          maxVideoMinutes: safeMaxMins,
+          remainingCredits: ttsStatus ? ttsStatus.remainingCredits : safeRemainingCredits,
+          unlimitedCredits: Boolean(unlimitedCredits),
+          elevenLabsConfig,
+          flowMode,
+          flowConfig,
+          vidiqConfig,
+          requestId,
+          allowFallback,
+          modelFallbackStage: modelFallbackStage + 1,
+          onStatus,
+          onChunk,
+          onDone,
+          onError,
+        });
+      }, delayMs);
+      return;
+    }
+
+    if (!failed) {
       if (discoveredCliId) {
         const map = loadSessionMap();
         const key = sessionKey || linkedConversationId;

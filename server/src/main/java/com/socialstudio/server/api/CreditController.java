@@ -3,6 +3,7 @@ package com.socialstudio.server.api;
 import com.socialstudio.server.api.dto.UserDto;
 import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
+import com.socialstudio.server.billing.RazorpayOrderSyncService;
 import com.socialstudio.server.domain.CreditPack;
 import com.socialstudio.server.domain.PaymentOrder;
 import com.socialstudio.server.domain.User;
@@ -71,6 +72,7 @@ public class CreditController {
     private final UserRepository userRepository;
     private final CreditService creditService;
     private final CreditCheckoutService creditCheckoutService;
+    private final RazorpayOrderSyncService razorpayOrderSyncService;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final String keyId;
@@ -84,6 +86,7 @@ public class CreditController {
             UserRepository userRepository,
             CreditService creditService,
             CreditCheckoutService creditCheckoutService,
+            RazorpayOrderSyncService razorpayOrderSyncService,
             ObjectMapper objectMapper,
             @Value("${app.razorpay.key-id:}") String keyId,
             @Value("${app.razorpay.key-secret:}") String keySecret
@@ -93,6 +96,7 @@ public class CreditController {
         this.userRepository = userRepository;
         this.creditService = creditService;
         this.creditCheckoutService = creditCheckoutService;
+        this.razorpayOrderSyncService = razorpayOrderSyncService;
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
         this.keyId = keyId == null ? "" : keyId.trim();
@@ -286,7 +290,20 @@ public class CreditController {
 
         // Authoritative server-to-Razorpay check: NEVER grant credits unless Razorpay confirms
         // payment status == "captured", order_id matches, and exact amount matches!
-        verifyPaymentCapturedWithRazorpay(paymentId, orderId, order.getFinalAmountPaise());
+        // Returns PENDING cleanly if NPCI/UPI bank is still confirming.
+        RazorpayOrderSyncService.VerifyCheckStatus checkStatus =
+                razorpayOrderSyncService.verifyPaymentCapturedOrPending(paymentId, orderId, order.getFinalAmountPaise());
+        if (checkStatus == RazorpayOrderSyncService.VerifyCheckStatus.PENDING) {
+            User freshUser = userRepository.findById(principal.getId()).orElse(principal);
+            Map<String, Object> pendingOut = new LinkedHashMap<>();
+            pendingOut.put("status", "PENDING");
+            pendingOut.put("alreadyFulfilled", false);
+            pendingOut.put("creditsGranted", 0L);
+            pendingOut.put("packName", order.getPackName());
+            pendingOut.put("message", "Bank is confirming your UPI payment. Credits will auto-add in a few seconds...");
+            pendingOut.put("user", UserDto.from(freshUser));
+            return pendingOut;
+        }
 
         CreditCheckoutService.FulfillmentResult result = creditCheckoutService.fulfillPaidOrder(orderId, paymentId);
         Map<String, Object> out = new LinkedHashMap<>();
@@ -299,84 +316,23 @@ public class CreditController {
     }
 
     /**
-     * Queries Razorpay Payments API directly to confirm the payment is truly captured,
-     * belongs to the exact orderId, and matches the exact expected amount in paise.
-     * Auto-captures if status is "authorized"; strictly rejects "failed" / "created" / mismatched payments.
+     * Auto-reconciles the authenticated creator's recent CREATED Razorpay orders (last 24h).
+     * Guarantees instant credit recovery if a mobile UPI app drops the tab before /verify completes.
      */
-    private void verifyPaymentCapturedWithRazorpay(String paymentId, String expectedOrderId, int expectedAmountPaise) {
-        try {
-            String basicAuth = Base64.getEncoder()
-                    .encodeToString((keyId + ":" + keySecret).getBytes(StandardCharsets.UTF_8));
-            HttpRequest getReq = HttpRequest.newBuilder()
-                    .uri(URI.create("https://api.razorpay.com/v1/payments/" + paymentId))
-                    .timeout(Duration.ofSeconds(15))
-                    .header("Authorization", "Basic " + basicAuth)
-                    .GET()
-                    .build();
-
-            HttpResponse<String> resp = httpClient.send(getReq, HttpResponse.BodyHandlers.ofString());
-            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-                log.error("Razorpay payment fetch failed for payment={} (HTTP {}): {}", paymentId, resp.statusCode(), resp.body());
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                        "Could not confirm payment status with Razorpay. Please retry or wait for webhook confirmation.");
-            }
-
-            JsonNode payment = objectMapper.readTree(resp.body());
-            String rzpOrderId = payment.path("order_id").asString("");
-            String status = payment.path("status").asString("").toLowerCase();
-            int amount = payment.path("amount").asInt(-1);
-            String currency = payment.path("currency").asString("");
-
-            if (!expectedOrderId.equals(rzpOrderId)) {
-                log.warn("Razorpay payment order mismatch: payment={} has order_id={} expected={}", paymentId, rzpOrderId, expectedOrderId);
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Payment does not match this order");
-            }
-            if (amount != expectedAmountPaise || !"INR".equalsIgnoreCase(currency)) {
-                log.warn("Razorpay payment amount/currency mismatch: payment={} amount={} {} expected={} INR",
-                        paymentId, amount, currency, expectedAmountPaise);
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Payment amount mismatch");
-            }
-
-            if ("captured".equals(status)) {
-                return;
-            }
-
-            if ("authorized".equals(status)) {
-                String captureBody = objectMapper.writeValueAsString(Map.of(
-                        "amount", expectedAmountPaise,
-                        "currency", "INR"
-                ));
-                HttpRequest capReq = HttpRequest.newBuilder()
-                        .uri(URI.create("https://api.razorpay.com/v1/payments/" + paymentId + "/capture"))
-                        .timeout(Duration.ofSeconds(15))
-                        .header("Authorization", "Basic " + basicAuth)
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(captureBody))
-                        .build();
-                HttpResponse<String> capResp = httpClient.send(capReq, HttpResponse.BodyHandlers.ofString());
-                if (capResp.statusCode() >= 200 && capResp.statusCode() < 300) {
-                    JsonNode capJson = objectMapper.readTree(capResp.body());
-                    if ("captured".equalsIgnoreCase(capJson.path("status").asString(""))) {
-                        return;
-                    }
-                }
-                log.warn("Razorpay auto-capture failed for payment={} (HTTP {}): {}", paymentId, capResp.statusCode(), capResp.body());
-                throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
-                        "Payment could not be captured. No credits were added.");
-            }
-
-            String errDesc = payment.path("error_description").asString("");
-            log.warn("Rejected non-captured Razorpay payment={} order={} status={} error={}",
-                    paymentId, expectedOrderId, status, errDesc);
-            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
-                    "Payment failed or was not completed (status: " + status + "). No credits were added.");
-        } catch (ResponseStatusException e) {
-            throw e;
-        } catch (Exception e) {
-            log.error("Error verifying payment {} with Razorpay: {}", paymentId, e.getMessage());
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "Could not verify payment with Razorpay right now. Please try again.");
+    @PostMapping("/orders/sync")
+    public Map<String, Object> syncPendingOrders(@AuthenticationPrincipal User principal) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
         }
+        RazorpayOrderSyncService.OrderSyncSummary summary =
+                razorpayOrderSyncService.syncUserPendingOrders(principal.getId());
+        User fresh = userRepository.findById(principal.getId()).orElse(principal);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("reconciledCount", summary.reconciledCount());
+        out.put("creditsGranted", summary.creditsGranted());
+        out.put("pendingCount", summary.pendingCount());
+        out.put("user", UserDto.from(fresh));
+        return out;
     }
 
     @GetMapping("/history")

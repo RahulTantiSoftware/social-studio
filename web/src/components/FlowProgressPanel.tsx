@@ -3646,7 +3646,7 @@ export function FlowProgressPanel({
                   <strong>Strict Model Lock:</strong> Uses{" "}
                   <strong className="text-emerald-300">Nano Banana Pro</strong>{" "}
                   exclusively for YouTube Thumbnails (sharper emotion, cinematic lighting &amp; higher clicks), then switches Google Flow back to{" "}
-                  <strong className="text-zinc-200">Nano Banana 2.1</strong> for Stage 2 story scenes. Live preview updates right at the top of chat!
+                  <strong className="text-zinc-200">Nano Banana 3</strong> for Stage 2 story scenes. Live preview updates right at the top of chat!
                 </div>
               </div>
 

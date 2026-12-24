@@ -11,6 +11,9 @@ import {
   ShieldCheck,
   Infinity as InfinityIcon,
   MessageCircle,
+  RefreshCw,
+  Gift,
+  Crown,
 } from "lucide-react";
 import {
   clearPendingCoupon,
@@ -77,7 +80,74 @@ export function BuyCreditsModal({
 
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
+  const [syncingPending, setSyncingPending] = useState(false);
   const initialPurchasedRef = useRef(user.totalCreditsPurchased ?? 0);
+  const pendingPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pendingPollRef.current) {
+        clearInterval(pendingPollRef.current);
+        pendingPollRef.current = null;
+      }
+    };
+  }, []);
+
+  async function runSyncPendingOrders(silent = false) {
+    if (!silent) {
+      setSyncingPending(true);
+      setError(null);
+    }
+    try {
+      const synced = await creditsApi.syncPendingOrders();
+      if (synced.reconciledCount > 0) {
+        if (pendingPollRef.current) {
+          clearInterval(pendingPollRef.current);
+          pendingPollRef.current = null;
+        }
+        clearPendingCoupon();
+        setPendingNotice(null);
+        setSuccessMsg(
+          `Payment confirmed! Added +${synced.creditsGranted.toLocaleString()} Studio Credits!`
+        );
+        onPurchased(synced.user, synced.creditsGranted);
+        return true;
+      }
+      if (synced.pendingCount > 0) {
+        setPendingNotice(
+          "Your bank/UPI is still confirming the payment. Credits will auto-add as soon as Razorpay confirms."
+        );
+      } else if (!silent) {
+        setPendingNotice("No completed pending UPI payment found yet. If money was debited, tap Check again in 10 sec.");
+      }
+      return false;
+    } catch (err) {
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "Could not check payment status right now");
+      }
+      return false;
+    } finally {
+      if (!silent) setSyncingPending(false);
+    }
+  }
+
+  function startPendingPaymentPoll() {
+    if (pendingPollRef.current) {
+      clearInterval(pendingPollRef.current);
+    }
+    let ticks = 0;
+    pendingPollRef.current = setInterval(async () => {
+      ticks += 1;
+      const done = await runSyncPendingOrders(true);
+      if (done || ticks >= 10) {
+        if (pendingPollRef.current) {
+          clearInterval(pendingPollRef.current);
+          pendingPollRef.current = null;
+        }
+      }
+    }, 3500);
+  }
 
   useEffect(() => {
     let active = true;
@@ -183,6 +253,7 @@ export function BuyCreditsModal({
       });
 
       await new Promise<void>((resolve, reject) => {
+        let handlerInvoked = false;
         const rzp = new window.Razorpay!({
           key: order.keyId,
           amount: order.amountPaise,
@@ -199,6 +270,10 @@ export function BuyCreditsModal({
           theme: { color: "#4f46e5" },
           modal: {
             ondismiss: () => {
+              if (!handlerInvoked) {
+                // If user paid in UPI app and closed/returned, silently check Razorpay once
+                void runSyncPendingOrders(true);
+              }
               resolve();
             },
           },
@@ -207,13 +282,24 @@ export function BuyCreditsModal({
             razorpay_payment_id: string;
             razorpay_signature: string;
           }) => {
+            handlerInvoked = true;
             try {
               const verified = await creditsApi.verify({
                 razorpayOrderId: response.razorpay_order_id,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature,
               });
+              if (verified.status === "PENDING") {
+                setPendingNotice(
+                  verified.message ||
+                    "Bank is confirming your UPI payment. Checking automatically every few seconds..."
+                );
+                startPendingPaymentPoll();
+                resolve();
+                return;
+              }
               clearPendingCoupon();
+              setPendingNotice(null);
               setSuccessMsg(
                 `Added +${(verified.creditsGranted || order.creditsToGrant).toLocaleString()} Studio Credits!`
               );
@@ -316,6 +402,22 @@ export function BuyCreditsModal({
         {error && (
           <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
             {error}
+          </div>
+        )}
+        {pendingNotice && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-300" />
+              <span className="min-w-0 flex-1">{pendingNotice}</span>
+            </div>
+            <button
+              type="button"
+              disabled={syncingPending}
+              onClick={() => runSyncPendingOrders(false)}
+              className="shrink-0 whitespace-nowrap rounded-lg bg-amber-500/20 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+            >
+              {syncingPending ? "Checking..." : "Check Now"}
+            </button>
           </div>
         )}
         {successMsg && (
@@ -492,6 +594,15 @@ export function BuyCreditsModal({
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
                 <span>Instant UPI / Card via Razorpay • Auto-refunds on crash</span>
               </span>
+              <button
+                type="button"
+                disabled={syncingPending || paying}
+                onClick={() => runSyncPendingOrders(false)}
+                className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-amber-300 hover:text-amber-200 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 shrink-0 ${syncingPending ? "animate-spin" : ""}`} />
+                <span>{syncingPending ? "Checking UPI..." : "Already Paid? Check Status"}</span>
+              </button>
               <a
                 href={`https://wa.me/917463954350?text=${encodeURIComponent(
                   "Hi Social Studio! I need quick help with Studio Credits / UPI checkout."
@@ -512,6 +623,72 @@ export function BuyCreditsModal({
                 <span>DM @rivaansh.studio</span>
               </a>
             </div>
+          </div>
+        )}
+
+        {/* Viral +300 Credits 1-Tap Referral Booster (Non-Admin Creators) */}
+        {user.role !== "ADMIN" && (
+          <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Gift className="h-4 w-4 shrink-0 text-emerald-300" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[11px] font-bold text-emerald-200">
+                  Invite 1 Creator Friend = +300 FREE Credits Each!
+                </div>
+                <div className="truncate text-[10px] text-emerald-300/80">
+                  Unlocked automatically when your friend buys any ₹99+ pack
+                </div>
+              </div>
+            </div>
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(
+                `Main apne 3D AI Reels Social Studio se bana raha hoon (no camera, no editor)! Sirf ₹99 mein 1st Reel trial + mere link se join karne par hum dono ko +300 FREE bonus credits milenge:\n${
+                  typeof window !== "undefined" ? window.location.origin : "https://studio.rivaanshprep.com"
+                }/login?ref=${encodeURIComponent(user.username)}`
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-emerald-600 px-3 py-1.5 text-[10px] font-bold text-white shadow hover:bg-emerald-500"
+            >
+              <MessageCircle className="h-3 w-3 shrink-0" />
+              <span>Share on WA</span>
+            </a>
+          </div>
+        )}
+
+        {/* VIP Pro 3D Long-Video (Google Flow Studio) Upsell Card */}
+        {user.role !== "ADMIN" && !user.flowStudioEnabled && (
+          <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-fuchsia-500/35 bg-gradient-to-r from-fuchsia-950/40 via-indigo-950/40 to-zinc-900 px-3.5 py-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-fuchsia-500/20 text-fuchsia-300 ring-1 ring-fuchsia-500/35">
+                <Crown className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-[11px] font-extrabold text-white">
+                    Pro 3D Long-Video Studio (VIP)
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap rounded-full bg-fuchsia-500/25 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
+                    10–15 Min 3D
+                  </span>
+                </div>
+                <p className="truncate text-[10px] text-zinc-300">
+                  16:9 Cinema Stories + Auto 2 Shorts + 4K Thumbnail • ₹1,999–₹2,999/mo
+                </p>
+              </div>
+            </div>
+            <a
+              href={`https://wa.me/917463954350?text=${encodeURIComponent(
+                `Hi Social Studio! I want to upgrade to Pro 3D Long-Video Studio (VIP Google Flow Access) for my channel "${
+                  user.channelName || user.username
+                }" (@${user.username}).`
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-fuchsia-600 px-3 py-1.5 text-[10px] font-bold text-white shadow hover:bg-fuchsia-500"
+            >
+              <span>Unlock VIP</span>
+            </a>
           </div>
         )}
       </div>

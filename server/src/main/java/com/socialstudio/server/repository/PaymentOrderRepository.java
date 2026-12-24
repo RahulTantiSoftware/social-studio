@@ -13,6 +13,8 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, Stri
     Optional<PaymentOrder> findByRazorpayOrderId(String razorpayOrderId);
     Optional<PaymentOrder> findByRazorpayPaymentId(String razorpayPaymentId);
     List<PaymentOrder> findByUserIdOrderByCreatedAtDesc(String userId);
+    List<PaymentOrder> findTop10ByUserIdAndStatusOrderByCreatedAtDesc(String userId, PaymentOrder.Status status);
+    List<PaymentOrder> findTop20ByStatusOrderByCreatedAtDesc(PaymentOrder.Status status);
 
     /**
      * Atomic idempotent transition CREATED -> PAID.

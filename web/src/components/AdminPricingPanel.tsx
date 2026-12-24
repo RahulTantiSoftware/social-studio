@@ -7,6 +7,7 @@ import {
   type CreditPackDto,
   type CreditSummaryDto,
   type ElevenLabsApiKeyDto,
+  type PendingPaymentOrderDto,
   type PromoCouponDto,
 } from "@/lib/api";
 import {
@@ -121,6 +122,10 @@ export function AdminPricingPanel({
   const [flowOmni12Input, setFlowOmni12Input] = useState("1200");
   const [savingFlowPricing, setSavingFlowPricing] = useState(false);
 
+  // Pending UPI / Razorpay Orders (1-click Admin reconcile)
+  const [pendingOrders, setPendingOrders] = useState<PendingPaymentOrderDto[]>([]);
+  const [reconcilingOrderId, setReconcilingOrderId] = useState<string | null>(null);
+
   function applyKeysPayload(res: AdminElevenLabsKeysResponseDto) {
     setApiKeys(res.keys || []);
     setActiveKeyLabel(res.activeKeyLabel || "Worker Default (.env)");
@@ -134,17 +139,19 @@ export function AdminPricingPanel({
   async function loadAll() {
     setLoading(true);
     try {
-      const [s, p, c, elCfg, elKeys, flowP] = await Promise.all([
+      const [s, p, c, elCfg, elKeys, flowP, pending] = await Promise.all([
         adminCreditsApi.summary(),
         adminCreditsApi.listPacks(),
         adminCreditsApi.listCoupons(),
         adminCreditsApi.getElevenLabsConfig().catch(() => null),
         adminCreditsApi.listElevenLabsKeys().catch(() => null),
         adminCreditsApi.getFlowPricing().catch(() => null),
+        adminCreditsApi.listPendingOrders().catch(() => []),
       ]);
       setSummary(s);
       setPacks(p);
       setCoupons(c);
+      setPendingOrders(Array.isArray(pending) ? pending : []);
       if (flowP?.pricing) {
         setFlowVeoLiteInput(String(flowP.pricing.veo31LiteCredits ?? 500));
         setFlowOmni12FlashInput(String(flowP.pricing.omni12FlashCredits ?? 750));
@@ -1487,6 +1494,80 @@ export function AdminPricingPanel({
                 <span className="block text-[9px] text-zinc-500">cr / 6–8s scene</span>
               </label>
             </div>
+          </div>
+
+          {/* Pending UPI / Razorpay Orders (1-Click Reconcile) */}
+          <div className="space-y-2 rounded-2xl border border-amber-500/25 bg-zinc-900/60 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-bold text-amber-200">
+                  Pending UPI / Razorpay Orders ({pendingOrders.length})
+                </div>
+                <p className="text-[10px] text-zinc-400">
+                  Verify stuck CREATED orders directly with Razorpay &amp; auto-grant credits if captured.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadAll()}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-zinc-800"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Refresh</span>
+              </button>
+            </div>
+            {pendingOrders.length === 0 ? (
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2.5 text-[11px] text-zinc-500">
+                No pending Razorpay orders right now.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {pendingOrders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/75 px-3 py-2 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-bold text-white">
+                          {ord.channelName || ord.username}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                          @{ord.username}
+                        </span>
+                        <span className="shrink-0 whitespace-nowrap rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                          ₹{ord.amountInr} • {ord.creditsToGrant.toLocaleString()} cr
+                        </span>
+                      </div>
+                      <div className="truncate font-mono text-[9px] text-zinc-500">
+                        {ord.razorpayOrderId} • {formatShortDate(ord.createdAt)} {formatSyncTime(ord.createdAt)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={reconcilingOrderId === ord.razorpayOrderId}
+                      onClick={async () => {
+                        setReconcilingOrderId(ord.razorpayOrderId);
+                        setError(null);
+                        setNotice(null);
+                        try {
+                          const res = await adminCreditsApi.reconcilePendingOrder(ord.razorpayOrderId);
+                          setNotice(res.message || `Order ${ord.razorpayOrderId}: ${res.status}`);
+                          await loadAll();
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : "Failed to reconcile order");
+                        } finally {
+                          setReconcilingOrderId(null);
+                        }
+                      }}
+                      className="shrink-0 whitespace-nowrap rounded-lg bg-amber-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-amber-500 disabled:opacity-50"
+                    >
+                      {reconcilingOrderId === ord.razorpayOrderId ? "Checking..." : "Verify & Credit"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

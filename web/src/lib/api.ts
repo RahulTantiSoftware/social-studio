@@ -1382,6 +1382,20 @@ export interface PromoCouponDto {
   createdAt: string;
 }
 
+export interface PendingPaymentOrderDto {
+  id: string;
+  razorpayOrderId: string;
+  userId: string;
+  username: string;
+  channelName: string | null;
+  packCode: string;
+  packName: string;
+  creditsToGrant: number;
+  amountInr: number;
+  status: string;
+  createdAt: string | null;
+}
+
 export const creditsApi = {
   packs: () =>
     apiFetch<{
@@ -1431,10 +1445,20 @@ export const creditsApi = {
       alreadyFulfilled: boolean;
       creditsGranted: number;
       packName: string;
+      message?: string;
       user: UserDto;
     }>("/api/credits/verify", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  syncPendingOrders: () =>
+    apiFetch<{
+      reconciledCount: number;
+      creditsGranted: number;
+      pendingCount: number;
+      user: UserDto;
+    }>("/api/credits/orders/sync", {
+      method: "POST",
     }),
   history: (limit = 50) =>
     apiFetch<{
@@ -1573,5 +1597,19 @@ export const adminCreditsApi = {
     apiFetch<AdminFlowPricingResponseDto>("/api/admin/credits/flow-pricing", {
       method: "PATCH",
       body: JSON.stringify(payload),
+    }),
+  listPendingOrders: () =>
+    apiFetch<PendingPaymentOrderDto[]>("/api/admin/credits/orders/pending"),
+  reconcilePendingOrder: (razorpayOrderId: string) =>
+    apiFetch<{
+      status: string;
+      razorpayOrderId: string;
+      razorpayPaymentId?: string;
+      creditsGranted?: number;
+      alreadyFulfilled?: boolean;
+      paymentStatus?: string;
+      message?: string;
+    }>(`/api/admin/credits/orders/${encodeURIComponent(razorpayOrderId)}/reconcile`, {
+      method: "POST",
     }),
 };
