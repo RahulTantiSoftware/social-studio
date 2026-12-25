@@ -193,7 +193,7 @@ public class ConversationController {
                 a.setTitle(brand + " — Script & Analyze");
                 a.setChatType("ANALYZE");
                 a.setExecutionMode(conv.getExecutionMode() != null ? conv.getExecutionMode() : "LOCAL");
-                a.setModel("gemini-4-neon-high");
+                a.setModel("gemini-helium-high");
                 a.setWatchedVideoDir(conv.getWatchedVideoDir());
                 conversationRepository.save(a);
                 syncNeeded = true;
@@ -206,7 +206,7 @@ public class ConversationController {
                 p.setTitle(brand + " — Prompt Studio");
                 p.setChatType("PROMPT_ENGINEER");
                 p.setExecutionMode(conv.getExecutionMode() != null ? conv.getExecutionMode() : "LOCAL");
-                p.setModel("gemini-4-neon-medium");
+                p.setModel("gemini-helium-high");
                 p.setWatchedVideoDir(conv.getWatchedVideoDir());
                 conversationRepository.save(p);
                 syncNeeded = true;
@@ -321,7 +321,7 @@ public class ConversationController {
                 created.setTitle(brand + " — Script & Analyze");
                 created.setChatType("ANALYZE");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-4-neon-high");
+                created.setModel("gemini-helium-high");
                 analyzeConv = conversationRepository.save(created);
                 syncNeeded = true;
             } else {
@@ -339,7 +339,7 @@ public class ConversationController {
                 created.setTitle(brand + " — Prompt Studio");
                 created.setChatType("PROMPT_ENGINEER");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-4-neon-medium");
+                created.setModel("gemini-helium-high");
                 promptEngConv = conversationRepository.save(created);
                 syncNeeded = true;
             } else {
@@ -404,7 +404,7 @@ public class ConversationController {
             fp.setTitle(brand + " — Flow Prompt Studio");
             fp.setChatType("FLOW_PROMPT");
             fp.setExecutionMode(execMode);
-            fp.setModel("gemini-4-neon-medium");
+            fp.setModel("gemini-helium-high");
             fp.setWatchedVideoDir(videoConv.getWatchedVideoDir());
             conversationRepository.save(fp);
             createdAny = true;
@@ -417,7 +417,7 @@ public class ConversationController {
             fa.setTitle(brand + " — Flow Script (6-8s)");
             fa.setChatType("FLOW_ANALYZE");
             fa.setExecutionMode(execMode);
-            fa.setModel("gemini-4-neon-high");
+            fa.setModel("gemini-helium-high");
             fa.setWatchedVideoDir(videoConv.getWatchedVideoDir());
             conversationRepository.save(fa);
             createdAny = true;
@@ -430,7 +430,7 @@ public class ConversationController {
             fv.setTitle(brand + " — Flow Video Director");
             fv.setChatType("FLOW_VIDEO");
             fv.setExecutionMode(execMode);
-            fv.setModel("gemini-4-neon-xhigh");
+            fv.setModel("gemini-helium-xhigh");
             fv.setWatchedVideoDir(videoConv.getWatchedVideoDir());
             conversationRepository.save(fv);
             createdAny = true;
@@ -1066,12 +1066,12 @@ public class ConversationController {
         String analyzeTargetAgyId = isFlowChat ? ("flow-analyze-" + baseVideoAgyId) : ("analyze-" + baseVideoAgyId);
         String promptRouterAgyId = isFlowChat ? ("flow-prompt-" + baseVideoAgyId) : ("prompt-eng-" + baseVideoAgyId);
 
-        String videoModel = "gemini-4-neon-xhigh";
-        String analyzeModel = "gemini-4-neon-high";
+        String videoModel = "gemini-helium-xhigh";
+        String analyzeModel = "gemini-helium-high";
         String promptEngineerModel = conversationRepository.findByAgyConversationId(promptRouterAgyId)
                 .map(UserConversation::getModel)
                 .filter(m -> m != null && !m.isBlank())
-                .orElse("gemini-4-neon-medium");
+                .orElse("gemini-helium-high");
         String recentAssistantContext = "";
         if (isAnyPromptHub) {
             if (conv.getModel() != null && !conv.getModel().isBlank()) {
@@ -1080,11 +1080,11 @@ public class ConversationController {
             videoModel = conversationRepository.findByAgyConversationId(videoTargetAgyId)
                     .map(UserConversation::getModel)
                     .filter(m -> m != null && !m.isBlank())
-                    .orElse("gemini-4-neon-xhigh");
+                    .orElse("gemini-helium-xhigh");
             analyzeModel = conversationRepository.findByAgyConversationId(analyzeTargetAgyId)
                     .map(UserConversation::getModel)
                     .filter(m -> m != null && !m.isBlank())
-                    .orElse("gemini-4-neon-high");
+                    .orElse("gemini-helium-high");
 
             List<ChatMessage> recentMsgs = chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(conv.getId());
             for (int i = recentMsgs.size() - 1; i >= 0; i--) {

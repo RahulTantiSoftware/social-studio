@@ -24,17 +24,19 @@ test("buildProductionFlowAgentsMd produces style-agnostic, brand-locked universa
   assert.match(md, /Anime/i);
   assert.match(md, /Original Brand IP/i);
 
-  // Permanent 3-Zone Broadcast Structure (Disclaimer -> Dedicated Zero-Narrator Viral Hook -> Full Story + End-Card)
-  assert.match(md, /Zone 1.*Opening Disclaimer/i);
-  assert.match(md, /Zone 2.*Dedicated Viral Hook.*hook_p01/i);
-  assert.match(md, /STRICTLY ZERO narrator voiceover/i);
-  assert.match(md, /Zone 3.*Untouched Full Story/i);
+  // Permanent Instant-0:00 Broadcast Structure (Instant Frame-1 Viral Hook -> Untouched Full Story + End-Card -> Linked Shorts Funnel)
+  assert.match(md, /Zone 1.*Instant.*0:00.*Dedicated Viral Hook.*hook_p01/i);
+  assert.match(md, /NEVER put a static 4-second Disclaimer screen at `0:00`/i);
+  assert.match(md, /Zone 2.*Untouched Full Story/i);
+  assert.match(md, /Zone 3.*Linked `9:16` Discovery Shorts Funnel/i);
   assert.match(md, /Closing End-Card/i);
 
-  // 4-Stage Pipeline, Nano Banana 3 (Stage 2), Nano Banana Pro (Thumbnails ONLY), Dual-Tab Batching, sXX_pYY renaming, QA & LUFS broadcast specs
+  // 4-Stage Pipeline, Nano Banana 3 (Stage 2), Nano Banana Pro (Thumbnails ONLY), Dual-Tab 1080p Batching, SFX_FOLEY_V2, sXX_pYY renaming, QA & LUFS broadcast specs
   assert.match(md, /Nano Banana 3/);
   assert.match(md, /Nano Banana Pro/);
   assert.match(md, /YouTube Thumbnails ONLY/i);
+  assert.match(md, /ALWAYS download `1080p` HD/i);
+  assert.match(md, /SFX_FOLEY_V2/);
   assert.match(md, /7-Point Character, Word-by-Word & Rich World Density Checklist/);
   assert.match(md, /Dual-Tab Parallel Google Flow Agent Side-Panel Video Batching/);
   assert.match(md, /sXX_pYY/);

@@ -3,7 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
-const ENGINEER_MODEL = process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-medium";
+const ENGINEER_MODEL = process.env.PROMPT_ENGINEER_MODEL || "gemini-helium-high";
 const ENGINEER_TIMEOUT_MS = 50000;
 export const PROMPT_ENGINEER_VERSION = "v3";
 const MAX_ROUTER_TURNS = Math.max(
@@ -420,7 +420,7 @@ export async function enhancePromptWithEngineer({
 }) {
   const rawRouterModel = (model && String(model).trim()) || ENGINEER_MODEL;
   const routerModel = /^(gemini-3\.8-flash|gemini-4-neon-low)/i.test(rawRouterModel)
-    ? "gemini-4-neon-medium"
+    ? "gemini-helium-high"
     : rawRouterModel;
   const { prefix, userText } = extractUserRequestBody(prompt);
   const rawConvId = String(conversationId || "");

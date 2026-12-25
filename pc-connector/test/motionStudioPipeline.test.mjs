@@ -26,7 +26,9 @@ test("buildProductionAgentsMd enforces 4-stage Motion Studio pipeline, live mani
   assert.match(md, /\.\/motion_studio\/<YYYY-MM>_<video_slug>\//);
   assert.match(md, /"studio_scope": "MOTION"/);
   assert.match(md, /STAGE 1 — Script, Visual Theme Bible & Live Manifest/);
-  assert.match(md, /STAGE 2 — Visual Style Sheets, Scene Preview Stills & QA Contact Sheets/);
+  assert.match(md, /STAGE 2 — Full-Bleed Colorful `Nano Banana 3` AI Visuals, Style Sheets & Permanent QA/);
+  assert.match(md, /HyperFrames \+ GSAP/);
+  assert.match(md, /SFX_FOLEY_V2/);
   assert.match(md, /STAGE 3 — Review Gate/);
   assert.match(md, /STAGE 4 — Reusable Voiceover, Word-Synced Motion Render/);
   assert.match(md, /audio\/voice_dry_reusable\.m4a/);

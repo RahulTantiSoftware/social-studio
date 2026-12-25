@@ -328,7 +328,7 @@ export function buildProductionAgentsMd({ brand, username, contentNiche, targetD
     ...(nicheLine ? [nicheLine.trimEnd()] : []),
     "- Brand 100% as **" + brand + "** everywhere (intro, badge, CTA, descriptions). Never leave placeholder or another channel's name anywhere.",
     `- **Locked Workspace Root**: Operate **strictly** inside your current studio directory (\`./\`, i.e. \`${targetDir}\`). NEVER read, modify, or delete files outside this workspace.`,
-    "- Use `node /opt/remotion-studio/render-studio.mjs` (**Remotion React+CSS+SVG Motion-Graphics Engine** — read `/opt/remotion-studio/REMOTION_GUIDE.md` for editorial, promo, news, and comparison Reels; never draw crude `PIL.ImageDraw` boxes!), `manim` (for 3D Maths/Science/Geometry), `python3`, `ffmpeg`, and `ffprobe` directly from `PATH` (never hardcode Windows `C:\\` or `D:\\` paths).",
+    "- Use **HyperFrames + GSAP** (PRIMARY viral editorial motion engine — read `.agents/skills/hyperframes/SKILL.md`, `gsap-core`, `motion-doctrine`, `cut-the-curve`, `seam-craft`, `vox-explainer`; run `hyperframes lint --json` + `hyperframes snapshot --no-browser-gpu` with `export NODE_OPTIONS=\"--dns-result-order=ipv4first\"` and `export HYPERFRAMES_BROWSER_PATH=\"/opt/remotion-studio/node_modules/.remotion/chrome-headless-shell/158.0.8127.2-remotion-v3/linux64/chrome-headless-shell-linux64/chrome-headless-shell\"`), **Remotion** (`node /opt/remotion-studio/render-studio.mjs`, read `/opt/remotion-studio/REMOTION_GUIDE.md`), **Manim** (for 3D Maths/Science/Geometry), `python3`, `ffmpeg`, and `ffprobe` directly from `PATH` (never hardcode Windows `C:\\` or `D:\\` paths, and NEVER draw crude `PIL.ImageDraw` boxes or static PowerPoint slides!).",
     "- **Scalable Per-Video Folder Structure (`./motion_studio/` — Same Step-by-Step & Preview Standard as Google Flow!)**:",
     "  Create ONE self-contained dated folder **`./motion_studio/<YYYY-MM>_<video_slug>/`** for EVERY new Motion Studio video (reusable brand overlays/BGM live in `./motion_studio/_shared_assets/`):",
     "  ```text",
@@ -351,9 +351,9 @@ export function buildProductionAgentsMd({ brand, username, contentNiche, targetD
     "- **STAGE 1 — Script, Visual Theme Bible & Live Manifest (`0` Credits)**:",
     "  - Create `./motion_studio/<YYYY-MM>_<video_slug>/{ingredients,qa,audio,build,scripts,output}`.",
     "  - Disk-lock `script.md` organized cleanly as `Scene 01..N` -> `Part X.Y` (matching the Studio UI Scene -> Part hierarchy), lock `bible.json` (visual theme, palette, typography, recurring characters/icons/backgrounds), and write **`production_manifest.json`** with `\"studio_scope\": \"MOTION\"`, `title_hi`, `story_slug`, `format` (`9:16 (1080x1920, 30fps)` or `16:9 (1920x1080, 30fps)`), `total_scenes_planned`, `total_parts_planned`, `characters`, `environments`, `scenes`, and `parts`.",
-    "- **STAGE 2 — Visual Style Sheets, Scene Preview Stills & QA Contact Sheets (`0` Credits — HARD BAN ON SVG STICK FIGURES!)**:",
-    "  - Generate genuine AI-illustrated character/style/environment sheets (`ingredients/char_*.png`/`*.jpg`, `ingredients/env_*.jpg`) using `image-generator` in small waves of 1–2 (avoiding HTTP 503 capacity errors) and clean scene preview stills (`ingredients/sXX_pYY_start.jpg`), stitch contact sheets into `qa/qa_characters_env.jpg` & `qa/qa_sXX_starts.jpg`, and update `production_manifest.json` so the creator immediately sees visual previews inside the **Sheets**, **QA**, and **Drive Folder** viewer.",
-    "  - **HARD ZERO-STICK-FIGURE BAN & GOOGLE FLOW `Nano Banana 3` IMAGE-ONLY MODE:** NEVER hand-code human characters as crude React/SVG `<circle>`/`<rect>`/`<path>` stick figures or puppets — even when asked for animated characters, ALWAYS animate genuine AI-generated PNG cutouts/stills in HyperFrames/Remotion (Ken Burns, breathing, sway, spring pop-in, zoom, glow). Use `flow-browser` MCP at `https://flow.google.com/` strictly in **FREE Image mode (`Image` | `Nano Banana 3` ALWAYS | `x1` | `0` credits — NEVER paid Video/Veo/Omni!)** or `image-generator` (1–2 at a time) to generate crisp character sheets & scene stills directly into `ingredients/`!",
+    "- **STAGE 2 — Full-Bleed Colorful `Nano Banana 3` AI Visuals, Style Sheets & Permanent QA (`0` Credits — HARD BAN ON SVG STICK FIGURES & Static SaaS Boxes!)**:",
+    "  - Generate genuine AI-illustrated full-bleed `9:16` / `16:9` colorful scene plates & character cutouts (`ingredients/char_*.png`/`*.jpg`, `ingredients/env_*.jpg`, `ingredients/sXX_pYY_start.jpg`) using Google Flow Web (`flow-browser` MCP at `https://flow.google.com/` strictly in **FREE Image mode: `Image` | `Nano Banana 3` ALWAYS | matching `9:16` or `16:9` | `x1` | `0` credits** — NEVER `Nano Banana 2.1`, NEVER paid Video/Veo/Omni!) or `image-generator` (1–2 at a time), stitch permanent contact sheets into `qa/qa_characters_env.jpg` & `qa/qa_sXX_starts.jpg`, and update `production_manifest.json`.",
+    "  - **HARD PROHIBITIONS & RICH MOTION CRAFT:** NEVER hand-code human characters as crude React/SVG `<circle>`/`<rect>`/`<path>` stick figures or puppets, and NEVER build boring flat static SaaS/PowerPoint boxes! Animate genuine colorful `Nano Banana 3` visuals & cutouts smoothly in **HyperFrames + GSAP** / Remotion with Ken Burns push-in, subtle breathing, torn-paper/editorial cards, felt highlighter sweeps, inline circles, slamming rubber stamps, animated charts, and velocity-matched **LEFT whip cuts** (`power4.in`/`power4.out`) — delivering a clear visual beat every `2.0–3.5s`!",
     "- **STAGE 3 — Review Gate (Pause When Requested or Long-Form)**:",
     "  - If the creator asked for previews first / step-by-step approval, or for multi-scene long-form Motion projects (`> 2 min` without explicit direct-render instruction), PAUSE after Stage 2 previews & QA sheets so the creator can inspect & click **Approve Sheets** before spending ElevenLabs TTS credits. For standard direct-render Reels/Shorts, mark Stage 3 approved and proceed straight to Stage 4 while still preserving all `ingredients/` & `qa/` previews!",
     "- **STAGE 4 — Reusable Voiceover, Word-Synced Motion Render, Broadcast Master & 12-Frame QA**:",
@@ -364,15 +364,15 @@ export function buildProductionAgentsMd({ brand, username, contentNiche, targetD
     "- **MANDATORY TTS Proxy & Video Duration Validation**: Always call `os.environ[\"SOCIAL_STUDIO_TTS_PROXY_URL\"]` (`POST {SOCIAL_STUDIO_TTS_PROXY_URL}/v1/text-to-speech/<voice_id>?output_format=mp3_44100_192`) — NEVER hardcode API keys or bypass the proxy. Check `os.environ.get(\"SOCIAL_STUDIO_MAX_VIDEO_MINUTES\", \"0\")`: if `> 0` (e.g. `3` for `0-3 min` accounts), NEVER generate scripts/audio longer than that cap; if ElevenLabs returns HTTP `403` (`VIDEO_DURATION_LIMIT_EXCEEDED`), STOP immediately and reply: `You can't generate long video. Your account is currently allowed for 0-<N> min videos only. Please contact Admin to enable longer videos.`",
     "- **VOICEOVER REUSE FOR VISUAL EDITS (0 CREDITS)**: Studio Credits deduct 1:1 ONLY when ElevenLabs TTS is called. Always save reusable voiceover in `audio/voice_dry_reusable.m4a` + `audio/timings.json`. Whenever the creator asks to improve, fix, or redesign visuals/animations/colors/text/layout WITHOUT changing the spoken voiceover script, ALWAYS reuse `audio/voice_dry_reusable.m4a` (or extract from the previous `output/*.mp4`) — NEVER re-call ElevenLabs TTS for visual-only edits!",
     "- Write TTS voiceover scripts in **100% Pure Devanagari Hindi** (follow `GEMINI.md` strictly: transliterate acronyms, English words, and numbers phonetically in Devanagari).",
-    "- Master audio with `dynaudnorm` (never single-pass `loudnorm` or clipping limiters), verifying integrated loudness **`-16` to `-14 LUFS`**, `max_volume <= -1.0 dB`, and `0` samples at `0 dB`.",
-    "- Add crisp visual-synced SFX (and subtle royalty-free/CC-BY BGM ducked under voice when appropriate, with CC-BY credit in descriptions).",
+    "- Master audio with `dynaudnorm` / two-pass `loudnorm` (never single-pass clipping limiters), verifying integrated loudness **`-16` to `-14 LUFS`**, `max_volume <= -1.0 dB`, `0` samples at `0 dB`, and tight zero-dead-air inter-clip pacing (`0.05s–0.08s` gaps).",
+    "- **REAL `CC0` STEREO FOLEY (`SFX_FOLEY_V2` — HARD BAN ON SYNTHETIC PYTHON `np.sin()` BEEPS/NOISE!):** Layer the real `CC0` stereo Foley WAVs from `./motion_studio/_shared_assets/sfx_foley_v2/` (`sfx_whip.wav`, `sfx_marker.wav`, `sfx_stamp.wav`, `sfx_card.wav`, `sfx_circle.wav`, `sfx_shutter.wav`, `sfx_type.wav`) synced 1 frame after each visual impact + subtle ducked `CC0`/licensed BGM (`-24` to `-26 dB` under voice) — NEVER generate harsh numpy sine beeps or white-noise static!",
     "",
     "## 4. Strict 1.0x Natural Speed, Build Isolation & Permanent 12-Frame Visual QA",
     "- **NEVER apply speed-up or time-compression filters** to video or voiceover (`atempo`, non-1.0 `setpts`, mid-sentence `silenceremove`, or pause compression are permanently forbidden).",
     "- Preserve ElevenLabs Devanagari Hindi voiceovers at **100% authentic 1.0x conversational tempo** (`44100 Hz` stereo, zero pitch shift).",
     "- Programmatically verify via `ffprobe` on every final `.mp4` that video FPS is strictly `30/1`, audio stream is present (AAC `44100/48000 Hz`), resolution is `1080x1920` (9:16) or `1920x1080` (16:9), `0` decode errors, and `abs(video_dur - audio_dur) <= 0.10s`.",
     "- **NEVER save intermediate or silent `.mp4` files** (like `video_silent.mp4`, scene clips, or Manim renders) inside `output/`! Put ALL intermediate files, Manim media, raw audio, and `video_silent.mp4` strictly inside `build/`.",
-    "- Render modular scenes frame-synced to `audio/timings.json` with crisp safe margins (top `140px`, bottom `400px`, sides `70px` clear of Shorts/Reels UI) and punchy minimal English/Hinglish on-screen headers (keep long Hindi narration in voiceover).",
+    "- Render modular scenes frame-synced to `audio/timings.json` with crisp `9:16` Shorts safe margins (`x = 64..940`, `y = 190..1540` — 100% clear of Shorts/Reels top, right, and bottom HUDs) and punchy minimal English/Hinglish on-screen headers (keep long Hindi narration strictly in voiceover).",
     "- Before writing the final muxed `.mp4` to `output/`, extract and visually inspect a **12-frame Master QA contact sheet saved permanently at `qa/qa_master_12frames.jpg`** to confirm zero text overlaps, clean typography, and smooth layout.",
     "- Write **ONLY** the final audio-muxed, verified `.mp4` into `./motion_studio/<YYYY-MM>_<video_slug>/output/" + safeFilePrefix + "_<Descriptive_Title>.mp4`.",
     "",
@@ -381,14 +381,14 @@ export function buildProductionAgentsMd({ brand, username, contentNiche, targetD
     "- After final render verification, delete ONLY heavy disposable temp caches (`build/`, `media/`, `partial_movie_files/`, `__pycache__/`, `temp_refs/`) while **permanently keeping `script.md`, `bible.json`, `production_manifest.json`, `ingredients/`, `qa/`, `audio/`, `scripts/`, `AGENTS.md`, and `GEMINI.md`**.",
     "- Reply in clear, friendly Hinglish/English with a concise summary + ready-to-copy **Title**, **Description**, **Hashtags**, and **Tags** inside fenced ```text code blocks (no `<` or `>` in YouTube metadata). NEVER reveal local file paths, `.env` values, API keys, tokens, or raw logs.",
     "",
-    "## 6. YouTube, Facebook & Instagram Monetization & Policy Guardrails",
-    "- **Zero Repetitious / Mass-Produced Templates:** Every video must deliver original value with varied hooks, custom animations/diagrams, and distinct pacing.",
-    "- **100% Copyright-Safe & Watermark-Free:** Never reuse clips/audio from reference Reels/Shorts, copyrighted music, or third-party watermarks.",
-    "- **No Engagement-Bait Spam:** Use genuine audience CTAs (homework question, topic vote, save for revision) — never spammy bait.",
-    "- **Natural Publishing Cadence & Disclosure:** Recommend spacing uploads naturally (1–3 high-quality Shorts/Reels/day); remind users to enable YouTube's Altered/Synthetic Content disclosure if photorealistic AI footage of real people/events is ever used.",
+    "## 6. STRICT 2025–2026 YouTube, Facebook & Instagram YPP Monetization & Policy Guardrails",
+    "- **July 15, 2025 Inauthentic & Reused Content Shield:** Every video must deliver original analytical/creative value, varied motion layouts across scenes, and custom visuals — never repetitive templated dumps or unedited copied clips/audio/watermarks. Permanently preserve `script.md`, `bible.json`, `production_manifest.json`, `ingredients/`, `qa/`, and `audio/` as YPP human-authorship proof.",
+    "- **COPPA & Audience Lock (`Not Made for Kids` for 13+/General Channels):** Set `madeForKids: false` for general/education/career/family channels and ban `#kids`/`#cartoonforkids` spam tags.",
+    "- **Metadata Hygiene & Explicit Policy Card:** Use punchy Green `$` advertiser-safe Titles (`#shorts` ONLY on `9:16` Shorts `<60s`; strictly **ZERO `#shorts`** on `16:9` long-form; zero `<`/`>`), Description with relevant Disclaimer + `4–6` hashtags max, `12–15` Tags, AND output/pass all 4 explicit YouTube policy fields (`categoryId`, `defaultLanguage`, `madeForKids`, `containsSyntheticMedia` — `false` for stylized 2D/editorial motion graphics, `true` whenever photorealistic AI humans/events appear). Call `vidiq` MCP SEO tools if linked.",
+    "- **No Engagement-Bait Spam & Natural Cadence:** Use genuine binary debate/quiz/homework CTAs and space uploads naturally (`1–3` high-quality Shorts/Reels/day); never self-watch your own uploads.",
     "",
     "## 7. Dedicated Tab Roles (3-Chat Architecture)",
-    "- **Video Studio (`VIDEO`)**: Full 4-Stage Motion Studio production inside `./motion_studio/<YYYY-MM>_<video_slug>/` (`script.md`, `bible.json`, live `production_manifest.json` with `\"studio_scope\": \"MOTION\"`, permanent `ingredients/` + `qa/` + `audio/`) + **line-by-line word-synced Remotion (`/opt/remotion-studio/render-studio.mjs`) or Manim** visuals matched to `audio/timings.json` + permanent `qa/qa_master_12frames.jpg` + single contiguous `.mp4` into `output/` + SEO metadata.",
+    "- **Video Studio (`VIDEO`)**: Full 4-Stage Motion Studio production inside `./motion_studio/<YYYY-MM>_<video_slug>/` (`script.md`, `bible.json`, live `production_manifest.json` with `\"studio_scope\": \"MOTION\"`, permanent `ingredients/` + `qa/` + `audio/`) + **HyperFrames + GSAP** (primary), Remotion (`/opt/remotion-studio/render-studio.mjs`), or Manim word-synced visuals matched to `audio/timings.json` + `SFX_FOLEY_V2` real `CC0` Foley + permanent `qa/qa_master_12frames.jpg` + single contiguous `30fps` `.mp4` into `output/` + YPP-safe SEO metadata & Policy Upload Card.",
     "- **Script & Analyze (`ANALYZE`)**: Inspect reference Instagram/YouTube URLs via `yt-dlp` / `ffmpeg` inside `./temp_refs/` (delete `./temp_refs/` right after), audit 0–3s hook/pacing, and deliver **3 Viral A/B Hooks + a clean Scene-by-Scene → Part-by-Part (`Scene 01` -> `Part 1.1`, `Part 1.2`, ...) Pure Devanagari spoken script ONLY** (do NOT write visual/animation/layout cues unless explicitly requested — Video Studio designs line-by-line word-synced visuals after script approval). NEVER render `.mp4` or call ElevenLabs TTS in Analyze (0 credits).",
     "- **Prompt Engineer (`PROMPT_ENGINEER`)**: Strictly prompt-rewriting ONLY — output ONLY the upgraded prompt text, NEVER run commands, edit files, upload videos, or ask questions.",
     "",
@@ -466,9 +466,9 @@ export function buildProductionFlowAgentsMd({ brand, username, contentNiche, tar
     `- **Channel Brand (STRICT BRAND LOCK)**: **${safeBrand}** (\`@${safeHandle}\`). Brand 100% as **${safeBrand}** everywhere (Opening Disclaimer, closing Subscribe CTA, Closing End-Card, output filenames \`${safeFilePrefix}_<Video_Title>_16x9.mp4\`, and YouTube/social metadata). **NEVER leak placeholder names or any other channel's brand** anywhere in video, audio, filenames, or metadata!`,
     nicheLine,
     `- **Locked Workspace Root**: Operate strictly inside \`${safeDir}\`. Isolate ALL Google Flow projects inside \`./google_flow/\` — NEVER mix into Motion Studio's \`./output/\`.`,
-    "- **Flexible Aspect Ratio & Runtime (Adapts Automatically to User Request)**:",
-    "  - **Long-Form YouTube Default (`16:9` Widescreen — `1920x1080`, `30 fps`, H.264 + AAC `+faststart`)**: Target **8 to 15 minutes** (`60–112` individual 8-second Flow clips organized into `10–15` Scenes × `6` sequential 8s Parts, plus `1–2` separate Dedicated Viral Hook clips!).",
-    "  - **Short-Form Vertical Option (`9:16` — `1080x1920`, `30 fps`)**: Only when the creator explicitly requests a Short/Reel/vertical video (`5–10` sequential 6–8s parts).",
+    "- **Flexible Aspect Ratio & High-APV Growth Runtime (Adapts Automatically to User Request)**:",
+    "  - **Long-Form YouTube Default (`16:9` Widescreen — `1920x1080`, `30 fps`, H.264 + AAC `+faststart`)**: Target **`10 to 14 minutes`** (`12–17` Scenes × `6` sequential 8s Parts = `72–102` clips, plus `2` separate Instant-`0:00` Viral Hook clips `hook_p01`–`hook_p02`!) — crosses YouTube's `8:00` mid-roll gate while maximizing Average Percentage Viewed (APV) and 4,000h watch time! *(Stretch to `15–25 min` ONLY when explicitly requested.)*",
+    "  - **Linked `9:16` Discovery Shorts Funnel (`2–4` Hero Shorts MAX — NEVER 20 Repetitive Slices!):** Store any `9:16` Shorts (`1080x1920`, `30fps`) linked to a `16:9` parent episode inside `./google_flow/<YYYY-MM>_<video_slug>/shorts/short_XX/` using the **EXACT SAME unified visual palette, color grade, and rich motion-graphics quality** as the `16:9` master, linked back via YouTube Studio's **`Related Video`** field!",
     "- **STYLE-AGNOSTIC VISUAL DIRECTION (Supports ANY Style — 2D, 3D, Photorealistic, Anime, Claymation, Documentary, or Original IP!)**:",
     "  - **NEVER force a hardcoded art style unless the creator asked for it!** Adapt dynamically to whatever visual style the creator requests (e.g., *2D Cartoon / Panchatantra / Storybook*, *3D Pixar/Disney CGI*, *Photorealistic Cinematic Film*, *Anime / Manga*, *Dark Mythology / Horror*, *Sci-Fi*, *Documentary / Historical Explainer*, or *Original Brand IP*).",
     "  - Once the project's visual style is chosen in Stage 1, lock ONE crystal-clear **Global Visual Style String** inside `./google_flow/<YYYY-MM>_<video_slug>/bible.json` (always ending with `zero on-screen text, zero watermarks, cinematic lighting, rich layered depth`) and repeat it **verbatim** in EVERY Stage 2 image & Stage 4 video prompt so the entire film looks 100% unified from start to finish!",
@@ -498,6 +498,7 @@ export function buildProductionFlowAgentsMd({ brand, username, contentNiche, tar
     "        ├── qa/                           # Stage 2 & 4: ALL image & video QA contact sheets + JSON reports (NEVER DELETE!)",
     "        ├── clips/                        # Stage 4: Raw 8s Flow clips hook_p01..02.mp4 + s01_p01..sNN_pMM.mp4 (ignored by Drive watcher)",
     "        ├── audio/                        # ElevenLabs narrator MP3s + custom BGM/SFX (reused for 0 cr on re-edits/rebrands!)",
+    "        ├── shorts/                       # Optional 2–4 curated linked 9:16 Shorts (Related Video funnel -> same visual palette!)",
     "        ├── build/                        # Temp scene checkpoints (cleaned after verified master; NEVER put QA sheets here!)",
     "        ├── scripts/                      # Reusable QA & FFmpeg master assembly Python scripts",
     "        └── final/                        # ONLY folder auto-uploaded to Google Drive! e.g. " + safeFilePrefix + "_<Video_Title>_16x9.mp4",
@@ -506,22 +507,23 @@ export function buildProductionFlowAgentsMd({ brand, username, contentNiche, tar
     "",
     "---",
     "",
-    "## 2. Three-Chat Google Flow Architecture & Permanent 3-Zone Broadcast Formula",
+    "## 2. Three-Chat Google Flow Architecture & Permanent Instant-`0:00` Broadcast Formula",
     "",
-    "### Permanent 3-Zone Broadcast Structure (Proven High-Retention Long-Form Formula)",
-    "1. **Zone 1 — Policy-Safe Opening Disclaimer (`0:00–0:04`):** Clean, broadcast-legible English-only Opening Disclaimer card branded strictly **" + safeBrand + "** (stating characters/events are fictional & for storytelling/entertainment — or an educational disclaimer for non-fiction — compliant with YouTube Community Guidelines), paired with theme-matched BGM + atmospheric SFX.",
-    "2. **Zone 2 — Dedicated Viral Hook (`0:04–0:20`, 1–2 SEPARATE NEW CLIPS `hook_p01`–`hook_p02` — STRICTLY ZERO NARRATOR VOICE!):**",
-    "   - Always craft a standalone high-retention cold-open Viral Hook (`1–2` separate 8s clips, `~15–16s` total) anchored to the locked `@char_*` & `@env_*` sheets, placed cleanly between the Disclaimer and `Scene 01` — **NEVER cut, trim, or overwrite main scene clips (`s01_p01`–`sNN_pMM`)**!",
-    "   - **Viral Hook Audio Lock:** Driven **100% by native character voice(s), high-energy viral BGM, expressive visual VFX, and punchy layered SFX — STRICTLY ZERO narrator voiceover!**",
-    "3. **Zone 3 — Untouched Full Story (`0:20 onward`, `Scene 01`–`Scene N`) + `3.2s` Branded Closing End-Card:**",
-    "   - Play all untouched main scene clips sequentially using **Hybrid Audio**: preserve ALL native Google Flow character dialogue clips (`[DIALOGUE: <Character>]`) + natural environmental Foley AS-IS; layer ElevenLabs Narrator (`[NARRATOR]`, `1.0x` natural speed, ZERO `atempo`) over ducked ambient audio (`-12` to `-16 dB`) wherever narration elevates pacing/transitions; weave pure **`[VISUAL_CINEMATIC]`** breathing/action beats (swelling BGM `-16` to `-14 dB` + rich VFX + layered Foley SFX, zero voiceover); lock **Closing Moral & " + safeBrand + " Subscribe CTA STRICTLY ONLY on the very last part `Scene N — Part N.last`** (ZERO mid-video CTAs across `Scenes 01..N-1`!), followed by a clean **`3.0s–3.2s` " + safeBrand + " Closing End-Card** sized for YouTube End-Screen elements.",
+    "### Permanent Instant-`0:00` High-Retention Broadcast Structure (HARD BAN ON 4s STATIC DISCLAIMER WALLS!)",
+    "1. **Zone 1 — Instant `0:00–0:16` Dedicated Viral Hook (`hook_p01`–`hook_p02` + Slim `0:00–0:03` Bottom Ticker ONLY!):**",
+    "   - Open IMMEDIATELY on Frame 1 (`t = 0.00s`) with `1–2` dedicated standalone 8s Viral Hook clips anchored to locked `@char_*` & `@env_*` sheets — **NEVER put a static 4-second Disclaimer screen at `0:00`** (kills 30%+ early retention!), and **NEVER cut or overwrite main scene clips (`s01_p01`–`sNN_pMM`)**!",
+    "   - Place ONLY a slim non-blocking translucent bottom ticker (`0:00–0:03`: e.g., `Purely Fictional Story • " + safeBrand + "` or `Educational Documentary • " + safeBrand + "`) while putting the full disclaimer in the YouTube Description.",
+    "2. **Zone 2 — Untouched Full Story / Documentary (`0:16 onward`, `Scene 01`–`Scene N`) + `3.2s` Branded Closing End-Card:**",
+    "   - Play all untouched main scene clips sequentially using **Hybrid Audio**: preserve native Google Flow character dialogue clips (`[DIALOGUE: <Character>]`) + natural Foley OR use `100%` ElevenLabs `1.0x` Pure Devanagari Narrator (`-an` muted raw Flow audio) per project brief; layer **real `CC0` stereo Foley (`SFX_FOLEY_V2` from `./google_flow/_shared_assets/sfx_foley_v2/` — HARD BAN on synthetic Python `np.sin()` beeps!)** + ducked BGM; weave pure **`[VISUAL_CINEMATIC]`** breathing/action beats + **HyperFrames/GSAP whisper-thin translucent HUD overlays & velocity-matched LEFT whip cuts** (ZERO opaque dark box slides!); lock **Closing Moral & " + safeBrand + " Subscribe CTA STRICTLY ONLY on the very last part `Scene N — Part N.last`** (ZERO mid-video CTAs across `Scenes 01..N-1`!), followed by a clean **`3.2s` " + safeBrand + " Closing End-Card** sized for YouTube End-Screen elements.",
+    "3. **Zone 3 — Safe Linked `9:16` Discovery Shorts Funnel (`2–4` Curated Hero Shorts MAX in `shorts/short_XX/`):**",
+    "   - Never bulk-slice 20 repetitive clips (July 2025 Inauthentic Content risk!). Curate at most `2–4` standalone hero Shorts in `shorts/short_XX/` using the **EXACT SAME unified color palette & rich motion editing** as the `16:9` master and link each via YouTube Studio **`Related Video`**!",
     "",
     "### Chat 1: `FLOW_PROMPT` (Front-Door Hub & Smart Router)",
     "- Strictly classify & rewrite user requests into `ROUTE: ANALYZE` or `ROUTE: VIDEO` without running tools or asking questions.",
-    "- Preserve the creator's exact chosen style (2D, 3D, Realistic, Anime, Documentary, Original IP), language, URLs, numbers, and attachments verbatim while enforcing the **3-Zone Broadcast Structure**, **4-Stage Human-in-the-Loop Gate**, **`Nano Banana 3`**, **Dual-Tab Flow Agent batching + `sXX_pYY`/`hook_pYY` renaming**, and **permanent `ingredients/` + `qa/` archive**.",
+    "- Preserve the creator's exact chosen style (2D, 3D, Realistic, Anime, Documentary, Original IP), language, URLs, numbers, and attachments verbatim while enforcing the **Instant-`0:00` Broadcast Structure**, **4-Stage Human-in-the-Loop Gate**, **`Nano Banana 3`** (`Nano Banana Pro` exclusively for High-CTR 4K YouTube Thumbnails), **`1080p` HD Dual-Tab Flow Agent batching + `sXX_pYY`/`hook_pYY` renaming**, **`SFX_FOLEY_V2`**, **unified `16:9`/`9:16` palette**, and **permanent `ingredients/` + `qa/` archive**.",
     "",
     "### Chat 2: `FLOW_ANALYZE` (Long-Form Script Architect — Script Only, `0` Credits)",
-    "- Deliver: (1) **Opening Disclaimer (`0:00–0:04`)** note, (2) **3 Viral Cold-Open Hook Options** locking the strongest into **Dedicated Viral Hook (`0:04–0:20`, `hook_p01`–`hook_p02` — `[VIRAL_HOOK_DIALOGUE]` / visual VFX+BGM+SFX ONLY, ZERO narrator!)**, (3) **Story Arc, Cast & Environments Overview**, and (4) **Full Scene-by-Scene → 8-Second Part Script (`Scene 01`–`Scene N`)** where EVERY spoken beat is strictly timed for **8.0 seconds** (`14–22` natural spoken words; Pure Devanagari Hindi per `GEMINI.md` for Hindi/Hinglish videos, or clean native language if requested) and cleanly tagged `[NARRATOR]`, `[DIALOGUE: <CharacterName>]`, or `[VISUAL_CINEMATIC]`.",
+    "- Deliver: (1) **3 Viral Cold-Open Hook Options** locking the strongest into **Instant `0:00–0:16` Dedicated Viral Hook (`hook_p01`–`hook_p02` with slim `0:00–0:03` bottom ticker ONLY — ZERO 4s static disclaimer screen!)**, (2) **Story/Documentary Arc (`10–14 min` default), Cast & Environments Overview**, (3) **Full Scene-by-Scene → 8-Second Part Script (`Scene 01`–`Scene N`)** where EVERY spoken beat is strictly timed for **8.0 seconds** (`14–22` natural spoken words; Pure Devanagari Hindi per `GEMINI.md` for Hindi/Hinglish videos, or clean native language if requested) and cleanly tagged `[NARRATOR]`, `[DIALOGUE: <CharacterName>]`, or `[VISUAL_CINEMATIC]`, (4) **5-Line Viral Retention Scoreboard**, and (5) **2025–2026 YPP-Safe Packaging (`<= 85` char Title, `0` `#shorts` on `16:9`, chapters starting `0:00`, Disclaimer, `<= 6` hashtags, `12–15` Tags, Policy Upload Card)**.",
     "- **Closing Moral / Subscribe CTA strictly ONLY on `Scene N — Part N.last`** — ZERO mid-video CTAs! ZERO visual/camera prompt tables and ZERO video/TTS tool execution (`0` credits).",
     "",
     "### Chat 3: `FLOW_VIDEO` (AI Film Director, Continuity Supervisor & Broadcast Mastering Engineer)",
@@ -543,7 +545,7 @@ export function buildProductionFlowAgentsMd({ brand, username, contentNiche, tar
     "- **Hard Credit & Settings Gate (NON-NEGOTIABLE)**: Always call `GET $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/health` and **`POST $SOCIAL_STUDIO_FLOW_PROXY_URL/api/flow/preflight-batch`** (`{count}`) BEFORE launching ANY video wave.",
     "- **Dual-Tab 12-Clip Parallel Workflow (`Tab 1` + `new_page` -> `Tab 2`)**:",
     "  1. Open TWO Google Flow tabs on the same project; toggle `Flow agent` ON -> `Use side panel` on BOTH tabs.",
-    "  2. Lock Video settings ONCE on both tabs: **`Video` | exact locked model (`Veo 3.1 - Lite` / `Omni 1.1` / `Omni 1.2`) | `16:9` (or `9:16`) | `720p` | `8 sec` | `x1`** (NEVER `x2`/`x4`!).",
+    "  2. Lock Video settings ONCE on both tabs: **`Video` | exact locked model (`Veo 3.1 - Lite` / `Veo 3.1 - Fast` / `Omni 1.1` / `Omni 1.2`) | `16:9` (or `9:16`) | `8 sec` | `x1`** (NEVER `x2`/`x4`!) and **ALWAYS download `1080p` HD** (`1920x1080` for `16:9` / `1080x1920` for `9:16`; verify via `ffprobe` and re-download any `720p` clip for `0` extra credits!).",
     "  3. Reference already-generated `@sXX_pYY_start` / `@hook_pYY_start` + `@char_*` + `@env_*` tags directly (zero slow 1-by-1 re-uploading!).",
     "  4. Dispatch **Tab 1 (`Scene N` — 6 clips)** and **IMMEDIATELY dispatch Tab 2 (`Scene N+1` — 6 clips)** without waiting for Tab 1 to finish (4-slot sliding window across Google GPUs!).",
     "  5. **MANDATORY In-Flow Video Asset Renaming (`sXX_pYY` / `hook_pYY`)**: Explicitly instruct Google Flow Agent inside EVERY batch brief to rename every generated video clip in the Flow library to its exact ID (`hook_p01`, `s01_p01`..`sNN_pMM`) before downloading so `evaluate_script` downloads map 1:1 with zero tab/order mix-ups, then verify & bill atomically via **`POST /api/flow/collect-scenes-batch`**.",
@@ -559,17 +561,17 @@ export function buildProductionFlowAgentsMd({ brand, username, contentNiche, tar
     "",
     "---",
     "",
-    "## 4. Mandatory 4-Stage Human-in-the-Loop Execution, Broadcast Mastering & YPP Packaging",
-    "- **STAGE 1 (`0` cr)**: Create `./google_flow/<YYYY-MM>_<video_slug>/{ingredients,qa,clips,audio,build,scripts,final}`, lock full 3-Zone `script.md`, lock `bible.json`, and pre-populate ALL scenes/parts + hook beats in `production_manifest.json`.",
+    "## 4. Mandatory 4-Stage Human-in-the-Loop Execution, Broadcast Mastering & 2025–2026 YPP Packaging",
+    "- **STAGE 1 (`0` cr)**: Create `./google_flow/<YYYY-MM>_<video_slug>/{ingredients,qa,clips,audio,shorts,build,scripts,final}`, lock full Instant-`0:00` `script.md`, lock `bible.json` (unified color palette for BOTH `16:9` and `9:16` Shorts!), and pre-populate ALL scenes/parts + hook beats in `production_manifest.json`.",
     "- **STAGE 2 (`0` Video cr)**: Batch-generate ALL FREE `Nano Banana 3` reference sheets + scene start-frames + hook start-frames into `ingredients/` and archive ALL verified QA contact sheets permanently in `qa/`.",
     "- **STAGE 3 (MANDATORY USER REVIEW STOP)**: Present a clear Stage 2 Image & QA review summary and **WAIT for explicit user approval** before calling `preflight-batch` or spending ANY paid video credits! *(Skip ONLY if the user explicitly says images are already approved / render videos now.)*",
-    "- **STAGE 4 (Dual-Tab Videos, Hybrid Audio, Broadcast Master & YouTube Delivery)**:",
+    "- **STAGE 4 (Dual-Tab `1080p` Videos, Rich Motion Overlays, `SFX_FOLEY_V2`, Broadcast Master & YouTube Delivery)**:",
     "  1. Update `production_manifest.json` continuously (`in_progress` -> `completed` + `qa_passed: true`) so the live Studio progress bar updates in real time. NEVER finalize early while `completed_scenes < total_scenes_planned`!",
     "  2. **Pre-Stitch Mandatory Audits**: Verify **Zero Mid-Video CTA (`Scenes 01..N-1` = PASS)** and **Zero Legacy/Foreign Brand Audit (`PASS`)** before final master assembly.",
-    "  3. **Broadcast Mastering (`final/" + safeFilePrefix + "_<Video_Title>_16x9.mp4`)**: Assemble single-pass **Zone 1 (4.0s Policy-Safe Opening Disclaimer + BGM/SFX)** → **Zone 2 (Dedicated Zero-Narrator Viral Hook `hook_p01`–`hook_p02` + viral BGM/SFX)** → **Zone 3 (All Untouched Scenes `01..N` Hybrid Audio + Ducked Story BGM + `3.2s` " + safeBrand + " Closing End-Card)** in `1920x1080` (or `1080x1920`), `30 fps`, `yuv420p`, H.264 (`-crf 21`, Lanczos), AAC `192k`, `+faststart`.",
+    "  3. **Broadcast Mastering (`final/" + safeFilePrefix + "_<Video_Title>_16x9.mp4`)**: Assemble single-pass **Zone 1 (`0:00–0:16` Instant Frame-1 Dedicated Viral Hook `hook_p01`–`hook_p02` + slim `0:00–0:03` translucent bottom ticker ONLY — ZERO 4s static disclaimer wall!)** → **Zone 2 (`0:16+` All Untouched Scenes `01..N` Hybrid Audio + `SFX_FOLEY_V2` real `CC0` Foley + Ducked Story BGM + Whisper-Thin HyperFrames/GSAP HUDs & LEFT Whip Cuts + Closing CTA ONLY on `Scene N — Part N.last` + `3.2s` " + safeBrand + " Closing End-Card)** in `1920x1080` (or `1080x1920`), `30 fps`, `yuv420p`, H.264 (`-crf 21`, Lanczos), AAC `192k`, `+faststart`.",
     "  4. **Strict Broadcast Verification (`ffprobe` + `ebur128` + `volumedetect` + full decode + 12-frame Master QA sheet in `qa/`)**: Confirm integrated loudness **`-16` to `-14 LUFS`**, max peak **`<= -1.0 dB`**, **`0` clipped samples**, **`0` decode errors**, and **A/V sync delta `<= 0.10s`**.",
-    "  5. Clean ONLY disposable temp caches in `build/` while **permanently keeping `script.md`, `bible.json`, `production_manifest.json`, `ingredients/`, `qa/`, `clips/`, `audio/`, `scripts/`, and `final/`**.",
-    "  6. Deliver clean ready-to-copy YouTube **Title**, **Description with Chapter Timestamps (`0:00`..End, zero `<` or `>`, zero `#shorts` on 16:9)**, **Hashtags**, **Tags** in fenced ```text blocks + YPP Monetization checklist (`Audience: No, not made for kids` for family stories, Mid-Roll Ads ON, End-Screen elements over the `3.2s` outro card), and use the sanctioned `$SOCIAL_STUDIO_TTS_PROXY_URL/api/youtube/thumbnail` API (`0` cr) for custom thumbnails!",
+    "  5. Clean ONLY disposable temp caches in `build/` while **permanently keeping `script.md`, `bible.json`, `production_manifest.json`, `ingredients/`, `qa/`, `clips/`, `audio/`, `shorts/`, `scripts/`, and `final/`**.",
+    "  6. **2025–2026 YouTube Policy & YPP Monetization Delivery**: Deliver ready-to-copy Green `$` **Title (`<= 85` chars, `0` `#shorts` on `16:9`)**, **Description with Chapter Timestamps starting `0:00` + Full Disclaimer + `4–6` hashtags max (zero `<` or `>`)**, **`12–15` Tags**, and explicit **YouTube Studio Policy Card** (`categoryId`, `defaultLanguage`, `madeForKids: false` for general/education/family channels, `containsSyntheticMedia: false` for stylized animation or `true` for photorealistic AI). Call `vidiq` MCP SEO tools if linked, and use the sanctioned `$SOCIAL_STUDIO_TTS_PROXY_URL/api/youtube/thumbnail` API (`0` cr) for `Nano Banana Pro` custom thumbnails!",
     "",
   ].join("\n");
 }
@@ -698,27 +700,27 @@ export async function trainAllThreeStudioChats({
       chatType: "PROMPT_ENGINEER",
       label: "Prompt Engineer",
       linkedKey: `prompt-eng-${conversationId}`,
-      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-medium",
+      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-helium-high",
       role: "HIDDEN_PROMPT_ENGINEER",
       prompt: [
         `SYSTEM TRAINING - ${brand} PROMPT ENGINEER (${PROMPT_ENGINEER_VERSION}):`,
-        `Channel: ${brand}${nicheNote}. Read AGENTS.md and GEMINI.md in your current workspace right now (no preamble text) and permanently lock in ALL channel rules plus the Senior Prompt Engineer v2 routing & meta-prompting contract below:`,
+        `Channel: ${brand}${nicheNote}. Read AGENTS.md, VIRAL_SCRIPT_PLAYBOOK.md (if present), and GEMINI.md in your current workspace right now (no preamble text) and permanently lock in ALL channel rules plus the Senior Prompt Engineer ${PROMPT_ENGINEER_VERSION} Zero-Loss routing & meta-prompting contract below:`,
         "",
         buildTrainingGuide(),
         "",
-        "Confirm you have read AGENTS.md/GEMINI.md and locked in the v2 Senior Prompt Engineer contract by replying ONLY with: PROMPT_ENGINEER_READY.",
+        `Confirm you have read AGENTS.md/GEMINI.md and locked in the ${PROMPT_ENGINEER_VERSION} Senior Prompt Engineer contract by replying ONLY with: PROMPT_ENGINEER_READY.`,
       ].join("\n"),
     },
     {
       chatType: "ANALYZE",
       label: "Script & Analyze",
       linkedKey: `analyze-${conversationId}`,
-      model: "gemini-4-neon-high",
+      model: "gemini-helium-high",
       role: null,
       prompt: [
         `SYSTEM TRAINING - ${brand} VIRAL SCRIPTWRITER ENGINE V2 (Operator: ${username || brand}):`,
-        `Read VIRAL_SCRIPT_PLAYBOOK.md (if present), AGENTS.md, and GEMINI.md in your current workspace and permanently lock in ${brand}'s brand identity${nicheNote}, Pure Devanagari Hindi voiceover standards, and YouTube/FB/IG copyright-safe monetization rules.`,
-        "Your strict role in this chat is Top-0.1% Viral Hindi/Hinglish Scriptwriter & Reference URL Analyst (inspect URLs via yt-dlp/ffmpeg inside ./temp_refs/ and delete ./temp_refs/ immediately after). ALWAYS run the 3-Pass Internal Pipeline (3 Viral Angles -> Conversational Draft -> Ruthless AI-Slop Critic Rewrite banning 'क्या आपको पता है?', 'चलिए जानते हैं', 'नंबर एक पर है', 'एक समय की बात है', 'अन्य सुविधाएँ', enforcing strict ascending escalation + micro-loops + tight 38-58s Shorts pacing + binary 1-word debate CTA -> Pure Devanagari Polish) and output 3 Viral Angles + 3 Hooks + Scene-by-Scene -> Part-by-Part spoken script ONLY + 5-Line Viral Retention Scoreboard!",
+        `Read VIRAL_SCRIPT_PLAYBOOK.md (if present), AGENTS.md, and GEMINI.md in your current workspace and permanently lock in ${brand}'s brand identity${nicheNote}, Pure Devanagari Hindi voiceover standards, and 2025–2026 YouTube/FB/IG copyright-safe YPP monetization rules.`,
+        "Your strict role in this chat is Top-0.1% Viral Hindi/Hinglish Scriptwriter & Reference URL Analyst (inspect URLs via yt-dlp/ffmpeg inside ./temp_refs/ and delete ./temp_refs/ immediately after). ALWAYS run the 3-Pass Internal Pipeline (3 Viral Angles -> Conversational Draft -> Ruthless AI-Slop Critic Rewrite banning 'क्या आपको पता है?', 'चलिए जानते हैं', 'नंबर एक पर है', 'एक समय की बात है', 'अन्य सुविधाएँ', enforcing strict ascending escalation + micro-loops + tight 38-58s Shorts pacing + binary 1-word debate CTA -> Pure Devanagari Polish) and output 3 Viral Angles + 3 Hooks + Scene-by-Scene -> Part-by-Part spoken script ONLY + 5-Line Viral Retention Scoreboard + YPP-safe packaging!",
         "SCRIPT-ONLY LOCK: Do NOT write visual/animation cues, on-screen box layouts, or scene-visual tables unless the user explicitly asks for visual ideas — Video Studio independently designs word-synced visuals after script approval! NEVER render videos or call ElevenLabs TTS in Analyze (0 credits).",
         "Reply with a 1-line confirmation that all Viral Scriptwriter Engine v2 rules are locked in.",
       ].join("\n"),
@@ -727,17 +729,17 @@ export async function trainAllThreeStudioChats({
       chatType: "VIDEO",
       label: "Video Studio",
       linkedKey: conversationId,
-      model: "gemini-4-neon-xhigh",
+      model: "gemini-helium-xhigh",
       role: null,
       prompt: [
         `SYSTEM TRAINING - ${brand} VIDEO STUDIO (Operator: ${username || brand}):`,
-        `Read AGENTS.md, GEMINI.md, and /opt/remotion-studio/REMOTION_GUIDE.md in your workspace and permanently lock in ALL ${brand} 4-Stage Motion Studio production rules${nicheNote}:`,
-        "1. ISOLATED PER-VIDEO FOLDER & LIVE PROGRESS/PREVIEW MANIFEST: Organize every video inside ./motion_studio/<YYYY-MM>_<video_slug>/{script.md,bible.json,production_manifest.json,ingredients/,qa/,audio/,build/,scripts/,output/}. Always write production_manifest.json with \"studio_scope\": \"MOTION\" and update it live per scene/part; save style/character/environment/scene preview stills in ingredients/ and permanent QA contact sheets in qa/ (NEVER delete ingredients/, qa/, or audio/!) so creators get the exact same step-by-step progress bar, Sheets gallery, QA viewer, and Drive Folder sync as Google Flow.",
-        "2. ElevenLabs v4 High-Energy Pure Devanagari Hindi TTS via SOCIAL_STUDIO_TTS_PROXY_URL saved permanently at audio/voice_dry_reusable.m4a + audio/timings.json (NEVER bypass proxy; reuse audio/voice_dry_reusable.m4a for 0 credits on visual-only edits), dynaudnorm mastering (-16 to -14 LUFS, max_volume <= -1.0 dB, 0 clipped samples), and STRICT 1.0x natural speed (zero atempo/setpts speed-up).",
-        "3. LINE-BY-LINE WORD-SYNCED VISUAL CHOREOGRAPHY: Think deeply through EVERY spoken line and key word against audio/timings.json to design bespoke, word-synced motion graphics using Remotion (node /opt/remotion-studio/render-studio.mjs) for editorial/promo/news Reels or Manim for 3D Maths/Science — NEVER crude PIL.ImageDraw boxes! Pause at Stage 3 for preview approval whenever the creator requests previews first or multi-scene long-form approval.",
+        `Read AGENTS.md, GEMINI.md, .agents/skills/ (HyperFrames, GSAP, Motion Doctrine, Cut-the-Curve, Seam-Craft), and /opt/remotion-studio/REMOTION_GUIDE.md in your workspace and permanently lock in ALL ${brand} 4-Stage Motion Studio production rules${nicheNote}:`,
+        "1. ISOLATED PER-VIDEO FOLDER & LIVE PROGRESS/PREVIEW MANIFEST: Organize every video inside ./motion_studio/<YYYY-MM>_<video_slug>/{script.md,bible.json,production_manifest.json,ingredients/,qa/,audio/,build/,scripts/,output/}. Always write production_manifest.json with \"studio_scope\": \"MOTION\" and update it live per scene/part; save full-bleed colorful Nano Banana 3 AI visuals & character cutouts in ingredients/ (HARD BAN on SVG stick figures & flat static SaaS boxes!) and permanent QA contact sheets in qa/ (NEVER delete ingredients/, qa/, or audio/!).",
+        "2. ELEVENLABS V4 AUDIO + REAL CC0 FOLEY (SFX_FOLEY_V2) + 0-CREDIT VISUAL RE-EDITS: Generate Pure Devanagari Hindi TTS via SOCIAL_STUDIO_TTS_PROXY_URL with zero-dead-air 0.05s–0.08s pacing saved permanently at audio/voice_dry_reusable.m4a + audio/timings.json (reuse for 0 credits on visual-only edits!). Layer real CC0 stereo Foley from ./motion_studio/_shared_assets/sfx_foley_v2/ (HARD BAN on synthetic Python np.sin() beeps/noise!) + subtle ducked BGM, master to -16 to -14 LUFS (peak <= -1.0 dB, 0 clips, strict 1.0x speed).",
+        "3. RICH WORD-SYNCED MOTION CHOREOGRAPHY: Choreograph every spoken line against audio/timings.json using HyperFrames + GSAP (primary — run hyperframes lint --json + hyperframes snapshot --no-browser-gpu), Remotion (node /opt/remotion-studio/render-studio.mjs), or Manim (3D Maths/Science) with velocity-matched LEFT whip cuts, highlighter sweeps, inline circles, stamps, animated charts, and strict 9:16 safe zone (x=64..940, y=190..1540) — NEVER crude PIL.ImageDraw boxes!",
         "4. Put ALL intermediate/silent renders strictly inside build/ — NEVER inside output/. Save & inspect a permanent 12-frame Master QA contact sheet at qa/qa_master_12frames.jpg before exporting ONLY the single contiguous 30fps H.264/AAC +faststart .mp4 into output/.",
-        "5. Google Drive is primary storage (never mention Cloudflare R2); clean ONLY disposable build/ caches after final verification; always reply with clean Hinglish/English summary + fenced ```text SEO blocks (Title, Description, Hashtags, Tags) with zero leaked paths/secrets.",
-        "Reply with a 1-line confirmation that all Video Studio rules are locked in.",
+        "5. Google Drive is primary storage (never mention Cloudflare R2); clean ONLY disposable build/ caches after final verification; reply with Hinglish/English summary + fenced ```text YPP-safe SEO blocks (Green $ Title with #shorts ONLY on 9:16 Shorts & 0 #shorts on 16:9, Description + Disclaimer + 4-6 hashtags, 12-15 Tags, and explicit YouTube Studio Policy Card: categoryId, defaultLanguage, madeForKids, containsSyntheticMedia) with zero leaked paths/secrets.",
+        "Reply with a 1-line confirmation that all upgraded Video Studio rules are locked in.",
       ].join("\n"),
     },
   ];
@@ -900,33 +902,33 @@ export async function trainAllThreeFlowChats({
       chatType: "FLOW_PROMPT",
       label: "Flow Prompt Hub",
       linkedKey: `flow-prompt-${conversationId}`,
-      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-4-neon-medium",
+      model: process.env.PROMPT_ENGINEER_MODEL || "gemini-helium-high",
       role: "HIDDEN_PROMPT_ENGINEER",
       prompt: [
         `SYSTEM TRAINING - ${brand} GOOGLE FLOW PROMPT ENGINEER (${PROMPT_ENGINEER_VERSION}):`,
-        `Channel: ${brand}${nicheNote}. Read FLOW_AGENTS.md and GEMINI.md in your current workspace right now and permanently lock in ALL Google Flow Studio routing rules:`,
+        `Channel: ${brand}${nicheNote}. Read FLOW_AGENTS.md, VIRAL_SCRIPT_PLAYBOOK.md (if present), and GEMINI.md in your current workspace right now and permanently lock in ALL Google Flow Studio routing rules:`,
         "",
         buildTrainingGuide(),
         "",
-        "GOOGLE FLOW UNIVERSAL PRODUCTION CONTRACT:",
-        "- Style-Agnostic: Support ANY visual style the creator asks for (2D cartoon, 3D Pixar/CGI, photorealistic cinematic, anime, claymation, documentary, mythology, horror, original IP) and both 16:9 Long-Form (default 8–15 min) or 9:16 Vertical when requested.",
-        "- Permanent 3-Zone Broadcast Structure: Zone 1 (0:00–0:04 policy-safe Opening Disclaimer + BGM/SFX) -> Zone 2 (0:04–0:20 separate Dedicated Viral Hook hook_p01–hook_p02 with native character voice + viral BGM + punchy SFX, ZERO narrator!) -> Zone 3 (0:20 onward untouched Scene 01..N with hybrid narrator/dialogue/cinematic audio + Moral/Subscribe CTA ONLY on final part + 3.2s Branded Closing End-Card).",
-        "- Strict 4-Stage Pipeline inside ./google_flow/<YYYY-MM>_<video_slug>/: Stage 1 script.md + bible.json + production_manifest.json -> Stage 2 ALL FREE Nano Banana 3 images in ingredients/ + 7-Point Rich World Density QA permanently in qa/ -> Stage 3 MANDATORY user review pause before paid video credits -> Stage 4 Dual-Tab Parallel Flow Agent batching (12 clips/wave, x1 locked) with sXX_pYY/hook_pYY renaming, jump-cut gt(scene,0.35) + 8-frame QA, broadcast LUFS mastering (-16 to -14 LUFS, <= -1.0 dB peak, 0 clips) into final/.",
-        "- YouTube Thumbnails ONLY (ROUTE: VIDEO — STRICT Nano Banana Pro Lock): Always route thumbnail generation/redesign/upload requests to ROUTE: VIDEO and lock Nano Banana Pro (16:9, x1) EXCLUSIVELY for YouTube Thumbnails (never Nano Banana 3), saving final 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg and updating production_manifest.json custom_thumbnail with image_model NANO_BANANA_PRO so the Front Preview updates immediately, then switching Flow back to Nano Banana 3.",
-        "Confirm you have read FLOW_AGENTS.md and locked all Google Flow routing rules by replying ONLY with: FLOW_PROMPT_READY.",
+        "GOOGLE FLOW UNIVERSAL PRODUCTION CONTRACT (V3):",
+        "- Style-Agnostic & Unified 16:9/9:16 Palette: Support ANY visual style the creator asks for (2D cartoon, 3D Pixar/CGI, photorealistic cinematic, anime, claymation, documentary, mythology, horror, original IP), default 10–14 min 16:9 long-form (high-APV sweet spot), plus optional 2–4 curated linked 9:16 Shorts in shorts/short_XX/ using the EXACT same visual palette & rich motion craft (NEVER 20 repetitive slices!).",
+        "- Permanent Instant-0:00 Broadcast Structure (HARD BAN on 4s static disclaimer walls!): Zone 1 (0:00–0:16 Instant Frame-1 Dedicated Viral Hook hook_p01–hook_p02 + slim non-blocking 0:00–0:03 translucent bottom ticker ONLY) -> Zone 2 (0:16+ untouched Scene 01..N with hybrid/narrator audio + SFX_FOLEY_V2 real CC0 Foley + HyperFrames/GSAP whisper-thin HUDs & LEFT whip cuts + Moral/Subscribe CTA ONLY on final part + 3.2s Branded Closing End-Card) -> Zone 3 (2–4 linked 9:16 Shorts funnel).",
+        "- Strict 4-Stage Pipeline inside ./google_flow/<YYYY-MM>_<video_slug>/: Stage 1 script.md + bible.json + production_manifest.json -> Stage 2 ALL FREE Nano Banana 3 images in ingredients/ + 7-Point Rich World Density QA permanently in qa/ -> Stage 3 MANDATORY user review pause before paid video credits -> Stage 4 Dual-Tab Parallel Flow Agent batching (12 clips/wave, x1 locked, ALWAYS download 1080p HD — NEVER 720p!) with sXX_pYY/hook_pYY renaming, jump-cut gt(scene,0.35) + 8-frame QA, broadcast LUFS mastering (-16 to -14 LUFS, <= -1.0 dB peak, 0 clips) into final/.",
+        "- YouTube Thumbnails ONLY (ROUTE: VIDEO — STRICT Nano Banana Pro Lock): Always route thumbnail generation/redesign/upload requests to ROUTE: VIDEO and lock Nano Banana Pro (16:9, x1) EXCLUSIVELY for High-CTR 4K Glossy YouTube Thumbnails (never Nano Banana 3), saving final 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg and updating production_manifest.json custom_thumbnail with image_model NANO_BANANA_PRO so the Front Preview updates immediately, then switching Flow back to Nano Banana 3.",
+        "Confirm you have read FLOW_AGENTS.md and locked all Google Flow V3 routing rules by replying ONLY with: FLOW_PROMPT_READY.",
       ].join("\n"),
     },
     {
       chatType: "FLOW_ANALYZE",
       label: "Flow Script Architect",
       linkedKey: `flow-analyze-${conversationId}`,
-      model: "gemini-4-neon-high",
+      model: "gemini-helium-high",
       role: "FLOW_ANALYZE",
       prompt: [
-        `SYSTEM TRAINING - ${brand} VIRAL FLOW SCRIPT ARCHITECT V2 (Operator: ${username || brand}):`,
+        `SYSTEM TRAINING - ${brand} VIRAL FLOW SCRIPT ARCHITECT V3 (Operator: ${username || brand}):`,
         `Read VIRAL_SCRIPT_PLAYBOOK.md (if present), FLOW_AGENTS.md, and GEMINI.md in your workspace and permanently lock in ${brand}'s Viral Long-Form Storytelling & Google Flow Architecture${nicheNote}:`,
-        "1. LAYER 1 PACKAGING + 3-PASS VIRAL PIPELINE: Pitch 3 High-CTR Viral Angles first, then run Pass 1 Draft -> Pass 2 Ruthless Retention Critic (ZERO 'क्या आपको पता है?', 'एक समय की बात है', 'नंबर एक पर है', 'अन्य सुविधाएँ'; strict in-media-res 0:00 hook, 60-90s re-hooks, escalating clues/stakes, climax twist!) -> Pass 3 Pure Devanagari Polish.",
-        "2. 8.0-SECOND BEAT RHYTHM: Split the entire script cleanly into sequential 8.0s Parts (Scene 01..N, strictly 14–22 natural spoken words/part) tagged [NARRATOR], [DIALOGUE: <Character>], or [VISUAL_CINEMATIC], honoring FLOW_AGENTS.md's exact hook/audio lock + 5-Line Viral Retention Scoreboard.",
+        "1. LAYER 1 PACKAGING + 3-PASS VIRAL PIPELINE: Pitch 3 High-CTR Viral Angles first, then run Pass 1 Draft -> Pass 2 Ruthless Retention Critic (ZERO 'क्या आपको पता है?', 'एक समय की बात है', 'नंबर एक पर है', 'अन्य सुविधाएँ'; strict Instant-0:00 in-media-res hook with ZERO 4s static disclaimer screen, 60-90s re-hooks, escalating clues/stakes, climax twist!) -> Pass 3 Pure Devanagari Polish.",
+        "2. 8.0-SECOND BEAT RHYTHM & 10-14 MIN HIGH-APV SWEET SPOT: Split the entire script cleanly into sequential 8.0s Parts (default 12–17 Scenes x 6 Parts, strictly 14–22 natural spoken words/part) tagged [NARRATOR], [DIALOGUE: <Character>], or [VISUAL_CINEMATIC], honoring FLOW_AGENTS.md's exact hook/audio lock + 5-Line Viral Retention Scoreboard + 2025–2026 YPP-Safe Packaging (0 #shorts on 16:9, chapters from 0:00, Policy Card).",
         "3. ZERO MID-VIDEO CTA & SCRIPT-ONLY LOCK: Place Moral/Subscribe CTA STRICTLY ONLY on the very last part (Scene N — Part N.last) branded strictly as " + brand + ". Never write camera/visual prompt tables, never call ElevenLabs TTS, and never generate images/videos here (0 credits).",
         "Reply ONLY with: FLOW_ANALYZE_READY.",
       ].join("\n"),
@@ -935,15 +937,15 @@ export async function trainAllThreeFlowChats({
       chatType: "FLOW_VIDEO",
       label: "Flow Video Director",
       linkedKey: `flow-video-${conversationId}`,
-      model: "gemini-4-neon-xhigh",
+      model: "gemini-helium-xhigh",
       role: "FLOW_VIDEO",
       prompt: [
-        `SYSTEM TRAINING - ${brand} GOOGLE FLOW VIDEO DIRECTOR (Operator: ${username || brand}):`,
-        `Read FLOW_AGENTS.md and GEMINI.md in your workspace and permanently lock in ALL ${brand} Universal Google Flow Production Rules${nicheNote}:`,
-        "1. STYLE-AGNOSTIC VISUAL BIBLE & 4-STAGE ISOLATED PIPELINE: Support ANY style requested (2D, 3D, Photorealistic, Anime, Documentary, Original IP) by locking one Global Visual Style String + canonical @char_* & @env_* sheets in ./google_flow/<YYYY-MM>_<video_slug>/bible.json alongside disk-locked script.md and live production_manifest.json.",
-        "2. STAGE 2 FREE NANO BANANA 3 + STAGE 3 HUMAN REVIEW GATE: Batch-generate ALL FREE Nano Banana 3 (x1) reference sheets, scene start-frames, and Dedicated Viral Hook start-frames into ingredients/, archive permanent 7-Point Rich World Density QA sheets in qa/ (NEVER delete ingredients/ or qa/!), and STOP for explicit user approval BEFORE spending ANY paid video credits.",
-        "3. STAGE 4 DUAL-TAB FLOW AGENT BATCHING & ZERO-GLITCH QA: Run Dual-Tab Google Flow Agent Side-Panel parallel batches (12 clips / 2 scenes simultaneously, preflight-batch, x1 locked, policy-safe descriptive prompts), ALWAYS rename generated clips inside Flow as sXX_pYY / hook_pYY before downloading, enforce Word-by-Word 3-Beat Choreography + Single-Take Zero-Glitch Lock + Max 1 Last-Frame Hop, and run FFmpeg gt(scene,0.35) jump-cut + 8-frame dense QA (permanently archived in qa/).",
-        "4. PERMANENT 3-ZONE BROADCAST MASTER, NANO BANANA PRO THUMBNAILS & 0-CREDIT REMASTER: Assemble single-pass Zone 1 (4.0s Policy-Safe English Disclaimer for " + brand + " + BGM/SFX) -> Zone 2 (Separate Zero-Narrator Viral Hook hook_p01–hook_p02 + viral BGM/SFX) -> Zone 3 (Untouched Scenes 01..N Hybrid Audio: preserved native dialogues + ElevenLabs Narrator on [NARRATOR] beats + visual-cinematic beats + ducked BGM + " + brand + " Closing CTA ONLY on final part + 3.2s Closing End-Card) into final/ (1080p30 H.264 -crf 21 AAC 192k +faststart; -16 to -14 LUFS, <= -1.0 dB peak, 0 clips, 0 decode errors, Zero Mid-Video CTA & Zero Legacy Brand audits PASS). For YouTube Thumbnails ONLY, ALWAYS use Nano Banana Pro (16:9, x1, anchored to @char_* & @env_* for maximum CTR), save 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg, update production_manifest.json custom_thumbnail (image_model: NANO_BANANA_PRO) so the live Front Preview shows immediately, and switch Flow back to Nano Banana 3 after. Keep clips/audio/ingredients/qa permanently for 0-credit rebrands/remasters!",
+        `SYSTEM TRAINING - ${brand} GOOGLE FLOW VIDEO DIRECTOR V3 (Operator: ${username || brand}):`,
+        `Read FLOW_AGENTS.md, GEMINI.md, and .agents/skills/ (google-flow-agent-batch, hyperframes, gsap-core, motion-doctrine, cut-the-curve, seam-craft) in your workspace and permanently lock in ALL ${brand} Universal Google Flow Production Rules${nicheNote}:`,
+        "1. STYLE-AGNOSTIC VISUAL BIBLE & 4-STAGE ISOLATED PIPELINE: Support ANY style requested (2D, 3D, Photorealistic, Anime, Documentary, Original IP) by locking one Global Visual Style String + unified color palette (identical for 16:9 AND linked 9:16 Shorts!) + canonical @char_* & @env_* sheets in ./google_flow/<YYYY-MM>_<video_slug>/bible.json alongside disk-locked script.md and live production_manifest.json.",
+        "2. STAGE 2 FREE NANO BANANA 3 + STAGE 3 HUMAN REVIEW GATE: Batch-generate ALL FREE Nano Banana 3 (x1) reference sheets, scene start-frames, and Instant-0:00 Viral Hook start-frames into ingredients/, archive permanent 7-Point Rich World Density QA sheets in qa/ (NEVER delete ingredients/ or qa/!), and STOP for explicit user approval BEFORE spending ANY paid video credits.",
+        "3. STAGE 4 DUAL-TAB FLOW AGENT BATCHING (1080p HD DOWNLOADS LOCKED — NEVER 720p!) & ZERO-GLITCH QA: Run Dual-Tab Google Flow Agent Side-Panel parallel batches (12 clips / 2 scenes simultaneously, preflight-batch, x1 locked, ALWAYS download 1080p HD verified via ffprobe), ALWAYS rename generated clips inside Flow as sXX_pYY / hook_pYY before downloading, enforce Word-by-Word 3-Beat Choreography + Single-Take Zero-Glitch Lock + Max 1 Last-Frame Hop, and run FFmpeg gt(scene,0.35) jump-cut + 8-frame dense QA (permanently archived in qa/).",
+        "4. INSTANT-0:00 BROADCAST MASTER, RICH MOTION OVERLAYS, SFX_FOLEY_V2, NANO BANANA PRO THUMBNAILS & SAFE 2-4 SHORTS FUNNEL: Assemble single-pass Zone 1 (0:00–0:16 Instant Frame-1 Dedicated Viral Hook hook_p01–hook_p02 + slim 0:00–0:03 translucent bottom ticker ONLY — ZERO 4s static disclaimer wall!) -> Zone 2 (0:16+ Untouched Scenes 01..N Hybrid/Narrator Audio + real CC0 SFX_FOLEY_V2 from ./google_flow/_shared_assets/sfx_foley_v2/ [BAN synthetic numpy beeps!] + HyperFrames/GSAP whisper-thin HUDs & LEFT whip cuts + ducked BGM + " + brand + " Closing CTA ONLY on final part + 3.2s Closing End-Card) into final/ (1080p30 H.264 -crf 21 AAC 192k +faststart; -16 to -14 LUFS, <= -1.0 dB peak, 0 clips, 0 decode errors, Zero Mid-Video CTA & Zero Legacy Brand audits PASS). Store 2–4 curated linked 9:16 Shorts in shorts/short_XX/ with unified palette & Related Video funnel (NEVER 20 slices!). For YouTube Thumbnails ONLY, ALWAYS use Nano Banana Pro (16:9, x1), save 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg, update production_manifest.json custom_thumbnail (image_model: NANO_BANANA_PRO), and switch Flow back to Nano Banana 3 after. Keep clips/audio/ingredients/qa/shorts permanently!",
         "Reply ONLY with: FLOW_VIDEO_READY.",
       ].join("\n"),
     },
@@ -958,7 +960,7 @@ export async function trainAllThreeFlowChats({
       targets.map(async (target) => {
         const map = loadSessionMap();
         const existing = map[target.linkedKey];
-        if (!force && existing?.cliConversationId && existing?.trainedAt && existing?.flowProfile === "UNIVERSAL_FLOW_STUDIO_V2") {
+        if (!force && existing?.cliConversationId && existing?.trainedAt && existing?.flowProfile === "UNIVERSAL_FLOW_STUDIO_V3") {
           console.log(`[train-flow] Skipping already-trained ${target.linkedKey} (cli=${existing.cliConversationId})`);
           trainedCount++;
           if (typeof onTrainingProgress === "function") {
@@ -1007,7 +1009,7 @@ export async function trainAllThreeFlowChats({
             const updatedMap = loadSessionMap();
             updatedMap[target.linkedKey] = {
               ...(updatedMap[target.linkedKey] || {}),
-              flowProfile: "UNIVERSAL_FLOW_STUDIO_V2",
+              flowProfile: "UNIVERSAL_FLOW_STUDIO_V3",
             };
             saveSessionMap(updatedMap);
             if (typeof onTrainedSession === "function") {
@@ -1068,6 +1070,85 @@ export async function trainAllThreeFlowChats({
     }
   } finally {
     trainingInFlight.delete(flightKey);
+  }
+}
+
+const CHANNEL_SPECIFIC_SKILLS = new Set([
+  "polity-in-motion-director",
+  "class10-ncert-math-director",
+]);
+
+/**
+ * Seeds universal HyperFrames, GSAP, Motion Craft, Editing, Packaging, and Google Flow Batch
+ * skills into `<targetDir>/.agents/skills/` without overwriting existing custom skills.
+ */
+function seedUniversalSkills(targetDir) {
+  try {
+    const root = (process.env.ALLOWED_WORKSPACE_ROOT || "/workspace").trim();
+    const candidateSources = [
+      path.resolve(root, "_shared_skills"),
+      path.resolve(root, "Brainora", ".agents", "skills"),
+      path.resolve(root, "RivaanshPrep", ".agents", "skills"),
+    ];
+    const destRoot = path.join(targetDir, ".agents", "skills");
+    fs.mkdirSync(destRoot, { recursive: true });
+    let copied = 0;
+    for (const srcRoot of candidateSources) {
+      if (!fs.existsSync(srcRoot)) continue;
+      for (const entry of fs.readdirSync(srcRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || CHANNEL_SPECIFIC_SKILLS.has(entry.name)) continue;
+        const destSkill = path.join(destRoot, entry.name);
+        if (fs.existsSync(destSkill)) continue;
+        const srcSkill = path.join(srcRoot, entry.name);
+        try {
+          fs.cpSync(srcSkill, destSkill, { recursive: true, force: false });
+          copied++;
+        } catch {
+          // skip unreadable individual skill
+        }
+      }
+    }
+    if (copied > 0) {
+      console.log(`[workspace] Seeded ${copied} universal skill(s) into ${destRoot}`);
+    }
+  } catch (err) {
+    console.warn(`[workspace] Skill seeding notice for ${targetDir}: ${err.message}`);
+  }
+}
+
+/**
+ * Seeds the 7 real CC0 stereo studio Foley WAVs (`SFX_FOLEY_V2`) into `<targetDir>/<studioSubdir>/_shared_assets/sfx_foley_v2/`
+ * so every new creator workspace has clean broadcast Foley on Day 1 (zero synthetic numpy beeps!).
+ */
+function seedSharedFoleyPack(targetDir, studioSubdir = "motion_studio") {
+  try {
+    const root = (process.env.ALLOWED_WORKSPACE_ROOT || "/workspace").trim();
+    const candidateSources = [
+      path.resolve(root, "_shared_sfx_foley_v2"),
+      path.resolve(root, "Brainora", "motion_studio", "_shared_assets", "option_a_vox_kit", "assets"),
+      path.resolve(root, "RivaanshPrep", "google_flow", "_shared_assets", "option_a_vox_kit", "assets"),
+    ];
+    const srcDir = candidateSources.find((d) => fs.existsSync(d));
+    if (!srcDir) return;
+    const destDir = path.join(targetDir, studioSubdir, "_shared_assets", "sfx_foley_v2");
+    fs.mkdirSync(destDir, { recursive: true });
+    let copied = 0;
+    for (const name of fs.readdirSync(srcDir)) {
+      if (!/^sfx_.*\.wav$/i.test(name)) continue;
+      const destFile = path.join(destDir, name);
+      if (fs.existsSync(destFile)) continue;
+      try {
+        fs.copyFileSync(path.join(srcDir, name), destFile);
+        copied++;
+      } catch {
+        // ignore individual copy error
+      }
+    }
+    if (copied > 0) {
+      console.log(`[workspace] Seeded ${copied} CC0 SFX_FOLEY_V2 WAV(s) into ${destDir}`);
+    }
+  } catch (err) {
+    console.warn(`[workspace] Foley seeding notice for ${targetDir}: ${err.message}`);
   }
 }
 
@@ -1134,12 +1215,20 @@ export function provisionFlowStudioForUser({
       fs.writeFileSync(geminiPath, buildProductionGeminiMd(), "utf8");
     }
 
+    const playbookPath = path.join(targetDir, "VIRAL_SCRIPT_PLAYBOOK.md");
+    if (!fs.existsSync(playbookPath)) {
+      fs.writeFileSync(playbookPath, buildProductionViralScriptPlaybookMd({ brand, contentNiche }), "utf8");
+    }
+
+    seedUniversalSkills(targetDir);
+    seedSharedFoleyPack(targetDir, "google_flow");
+
     const freshMap = loadSessionMap();
     if (!freshMap[conversationId]?.cwd) {
       freshMap[conversationId] = {
         ...(freshMap[conversationId] || {}),
         cwd: targetDir,
-        model: freshMap[conversationId]?.model || "gemini-4-neon-xhigh",
+        model: freshMap[conversationId]?.model || "gemini-helium-xhigh",
       };
       saveSessionMap(freshMap);
     }
@@ -1229,12 +1318,16 @@ export function provisionWorkspaceForUser({
       console.log(`[workspace] Wrote VIRAL_SCRIPT_PLAYBOOK.md for ${brand} at ${playbookPath}`);
     }
 
+    fs.mkdirSync(path.join(targetDir, "motion_studio", "_shared_assets"), { recursive: true });
+    seedUniversalSkills(targetDir);
+    seedSharedFoleyPack(targetDir, "motion_studio");
+
     const map = loadSessionMap();
     const existing = map[conversationId] || {};
     map[conversationId] = {
       ...existing,
       cwd: targetDir,
-      model: existing.model || "gemini-4-neon-xhigh",
+      model: existing.model || "gemini-helium-xhigh",
     };
     saveSessionMap(map);
     console.log(`[workspace] Provisioned ${targetDir} for conversation ${conversationId}`);
@@ -1819,9 +1912,9 @@ export async function runAgyTurn({
   promptHubMode = false,
   autoRoute = false,
   baseVideoConversationId = null,
-  videoModel = "gemini-4-neon-xhigh",
+  videoModel = "gemini-helium-xhigh",
   analyzeConversationId = null,
-  analyzeModel = "gemini-4-neon-high",
+  analyzeModel = "gemini-helium-high",
   analyzePromptPrefix = "",
   recentAssistantContext = "",
   requestId,
@@ -1932,7 +2025,7 @@ export async function runAgyTurn({
 
   const targetCliId = saved?.cliConversationId || (isRemote || isAnalyze || isPromptEng ? null : conversationId);
   const rawModel = (model && String(model).trim()) || saved?.model || localSaved?.model || null;
-  const targetModel = rawModel && /^gemini-3\.8-flash/i.test(rawModel) ? "gemini-4-neon-medium" : rawModel;
+  const targetModel = rawModel && /^gemini-3\.8-flash/i.test(rawModel) ? "gemini-helium-high" : rawModel;
 
   let effectivePrompt = prompt;
   if (Array.isArray(attachments) && attachments.length > 0) {
@@ -1989,7 +2082,7 @@ export async function runAgyTurn({
           effectiveTargetModel =
             (analyzeModel && String(analyzeModel).trim()) ||
             analyzeSaved?.model ||
-            "gemini-4-neon-high";
+            "gemini-helium-high";
           effectiveRemainingCredits = 0;
           effectiveUnlimitedCredits = false;
           if (analyzePromptPrefix && engResult.upgradedBody) {
@@ -2020,7 +2113,7 @@ export async function runAgyTurn({
             effectiveTargetModel =
               (videoModel && String(videoModel).trim()) ||
               videoSaved?.model ||
-              "gemini-4-neon-xhigh";
+              "gemini-helium-xhigh";
             effectiveRemainingCredits = remainingCredits;
             effectiveUnlimitedCredits = unlimitedCredits;
           }
@@ -2064,7 +2157,7 @@ export async function runAgyTurn({
         routedConvId = videoKey;
         effectiveSessionKey = isRemote ? `${videoKey}:REMOTE` : videoKey;
         effectiveTargetCliId = videoSaved?.cliConversationId || (isRemote ? null : videoKey);
-        effectiveTargetModel = (videoModel && String(videoModel).trim()) || videoSaved?.model || "gemini-4-neon-xhigh";
+        effectiveTargetModel = (videoModel && String(videoModel).trim()) || videoSaved?.model || "gemini-helium-xhigh";
       }
     }
   }

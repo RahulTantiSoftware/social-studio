@@ -991,16 +991,18 @@ public class ConnectorHubService {
                     userRepository.save(u);
                 }
 
-                sendToConnector(Map.of(
-                        "type", "workspace.provision",
-                        "conversationId", videoConv.getAgyConversationId(),
-                        "folderName", safeFolder,
-                        "channelName", brand,
-                        "username", u.getUsername(),
-                        "contentNiche", u.getContentNiche() != null ? u.getContentNiche() : "",
-                        "trainChats", true,
-                        "upgradeRules", true
-                ));
+                Map<String, Object> provisionPayload = new LinkedHashMap<>();
+                provisionPayload.put("type", "workspace.provision");
+                provisionPayload.put("conversationId", videoConv.getAgyConversationId());
+                provisionPayload.put("folderName", safeFolder);
+                provisionPayload.put("channelName", brand);
+                provisionPayload.put("username", u.getUsername());
+                provisionPayload.put("contentNiche", u.getContentNiche() != null ? u.getContentNiche() : "");
+                provisionPayload.put("trainChats", true);
+                provisionPayload.put("upgradeRules", true);
+                provisionPayload.put("flowStudioEnabled", u.isFlowStudioEnabled());
+                provisionPayload.put("upgradeFlowRules", false);
+                sendToConnector(provisionPayload);
                 log.info("Auto-resumed pending 3-chat studio training on worker connect for @{} (conv={})",
                         u.getUsername(), videoConv.getAgyConversationId());
             }

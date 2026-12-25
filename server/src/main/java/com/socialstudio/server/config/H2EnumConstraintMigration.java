@@ -121,31 +121,31 @@ public class H2EnumConstraintMigration implements ApplicationRunner {
         } catch (Exception e) {
             log.debug("Skipping Flow media isolation repair: {}", e.getMessage());
         }
-        // Viral Scriptwriter Engine v2: upgrade existing ANALYZE & FLOW_ANALYZE chats from medium -> high for stronger scripts
+        // Ensure any NULL/empty ANALYZE & FLOW_ANALYZE models default to gemini-helium-high (without overriding existing choices)
         try {
             int upgradedAnalyzers = jdbcTemplate.update(
-                    "UPDATE USER_CONVERSATIONS SET MODEL = 'gemini-4-neon-high' " +
+                    "UPDATE USER_CONVERSATIONS SET MODEL = 'gemini-helium-high' " +
                     "WHERE CHAT_TYPE IN ('ANALYZE', 'FLOW_ANALYZE') " +
-                    "  AND (MODEL IS NULL OR MODEL = '' OR LOWER(MODEL) = 'gemini-4-neon-medium')"
+                    "  AND (MODEL IS NULL OR MODEL = '')"
             );
             if (upgradedAnalyzers > 0) {
-                log.info("Upgraded {} existing ANALYZE/FLOW_ANALYZE conversation(s) to gemini-4-neon-high (Viral Scriptwriter v2)", upgradedAnalyzers);
+                log.info("Defaulted {} empty ANALYZE/FLOW_ANALYZE conversation(s) to gemini-helium-high", upgradedAnalyzers);
             }
         } catch (Exception e) {
-            log.debug("Skipping ANALYZE model upgrade migration: {}", e.getMessage());
+            log.debug("Skipping ANALYZE model default migration: {}", e.getMessage());
         }
-        // Prompt Engineer v3 (Zero-Loss User Intent): upgrade existing PROMPT_ENGINEER & FLOW_PROMPT chats from low -> medium
+        // Ensure any NULL/empty PROMPT_ENGINEER & FLOW_PROMPT models default to gemini-helium-high (without overriding existing choices)
         try {
             int upgradedRouters = jdbcTemplate.update(
-                    "UPDATE USER_CONVERSATIONS SET MODEL = 'gemini-4-neon-medium' " +
+                    "UPDATE USER_CONVERSATIONS SET MODEL = 'gemini-helium-high' " +
                     "WHERE CHAT_TYPE IN ('PROMPT_ENGINEER', 'FLOW_PROMPT') " +
-                    "  AND (MODEL IS NULL OR MODEL = '' OR LOWER(MODEL) = 'gemini-4-neon-low')"
+                    "  AND (MODEL IS NULL OR MODEL = '')"
             );
             if (upgradedRouters > 0) {
-                log.info("Upgraded {} existing PROMPT_ENGINEER/FLOW_PROMPT conversation(s) to gemini-4-neon-medium (Prompt Engineer v3)", upgradedRouters);
+                log.info("Defaulted {} empty PROMPT_ENGINEER/FLOW_PROMPT conversation(s) to gemini-helium-high", upgradedRouters);
             }
         } catch (Exception e) {
-            log.debug("Skipping PROMPT_ENGINEER model upgrade migration: {}", e.getMessage());
+            log.debug("Skipping PROMPT_ENGINEER model default migration: {}", e.getMessage());
         }
     }
 }

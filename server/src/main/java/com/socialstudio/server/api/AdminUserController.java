@@ -368,7 +368,7 @@ public class AdminUserController {
             created.setTitle(brand + " — Video Studio");
             created.setChatType("VIDEO");
             created.setExecutionMode("LOCAL");
-            created.setModel("gemini-4-neon-xhigh");
+            created.setModel("gemini-helium-xhigh");
             created.setWatchedVideoDir(watchedOutputDir);
             videoConv = conversationRepository.save(created);
             syncNeeded = true;
@@ -382,7 +382,7 @@ public class AdminUserController {
             analyze.setTitle(brand + " — Script & Analyze");
             analyze.setChatType("ANALYZE");
             analyze.setExecutionMode("LOCAL");
-            analyze.setModel("gemini-4-neon-high");
+            analyze.setModel("gemini-helium-high");
             analyze.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
             conversationRepository.save(analyze);
             syncNeeded = true;
@@ -394,7 +394,7 @@ public class AdminUserController {
             pe.setTitle(brand + " — Prompt Engineer");
             pe.setChatType("PROMPT_ENGINEER");
             pe.setExecutionMode("LOCAL");
-            pe.setModel("gemini-4-neon-medium");
+            pe.setModel("gemini-helium-high");
             pe.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
             conversationRepository.save(pe);
             syncNeeded = true;
@@ -794,7 +794,7 @@ public class AdminUserController {
             created.setTitle(brand + " — Video Studio");
             created.setChatType("VIDEO");
             created.setExecutionMode("LOCAL");
-            created.setModel("gemini-4-neon-xhigh");
+            created.setModel("gemini-helium-xhigh");
             created.setWatchedVideoDir(watchedOutputDir);
             videoConv = conversationRepository.save(created);
             syncNeeded = true;
@@ -840,7 +840,7 @@ public class AdminUserController {
             fp.setTitle(brand + " — Flow Prompt Studio");
             fp.setChatType("FLOW_PROMPT");
             fp.setExecutionMode(execMode);
-            fp.setModel("gemini-4-neon-medium");
+            fp.setModel("gemini-helium-high");
             fp.setWatchedVideoDir(watched);
             conversationRepository.save(fp);
             createdAny = true;
@@ -852,7 +852,7 @@ public class AdminUserController {
             fa.setTitle(brand + " — Flow Script (8s)");
             fa.setChatType("FLOW_ANALYZE");
             fa.setExecutionMode(execMode);
-            fa.setModel("gemini-4-neon-high");
+            fa.setModel("gemini-helium-high");
             fa.setWatchedVideoDir(watched);
             conversationRepository.save(fa);
             createdAny = true;
@@ -864,7 +864,7 @@ public class AdminUserController {
             fv.setTitle(brand + " — Flow Video Director");
             fv.setChatType("FLOW_VIDEO");
             fv.setExecutionMode(execMode);
-            fv.setModel("gemini-4-neon-xhigh");
+            fv.setModel("gemini-helium-xhigh");
             fv.setWatchedVideoDir(watched);
             conversationRepository.save(fv);
             createdAny = true;

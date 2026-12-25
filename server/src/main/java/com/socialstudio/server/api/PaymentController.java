@@ -444,7 +444,7 @@ public class PaymentController {
             created.setTitle(brand + " — Video Studio");
             created.setChatType("VIDEO");
             created.setExecutionMode("LOCAL");
-            created.setModel("gemini-4-neon-xhigh");
+            created.setModel("gemini-helium-xhigh");
             created.setWatchedVideoDir(watchedOutputDir);
             videoConv = conversationRepository.save(created);
             syncNeeded = true;
@@ -461,7 +461,7 @@ public class PaymentController {
                 created.setTitle(brand + " — Script & Analyze");
                 created.setChatType("ANALYZE");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-4-neon-high");
+                created.setModel("gemini-helium-high");
                 created.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
                 conversationRepository.save(created);
                 syncNeeded = true;
@@ -477,7 +477,7 @@ public class PaymentController {
                 created.setTitle(brand + " — Prompt Engineer");
                 created.setChatType("PROMPT_ENGINEER");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-4-neon-medium");
+                created.setModel("gemini-helium-high");
                 created.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
                 conversationRepository.save(created);
                 syncNeeded = true;
@@ -488,18 +488,20 @@ public class PaymentController {
             connectorHubService.sendSyncConfig();
         }
 
-        // Ask worker to ensure isolated workspace folder, production AGENTS.md + GEMINI.md,
+        // Ask worker to ensure isolated workspace folder, production AGENTS.md + GEMINI.md + skills,
         // and background pre-training of all 3 persistent CLI chats (VIDEO, ANALYZE, PROMPT_ENGINEER)
-        connectorHubService.sendToConnector(Map.of(
-                "type", "workspace.provision",
-                "conversationId", baseAgyId,
-                "folderName", safeFolder,
-                "channelName", brand,
-                "username", user.getUsername(),
-                "contentNiche", user.getContentNiche() != null ? user.getContentNiche() : "",
-                "trainChats", true,
-                "upgradeRules", false
-        ));
+        java.util.Map<String, Object> provisionPayload = new java.util.LinkedHashMap<>();
+        provisionPayload.put("type", "workspace.provision");
+        provisionPayload.put("conversationId", baseAgyId);
+        provisionPayload.put("folderName", safeFolder);
+        provisionPayload.put("channelName", brand);
+        provisionPayload.put("username", user.getUsername());
+        provisionPayload.put("contentNiche", user.getContentNiche() != null ? user.getContentNiche() : "");
+        provisionPayload.put("trainChats", true);
+        provisionPayload.put("upgradeRules", false);
+        provisionPayload.put("flowStudioEnabled", user.isFlowStudioEnabled());
+        provisionPayload.put("upgradeFlowRules", false);
+        connectorHubService.sendToConnector(provisionPayload);
     }
 
     private boolean verifyOrderOwnershipWithRazorpay(String orderId, String expectedUserId) {

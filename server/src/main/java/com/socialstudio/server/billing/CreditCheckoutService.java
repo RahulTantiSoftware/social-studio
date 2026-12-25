@@ -216,7 +216,7 @@ public class CreditCheckoutService {
             created.setTitle(brand + " — Video Studio");
             created.setChatType("VIDEO");
             created.setExecutionMode("LOCAL");
-            created.setModel("gemini-4-neon-xhigh");
+            created.setModel("gemini-helium-xhigh");
             created.setWatchedVideoDir(watchedOutputDir);
             videoConv = conversationRepository.save(created);
             createdAnyChat = true;
@@ -233,7 +233,7 @@ public class CreditCheckoutService {
                 created.setTitle(brand + " — Script & Analyze");
                 created.setChatType("ANALYZE");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-4-neon-high");
+                created.setModel("gemini-helium-high");
                 created.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
                 conversationRepository.save(created);
                 createdAnyChat = true;
@@ -249,7 +249,7 @@ public class CreditCheckoutService {
                 created.setTitle(brand + " — Prompt Engineer");
                 created.setChatType("PROMPT_ENGINEER");
                 created.setExecutionMode("LOCAL");
-                created.setModel("gemini-4-neon-medium");
+                created.setModel("gemini-helium-high");
                 created.setWatchedVideoDir(videoConv.getWatchedVideoDir() != null ? videoConv.getWatchedVideoDir() : watchedOutputDir);
                 conversationRepository.save(created);
                 createdAnyChat = true;

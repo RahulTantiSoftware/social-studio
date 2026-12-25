@@ -366,7 +366,7 @@ public class PublishController {
             connectorHubService.markTurnStarted(conv.getAgyConversationId(), "Preparing upload...");
             String videoModel = videoConv.getModel() != null && !videoConv.getModel().isBlank()
                     ? videoConv.getModel()
-                    : "gemini-4-neon-xhigh";
+                    : "gemini-helium-xhigh";
             java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
             payload.put("type", "chat.send");
             payload.put("requestId", requestId);
