@@ -39,6 +39,11 @@ test("buildProductionAgentsMd enforces 4-stage Motion Studio pipeline, live mani
   assert.match(md, /qa\/qa_master_12frames\.jpg/);
   assert.match(md, /NEVER delete `ingredients\/`, `qa\/`, or `audio\/`/);
   assert.match(md, /-16.*-14 LUFS/);
+  assert.match(md, /studio-pause-cut audio/);
+  assert.match(md, /auto-editor/);
+  assert.match(md, /0\.02s–0\.05s/);
+  assert.match(md, /0\.6s–1\.2s/);
+  assert.match(md, /`40–55\+` kinetic events/);
 });
 
 test("buildFlowProgressSnapshot isolates Motion Studio and Google Flow manifests inside the same workspace", () => {
