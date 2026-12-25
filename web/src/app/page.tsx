@@ -509,7 +509,9 @@ export default function HomePage() {
             className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[10px] font-bold transition ${
               effectiveUser.role === "ADMIN"
                 ? "border-amber-300/40 bg-gradient-to-r from-amber-500/20 to-amber-300/10 text-amber-200 hover:brightness-110"
-                : (effectiveUser.creditBalance ?? 0) < 1000
+                : (effectiveUser.creditBalance ?? 0) < 350
+                ? "border-rose-400/55 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                : (effectiveUser.creditBalance ?? 0) < 800
                 ? "border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
                 : "border-amber-300/30 bg-amber-400/10 text-amber-100 hover:border-amber-300/55 hover:bg-amber-400/15"
             }`}

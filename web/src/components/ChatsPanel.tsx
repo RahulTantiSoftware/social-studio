@@ -2062,7 +2062,20 @@ export function ChatsPanel({
 
   const pcOnline = Boolean(connectorStatus?.online);
 
+  const MIN_CREDITS_FOR_ONE_VIDEO = 350;
   const isSubscribed = isAdmin || !user || user.subscribed !== false;
+  const isAnyTurnRunning =
+    sending ||
+    awaitingReply ||
+    Object.values(streamsByConv).some((s) => Boolean(s?.running));
+  const currentCreditBalance = user?.creditBalance ?? 0;
+  const isBelowOneVideoCredits =
+    !showAdminUi &&
+    Boolean(user) &&
+    user?.role !== "ADMIN" &&
+    currentCreditBalance < MIN_CREDITS_FOR_ONE_VIDEO &&
+    !isAnyTurnRunning;
+  const showUpgradeGate = Boolean(user) && (!isSubscribed || isBelowOneVideoCredits);
 
   async function handleSubscribeRequest() {
     setSubmittingSub(true);
@@ -2089,7 +2102,7 @@ export function ChatsPanel({
     try {
       const me = await authApi.me();
       onUserUpdated?.(me);
-      if (me.subscribed) {
+      if (me.subscribed && (me.role === "ADMIN" || (me.creditBalance ?? 0) >= MIN_CREDITS_FOR_ONE_VIDEO)) {
         await loadUserChat();
       }
     } catch {
@@ -2099,27 +2112,118 @@ export function ChatsPanel({
     }
   }
 
-  if (!isSubscribed && user) {
+  if (showUpgradeGate && user) {
+    const isDepletedReturningUser = isSubscribed && isBelowOneVideoCredits;
+    const creditsProgressPct = Math.min(
+      100,
+      Math.max(4, Math.round((currentCreditBalance / 400) * 100))
+    );
     return (
-      <div className="h-full overflow-y-auto px-3 py-4 pb-10">
+      <div className="h-full overflow-y-auto px-3 py-4 pb-12">
         <div className="mx-auto max-w-lg space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-semibold text-zinc-300">
-              Top up Studio Credits to unlock AI Video Studio
-            </span>
-            <button
-              type="button"
-              disabled={checkingSub}
-              onClick={handleRefreshSubStatus}
-              title="Refresh credit balance"
-              className="inline-flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`h-3 w-3 ${checkingSub ? "animate-spin" : ""}`}
-              />
-              <span>Refresh</span>
-            </button>
-          </div>
+          {isDepletedReturningUser ? (
+            <div className="rounded-3xl border border-amber-300/30 bg-gradient-to-br from-[#141728] via-[#0E1120] to-[#0A0C16] p-4 shadow-2xl shadow-black/60">
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-amber-300/35 bg-gradient-to-br from-amber-300/20 to-rose-500/20 text-amber-200">
+                    <Crown className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+                        <Lock className="h-2.5 w-2.5 shrink-0" />
+                        Upgrade Required
+                      </span>
+                      <span className="whitespace-nowrap font-mono text-[10px] font-semibold text-amber-200/90">
+                        {currentCreditBalance.toLocaleString()} / 400 cr
+                      </span>
+                    </div>
+                    <h2 className="mt-1.5 text-sm font-bold text-white">
+                      Not Enough Credits to Generate a Video
+                    </h2>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-400">
+                      You have{" "}
+                      <strong className="text-amber-200">
+                        {currentCreditBalance.toLocaleString()} cr
+                      </strong>{" "}
+                      left — 1 complete HD Short needs ~400 credits. Top up below to unlock AI Video Studio immediately.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={checkingSub}
+                  onClick={handleRefreshSubStatus}
+                  title="Refresh credit balance"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition hover:bg-white/[0.09] disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${checkingSub ? "animate-spin" : ""}`}
+                  />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              <div className="mt-3 space-y-1">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-rose-500 via-amber-400 to-amber-300 transition-all duration-500"
+                    style={{ width: `${creditsProgressPct}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 text-[10px] text-zinc-400">
+                  <span className="truncate">
+                    Your created videos stay safe in the Videos tab.
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab("videos")}
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] font-semibold text-zinc-200 transition hover:bg-white/[0.1]"
+                      >
+                        <Film className="h-3 w-3 text-amber-300" />
+                        <span>My Videos</span>
+                      </button>
+                    )}
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(
+                        `Main apne 3D AI Reels Social Studio se bana raha hoon! Sirf ₹99 mein 3 HD Shorts trial + mere link se join karne par hum dono ko +300 FREE credits milenge:\n${
+                          typeof window !== "undefined"
+                            ? window.location.origin
+                            : "https://studio.rivaanshprep.com"
+                        }/login?ref=${encodeURIComponent(user.username)}`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-200 transition hover:bg-emerald-500/25"
+                    >
+                      <Sparkles className="h-3 w-3 shrink-0" />
+                      <span>+300 Free</span>
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-semibold text-zinc-300">
+                Top up Studio Credits to unlock AI Video Studio
+              </span>
+              <button
+                type="button"
+                disabled={checkingSub}
+                onClick={handleRefreshSubStatus}
+                title="Refresh credit balance"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${checkingSub ? "animate-spin" : ""}`}
+                />
+                <span>Refresh</span>
+              </button>
+            </div>
+          )}
           <BuyCreditsModal
             inline
             user={user}
@@ -3412,20 +3516,20 @@ export function ChatsPanel({
 
           {!isAdmin &&
             user &&
-            (user.creditBalance ?? 0) < (isAnalyzeTab ? 100 : 1000) && (
+            (user.creditBalance ?? 0) < (isAnalyzeTab ? 100 : 800) && (
               <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <Zap className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                   <span className="truncate">
                     Low Credits:{" "}
                     <strong>{(user.creditBalance ?? 0).toLocaleString()} cr</strong>{" "}
-                    left
+                    left (~1 video)
                   </span>
                 </span>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <a
                     href={`https://wa.me/?text=${encodeURIComponent(
-                      `Main apne 3D AI Reels Social Studio se bana raha hoon! Sirf ₹99 mein 1st Reel trial + mere link se join karne par hum dono ko +300 FREE credits milenge:\n${
+                      `Main apne 3D AI Reels Social Studio se bana raha hoon! Sirf ₹99 mein 3 HD Shorts trial + mere link se join karne par hum dono ko +300 FREE credits milenge:\n${
                         typeof window !== "undefined" ? window.location.origin : "https://studio.rivaanshprep.com"
                       }/login?ref=${encodeURIComponent(user.username)}`
                     )}`}
@@ -3439,7 +3543,7 @@ export function ChatsPanel({
                     <button
                       type="button"
                       onClick={onOpenBuyCredits}
-                      className="whitespace-nowrap rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-indigo-500"
+                      className="whitespace-nowrap rounded-lg bg-gradient-to-r from-amber-400 to-amber-300 px-2.5 py-1 text-[10px] font-bold text-[#090B12] hover:brightness-105"
                     >
                       Top Up
                     </button>
