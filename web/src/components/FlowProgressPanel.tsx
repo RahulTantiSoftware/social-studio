@@ -18,12 +18,14 @@ import {
 } from "@/lib/api";
 import {
   AlertCircle,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
+  Clapperboard,
   CloudUpload,
   Copy,
   Download,
@@ -50,6 +52,10 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import {
+  FlowDirectorModal,
+  SMART_SHOT_CAMERA_ANGLES,
+} from "./FlowDirectorModal";
 
 type PartFilter = "all" | "done" | "pending" | "narrator" | "dialogue";
 type SheetGalleryTab = "characters" | "environments" | "qa" | "frames" | "thumbnails" | "shorts";
@@ -759,6 +765,8 @@ export function FlowProgressPanel({
   const [shortsCount, setShortsCount] = useState<2 | 3 | 4>(4);
   const [shortsScriptFirst, setShortsScriptFirst] = useState(true);
   const [shortsCustomFocus, setShortsCustomFocus] = useState("");
+  const [directorModalOpen, setDirectorModalOpen] = useState(false);
+  const [partCameraChoice, setPartCameraChoice] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (openThumbModalSignal > 0 && !isMotion) {
@@ -1117,7 +1125,51 @@ export function FlowProgressPanel({
     return { primary: workerUrl, fallback: "" };
   };
 
-  if (!merged) return null;
+  if (!merged) {
+    // On a brand-new or empty Google Flow chat, render a sleek OpenArt-style Director Studio quick-launch bar!
+    if (isMotion || (!onQuickPrompt && !onSendPrompt)) return null;
+    return (
+      <>
+        <div className="shrink-0 overflow-hidden rounded-2xl border border-amber-400/35 bg-gradient-to-r from-zinc-950 via-amber-950/20 to-zinc-950 px-3 py-2 shadow-lg shadow-amber-950/15">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/15 text-amber-300">
+                <Clapperboard className="h-3.5 w-3.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-[11px] font-bold text-white">
+                    Google Flow Director Studio
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[8px] font-bold text-emerald-200">
+                    GPU 0 • v4
+                  </span>
+                </div>
+                <p className="truncate text-[9px] text-zinc-400">
+                  2-Tier Cast (CH00+5-Angle) • Empty Rooms • Camera Angles • Safe Grid QC • V2 Cutaways
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDirectorModalOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 px-3 py-1.5 text-[10px] font-bold text-zinc-950 shadow-sm transition hover:brightness-110"
+            >
+              <Sparkles className="h-3 w-3 shrink-0" />
+              <span>Director Studio (0 cr Images)</span>
+            </button>
+          </div>
+        </div>
+        <FlowDirectorModal
+          open={directorModalOpen}
+          onClose={() => setDirectorModalOpen(false)}
+          canSendNow={canSendNow}
+          onQuickPrompt={onQuickPrompt}
+          onSendPrompt={onSendPrompt}
+        />
+      </>
+    );
+  }
 
   const charItems: LightboxImageItem[] = merged.characters
     .filter((ch) => Boolean(ch.imageRelPath || ch.driveFileId))
@@ -1458,6 +1510,17 @@ export function FlowProgressPanel({
             </span>
           </button>
 
+          {!isMotion && (onQuickPrompt || onSendPrompt) && (
+            <button
+              type="button"
+              onClick={() => setDirectorModalOpen(true)}
+              title="OpenArt-Grade Google Flow Director Studio (Generate All FREE Images, 5-Angle Sheets, Camera Angles, Color Grade & GPU 0 Multi-Track Master)"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/55 bg-gradient-to-r from-amber-500/20 to-yellow-500/20 px-2 py-1 text-[10px] font-bold text-amber-100 transition hover:brightness-110"
+            >
+              <Clapperboard className="h-3 w-3 shrink-0 text-amber-300" />
+              <span>Director</span>
+            </button>
+          )}
           {!isMotion && (onQuickPrompt || onSendPrompt) && (
             <button
               type="button"
@@ -2520,6 +2583,24 @@ export function FlowProgressPanel({
                                       {isDialogue ? part.speakerName : "Narrator"}
                                     </span>
                                   </span>
+                                  {part.shotType && (
+                                    <span
+                                      className={`whitespace-nowrap rounded px-1.5 py-0.2 text-[9px] font-bold ${
+                                        part.shotType === "AR"
+                                          ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/35"
+                                          : part.shotType === "BR"
+                                          ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/35"
+                                          : "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/35"
+                                      }`}
+                                    >
+                                      {part.shotType}
+                                    </span>
+                                  )}
+                                  {part.cameraAngle && (
+                                    <span className="hidden whitespace-nowrap rounded bg-zinc-800/90 px-1.5 py-0.2 text-[9px] font-medium text-zinc-300 sm:inline">
+                                      {part.cameraAngle}
+                                    </span>
+                                  )}
                                   {part.tag && (
                                     <span className="whitespace-nowrap rounded bg-zinc-800 px-1 py-0.2 text-[9px] font-medium text-cyan-300">
                                       {part.tag}
@@ -2669,6 +2750,8 @@ export function FlowProgressPanel({
                                     {part.cameraAngle ? (
                                       <span className="truncate text-zinc-400">
                                         Cam: {part.cameraAngle}
+                                        {part.cameraMove ? ` • ${part.cameraMove}` : ""}
+                                        {part.eyeline ? ` • ${part.eyeline}` : ""}
                                       </span>
                                     ) : null}
                                   </div>
@@ -2681,25 +2764,88 @@ export function FlowProgressPanel({
                                             ? `For Motion Studio project "${merged.titleHi}" (${merged.storySlug || "active workspace"}): ${
                                                 part.status === "done" ? "Re-render visuals for" : "Render"
                                               } ${part.label} (${part.partKey}, ${part.timeRange}): "${part.spokenHindi}". Reuse locked style sheets & existing audio/voice_dry_reusable.m4a + timings.json (0 ElevenLabs credits), save updated QA contact sheet in qa/, and update production_manifest.json.`
-                                            : `For current 16:9 story "${merged.titleHi}" (${merged.storySlug || "active workspace"}): ${
-                                                part.status === "done" ? "Regenerate" : "Generate"
-                                              } ${part.label} (${part.partKey}, ${part.timeRange}, [${part.type}]): "${part.spokenHindi}". Reuse locked Character/Environment sheets & smooth continuity from previous part's last frame, keep ${
-                                                isDialogue
-                                                  ? "native Flow character dialogue/SFX AS-IS + ducked BGM"
-                                                  : "ElevenLabs Female Narrator voiceover + ducked BGM"
-                                              }, run 4-frame QA, and update production_manifest.json.`,
-                                          `Loaded ${part.label} prompt — review or tap Send!`
+                                            : `[SURGICAL 1-SHOT RETAKE — 0 WASTED CREDITS] For "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY ${part.label} (${part.partKey}, ${part.timeRange}, [${part.type}]): "${part.spokenHindi}". Call preflight-batch {count: 1} ONLY for this single clip (keep ALL other clips/, audio/, and subtitles/ 100% untouched!). Enforce 5-Part Zero-Glitch Lock (anchored to @CH## + @LOC## + @s${String(part.sceneNumber).padStart(2, "0")}_master_ref01, max 1 primary motion, explicit Speaker Lip-Sync Isolation + verbatim voice_timbre_lock), audit with studio-multitrack-edit qa, and re-export master in <10s on GPU 0 (h264_nvenc)!`,
+                                          `Loaded Surgical 1-Shot Retake for ${part.label} — tap Send!`
                                         )
                                       }
                                       className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-500/25"
                                     >
                                       <Sparkles className="h-2.5 w-2.5" />
                                       <span>
-                                        {part.status === "done" ? `Re-do ${part.label}` : `Render ${part.label}`}
+                                        {part.status === "done" ? `Surgical Retake ${part.label}` : `Render ${part.label}`}
                                       </span>
                                     </button>
                                   )}
                                 </div>
+
+                                {/* OpenArt Smart-Shot Camera Angle Re-Frame & Track-V2 Cutaway Controls (Flow Only) */}
+                                {!isMotion && onQuickPrompt && (
+                                  <div className="space-y-1.5 rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                                        <Camera className="h-3 w-3 shrink-0" />
+                                        <span>Smart-Shot Camera Angle &amp; V2 Cutaway</span>
+                                      </span>
+                                      <span className="text-[9px] text-zinc-500">
+                                        180° Eyeline Locked
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap gap-1">
+                                      {SMART_SHOT_CAMERA_ANGLES.map((cam) => {
+                                        const picked = (partCameraChoice[part.partKey] || part.cameraAngle || "WIDE") === cam.id;
+                                        return (
+                                          <button
+                                            key={cam.id}
+                                            type="button"
+                                            onClick={() =>
+                                              setPartCameraChoice((prev) => ({
+                                                ...prev,
+                                                [part.partKey]: cam.id,
+                                              }))
+                                            }
+                                            className={`whitespace-nowrap rounded-lg border px-1.5 py-0.5 text-[9px] font-semibold transition ${
+                                              picked
+                                                ? "border-amber-400/70 bg-amber-500/20 text-amber-100"
+                                                : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                                            }`}
+                                          >
+                                            {cam.label}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const selId = partCameraChoice[part.partKey] || part.cameraAngle || "MCU";
+                                          const camObj = SMART_SHOT_CAMERA_ANGLES.find((c) => c.id === selId) || SMART_SHOT_CAMERA_ANGLES[0];
+                                          onQuickPrompt(
+                                            `[SMART-SHOT RE-FRAME — 0 VIDEO CREDITS] For "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Regenerate ONLY the Start Frame image for ${part.label} (${part.partKey}) using FREE Nano Banana 3 (x1) with Camera Angle: **${camObj.label} (${camObj.id})**, Shot Type: **_${camObj.shotType}**, Camera Move: **${camObj.move}**, Eyeline: **${camObj.eyeline}** (strictly anchored to @CH## 5-angle sheet + @LOC## + @s${String(part.sceneNumber).padStart(2, "0")}_master_ref01). Move the old frame to qa/rejected/, run studio-qc-grid check into qa/, update production_manifest.json, and STOP for my preview!`,
+                                            `Loaded ${camObj.label} Re-Frame prompt (0 cr) for ${part.label}!`
+                                          );
+                                        }}
+                                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/45 bg-amber-500/15 px-2 py-1 text-[9px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                                      >
+                                        <Camera className="h-2.5 w-2.5 shrink-0" />
+                                        <span>Re-Frame Start Image (0 cr)</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onQuickPrompt(
+                                            `[ADD TRACK-V2 WORD-SYNCED CUTAWAY — GPU 0] For "${merged.titleHi}" (${merged.storySlug || "active workspace"}): Keep ${part.label} (${part.partKey}, "${part.spokenHindi}") Track V1+A1 audio 100% UNBROKEN, and add a word-synced Track-V2 cutaway overlay ABOVE V1 in build/edit_timeline.json (using a FREE Nano Banana 3 Ken-Burns _BR/_MG graphic or Flow _BR clip) on the key spoken words, then re-render cleanly via studio-multitrack-edit render on GPU 0 (h264_nvenc). Cutaway visual needed: `,
+                                            `Loaded Track-V2 Cutaway prompt for ${part.label} — describe cutaway & tap Send!`
+                                          )
+                                        }
+                                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 text-[9px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                                      >
+                                        <Layers className="h-2.5 w-2.5 shrink-0" />
+                                        <span>Add V2 Word Cutaway</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
@@ -3927,6 +4073,20 @@ export function FlowProgressPanel({
             </div>
           </div>
         </div>
+      )}
+
+      {/* OpenArt-Style Google Flow Director Studio Modal */}
+      {!isMotion && (
+        <FlowDirectorModal
+          open={directorModalOpen}
+          onClose={() => setDirectorModalOpen(false)}
+          titleHi={merged.titleHi}
+          storySlug={merged.storySlug}
+          defaultFormat={merged.format}
+          canSendNow={canSendNow}
+          onQuickPrompt={onQuickPrompt}
+          onSendPrompt={onSendPrompt}
+        />
       )}
     </div>
   );

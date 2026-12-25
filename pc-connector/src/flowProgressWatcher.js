@@ -615,6 +615,7 @@ export function buildFlowProgressSnapshot(
         faceHairLock: String(c.face_and_hair_lock || c.face_lock || ""),
         wardrobeLock: String(c.wardrobe_verbatim_lock || c.wardrobe || ""),
         voiceProfile: String(c.voice_profile_flow || ""),
+        voiceTimbreLock: String(c.voice_timbre_lock || c.voice_profile_flow || ""),
         forbiddenDrift: Array.isArray(c.forbidden_drift) ? c.forbidden_drift.map(String) : [],
         refPath,
         imageRelPath,
@@ -945,10 +946,19 @@ export function buildFlowProgressSnapshot(
         nums.sceneNumber === 0
           ? `hook_p${String(nums.partNumber).padStart(2, "0")}_start`
           : `s${String(nums.sceneNumber).padStart(2, "0")}_p${String(nums.partNumber).padStart(2, "0")}_start`;
-      const sfInfo = resolveIndexedFile(p?.start_frame || "", sfPrefix, ingredientsIdx);
+      let sfInfo = resolveIndexedFile(p?.start_frame || "", sfPrefix, ingredientsIdx);
+      if (!sfInfo && nums.sceneNumber > 0) {
+        const sPad2 = String(nums.sceneNumber).padStart(2, "0");
+        const pPad2 = String(nums.partNumber).padStart(2, "0");
+        const shotAltRe = new RegExp(`^(?:s${sPad2}_p${pPad2}_(?:ar|br|mg)|ep\\d+_sc${sPad2}_sh${pPad2}_(?:ar|br|mg))`, "i");
+        sfInfo = ingredientsIdx.entries.find((e) => /\.(jpg|jpeg|png|webp)$/i.test(e.name) && shotAltRe.test(e.name)) || null;
+      }
       const startFrameRelPath = sfInfo ? toRelNoStat(sfInfo.absPath) : "";
       const startFrameMtimeMs = sfInfo ? sfInfo.mtimeMs : null;
       const startFrameDone = Boolean(startFrameRelPath || partStatus === "done");
+      const rawShotHint = `${p?.shot_type || ""} ${partKey || ""} ${sfInfo?.name || ""}`;
+      const shotMatch = rawShotHint.match(/(?:^|[_\s\[-])(AR|BR|MG)(?:$|[_\s\]-])/i);
+      const shotType = shotMatch ? shotMatch[1].toUpperCase() : "";
       const flowClipDone = Boolean(
         partStatus === "done" ||
           (p?.flow_clip && resolveIndexedFile(p.flow_clip, "", clipsIdx))
@@ -999,7 +1009,10 @@ export function buildFlowProgressSnapshot(
         ),
         status: partStatus,
         activeStage,
+        shotType,
         cameraAngle: String(p?.camera_angle || p?.camera_shot || ""),
+        cameraMove: String(p?.camera_move || ""),
+        eyeline: String(p?.eyeline || ""),
         continuityMethod: String(p?.continuity_method || ""),
         flowDurationSec: Number(p?.flow_duration_sec || 0) || null,
         narratorDurationSec: Number(p?.narrator_duration_sec || 0) || null,

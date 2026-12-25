@@ -403,7 +403,10 @@ export interface FlowProgressPartDto {
   spokenHindi: string;
   status: FlowProgressStatus;
   activeStage?: string;
+  shotType?: "AR" | "BR" | "MG" | string;
   cameraAngle?: string;
+  cameraMove?: string;
+  eyeline?: string;
   continuityMethod?: string;
   flowDurationSec?: number | null;
   narratorDurationSec?: number | null;
@@ -440,6 +443,7 @@ export interface FlowProgressCharacterDto {
   faceHairLock?: string;
   wardrobeLock: string;
   voiceProfile: string;
+  voiceTimbreLock?: string;
   forbiddenDrift?: string[];
   refPath: string;
   imageRelPath?: string;
