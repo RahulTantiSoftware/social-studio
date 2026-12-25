@@ -102,3 +102,10 @@ When a continuous 8s dialogue or narration beat needs **multiple different visua
   ```bash
   studio-multitrack-edit render --edl build/edit_timeline.json --out final/<Master>.mp4
   ```
+
+## 11. OpenArt-Grade Continuity & Finishing Locks (Audio-First, Eyeline, Color Unity & Surgical Retakes)
+1. **Audio-First Timing Lock (Narrator / Hybrid Videos):** For narrator-driven videos, generate + `studio-pause-cut` ElevenLabs voiceover & `audio/timings.json` BEFORE launching paid Stage 4 video batches so every 8s clip and Track-V2 cutaway duration matches exact spoken words (zero sluggish tail padding or clipped speech!).
+2. **180-Degree Eyeline & Camera Blocking Matrix:** Lock `camera_shot` (`WIDE`, `MCU`, `OTS_LEFT`, `OTS_RIGHT`, `CU_PROP`, `MG_CARD`), `camera_move` (`LOCKED`, `PUSH_IN_3PCT`, `PAN_SLOW`), and `eyeline` (`LOOK_RIGHT` vs `LOOK_LEFT`) for every shot in `production_manifest.json` BEFORE Stage 2 images — prevents 180-degree axis flips and repetitive framing!
+3. **Persistent Per-Character Voice Timbre Lock (`bible.json`):** Lock a verbatim `voice_timbre_lock` (e.g., `"warm 26yo Indian female voice, crisp conversational Hinglish, calm confident pitch"`) for every speaking character in `bible.json` and repeat it verbatim in every `_AR` Flow video prompt (or assign dedicated per-character ElevenLabs Voice IDs for dubbed dialogue) so character voices never shift across clips or episodes!
+4. **Unified Scene Color-Grade & Subtle Grain Pass:** Pass `"color_grade": "warm_cinema" | "neutral_clean" | "cool_editorial" | "dark_dramatic"` (and optional `"film_grain": 0.25`) in `build/edit_timeline.json` for `studio-multitrack-edit render` so multi-wave Flow clips, Ken-Burns PNGs, and `_MG` cards share identical contrast, white balance, and cinema texture on GPU 0!
+5. **Surgical Single-Shot Retake (`0` Wasted Credits):** When the creator asks to fix 1 specific shot (`s02_p04`), NEVER re-run the whole scene or re-generate audio — regenerate ONLY that 1 shot (`preflight-batch {count: 1}`), keep all other `clips/`, `audio/`, and `subtitles/` untouched, update `edit_timeline.json`, and re-export the master in `<10s` on GPU 0!

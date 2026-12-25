@@ -31,6 +31,27 @@ from pathlib import Path
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
+COLOR_GRADE_FILTERS = {
+    "none": "",
+    "neutral_clean": "eq=contrast=1.03:saturation=1.04:gamma=1.0",
+    "warm_cinema": "eq=contrast=1.05:saturation=1.06:gamma=0.99,colorbalance=rs=0.025:gs=0.008:bs=-0.025:rm=0.015:bm=-0.015",
+    "cool_editorial": "eq=contrast=1.06:saturation=1.02:gamma=0.99,colorbalance=rs=-0.02:gs=0.005:bs=0.03:bm=0.015",
+    "dark_dramatic": "eq=contrast=1.10:brightness=-0.03:saturation=0.94:gamma=0.96,colorbalance=rs=-0.01:bs=0.02",
+}
+
+
+def build_grade_and_grain_chain(edl: dict) -> str:
+    parts = []
+    grade_name = str(edl.get("color_grade", "none") or "none").strip().lower()
+    gf = COLOR_GRADE_FILTERS.get(grade_name, "")
+    if gf:
+        parts.append(gf)
+    raw_grain = float(edl.get("film_grain", 0.0) or 0.0)
+    if raw_grain > 0.01:
+        strength = max(2, min(14, int(round(raw_grain * 12))))
+        parts.append(f"noise=alls={strength}:allf=t+u")
+    return ",".join(parts)
+
 
 def run_cmd(cmd, *, capture=True, check=True):
     env = dict(os.environ)
@@ -369,9 +390,13 @@ def cmd_render(args):
 
         total_dur = probe_media(v1_video)["duration"]
 
-        # 2. Composite Track V2 Word-Synced Cutaways ABOVE Track V1 (keeping V1/A1 100% unbroken!)
+        # 2. Composite Track V2 Word-Synced Cutaways ABOVE Track V1 + Optional Unified Color Grade & Subtle Grain + Subtitles
         v2_list = edl.get("v2_overlays") or []
+        grade_chain = build_grade_and_grain_chain(edl)
+        sub_ass = edl.get("subtitles_ass")
+        has_ass = bool(sub_ass and Path(sub_ass).exists())
         comp_video = v1_video
+
         if v2_list:
             ov_inputs = ["-i", str(v1_video)]
             fc = []
@@ -386,9 +411,11 @@ def cmd_render(args):
                 fc.append(f"[{cur_v}][{ov_lbl}]overlay=0:0:enable='between(t,{st:.4f},{en:.4f})':eof_action=pass[{out_lbl}]")
                 cur_v = out_lbl
 
-            # Optional single-line cut-to-cut Hinglish .ass subtitle burn-in on final composited video
-            sub_ass = edl.get("subtitles_ass")
-            if sub_ass and Path(sub_ass).exists():
+            if grade_chain:
+                fc.append(f"[{cur_v}]{grade_chain}[vgraded]")
+                cur_v = "vgraded"
+
+            if has_ass:
                 esc_ass = str(Path(sub_ass)).replace("\\", "/").replace(":", "\\:")
                 fc.append(f"[{cur_v}]ass='{esc_ass}'[vsub]")
                 cur_v = "vsub"
@@ -404,11 +431,19 @@ def cmd_render(args):
                     "-an", str(comp_video),
                 ]
             )
-            print(f"[studio-multitrack-edit] Composited {len(v2_list)} Track-V2 word-synced cutaway(s) above V1 on {encoder_name}")
-        elif edl.get("subtitles_ass") and Path(edl["subtitles_ass"]).exists():
-            esc_ass = str(Path(edl["subtitles_ass"])).replace("\\", "/").replace(":", "\\:")
-            comp_video = tmp / "v1_subbed.mp4"
-            run_cmd(["ffmpeg", "-y", "-v", "error", "-i", str(v1_video), "-vf", f"ass='{esc_ass}'", *enc_args, "-an", str(comp_video)])
+            print(
+                f"[studio-multitrack-edit] Composited {len(v2_list)} Track-V2 word-synced cutaway(s) above V1 "
+                f"(grade={edl.get('color_grade','none')}, grain={edl.get('film_grain',0)}) on {encoder_name}"
+            )
+        elif grade_chain or has_ass:
+            vf_parts = []
+            if grade_chain:
+                vf_parts.append(grade_chain)
+            if has_ass:
+                esc_ass = str(Path(sub_ass)).replace("\\", "/").replace(":", "\\:")
+                vf_parts.append(f"ass='{esc_ass}'")
+            comp_video = tmp / "v1_graded_subbed.mp4"
+            run_cmd(["ffmpeg", "-y", "-v", "error", "-i", str(v1_video), "-vf", ",".join(vf_parts), *enc_args, "-an", str(comp_video)])
 
         # 3. Mix Continuous Scene BGM Bed + Word-Synced SFX Cues + Master Audio (-16..-14 LUFS, <= -1.0 dB peak)
         bgm_list = edl.get("bgm_tracks") or []
