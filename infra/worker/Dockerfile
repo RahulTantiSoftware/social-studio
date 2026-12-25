@@ -58,12 +58,13 @@ RUN pip install --no-cache-dir --upgrade pip \
        yt-dlp \
        auto-editor
 
-# Install Social Studio production CLI utilities (pause-cut, safe-area grid QC, cut-to-cut SRT, dynamic audio)
+# Install Social Studio production CLI utilities (pause-cut, safe-area grid QC, cut-to-cut SRT, dynamic audio, multi-track GPU editor)
 COPY pc-connector/tools/studio_pause_cut.py /usr/local/bin/studio-pause-cut
 COPY pc-connector/tools/studio_qc_grid.py /usr/local/bin/studio-qc-grid
 COPY pc-connector/tools/studio_srt_gen.py /usr/local/bin/studio-srt-gen
 COPY pc-connector/tools/studio_audio_fetch.py /usr/local/bin/studio-audio-fetch
-RUN chmod 0755 /usr/local/bin/studio-pause-cut /usr/local/bin/studio-qc-grid /usr/local/bin/studio-srt-gen /usr/local/bin/studio-audio-fetch
+COPY pc-connector/tools/studio_multitrack_edit.py /usr/local/bin/studio-multitrack-edit
+RUN chmod 0755 /usr/local/bin/studio-pause-cut /usr/local/bin/studio-qc-grid /usr/local/bin/studio-srt-gen /usr/local/bin/studio-audio-fetch /usr/local/bin/studio-multitrack-edit
 
 # Non-root user for strict OS-level sandbox isolation
 RUN useradd -m -s /bin/bash -u 1001 studio \

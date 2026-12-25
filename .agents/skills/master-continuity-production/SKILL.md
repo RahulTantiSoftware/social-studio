@@ -78,3 +78,27 @@ studio-srt-gen --timings audio/timings.json --out srt/<Slug>_Hinglish_Single_Lin
 ## 8. NVIDIA GPU 0 (`h264_nvenc`) Hardware Video Editing Lock
 - `social-studio-worker` exposes **GPU 0 (`NVIDIA GeForce RTX 3050 6GB`)** directly to FFmpeg!
 - ALWAYS use **`-c:v h264_nvenc -gpu 0 -preset p5 -rc vbr -cq 21 -b:v 0 -pix_fmt yuv420p -movflags +faststart`** for ALL FFmpeg scene assembly, scaling, subtitle burn-in, VFX compositing, and final mastering (5–10× faster than CPU `libx264`!). Fall back to `-c:v libx264 -crf 21` ONLY if `h264_nvenc` fails.
+
+## 9. Zero-Glitch 8-Second Google Flow Video Prompting (5-Part Lock + First/Last-Frame + Cut-on-Angle)
+To completely eliminate mid-clip morphing, teleporting, face drift, and "ghost talking" across 8-second Flow clips:
+1. **100% Image-First (NEVER Text-to-Video for Characters):** Always animate a verified `Nano Banana 3` Start Frame (`@sXX_pYY_start`). For bigger pose transitions (picking up phone, turning, opening laptop), use Google Flow **`Frames to Video` (Start Frame + End Frame)** with TWO verified PNGs so end-of-clip drift drops near `0%`!
+2. **Cut-on-Angle + Max 1 Last-Frame Hop:** NEVER chain 2 identical wide angles back-to-back across 8s seams — alternate angles (`Wide Master` → `OTS` → `Medium Close-Up` → `_BR` Action → `_MG` Card). Hard-reset to a fresh verified Start Frame PNG on every 2nd clip!
+3. **Mandatory 5-Part 8-Second Prompt Structure:**
+   - `[1. IDENTITY & SET LOCK]`: Anchor `@sXX_pYY_start` + `@CH##` + `@LOC##` + `@sXX_master_ref01`.
+   - `[2. SINGLE-ACTION 3-BEAT TIMELINE]`: Max **1 primary physical motion** across `0–2.5s` / `2.5–5.5s` / `5.5–8.0s` (never cram 3–4 actions into 8s!).
+   - `[3. SPEAKER LIP-SYNC ISOLATION]`: Explicitly state `ONLY @CH01 speaks with synchronized lip movement: "<14–18 words>". @CH02 stays strictly silent with mouth closed and subtle listening nods.`
+   - `[4. CAMERA & LIGHTING LOCK]`: `Single unbroken 8-second continuous take, locked tripod or ultra-slow 3% push-in, constant lighting.`
+   - `[5. HARD ANTI-GLITCH LOCK]`: `STRICTLY NO mid-clip camera cuts, NO fades, NO teleporting, NO face/hand morphing, NO extra fingers, NO outfit/color shift, NO floating/swapping props, NO sudden zoom snaps, NO on-screen text or watermarks.`
+4. **Automated 3-Gate Clip QA Before Editing:** Run `studio-multitrack-edit qa clips/ --json-out qa/clips_qa_report.json` to catch non-1080p clips, mid-clip jump-cuts (`gt(scene,0.35)`), and frozen frames (`freezedetect`) automatically!
+
+## 10. Premiere-Style Multi-Track Word-Synced V2 Cutaway Editing (`studio-multitrack-edit`)
+When a continuous 8s dialogue or narration beat needs **multiple different visuals synced to specific spoken words** (just like a human editor placing B-Roll / Motion Graphics on Track V2 ABOVE the main speaking clip in Premiere Pro / DaVinci Resolve!):
+- **Track V1 + A1 (Unbroken Master Track):** Main `_AR` speaking clip(s) OR continuous `studio-pause-cut` ElevenLabs voiceover plays **100% unbroken** (with `15ms` audio `acrossfade` between consecutive V1 clips — zero clicks/audio greeching!).
+- **Track V2 (Word-Synced Cutaways ABOVE V1!):** Write `build/edit_timeline.json` mapping exact spoken word timestamps (`audio/timings.json`) to V2 cutaway overlays:
+  - Google Flow `_BR` B-Roll / reaction `.mp4` clips,
+  - HyperFrames + GSAP or Flow `_MG` Motion Graphic cards,
+  - OR **FREE `Nano Banana 3` `.png`/`.jpg` cutaways** with smooth Ken Burns zoom (`"mode": "kenburns", "zoom": 1.08`, `0` extra video credits!).
+- Run ONE command to composite V1 + V2 + continuous per-scene mood BGM + word-synced SFX + single-line `.ass` subtitles + `-15 LUFS` broadcast loudness on **NVIDIA GPU 0 (`h264_nvenc`)**:
+  ```bash
+  studio-multitrack-edit render --edl build/edit_timeline.json --out final/<Master>.mp4
+  ```
