@@ -158,9 +158,9 @@ public class PromptSafetyService {
         }
         return reuseRule
                 + "8. STUDIO CREDIT BUDGET CHECK: This creator currently has " + remainingCredits
-                + " Studio Credits remaining for ElevenLabs voiceover (1 credit = 1 ElevenLabs character; visual re-edits with the same voice are FREE). "
-                + "BEFORE calling ElevenLabs TTS for Scene 1 of a NEW voiceover, count total Devanagari voiceover characters across ALL scenes. "
-                + "If total characters exceed " + remainingCredits
+                + " Studio Credits remaining (Motion Studio costs 100 cr new-video AI/render base + ~0.5 cr/char ElevenLabs v4 voiceover ≈ ~400 cr per 1-min HD Short; visual re-edits with reused voice are FREE 0 cr). "
+                + "BEFORE calling ElevenLabs TTS for Scene 1 of a NEW voiceover, estimate total cost (~100 + 0.5 * total Devanagari characters). "
+                + "If estimated credits exceed " + remainingCredits
                 + ", DO NOT generate partial scene audio — stop immediately and politely tell the creator how many credits are needed vs remaining so they can top up without wasting partial clips.\n";
     }
 

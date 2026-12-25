@@ -63,27 +63,40 @@ public class CreditSystemMigrationRunner implements ApplicationRunner {
 
     private void seedDefaultPacks() {
         if (creditPackRepository.count() > 0) {
-            // Ensure ₹99 1st-Reel Trial Pack exists on already-seeded production DBs too
+            // Ensure ₹99 3-Video Trial Pack exists on already-seeded production DBs too
             if (creditPackRepository.findByCodeIgnoreCase("TRIAL_1200").isEmpty()) {
                 creditPackRepository.save(buildPack(
-                        "TRIAL_1200", "1st Reel Trial", "1 complete 1-min HD Reel • Free visual re-edits",
-                        1200L, 99, 79, "Try 1st Reel", false, 0
+                        "TRIAL_1200", "3-Video Trial", "3 complete HD Shorts • Free visual re-edits",
+                        1200L, 99, 79, "3 Shorts Trial", false, 0
                 ));
-                log.info("Added ₹99 1st Reel Trial Pack (TRIAL_1200 • 1,200 credits)");
+                log.info("Added ₹99 3-Video Trial Pack (TRIAL_1200 • 1,200 credits)");
             }
-            // Keep default taglines aligned with ElevenLabs-only 1:1 billing (0 visual-edit fee)
+            // Keep default taglines aligned with ~400 cr/Short (100 cr Motion base + ElevenLabs v4 TTS, 0 cr visual re-edits)
             Map<String, String> upgradedTaglines = Map.of(
-                    "STARTER_5K", "~4–5 Shorts (1-min) • Free visual re-edits",
-                    "CREATOR_11K", "~10 Shorts (1-min) • Free visual re-edits",
-                    "PRO_24K", "~22–23 Shorts • Free visual re-edits",
-                    "STUDIO_55K", "~52 Shorts • Free visual re-edits"
+                    "TRIAL_1200", "3 complete HD Shorts • Free visual re-edits",
+                    "STARTER_5K", "~12 HD Shorts • Free visual re-edits",
+                    "CREATOR_11K", "~27 HD Shorts (1 Month Daily!) • Free visual re-edits",
+                    "PRO_24K", "~60 HD Shorts • Free visual re-edits",
+                    "STUDIO_55K", "~135 HD Shorts • Free visual re-edits"
             );
             List<CreditPack> existing = creditPackRepository.findAll();
             boolean dirty = false;
             for (CreditPack p : existing) {
                 String oldTag = p.getTagline() != null ? p.getTagline() : "";
-                if (oldTag.startsWith("~3 Shorts") || oldTag.startsWith("~6–7 Shorts")
-                        || oldTag.startsWith("~14–15 Shorts") || oldTag.startsWith("~33 Shorts")) {
+                if ("TRIAL_1200".equalsIgnoreCase(p.getCode())
+                        && ("1st Reel Trial".equalsIgnoreCase(p.getName()) || oldTag.startsWith("1 complete 1-min HD Reel"))) {
+                    p.setName("3-Video Trial");
+                    p.setTagline(upgradedTaglines.get("TRIAL_1200"));
+                    if ("Try 1st Reel".equalsIgnoreCase(p.getOfferBadge())) {
+                        p.setOfferBadge("3 Shorts Trial");
+                    }
+                    dirty = true;
+                    continue;
+                }
+                if (oldTag.startsWith("~3 Shorts") || oldTag.startsWith("~4–5 Shorts")
+                        || oldTag.startsWith("~6–7 Shorts") || oldTag.startsWith("~10 Shorts")
+                        || oldTag.startsWith("~14–15 Shorts") || oldTag.startsWith("~22–23 Shorts")
+                        || oldTag.startsWith("~33 Shorts") || oldTag.startsWith("~52 Shorts")) {
                     String nextTag = upgradedTaglines.get(p.getCode());
                     if (nextTag != null) {
                         p.setTagline(nextTag);
@@ -98,15 +111,15 @@ public class CreditSystemMigrationRunner implements ApplicationRunner {
         }
 
         List<CreditPack> defaults = List.of(
-                buildPack("TRIAL_1200", "1st Reel Trial", "1 complete 1-min HD Reel • Free visual re-edits",
-                        1200L, 99, 79, "Try 1st Reel", false, 0),
-                buildPack("STARTER_5K", "Starter Pack", "~4–5 Shorts (1-min) • Free visual re-edits",
+                buildPack("TRIAL_1200", "3-Video Trial", "3 complete HD Shorts • Free visual re-edits",
+                        1200L, 99, 79, "3 Shorts Trial", false, 0),
+                buildPack("STARTER_5K", "Starter Pack", "~12 HD Shorts • Free visual re-edits",
                         5000L, 449, 299, "Launch Offer • 33% OFF", false, 1),
-                buildPack("CREATOR_11K", "Creator Pack", "~10 Shorts (1-min) • Free visual re-edits",
+                buildPack("CREATOR_11K", "Creator Pack", "~27 HD Shorts (1 Month Daily!) • Free visual re-edits",
                         11000L, 899, 599, "Most Popular • 33% OFF", true, 2),
-                buildPack("PRO_24K", "Pro Pack", "~22–23 Shorts • Free visual re-edits",
+                buildPack("PRO_24K", "Pro Pack", "~60 HD Shorts • Free visual re-edits",
                         24000L, 1799, 1199, "Save 33%", false, 3),
-                buildPack("STUDIO_55K", "Studio Bulk", "~52 Shorts • Free visual re-edits",
+                buildPack("STUDIO_55K", "Studio Bulk", "~135 HD Shorts • Free visual re-edits",
                         55000L, 3799, 2499, "Best Value • 34% OFF", false, 4)
         );
         creditPackRepository.saveAll(defaults);

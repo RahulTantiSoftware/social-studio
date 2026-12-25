@@ -195,6 +195,31 @@ export function applyElevenLabsModelAndEnergy(parsed, activeCfg) {
 const DURATION_TOLERANCE_SEC = 15; // allows ~3m15s max for a 3-min plan without false blocks
 const MAX_BODY_BYTES = 256 * 1024; // 256 KB safety cap against loopback memory abuse
 const BUDGET_TTL_MS = 3 * 60 * 60 * 1000; // 3 hours max sweep TTL
+/**
+ * Per-video Motion Studio AI + Render base charge applied ONCE on the first successful TTS call
+ * of a new Motion Studio video (~100 base + ~300 ElevenLabs v4 TTS = ~400 cr/Short => 3 Shorts in 1,200 cr ₹99 trial).
+ * Visual-only re-edits (0 TTS calls) stay 100% FREE (0 cr), and Google Flow (`flow-*`) skips this base fee.
+ */
+const MOTION_VIDEO_BASE_CREDITS = Math.max(
+  0,
+  Number.parseInt(process.env.MOTION_VIDEO_BASE_CREDITS || "100", 10) || 100
+);
+
+export function calculateMotionTurnCharge({
+  ttsCredits = 0,
+  isFlowConversation = false,
+  baseFeeAlreadyCharged = false,
+  baseFee = MOTION_VIDEO_BASE_CREDITS,
+} = {}) {
+  const safeTts = Math.max(0, Math.floor(Number(ttsCredits) || 0));
+  const safeBase = Math.max(0, Math.floor(Number(baseFee) || 0));
+  const appliedBaseFee = !isFlowConversation && !baseFeeAlreadyCharged && safeTts > 0 ? safeBase : 0;
+  return {
+    ttsCredits: safeTts,
+    appliedBaseFee,
+    totalCredits: safeTts + appliedBaseFee,
+  };
+}
 
 function sweepStaleBudgets() {
   const cutoff = Date.now() - BUDGET_TTL_MS;
@@ -219,11 +244,11 @@ function estimateTextDurationSeconds(text) {
   return Math.max(words / 2.75, chars / 16.0);
 }
 
-function estimateCreditsForPayload(text, modelId) {
+export function estimateCreditsForPayload(text, modelId) {
   const len = String(text || "").trim().length;
   if (len <= 0) return 0;
   const m = String(modelId || "").toLowerCase();
-  if (m.includes("flash") || m.includes("turbo")) {
+  if (m.includes("flash") || m.includes("turbo") || m.startsWith("eleven_v4")) {
     return Math.max(1, Math.ceil(len * 0.5));
   }
   return len;
@@ -301,6 +326,7 @@ export function registerTtsTurnBudget(
     totalChars: 0,
     totalWords: 0,
     calls: 0,
+    baseFeeCharged: false,
     blocked: false,
     blockMessage: null,
     creditBlocked: false,
@@ -821,14 +847,20 @@ export function startTtsProxy({
 
       const estSeconds = estimateTextDurationSeconds(ttsText);
       const estCredits = estimateCreditsForPayload(ttsText, modelId);
+      const isFlowConv = String(budget?.conversationId || "").startsWith("flow-");
+      const pendingBaseFee =
+        budget && !isFlowConv && !budget.baseFeeCharged && estCredits > 0
+          ? MOTION_VIDEO_BASE_CREDITS
+          : 0;
+      const neededForCall = estCredits + pendingBaseFee;
 
       // 1. Pre-call Studio Credit balance gate (HTTP 402 — zero ElevenLabs cost!)
       if (budget && !budget.unlimitedCredits) {
-        if (budget.creditBlocked || budget.remainingCredits < estCredits) {
+        if (budget.creditBlocked || budget.remainingCredits < neededForCall) {
           console.warn(
-            `[tts-proxy] BLOCKED (402 credits) for ${budget.conversationId || turnToken}: remaining=${budget.remainingCredits}, needed=~${estCredits}`
+            `[tts-proxy] BLOCKED (402 credits) for ${budget.conversationId || turnToken}: remaining=${budget.remainingCredits}, needed=~${neededForCall} (tts=${estCredits}, base=${pendingBaseFee})`
           );
-          sendCreditsBlockedResponse(res, budget, estCredits);
+          sendCreditsBlockedResponse(res, budget, neededForCall);
           return;
         }
       }
@@ -861,7 +893,13 @@ export function startTtsProxy({
       if (upstream.ok) {
         const actualSec = measureReturnedAudioSeconds(responseBuf, contentType, effectiveUpstreamPath) || estSeconds;
         const headerCost = Number.parseInt(upstream.headers.get("character-cost") || "", 10);
-        const creditsUsed = Number.isFinite(headerCost) && headerCost > 0 ? headerCost : estCredits;
+        const rawTtsCredits = Number.isFinite(headerCost) && headerCost > 0 ? headerCost : estCredits;
+        const charge = calculateMotionTurnCharge({
+          ttsCredits: rawTtsCredits,
+          isFlowConversation: isFlowConv,
+          baseFeeAlreadyCharged: Boolean(budget?.baseFeeCharged),
+        });
+        const creditsUsed = charge.totalCredits;
 
         let callSeq = 1;
         if (budget) {
@@ -870,6 +908,9 @@ export function startTtsProxy({
           callSeq = budget.calls;
           budget.totalChars += ttsText.length;
           budget.totalWords += ttsText ? ttsText.split(/\s+/).filter(Boolean).length : 0;
+          if (charge.appliedBaseFee > 0) {
+            budget.baseFeeCharged = true;
+          }
           if (!budget.unlimitedCredits) {
             budget.remainingCredits = Math.max(0, budget.remainingCredits - creditsUsed);
           }
@@ -894,9 +935,11 @@ export function startTtsProxy({
         }
 
         if (budget) {
+          const feeDetail =
+            charge.appliedBaseFee > 0 ? ` [tts=${charge.ttsCredits}+base=${charge.appliedBaseFee}]` : "";
           if (budget.maxVideoMinutes > 0) {
             console.log(
-              `[tts-proxy] TTS #${budget.calls} for ${budget.conversationId || turnToken}: +${actualSec.toFixed(1)}s, -${creditsUsed} cr (left=${budget.unlimitedCredits ? "INF" : budget.remainingCredits}, dur=${budget.actualSeconds.toFixed(1)}s/${budget.maxAllowedSeconds}s)`
+              `[tts-proxy] TTS #${budget.calls} for ${budget.conversationId || turnToken}: +${actualSec.toFixed(1)}s, -${creditsUsed} cr${feeDetail} (left=${budget.unlimitedCredits ? "INF" : budget.remainingCredits}, dur=${budget.actualSeconds.toFixed(1)}s/${budget.maxAllowedSeconds}s)`
             );
             if (budget.actualSeconds > budget.maxAllowedSeconds) {
               console.warn(
@@ -907,7 +950,7 @@ export function startTtsProxy({
             }
           } else {
             console.log(
-              `[tts-proxy] TTS #${budget.calls} for ${budget.conversationId || turnToken}: +${actualSec.toFixed(1)}s, -${creditsUsed} cr (left=${budget.unlimitedCredits ? "INF" : budget.remainingCredits})`
+              `[tts-proxy] TTS #${budget.calls} for ${budget.conversationId || turnToken}: +${actualSec.toFixed(1)}s, -${creditsUsed} cr${feeDetail} (left=${budget.unlimitedCredits ? "INF" : budget.remainingCredits})`
             );
           }
         }

@@ -382,9 +382,9 @@ export function BuyCreditsModal({
         {/* Transparent ElevenLabs-style credit rate strip */}
         <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 text-[11px] text-zinc-300">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="inline-flex items-center gap-1 text-indigo-300 font-medium">
+            <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
               <Sparkles className="h-3 w-3" />
-              1 credit = 1 ElevenLabs voiceover char
+              ~400 credits = 1 complete HD Short
             </span>
             <span className="text-zinc-500">•</span>
             <span className="text-emerald-300 font-medium">Visual edits (same voice): FREE</span>
@@ -394,7 +394,7 @@ export function BuyCreditsModal({
           <div className="mt-1 flex items-center gap-1.5 text-[10px] text-zinc-400">
             <InfinityIcon className="h-3 w-3 text-emerald-400" />
             <span>
-              ~1,050 credits = 1 complete 1-min HD Short · Edit visuals unlimited times with same voice for 0 cr · Credits never expire
+              ₹99 (1,200 cr) = 3 complete HD Shorts · Edit visuals unlimited times with same voice for 0 cr · Credits never expire
             </span>
           </div>
         </div>
@@ -465,7 +465,7 @@ export function BuyCreditsModal({
                         </span>
                       ) : pack.code === "TRIAL_1200" ? (
                         <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
-                          Try 1st Reel
+                          3 Shorts Trial
                         </span>
                       ) : pack.popular ? (
                         <span className="rounded-full bg-indigo-500/25 px-2 py-0.5 text-[9px] font-bold text-indigo-200">
@@ -642,7 +642,7 @@ export function BuyCreditsModal({
             </div>
             <a
               href={`https://wa.me/?text=${encodeURIComponent(
-                `Main apne 3D AI Reels Social Studio se bana raha hoon (no camera, no editor)! Sirf ₹99 mein 1st Reel trial + mere link se join karne par hum dono ko +300 FREE bonus credits milenge:\n${
+                `Main apne 3D AI Reels Social Studio se bana raha hoon (no camera, no editor)! Sirf ₹99 mein 3 HD Reels trial + mere link se join karne par hum dono ko +300 FREE bonus credits milenge:\n${
                   typeof window !== "undefined" ? window.location.origin : "https://studio.rivaanshprep.com"
                 }/login?ref=${encodeURIComponent(user.username)}`
               )}`}
