@@ -25,12 +25,11 @@ import { OnboardingModal } from "@/components/OnboardingModal";
 import { BuyCreditsModal } from "@/components/BuyCreditsModal";
 import { initMetaPixel } from "@/lib/metaPixel";
 import {
-  MessageSquare,
+  Sparkles,
   Film,
   Share2,
   Users,
   LogOut,
-  Wifi,
   WifiOff,
   RefreshCw,
   Zap,
@@ -445,50 +444,58 @@ export default function HomePage() {
 
   return (
     <div
-      className={`mx-auto flex max-w-2xl flex-col bg-zinc-950 ${
+      className={`studio-ambient-bg mx-auto flex max-w-2xl flex-col ${
         isChatsTab ? "h-dvh overflow-hidden" : "min-h-dvh"
       }`}
     >
-      {/* Compact Single Unified Top Header (44px) */}
-      <header className="sticky top-0 z-30 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/95 px-3 backdrop-blur">
+      {/* Ultra-Premium Frosted Obsidian Top Header (48px) */}
+      <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#070911]/88 px-3 backdrop-blur-xl">
         <button
           type="button"
           onClick={() => setProfileOpen(true)}
           title="Open Profile & Account Settings"
-          className="flex min-w-0 items-center gap-2 rounded-xl pr-2 text-left transition hover:bg-zinc-900/80"
+          className="flex min-w-0 items-center gap-2.5 rounded-xl py-1 pr-2 text-left transition hover:bg-white/[0.04]"
         >
-          <img
-            src="/logo-192.png"
-            alt="Social Studio"
-            className="h-7 w-7 shrink-0 rounded-full object-cover ring-1 ring-white/20"
-          />
+          <div className="relative shrink-0">
+            <img
+              src="/logo-192.png"
+              alt="Social Studio"
+              className="h-8 w-8 rounded-full object-cover ring-1 ring-amber-300/40"
+            />
+            <span
+              title={pcOnline ? "Studio Online" : "Studio Offline"}
+              className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#070911] ${
+                pcOnline ? "bg-emerald-400" : "bg-amber-400"
+              }`}
+            />
+          </div>
           <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-xs font-semibold text-white">
+              <span className="truncate text-xs font-bold tracking-tight text-white">
                 {effectiveUser.channelName || effectiveUser.username}
               </span>
-              {isChatsTab && sseConnected && (
-                <span
-                  title="Live SSE connected"
-                  className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400"
-                />
+              {!pcOnline && (
+                <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                  <WifiOff className="h-2.5 w-2.5" />
+                  <span>Offline</span>
+                </span>
               )}
             </div>
-            <div className="truncate text-[10px] text-zinc-400">
+            <div className="truncate text-[10px] font-medium text-zinc-400">
               @{effectiveUser.username}
+              {isChatsTab && sseConnected ? " • Live" : ""}
             </div>
           </div>
         </button>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setProfileOpen(true)}
             title="Share Social Studio & Earn +300 Free Credits"
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/20"
+            className="hidden min-[360px]:inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/20"
           >
             <Gift className="h-3 w-3 shrink-0" />
-            <span className="hidden min-[410px]:inline">Share</span>
             <span>+300</span>
           </button>
           <button
@@ -499,40 +506,26 @@ export default function HomePage() {
                 ? "Admin Unlimited Credits"
                 : "Studio Credits — Tap to Top Up"
             }
-            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[10px] font-bold transition ${
               effectiveUser.role === "ADMIN"
-                ? "border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                ? "border-amber-300/40 bg-gradient-to-r from-amber-500/20 to-amber-300/10 text-amber-200 hover:brightness-110"
                 : (effectiveUser.creditBalance ?? 0) < 1000
-                ? "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
-                : "border-indigo-500/35 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
+                ? "border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
+                : "border-amber-300/30 bg-amber-400/10 text-amber-100 hover:border-amber-300/55 hover:bg-amber-400/15"
             }`}
           >
-            <Zap className="h-3 w-3 shrink-0" />
+            <Zap className="h-3 w-3 shrink-0 text-amber-300" />
             <span>
               {effectiveUser.role === "ADMIN"
                 ? "Unlimited"
                 : `${(effectiveUser.creditBalance ?? 0).toLocaleString()} cr`}
             </span>
           </button>
-          <span
-            title={pcOnline ? "Studio Online" : "Studio Offline"}
-            className={`inline-flex items-center justify-center rounded-lg border p-1.5 ${
-              pcOnline
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                : "border-zinc-800 bg-zinc-900 text-amber-400"
-            }`}
-          >
-            {pcOnline ? (
-              <Wifi className="h-3.5 w-3.5" />
-            ) : (
-              <WifiOff className="h-3.5 w-3.5" />
-            )}
-          </span>
           {isChatsTab && (
             <button
               onClick={() => setChatRefresh((n) => n + 1)}
-              title="Refresh chat"
-              className="rounded-lg border border-zinc-800 p-1.5 text-zinc-400 transition hover:bg-zinc-900 hover:text-white"
+              title="Refresh studio"
+              className="rounded-full border border-white/[0.08] bg-white/[0.03] p-1.5 text-zinc-400 transition hover:border-white/20 hover:bg-white/[0.07] hover:text-white"
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
@@ -540,7 +533,7 @@ export default function HomePage() {
           <button
             onClick={handleLogout}
             title="Sign out"
-            className="rounded-lg border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-white"
+            className="rounded-full border border-white/[0.08] bg-white/[0.03] p-1.5 text-zinc-400 transition hover:border-white/20 hover:bg-white/[0.07] hover:text-white"
           >
             <LogOut className="h-3.5 w-3.5" />
           </button>
@@ -587,8 +580,8 @@ export default function HomePage() {
       <main
         className={
           isChatsTab
-            ? "flex min-h-0 flex-1 flex-col overflow-hidden px-1.5 pb-[46px] pt-1.5"
-            : "flex-1 overflow-x-clip px-4 pb-20 pt-4"
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-[56px] pt-2"
+            : "flex-1 overflow-x-clip px-4 pb-24 pt-4"
         }
       >
         {tab === "chats" && (
@@ -608,6 +601,7 @@ export default function HomePage() {
             user={user}
             onUserUpdated={setUser}
             onOpenBuyCredits={() => setBuyCreditsOpen(true)}
+            onNavigateTab={(nextTab) => setTab(nextTab)}
             trainingProgress={trainingProgress}
             connectorStatus={connectorStatus}
             lastSseMessage={lastSseMessage}
@@ -876,14 +870,14 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Compact Mobile Bottom Tab Bar (46px) */}
-      <nav className="fixed bottom-0 left-0 right-0 z-20 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur">
-        <div className="mx-auto flex h-[46px] max-w-2xl items-center justify-around">
+      {/* Ultra-Premium Frosted Bottom Lifecycle Dock (Create -> Videos -> Publish) */}
+      <nav className="fixed bottom-0 left-0 right-0 z-20 border-t border-white/[0.08] bg-[#070911]/92 backdrop-blur-xl">
+        <div className="mx-auto flex h-[54px] max-w-2xl items-center justify-around px-2">
           <TabButton
             active={tab === "chats"}
             onClick={() => setTab("chats")}
-            icon={<MessageSquare className="h-4 w-4" />}
-            label="Chats"
+            icon={<Sparkles className="h-4 w-4" />}
+            label="Create"
           />
           <TabButton
             active={tab === "videos"}
@@ -895,7 +889,7 @@ export default function HomePage() {
             active={tab === "social"}
             onClick={() => setTab("social")}
             icon={<Share2 className="h-4 w-4" />}
-            label="Social"
+            label="Publish"
           />
           {user.role === "ADMIN" && (
             <TabButton
@@ -925,10 +919,15 @@ function TabButton({
   return (
     <button
       onClick={onClick}
-      className={`flex flex-col items-center gap-0.5 rounded-xl px-4 py-1 text-[10px] font-medium transition ${
-        active ? "text-indigo-400" : "text-zinc-500 hover:text-zinc-300"
+      className={`relative flex min-w-[68px] flex-col items-center justify-center gap-0.5 rounded-2xl px-4 py-1.5 text-[10px] font-semibold tracking-wide transition ${
+        active
+          ? "bg-gradient-to-b from-amber-300/15 to-violet-500/10 text-amber-200"
+          : "text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-200"
       }`}
     >
+      {active && (
+        <span className="absolute -top-[1px] left-1/2 h-[2px] w-7 -translate-x-1/2 rounded-full bg-gradient-to-r from-amber-300 via-amber-200 to-violet-400" />
+      )}
       {icon}
       <span>{label}</span>
     </button>

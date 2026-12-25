@@ -1084,6 +1084,20 @@ export function VideosPanel({
         className="hidden"
         onChange={handleThumbnailFilePicked}
       />
+      {/* Step 2 Guided Header Card — Obsidian & Champagne Gold */}
+      <div className="studio-card flex items-center justify-between gap-3 rounded-2xl px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+            Step 2 • Your Ready Videos
+          </div>
+          <h1 className="mt-0.5 truncate text-sm font-extrabold text-white">
+            Preview, Download &amp; Publish in 1 Tap
+          </h1>
+          <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+            Every finished video auto-saves to your Google Drive and appears here ready for YouTube, Instagram &amp; Facebook.
+          </p>
+        </div>
+      </div>
       {targetUserId && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
           Viewing video library for{" "}
@@ -1093,14 +1107,14 @@ export function VideosPanel({
       )}
       {/* Dual-Studio Video Library Tabs (Shown ONLY when Google Flow Studio is enabled) */}
       {flowStudioEnabled && (
-        <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5">
+        <div className="studio-glass grid grid-cols-2 gap-1.5 rounded-2xl p-1.5">
           <button
             type="button"
             onClick={() => selectStudio("MOTION")}
             className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
               effectiveStudio === "MOTION"
-                ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/30"
-                : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                ? "studio-violet-glow bg-gradient-to-r from-violet-600 to-indigo-600 text-white"
+                : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
             }`}
           >
             <Film className="h-3.5 w-3.5 shrink-0" />
@@ -1109,7 +1123,7 @@ export function VideosPanel({
               className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                 effectiveStudio === "MOTION"
                   ? "bg-white/20 text-white"
-                  : "bg-zinc-800 text-zinc-400"
+                  : "bg-white/[0.06] text-zinc-400"
               }`}
             >
               {motionVideosCount}
@@ -1120,8 +1134,8 @@ export function VideosPanel({
             onClick={() => selectStudio("FLOW")}
             className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
               effectiveStudio === "FLOW"
-                ? "bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-sm shadow-violet-600/30"
-                : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                ? "studio-gold-glow bg-gradient-to-r from-amber-400 via-amber-300 to-violet-400 font-bold text-zinc-950"
+                : "text-zinc-300 hover:bg-white/[0.04] hover:text-amber-200"
             }`}
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0" />
@@ -1129,8 +1143,8 @@ export function VideosPanel({
             <span
               className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                 effectiveStudio === "FLOW"
-                  ? "bg-white/20 text-white"
-                  : "bg-zinc-800 text-zinc-400"
+                  ? "bg-black/20 text-zinc-950"
+                  : "bg-amber-400/15 text-amber-200"
               }`}
             >
               {flowVideosCount}
@@ -1141,10 +1155,10 @@ export function VideosPanel({
 
       {/* Premium Google Drive Storage Card — Scoped Per Studio */}
       <div
-        className={`rounded-2xl border bg-gradient-to-br p-3.5 shadow-sm ${
+        className={`studio-card rounded-2xl p-3.5 ${
           flowStudioEnabled && effectiveStudio === "FLOW"
-            ? "border-violet-500/30 from-zinc-900 via-zinc-900/95 to-violet-950/35"
-            : "border-zinc-800/90 from-zinc-900 via-zinc-900/95 to-indigo-950/35"
+            ? "border-amber-300/25"
+            : "border-white/[0.08]"
         }`}
       >
         {/* Row 1: Drive Identity + Refresh */}

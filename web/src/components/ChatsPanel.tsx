@@ -1193,6 +1193,7 @@ export function ChatsPanel({
   user,
   onUserUpdated,
   onOpenBuyCredits,
+  onNavigateTab,
   trainingProgress,
   connectorStatus,
   lastSseMessage,
@@ -1211,6 +1212,7 @@ export function ChatsPanel({
   user?: UserDto | null;
   onUserUpdated?: (u: UserDto) => void;
   onOpenBuyCredits?: () => void;
+  onNavigateTab?: (tab: "chats" | "videos" | "social" | "team") => void;
   trainingProgress?: {
     status: string;
     completedChats: number;
@@ -2355,8 +2357,8 @@ export function ChatsPanel({
 
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
-        {/* Top Studio Switcher Pill: Motion Studio vs Google Flow Studio (or Upgrade CTA when Flow is locked) */}
-        <div className="flex shrink-0 items-center justify-between gap-1.5 rounded-2xl border border-zinc-800/90 bg-zinc-900/90 p-1 text-[11px]">
+        {/* Top Studio Switcher Pill: Obsidian & Champagne Gold */}
+        <div className="studio-glass flex shrink-0 items-center justify-between gap-1.5 rounded-2xl p-1 text-[11px]">
           <button
             type="button"
             onClick={() => {
@@ -2365,8 +2367,8 @@ export function ChatsPanel({
             }}
             className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
               !isFlowMode
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100"
+                ? "studio-violet-glow bg-gradient-to-r from-violet-600 to-indigo-600 text-white"
+                : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
             }`}
           >
             <Film className="h-3.5 w-3.5 shrink-0" />
@@ -2381,14 +2383,20 @@ export function ChatsPanel({
               }}
               className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
                 isFlowMode
-                  ? "bg-gradient-to-r from-fuchsia-600 to-indigo-600 text-white shadow-sm"
-                  : "text-zinc-400 hover:bg-zinc-800/80 hover:text-fuchsia-200"
+                  ? "studio-gold-glow bg-gradient-to-r from-amber-400 via-amber-300 to-violet-400 text-zinc-950 font-bold"
+                  : "text-zinc-300 hover:bg-white/[0.04] hover:text-amber-200"
               }`}
             >
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <Crown className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">Google Flow</span>
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-black/25 px-1.5 py-0.5 text-[9px] font-bold">
-                6–8s
+              <span
+                className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${
+                  isFlowMode
+                    ? "bg-black/20 text-zinc-950"
+                    : "bg-amber-400/15 text-amber-200"
+                }`}
+              >
+                PRO 3D
               </span>
             </button>
           ) : (
@@ -2396,12 +2404,12 @@ export function ChatsPanel({
               type="button"
               onClick={() => setFlowUpgradeModalOpen(true)}
               title="Upgrade to Google Flow Studio for 10–15 min 3D/Cinema AI stories"
-              className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-fuchsia-500/35 bg-gradient-to-r from-fuchsia-500/15 via-violet-500/15 to-indigo-500/15 px-2.5 py-1.5 font-semibold text-fuchsia-200 transition hover:border-fuchsia-400/70 hover:from-fuchsia-500/25 hover:to-indigo-500/25"
+              className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300/30 bg-gradient-to-r from-amber-400/12 via-violet-500/12 to-amber-300/10 px-2.5 py-1.5 font-semibold text-amber-100 transition hover:border-amber-300/60 hover:from-amber-400/20 hover:to-violet-500/20"
             >
-              <Lock className="h-3 w-3 shrink-0 text-fuchsia-300" />
+              <Lock className="h-3 w-3 shrink-0 text-amber-300" />
               <span className="truncate">Google Flow</span>
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-fuchsia-600 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                Upgrade
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-gradient-to-r from-amber-400 to-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-zinc-950 shadow-sm">
+                PRO
               </span>
             </button>
           )}
@@ -2682,26 +2690,169 @@ export function ChatsPanel({
         {/* Independent Full-Width Scrollable Messages Feed (Reels rail floats cleanly over edge) */}
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-2">
           {loadingMsgs ? (
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 text-center text-xs text-zinc-400">
-              Loading synced conversation...
+            <div className="studio-card rounded-2xl p-6 text-center text-xs text-zinc-400">
+              Loading synced studio...
             </div>
           ) : visibleMessages.length === 0 && !isStreamingHere ? (
-            <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-6 text-center">
-              <Sparkles className="mx-auto mb-2.5 h-7 w-7 text-indigo-400" />
-              <div className="text-sm font-semibold text-white">
-                {showAdminUi && isPromptEngTab
-                  ? `${activeChannelUser?.channelName || selected.username} — Prompt Hub Ready`
-                  : showAdminUi && isAnalyzeTab
-                  ? `${activeChannelUser?.channelName || selected.username} — Script & Analyze Ready`
-                  : "Ready to create & publish"}
+            <div className="studio-card space-y-4 rounded-3xl p-4 sm:p-5">
+              {/* Luxury Welcome Header */}
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/30 bg-amber-400/10 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+                    <Sparkles className="h-3 w-3 text-amber-300" />
+                    <span>
+                      {isFlowMode ? "Google Flow PRO 3D Studio" : "AI 3D Motion Studio"}
+                    </span>
+                  </div>
+                  <h2 className="mt-2 text-base font-extrabold tracking-tight text-white">
+                    {showAdminUi && isPromptEngTab
+                      ? `${activeChannelUser?.channelName || selected.username} — Prompt Hub`
+                      : showAdminUi && isAnalyzeTab
+                      ? `${activeChannelUser?.channelName || selected.username} — Script & Analyze`
+                      : "What would you like to create today?"}
+                  </h2>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-400">
+                    {isFlowMode
+                      ? "Pick a goal below — AI scripts, creates FREE Nano Banana 3 previews for your review, then renders cinema 3D scenes."
+                      : "Pick a quick start below or type any topic. Scripts & visual re-edits are FREE (0 credits)."}
+                  </p>
+                </div>
               </div>
-              <p className="mt-1 text-xs text-zinc-400">
-                {showAdminUi && isPromptEngTab
-                  ? "Type any topic, Reel URL, or script — Prompt Engineer automatically routes to Analyze (Free) or Video Studio."
-                  : showAdminUi && isAnalyzeTab
-                  ? "Trained & ready (0 messages yet). Routed Analyze turns and direct script audits appear here."
-                  : "Attach a photo/PDF, paste a full script or Reel URL, or tap a quick prompt below."}
-              </p>
+
+              {/* 3-Step Guided Studio Journey Strip */}
+              <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-white/[0.06] bg-black/30 p-2 text-[10px]">
+                <div className="flex items-center gap-1.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-400/20 font-extrabold text-amber-200">
+                    1
+                  </span>
+                  <span className="truncate font-semibold text-zinc-200">Pick Goal</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-violet-500/25 font-extrabold text-violet-200">
+                    2
+                  </span>
+                  <span className="truncate font-semibold text-zinc-200">AI Builds</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 font-extrabold text-emerald-300">
+                    3
+                  </span>
+                  <span className="truncate font-semibold text-zinc-200">Publish</span>
+                </div>
+              </div>
+
+              {/* 4 Tap-to-Start Goal Cards (Zero Blank-Screen Confusion!) */}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {(isFlowMode
+                  ? [
+                      {
+                        title: "New 10–15 Min Cinema Script",
+                        desc: "Full 3-zone Hindi story with 8s scenes & viral hooks",
+                        badge: "FREE • 0 cr",
+                        badgeTone: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
+                        icon: FileText,
+                        prompt:
+                          "Write a high-retention 10–15 minute 16:9 viral story script (Instant 0:00 Hook + Scene 01..15 x 8s Parts, Pure Devanagari Hindi, script only — 0 credits) on the topic: ",
+                      },
+                      {
+                        title: "Generate FREE 3D Preview Sheets",
+                        desc: "Nano Banana 3 characters & scene frames before rendering",
+                        badge: "FREE • 0 cr",
+                        badgeTone: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
+                        icon: ImageIcon,
+                        prompt:
+                          "Generate Stage 1 (script.md, bible.json, production_manifest.json) and Stage 2 FREE Nano Banana 3 character sheets, environment plates, and scene start-frame images with qa/ contact sheets — then PAUSE at Stage 3 for my review.",
+                      },
+                      {
+                        title: "Cut 4 Linked 9:16 Shorts",
+                        desc: "YPP-safe vertical Shorts linked back to your 16:9 video",
+                        badge: "Growth Funnel",
+                        badgeTone: "bg-violet-500/20 text-violet-200 border-violet-400/30",
+                        icon: Film,
+                        prompt: buildLinkedShortsPrompt({ shortCount: 4, scriptFirst: true }),
+                      },
+                      {
+                        title: "4K YouTube Thumbnail (Pro)",
+                        desc: "High-CTR 16:9 thumbnail using Nano Banana Pro",
+                        badge: "PRO CTR",
+                        badgeTone: "bg-amber-400/15 text-amber-200 border-amber-300/35",
+                        icon: ImagePlus,
+                        prompt: buildNanoBananaProThumbnailPrompt({
+                          variantCount: 1,
+                          includeText: true,
+                        }),
+                      },
+                    ]
+                  : [
+                      {
+                        title: "Create Viral 9:16 3D Reel",
+                        desc: "Type 1 topic → Hindi voice + 3D motion + Drive upload",
+                        badge: "HD 9:16",
+                        badgeTone: "bg-amber-400/15 text-amber-200 border-amber-300/35",
+                        icon: Film,
+                        prompt:
+                          "Create a new 9:16 viral Short/Reel on this topic (high-energy Hindi voice + crisp 3D/motion visuals):\n\nTopic: ",
+                      },
+                      {
+                        title: "Write Viral Script First",
+                        desc: "Get 3 scroll-stopping hooks & script before rendering",
+                        badge: "FREE • 0 cr",
+                        badgeTone: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
+                        icon: FileText,
+                        prompt:
+                          "Write a high-retention 60-second scene-by-scene Hindi/Hinglish script with 3 viral hooks only (do not render video yet) on the topic: ",
+                      },
+                      {
+                        title: "Beat a Viral Reel / Short URL",
+                        desc: "Paste any IG or YouTube link for a 100% original better script",
+                        badge: "FREE • 0 cr",
+                        badgeTone: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
+                        icon: Globe,
+                        prompt:
+                          "Analyze this Instagram Reel / YouTube Short URL (0-3s hook, pacing, visuals) and write a 100% original better Hindi/Hinglish script only (do not render video yet):\n",
+                      },
+                      {
+                        title: "Edit Previous Video Visuals",
+                        desc: "Change colors, captions or layout reusing the same voice",
+                        badge: "FREE • 0 cr",
+                        badgeTone: "bg-violet-500/20 text-violet-200 border-violet-400/30",
+                        icon: Wand2,
+                        prompt:
+                          "Edit the visuals of my latest video reusing the exact same voiceover (0 ElevenLabs credits). Here are the visual changes I want: ",
+                      },
+                    ]
+                ).map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.title}
+                      type="button"
+                      disabled={!pcOnline}
+                      onClick={() => applyQuickPrompt(card.prompt)}
+                      className="group flex flex-col justify-between gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3 text-left transition hover:border-amber-300/45 hover:bg-white/[0.05] disabled:opacity-45"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-amber-200 transition group-hover:border-amber-300/40 group-hover:bg-amber-400/15">
+                          <Icon className="h-3.5 w-3.5" />
+                        </div>
+                        <span
+                          className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[9px] font-bold ${card.badgeTone}`}
+                        >
+                          {card.badge}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-white group-hover:text-amber-100">
+                          {card.title}
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-zinc-400">
+                          {card.desc}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ) : (
             visibleMessages.map((m) => {
@@ -2716,10 +2867,10 @@ export function ChatsPanel({
                   }`}
                 >
                   <div
-                    className={`group relative min-w-0 overflow-hidden rounded-2xl px-3 py-2 text-xs leading-relaxed shadow-sm ${
+                    className={`group relative min-w-0 overflow-hidden rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-sm ${
                       isUser
-                        ? "max-w-[90%] bg-gradient-to-br from-indigo-600 to-violet-600 text-white"
-                        : "w-full border border-zinc-800/90 bg-zinc-900/90 text-zinc-200"
+                        ? "studio-violet-glow max-w-[90%] bg-gradient-to-br from-violet-600 via-indigo-600 to-violet-700 text-white"
+                        : "w-full border border-white/[0.08] bg-[#0E111D]/92 text-zinc-200"
                     }`}
                   >
                     {(() => {
@@ -3095,9 +3246,147 @@ export function ChatsPanel({
           </div>
         )}
 
-        {/* Sleek Single-Row WhatsApp/ChatGPT-Style Composer (maximizes chat viewport to ~80%) */}
-        <div className="shrink-0 bg-zinc-950/95 pb-1 pt-1">
-          {/* Collapsible Quick-Prompt Chips (only shown when toggled via Sparkles icon) */}
+        {/* Ultra-Premium Frosted Obsidian Composer + Smart Next-Step Strip */}
+        <div className="shrink-0 bg-[#06070D]/95 pb-1 pt-1">
+          {/* Smart Contextual "What's Next?" Strip (eliminates creator confusion after every AI reply!) */}
+          {!isStreamingHere && !showQuickPrompts && visibleMessages.length > 0 && (() => {
+            const lastAssistant = [...visibleMessages]
+              .reverse()
+              .find((msg) => msg.role === "ASSISTANT");
+            if (!lastAssistant) return null;
+            const txt = lastAssistant.content || "";
+            const isVideoDone =
+              Boolean(lastAssistant.mediaAssetId) ||
+              /video ready|uploaded to google drive|drive\.google\.com\/file/i.test(txt);
+            const isStage2Review =
+              isFlowMode &&
+              /stage\s*2|stage\s*3|review.*approve|approve.*images|qa_|start.?frame/i.test(txt) &&
+              !isVideoDone;
+            const isScriptDraft =
+              !isVideoDone &&
+              !isStage2Review &&
+              /scene\s*0?1|viral hook|0 credits|script only|part\s*1\.1|do not render/i.test(txt);
+
+            return (
+              <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider text-zinc-500">
+                  Next:
+                </span>
+                {isVideoDone ? (
+                  <>
+                    {onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab("videos")}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/45 bg-gradient-to-r from-amber-400/20 to-amber-300/10 px-2.5 py-1 text-[10px] font-bold text-amber-100 transition hover:brightness-110"
+                      >
+                        <Film className="h-3 w-3 text-amber-300" />
+                        <span>Open Videos &amp; Publish</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!pcOnline}
+                      onClick={() =>
+                        applyQuickPrompt(
+                          "Edit visuals of this video reusing the exact same voiceover (0 credits). Changes I want: "
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-40"
+                    >
+                      <Wand2 className="h-3 w-3 text-emerald-300" />
+                      <span>Edit Visuals (0 cr)</span>
+                    </button>
+                  </>
+                ) : isStage2Review ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!pcOnline}
+                      onClick={() =>
+                        void submitPrompt(
+                          "Images approved! Proceed to Stage 4 and render the full video cleanly."
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/50 bg-gradient-to-r from-amber-400 to-amber-300 px-3 py-1 text-[10px] font-extrabold text-zinc-950 shadow-sm transition hover:brightness-110 disabled:opacity-40"
+                    >
+                      <Check className="h-3 w-3" />
+                      <span>Approve Images &amp; Render Video</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!pcOnline}
+                      onClick={() =>
+                        applyQuickPrompt(
+                          "Please regenerate ONLY this Stage 2 image (0 video credits) before we render videos: "
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/[0.12] bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-white/[0.08] disabled:opacity-40"
+                    >
+                      <span>Fix an Image (0 cr)</span>
+                    </button>
+                  </>
+                ) : isScriptDraft ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!pcOnline}
+                      onClick={() =>
+                        void submitPrompt(
+                          isFlowMode
+                            ? "Script approved! Generate Stage 1 files + Stage 2 FREE Nano Banana 3 character & scene preview sheets and pause for my review before paid video credits."
+                            : "Script approved! Please render the full 9:16 HD video now with Hindi voiceover and crisp motion graphics."
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/50 bg-gradient-to-r from-amber-400 to-amber-300 px-3 py-1 text-[10px] font-extrabold text-zinc-950 shadow-sm transition hover:brightness-110 disabled:opacity-40"
+                    >
+                      <Check className="h-3 w-3" />
+                      <span>
+                        {isFlowMode
+                          ? "Approve Script → Free 3D Previews"
+                          : "Approve Script & Render Video"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!pcOnline}
+                      onClick={() =>
+                        applyQuickPrompt("Refine this script (0 credits, do not render yet): ")
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/[0.12] bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-white/[0.08] disabled:opacity-40"
+                    >
+                      <span>Tweak Script (0 cr)</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!pcOnline}
+                      onClick={() => setShowQuickPrompts(true)}
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:border-amber-300/40 hover:text-amber-100 disabled:opacity-40"
+                    >
+                      <Sparkles className="h-3 w-3 text-amber-300" />
+                      <span>Quick Templates</span>
+                    </button>
+                    {onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab("videos")}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-300 hover:border-violet-400/40 hover:text-white"
+                      >
+                        <Film className="h-3 w-3 text-violet-300" />
+                        <span>My Videos</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Collapsible Quick-Prompt Chips (only shown when toggled via Templates icon) */}
           {showQuickPrompts && (
             <div className="mb-1.5 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {activeQuickPrompts.map((qp) => {
@@ -3111,9 +3400,9 @@ export function ChatsPanel({
                       applyQuickPrompt(qp.template);
                       setShowQuickPrompts(false);
                     }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[10px] font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:bg-indigo-500/10 hover:text-indigo-200 disabled:opacity-40"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/[0.1] bg-[#111424] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 transition hover:border-amber-300/50 hover:bg-amber-400/10 hover:text-amber-100 disabled:opacity-40"
                   >
-                    <Icon className="h-3 w-3 text-indigo-400" />
+                    <Icon className="h-3 w-3 text-amber-300" />
                     {qp.label}
                   </button>
                 );
@@ -3159,10 +3448,10 @@ export function ChatsPanel({
               </div>
             )}
 
-          {/* Spacious Modern 2-Row ChatGPT/Claude-Style Composer */}
+          {/* Luxury Obsidian & Champagne Gold Composer */}
           <form
             onSubmit={handleSend}
-            className="overflow-hidden rounded-2xl border border-zinc-700/80 bg-zinc-900/95 shadow-lg shadow-black/40 transition focus-within:border-indigo-500/80 focus-within:ring-1 focus-within:ring-indigo-500/30"
+            className="overflow-hidden rounded-2xl border border-white/[0.11] bg-[#0F1220]/95 shadow-xl shadow-black/60 transition focus-within:border-amber-300/55 focus-within:ring-1 focus-within:ring-amber-300/20"
           >
             {/* Attached File Preview Chips */}
             {pendingFiles.length > 0 && (
@@ -3378,10 +3667,10 @@ export function ChatsPanel({
                     ? "Queue follow-up prompt (runs right after current step)"
                     : "Send message"
                 }
-                className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-semibold text-white shadow-sm transition disabled:opacity-40 ${
+                className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs font-bold shadow-sm transition disabled:opacity-40 ${
                   isStreamingHere && (promptInput.trim() || pendingFiles.length > 0)
-                    ? "bg-amber-600 hover:bg-amber-500"
-                    : "bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500"
+                    ? "bg-amber-500 text-zinc-950 hover:bg-amber-400"
+                    : "studio-violet-glow bg-gradient-to-r from-violet-600 via-indigo-600 to-amber-500/90 text-white hover:brightness-110"
                 }`}
               >
                 {sending ? (

@@ -475,7 +475,7 @@ export default function LoginPage() {
 
             <h1 className="text-2xl font-extrabold leading-tight tracking-tight text-white sm:text-4xl">
               Create Viral 3D Hindi Reels in Minutes —{" "}
-              <span className="bg-gradient-to-r from-indigo-300 via-cyan-300 to-emerald-300 bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-amber-200 via-amber-300 to-violet-300 bg-clip-text text-transparent">
                 No Camera, Mic, or Editor
               </span>
             </h1>
@@ -492,8 +492,8 @@ export default function LoginPage() {
               YouTube Shorts &amp; Facebook.
             </p>
 
-            {/* Primary Sign-In Card */}
-            <div className="rounded-3xl border border-zinc-800/90 bg-zinc-900/90 p-4 shadow-2xl backdrop-blur-md sm:p-5">
+            {/* Primary Sign-In Card — Obsidian & Champagne Gold */}
+            <div className="studio-card rounded-3xl p-4 sm:p-5">
               {error && (
                 <div className="mb-3 rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-300">
                   {error}

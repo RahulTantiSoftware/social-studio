@@ -261,6 +261,21 @@ export function SocialPanel({
 
   return (
     <div className="space-y-5 overflow-x-hidden">
+      {/* Step 3 Guided Header Card — Obsidian & Champagne Gold */}
+      <div className="studio-card flex items-center justify-between gap-3 rounded-2xl px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+            <span>Step 3 • Auto-Save &amp; Publish</span>
+          </div>
+          <h1 className="mt-0.5 truncate text-sm font-extrabold text-white">
+            Connect Your Channels Once
+          </h1>
+          <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+            Link Google Drive for automatic HD video backup, plus YouTube, Instagram &amp; Facebook for 1-tap publishing.
+          </p>
+        </div>
+      </div>
+
       {isViewingAnotherUser && (
         <div
           className={`rounded-xl border px-3 py-2 text-[11px] ${
@@ -297,14 +312,14 @@ export function SocialPanel({
       {/* Dual-Studio Social Switcher (Shown ONLY when Google Flow Studio is enabled for this creator) */}
       {flowStudioEnabled && (
         <div className="space-y-2">
-          <div className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-1.5">
+          <div className="studio-glass grid grid-cols-2 gap-1.5 rounded-2xl p-1.5">
             <button
               type="button"
               onClick={() => selectStudio("MOTION")}
               className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
                 effectiveStudio === "MOTION"
-                  ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/30"
-                  : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                  ? "studio-violet-glow bg-gradient-to-r from-violet-600 to-indigo-600 text-white"
+                  : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
               }`}
             >
               <Film className="h-3.5 w-3.5 shrink-0" />
@@ -313,7 +328,7 @@ export function SocialPanel({
                 className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                   effectiveStudio === "MOTION"
                     ? "bg-white/20 text-white"
-                    : "bg-zinc-800 text-zinc-400"
+                    : "bg-white/[0.06] text-zinc-400"
                 }`}
               >
                 {motionConnectedPlatforms}/4
@@ -324,8 +339,8 @@ export function SocialPanel({
               onClick={() => selectStudio("FLOW")}
               className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
                 effectiveStudio === "FLOW"
-                  ? "bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-sm shadow-violet-600/30"
-                  : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                  ? "studio-gold-glow bg-gradient-to-r from-amber-400 via-amber-300 to-violet-400 font-bold text-zinc-950"
+                  : "text-zinc-300 hover:bg-white/[0.04] hover:text-amber-200"
               }`}
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
@@ -333,8 +348,8 @@ export function SocialPanel({
               <span
                 className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                   effectiveStudio === "FLOW"
-                    ? "bg-white/20 text-white"
-                    : "bg-zinc-800 text-zinc-400"
+                    ? "bg-black/20 text-zinc-950"
+                    : "bg-amber-400/15 text-amber-200"
                 }`}
               >
                 {flowConnectedPlatforms}/4

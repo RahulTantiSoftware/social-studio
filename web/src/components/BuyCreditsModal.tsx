@@ -338,16 +338,16 @@ export function BuyCreditsModal({
   const finalCredits = quote?.totalCredits ?? selectedPack?.effectiveCredits ?? 0;
 
   const content = (
-    <div className="flex flex-col overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3 border-b border-zinc-800 bg-gradient-to-r from-indigo-950/60 via-zinc-900 to-zinc-950 px-5 py-4">
+    <div className="flex flex-col overflow-hidden rounded-3xl border border-white/[0.1] bg-[#090B14] shadow-2xl">
+      {/* Header — Obsidian & Champagne Gold */}
+      <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] bg-gradient-to-r from-amber-500/12 via-violet-950/50 to-[#090B14] px-5 py-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/30">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-400/15 text-amber-300 ring-1 ring-amber-300/35">
             <Zap className="h-5 w-5" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="truncate text-sm font-bold text-white">
+              <h2 className="truncate text-sm font-extrabold text-white">
                 Studio Credits
               </h2>
               {testMode && (
@@ -358,7 +358,7 @@ export function BuyCreditsModal({
             </div>
             <p className="truncate text-[11px] text-zinc-400">
               Current Balance:{" "}
-              <strong className="text-indigo-300">
+              <strong className="text-amber-200">
                 {user.role === "ADMIN"
                   ? "Unlimited"
                   : `${(user.creditBalance ?? 0).toLocaleString()} credits`}
@@ -371,7 +371,7 @@ export function BuyCreditsModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-zinc-800 p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+            className="rounded-xl border border-white/[0.1] bg-white/[0.03] p-1.5 text-zinc-400 hover:bg-white/[0.08] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -380,7 +380,7 @@ export function BuyCreditsModal({
 
       <div className="space-y-4 overflow-y-auto p-5">
         {/* Transparent ElevenLabs-style credit rate strip */}
-        <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/60 px-3.5 py-2.5 text-[11px] text-zinc-300">
+        <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 text-[11px] text-zinc-300">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-1 text-indigo-300 font-medium">
               <Sparkles className="h-3 w-3" />
@@ -447,11 +447,11 @@ export function BuyCreditsModal({
                   } ${
                     isSelected
                       ? isHeroTrial
-                        ? "border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/50"
-                        : "border-indigo-500 bg-indigo-500/15 ring-1 ring-indigo-500/50"
+                        ? "border-amber-300/75 bg-gradient-to-r from-amber-400/18 via-emerald-500/12 to-amber-300/10 ring-1 ring-amber-300/40"
+                        : "border-amber-300/65 bg-gradient-to-br from-violet-600/20 to-amber-400/10 ring-1 ring-amber-300/35"
                       : isHeroTrial
-                      ? "border-emerald-500/35 bg-emerald-950/20 hover:border-emerald-500/60"
-                      : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-700"
+                      ? "border-emerald-400/35 bg-emerald-950/20 hover:border-amber-300/50"
+                      : "border-white/[0.08] bg-white/[0.03] hover:border-white/20"
                   }`}
                 >
                   <div>
