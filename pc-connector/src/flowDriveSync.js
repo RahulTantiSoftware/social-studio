@@ -44,7 +44,7 @@ function mimeTypeForFile(fileName) {
   if (lower.endsWith(".webp")) return "image/webp";
   if (lower.endsWith(".json")) return "application/json";
   if (lower.endsWith(".md")) return "text/markdown";
-  if (lower.endsWith(".txt")) return "text/plain";
+  if (lower.endsWith(".txt") || lower.endsWith(".srt")) return "text/plain";
   if (lower.endsWith(".mp4")) return "video/mp4";
   return "application/octet-stream";
 }
@@ -63,13 +63,14 @@ export function classifyStoryAssetSubPath(relPathFromStoryDir) {
   if (!fileName || fileName.startsWith(".")) return null;
   const lowerFile = fileName.toLowerCase();
 
-  // Root story docs (script, bible, manifest)
+  // Root story docs (script, bible, manifest, subtitles)
   if (parts.length === 1) {
     if (
       lowerFile === "script.md" ||
       lowerFile === "bible.json" ||
       lowerFile === "production_manifest.json" ||
-      lowerFile.endsWith("_bible.json")
+      lowerFile.endsWith("_bible.json") ||
+      lowerFile.endsWith(".srt")
     ) {
       return "05_Script_&_Bible";
     }
@@ -79,9 +80,15 @@ export function classifyStoryAssetSubPath(relPathFromStoryDir) {
   const topDir = parts[0].toLowerCase();
   if (topDir === "ingredients") {
     if (!IMAGE_EXT_RE.test(lowerFile)) return null;
-    if (lowerFile.startsWith("char_")) return "01_Characters";
-    if (lowerFile.startsWith("env_")) return "02_Environments";
-    const sceneMatch = lowerFile.match(/^s(\d{1,2})[_\-. ]*p\d+/i);
+    if (lowerFile.startsWith("char_") || /^ch\d{2}[_\-. ]/i.test(lowerFile)) {
+      return "01_Characters";
+    }
+    if (lowerFile.startsWith("env_") || /^loc\d{2}[_\-. ]/i.test(lowerFile)) {
+      return "02_Environments";
+    }
+    const sceneMatch =
+      lowerFile.match(/^s(\d{1,2})[_\-. ]*(?:p\d+|master_ref)/i) ||
+      lowerFile.match(/^ep\d+[_\-. ]*sc(\d{1,2})/i);
     if (sceneMatch) {
       const sPad = String(Number.parseInt(sceneMatch[1], 10)).padStart(2, "0");
       return `04_Start_Frames/Scene_${sPad}`;
@@ -91,7 +98,15 @@ export function classifyStoryAssetSubPath(relPathFromStoryDir) {
 
   if (topDir === "qa") {
     if (!IMAGE_EXT_RE.test(lowerFile)) return null;
+    if (parts.length >= 3 && parts[1].toLowerCase() === "rejected") {
+      return "03_QA_Sheets/Rejected";
+    }
     return "03_QA_Sheets";
+  }
+
+  if (topDir === "subtitles") {
+    if (lowerFile.endsWith(".srt")) return "05_Script_&_Bible";
+    return null;
   }
 
   if (topDir === "previews") {
@@ -191,7 +206,7 @@ async function collectStoryAssets(storyDir) {
   }
 
   // Organized subdirectories
-  for (const dirName of ["ingredients", "qa", "thumbnails", "final", "shorts"]) {
+  for (const dirName of ["ingredients", "qa", "subtitles", "thumbnails", "final", "shorts"]) {
     const subDir = path.join(storyDir, dirName);
     let entries;
     try {
@@ -203,6 +218,18 @@ async function collectStoryAssets(storyDir) {
       if (ent.name.startsWith(".")) continue;
       if (ent.isFile()) {
         await tryAddFile(`${dirName}/${ent.name}`);
+      } else if (dirName === "qa" && ent.isDirectory() && ent.name.toLowerCase() === "rejected") {
+        let rejEntries;
+        try {
+          rejEntries = await fsp.readdir(path.join(subDir, ent.name), { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        for (const re of rejEntries) {
+          if (re.isFile() && !re.name.startsWith(".")) {
+            await tryAddFile(`${dirName}/${ent.name}/${re.name}`);
+          }
+        }
       } else if (dirName === "shorts" && ent.isDirectory()) {
         // Also collect nested shorts/short_01/{*.mp4, script.md, final/*.mp4, qa/*.jpg, ingredients/*.jpg}
         const nestedDir = path.join(subDir, ent.name);

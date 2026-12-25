@@ -1,6 +1,10 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildProductionFlowAgentsMd } from "../src/agyRunner.js";
+import { buildProductionFlowAgentsMd, seedMasterContinuityKit } from "../src/agyRunner.js";
+import { isIgnoredVideoName } from "../src/mediaWatcher.js";
 
 test("buildProductionFlowAgentsMd produces style-agnostic, brand-locked universal Flow constitution", () => {
   const md = buildProductionFlowAgentsMd({
@@ -44,4 +48,28 @@ test("buildProductionFlowAgentsMd produces style-agnostic, brand-locked universa
   assert.match(md, /-16.*-14 LUFS/);
   assert.match(md, /0-CREDIT REMASTER/i);
   assert.match(md, /STAGE 3.*MANDATORY USER REVIEW STOP/i);
+
+  // Master Continuity v4: 2-tier CH00/CH01 + LOC01, sXX_master_ref01, _AR/_BR/_MG, studio-qc-grid, studio-audio-fetch, studio-srt-gen
+  assert.match(md, /CH00_Master_Character_Reference_Sheet\.png/);
+  assert.match(md, /LOC01\.\.N/);
+  assert.match(md, /sXX_master_ref01\.png/);
+  assert.match(md, /studio-qc-grid check/);
+  assert.match(md, /studio-audio-fetch bgm/);
+  assert.match(md, /studio-srt-gen/);
+});
+
+test("seedMasterContinuityKit creates Day-1 studio folder scaffold and ignores raw EP##_SC##_SH## shots", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ss-mc-v4-"));
+  try {
+    seedMasterContinuityKit(tmpDir, "google_flow");
+    const shared = path.join(tmpDir, "google_flow", "_shared_assets");
+    assert.ok(fs.existsSync(path.join(shared, "00_Production_Assets", "MASTER_CONTINUITY_CHECKLIST.md")));
+    assert.ok(fs.existsSync(path.join(shared, "01_Character_Portraits")));
+    assert.ok(fs.existsSync(path.join(shared, "02_Character_Reference_Sheets")));
+    assert.ok(fs.existsSync(path.join(shared, "03_Location_References")));
+    assert.equal(isIgnoredVideoName("EP01_SC02_SH01_AR - Dialogue.mp4"), true);
+    assert.equal(isIgnoredVideoName("Social_Studio_Canva_EP01_9x16.mp4"), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

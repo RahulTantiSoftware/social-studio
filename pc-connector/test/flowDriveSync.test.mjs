@@ -17,6 +17,16 @@ test("classifyStoryAssetSubPath organizes all story assets into clean per-video 
   assert.equal(classifyStoryAssetSubPath("final/Brainora_Thumbnail_16x9.jpg"), "06_Final_Video");
   assert.equal(classifyStoryAssetSubPath("thumbnails/Rivaansh_Katha_World_Thumbnail_Pro_16x9.jpg"), "06_Final_Video");
 
+  // Master Continuity v4 naming: CH00/CH01, LOC01, sXX_master_ref01, EP##_SC##_SH##_AR/BR/MG, qa/rejected, subtitles/*.srt
+  assert.equal(classifyStoryAssetSubPath("ingredients/CH00_Master_Character_Reference_Sheet.png"), "01_Characters");
+  assert.equal(classifyStoryAssetSubPath("ingredients/CH01_Natasha_Trivedi.png"), "01_Characters");
+  assert.equal(classifyStoryAssetSubPath("ingredients/LOC02_Natasha_Bedroom_Day.png"), "02_Environments");
+  assert.equal(classifyStoryAssetSubPath("ingredients/s01_master_ref01.png"), "04_Start_Frames/Scene_01");
+  assert.equal(classifyStoryAssetSubPath("ingredients/EP01_SC03_SH02_AR - Dialogue.png"), "04_Start_Frames/Scene_03");
+  assert.equal(classifyStoryAssetSubPath("qa/rejected/bad_ots_01.png"), "03_QA_Sheets/Rejected");
+  assert.equal(classifyStoryAssetSubPath("subtitles/EP01_Hinglish_Single_Line_CutToCut.srt"), "05_Script_&_Bible");
+  assert.equal(classifyStoryAssetSubPath("EP01_Single_Line.srt"), "05_Script_&_Bible");
+
   // Non-deliverable/temp/dot files must be ignored
   assert.equal(classifyStoryAssetSubPath(".drive-sync-state.json"), null);
   assert.equal(classifyStoryAssetSubPath("clips/s01_p01.mp4"), null);

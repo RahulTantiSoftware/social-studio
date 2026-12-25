@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   buildTrainingGuide,
   enhancePromptWithEngineer,
@@ -345,7 +345,8 @@ export function buildProductionAgentsMd({ brand, username, contentNiche, targetD
     "        ├── scripts/                      # Reusable Remotion/Manim/FFmpeg Python/JS build scripts",
     "        └── output/                       # ONLY folder auto-uploaded to Motion Google Drive! e.g. " + safeFilePrefix + "_<Video_Title>_9x16.mp4",
     "  ```",
-    "- **PERMANENT PRESERVATION RULE**: **NEVER delete `ingredients/`, `qa/`, or `audio/`**! Keeping them powers instant **Sheets / QA / Drive Folder** previews in Social Studio UI AND enables **0-ElevenLabs-credit visual re-edits**.",
+    "- **PERMANENT PRESERVATION RULE**: **NEVER delete `ingredients/`, `qa/`, or `audio/`** (and keep `subtitles/` permanently too)! Keeping them powers instant **Sheets / QA / Drive Folder** previews in Social Studio UI AND enables **0-ElevenLabs-credit visual re-edits**.",
+    "- **MASTER CONTINUITY v4 & DYNAMIC AUDIO LOCK**: Read `.agents/skills/master-continuity-production/SKILL.md`! When recurring characters or rooms appear, lock **2-Tier Sheets** (`CH01..N` full-body portraits → `CH00` `100-180cm` height-scale lineup + `CH01..N` 5-angle turnarounds + `LOC01..N` empty location plates inside `_shared_assets/` for series reuse) + per-scene `sXX_master_ref01.png` anchor + `_AR`/`_BR`/`_MG` shot tags + non-destructive Safe Area Grid QC (`studio-qc-grid check ingredients/ --out qa/qa_grid_safe_area.jpg`). NEVER repeat one constant BGM or constant SFX across videos — fetch fresh mood-matched BGM & bespoke per-scene SFX via `studio-audio-fetch bgm` / `studio-audio-fetch sfx` (powered by CC0 Openverse/FreePD + ElevenLabs `/v1/sound-generation`)! Generate validated single-line cut-to-cut Roman Hinglish `.srt` (`<= 30` chars, `₹` Indian commas, `0` gaps) in `subtitles/` via `studio-srt-gen` (and clean translucent dark-pill burn-in on `9:16` Shorts/Episodes by default).",
     "",
     "## 2. Mandatory 4-Stage Step-by-Step Pipeline (Live Progress Bar & Same Preview Style)",
     "- **STAGE 1 — Script, Visual Theme Bible & Live Manifest (`0` Credits)**:",
@@ -503,7 +504,13 @@ export function buildProductionFlowAgentsMd({ brand, username, contentNiche, tar
     "        ├── scripts/                      # Reusable QA & FFmpeg master assembly Python scripts",
     "        └── final/                        # ONLY folder auto-uploaded to Google Drive! e.g. " + safeFilePrefix + "_<Video_Title>_16x9.mp4",
     "  ```",
-    "- **PERMANENT PRESERVATION & 0-CREDIT REMASTER RULE**: **NEVER delete `ingredients/`, `qa/`, `clips/`, or `audio/`**! Preserving them enables instant **0-Flow-credit rebrands, disclaimer/end-card updates, BGM swaps, or audio remasters** at any time without re-rendering a single video clip.",
+    "- **PERMANENT PRESERVATION & 0-CREDIT REMASTER RULE**: **NEVER delete `ingredients/`, `qa/`, `clips/`, `subtitles/`, or `audio/`**! Preserving them enables instant **0-Flow-credit rebrands, disclaimer/end-card updates, BGM swaps, or audio remasters** at any time without re-rendering a single video clip.",
+    "- **MASTER CONTINUITY v4, 2-TIER CAST/LOCATION LOCK, SAFE AREA QC, SINGLE-LINE SRT & DYNAMIC PER-VIDEO BGM/SFX**:",
+    "  1. **2-Tier Character & Empty Location Lock (Zero Drift Across Episodes!):** Lock recurring cast in `_shared_assets/01_Character_Portraits/` (`CH01..N` full-body studio portraits) → `_shared_assets/02_Character_Reference_Sheets/` (`CH00_Master_Character_Reference_Sheet.png` with `100-180cm` height ruler & silhouette ratios + `CH01..N_Character_Reference_Sheet.png` with 5-angle turnaround `Front | 3/4 Left | Side Left | 3/4 Back | Back`, 3 expressions & key props) → `_shared_assets/03_Location_References/` (`LOC01..N` character-free empty set plates). Copy into each video's `ingredients/` and reuse across Episode 2+ for `0` extra credits!",
+    "  2. **Per-Scene `sXX_master_ref01` Continuity Chain + `_AR`/`_BR`/`_MG` Cinema Grammar:** Lock ONE `ingredients/sXX_master_ref01.png` establishing anchor per scene FIRST (exact seating, props, lighting), then chain EVERY shot (`_AR` dialogue A-Roll with unobstructed mouth, `_BR` action/OTS/device B-Roll, `_MG` bold English/Hinglish visual graphic card — ZERO Devanagari text in AI images!) from `@CH##` + `@LOC##` + `@sXX_master_ref01` + previous approved shot! Quarantine failed framing/OTS takes inside `qa/rejected/`.",
+    "  3. **Master Safe Area Grid QC (`studio-qc-grid`):** Frame medium-wide by default (`9:16`: foreground inside `X=216..864, Y=300..1200`, clear top-right logo box & `Y=1360..1464` subtitle band; `16:9`: 10% action-safe margins). Run `studio-qc-grid check ingredients/ --out qa/qa_grid_safe_area.jpg --aspect auto` BEFORE paid video credits and inspect via `read_file`!",
+    "  4. **Dynamic Per-Video & Per-Scene Audio (`studio-audio-fetch` — NEVER Constant Repetitive BGM/SFX!):** Fetch fresh mood-matched CC0 BGM per scene (`studio-audio-fetch bgm --mood \"<scene emotion>\" --out audio/bgm/scXX.mp3`, auto-rotating history so videos never sound alike!) and generate/fetch bespoke scene-specific SFX (`studio-audio-fetch sfx \"<exact sound>\" --out audio/sfx/scXX.mp3`, via ElevenLabs `/v1/sound-generation` proxy + CC0 fallback) alongside `SFX_FOLEY_V2` & `studio-pause-cut`!",
+    "  5. **Single-Line Cut-to-Cut Roman Hinglish Subtitles (`studio-srt-gen`):** Always save validated UTF-8 `subtitles/<Slug>_Hinglish_Single_Line_CutToCut.srt` (1 line `<= 30` chars, `₹` Indian commas, `0` gaps/overlaps); burn in sleek single-line dark-pill `.ass` on `9:16` episodes/Shorts by default while keeping `16:9` long-form clean + `.srt` uploadable unless requested.",
     "",
     "---",
     "",
@@ -910,12 +917,13 @@ export async function trainAllThreeFlowChats({
         "",
         buildTrainingGuide(),
         "",
-        "GOOGLE FLOW UNIVERSAL PRODUCTION CONTRACT (V3):",
-        "- Style-Agnostic & Unified 16:9/9:16 Palette: Support ANY visual style the creator asks for (2D cartoon, 3D Pixar/CGI, photorealistic cinematic, anime, claymation, documentary, mythology, horror, original IP), default 10–14 min 16:9 long-form (high-APV sweet spot), plus optional 2–4 curated linked 9:16 Shorts in shorts/short_XX/ using the EXACT same visual palette & rich motion craft (NEVER 20 repetitive slices!).",
-        "- Permanent Instant-0:00 Broadcast Structure (HARD BAN on 4s static disclaimer walls!): Zone 1 (0:00–0:16 Instant Frame-1 Dedicated Viral Hook hook_p01–hook_p02 + slim non-blocking 0:00–0:03 translucent bottom ticker ONLY) -> Zone 2 (0:16+ untouched Scene 01..N with hybrid/narrator audio + SFX_FOLEY_V2 real CC0 Foley + HyperFrames/GSAP whisper-thin HUDs & LEFT whip cuts + Moral/Subscribe CTA ONLY on final part + 3.2s Branded Closing End-Card) -> Zone 3 (2–4 linked 9:16 Shorts funnel).",
-        "- Strict 4-Stage Pipeline inside ./google_flow/<YYYY-MM>_<video_slug>/: Stage 1 script.md + bible.json + production_manifest.json -> Stage 2 ALL FREE Nano Banana 3 images in ingredients/ + 7-Point Rich World Density QA permanently in qa/ -> Stage 3 MANDATORY user review pause before paid video credits -> Stage 4 Dual-Tab Parallel Flow Agent batching (12 clips/wave, x1 locked, ALWAYS download 1080p HD — NEVER 720p!) with sXX_pYY/hook_pYY renaming, jump-cut gt(scene,0.35) + 8-frame QA, broadcast LUFS mastering (-16 to -14 LUFS, <= -1.0 dB peak, 0 clips) into final/.",
+        "GOOGLE FLOW UNIVERSAL PRODUCTION CONTRACT (V4 — MASTER CONTINUITY & DYNAMIC AUDIO):",
+        "- Read `.agents/skills/master-continuity-production/SKILL.md` & `FLOW_AGENTS.md`! Enforce 2-Tier Cast Lock (`CH01..N` portraits -> `CH00` 100-180cm height-scale lineup + `CH01..N` 5-angle turnarounds) + character-free `LOC01..N` empty locations (reused via `_shared_assets/` across episodes) + per-scene `sXX_master_ref01` continuity anchor + `_AR`/`_BR`/`_MG` 3-shot cinema grammar + `studio-qc-grid` Safe Area QC + `studio-srt-gen` single-line cut-to-cut Roman Hinglish `.srt` + `studio-audio-fetch` dynamic per-scene BGM & bespoke SFX (NEVER constant repetitive BGM/SFX!).",
+        "- Style-Agnostic & Unified 16:9/9:16 Palette: Support ANY visual style the creator asks for (2D cartoon, 3D Pixar/CGI, photorealistic cinematic, anime, claymation, documentary, mythology, horror, original IP), default 10–14 min 16:9 long-form (or 9:16 vertical episodic series when requested), plus optional 2–4 curated linked 9:16 Shorts in shorts/short_XX/ using the EXACT same visual palette & rich motion craft (NEVER 20 repetitive slices!).",
+        "- Permanent Instant-0:00 Broadcast Structure (HARD BAN on 4s static disclaimer walls!): Zone 1 (0:00–0:16 Instant Frame-1 Dedicated Viral Hook hook_p01–hook_p02 + slim non-blocking 0:00–0:03 translucent bottom ticker ONLY) -> Zone 2 (0:16+ untouched Scene 01..N with hybrid/narrator audio + dynamic `studio-audio-fetch` BGM/SFX + `studio-pause-cut` + HyperFrames/GSAP whisper-thin HUDs & LEFT whip cuts + Moral/Subscribe CTA ONLY on final part + 3.2s Branded Closing End-Card) -> Zone 3 (2–4 linked 9:16 Shorts funnel).",
+        "- Strict 4-Stage Pipeline inside ./google_flow/<YYYY-MM>_<video_slug>/: Stage 1 script.md + bible.json + production_manifest.json -> Stage 2 ALL FREE Nano Banana 3 images in ingredients/ + `studio-qc-grid` Safe Area & 7-Point Rich World Density QA permanently in qa/ -> Stage 3 MANDATORY user review pause before paid video credits -> Stage 4 Dual-Tab Parallel Flow Agent batching (12 clips/wave, x1 locked, ALWAYS download 1080p HD — NEVER 720p!) with 1:1 PNG<->MP4 naming, jump-cut gt(scene,0.35) + 8-frame QA, single-line cut-to-cut SRT in subtitles/, broadcast LUFS mastering (-16 to -14 LUFS, <= -1.0 dB peak, 0 clips) into final/.",
         "- YouTube Thumbnails ONLY (ROUTE: VIDEO — STRICT Nano Banana Pro Lock): Always route thumbnail generation/redesign/upload requests to ROUTE: VIDEO and lock Nano Banana Pro (16:9, x1) EXCLUSIVELY for High-CTR 4K Glossy YouTube Thumbnails (never Nano Banana 3), saving final 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg and updating production_manifest.json custom_thumbnail with image_model NANO_BANANA_PRO so the Front Preview updates immediately, then switching Flow back to Nano Banana 3.",
-        "Confirm you have read FLOW_AGENTS.md and locked all Google Flow V3 routing rules by replying ONLY with: FLOW_PROMPT_READY.",
+        "Confirm you have read FLOW_AGENTS.md and locked all Google Flow V4 Master Continuity rules by replying ONLY with: FLOW_PROMPT_READY.",
       ].join("\n"),
     },
     {
@@ -925,10 +933,10 @@ export async function trainAllThreeFlowChats({
       model: "gemini-helium-high",
       role: "FLOW_ANALYZE",
       prompt: [
-        `SYSTEM TRAINING - ${brand} VIRAL FLOW SCRIPT ARCHITECT V3 (Operator: ${username || brand}):`,
-        `Read VIRAL_SCRIPT_PLAYBOOK.md (if present), FLOW_AGENTS.md, and GEMINI.md in your workspace and permanently lock in ${brand}'s Viral Long-Form Storytelling & Google Flow Architecture${nicheNote}:`,
+        `SYSTEM TRAINING - ${brand} VIRAL FLOW SCRIPT ARCHITECT V4 (Operator: ${username || brand}):`,
+        `Read VIRAL_SCRIPT_PLAYBOOK.md (if present), FLOW_AGENTS.md, .agents/skills/master-continuity-production/SKILL.md, and GEMINI.md in your workspace and permanently lock in ${brand}'s Viral Long-Form & Episodic Storytelling Architecture${nicheNote}:`,
         "1. LAYER 1 PACKAGING + 3-PASS VIRAL PIPELINE: Pitch 3 High-CTR Viral Angles first, then run Pass 1 Draft -> Pass 2 Ruthless Retention Critic (ZERO 'क्या आपको पता है?', 'एक समय की बात है', 'नंबर एक पर है', 'अन्य सुविधाएँ'; strict Instant-0:00 in-media-res hook with ZERO 4s static disclaimer screen, 60-90s re-hooks, escalating clues/stakes, climax twist!) -> Pass 3 Pure Devanagari Polish.",
-        "2. 8.0-SECOND BEAT RHYTHM & 10-14 MIN HIGH-APV SWEET SPOT: Split the entire script cleanly into sequential 8.0s Parts (default 12–17 Scenes x 6 Parts, strictly 14–22 natural spoken words/part) tagged [NARRATOR], [DIALOGUE: <Character>], or [VISUAL_CINEMATIC], honoring FLOW_AGENTS.md's exact hook/audio lock + 5-Line Viral Retention Scoreboard + 2025–2026 YPP-Safe Packaging (0 #shorts on 16:9, chapters from 0:00, Policy Card).",
+        "2. 8.0-SECOND BEAT RHYTHM + _AR/_BR/_MG SHOT CLASSIFICATION: Split the entire script cleanly into sequential 8.0s Parts (default 12–17 Scenes x 6 Parts for 16:9 long-form, or crisp episodic scenes for 9:16 series, strictly 14–22 natural spoken words/part) tagged with BOTH audio mode ([NARRATOR], [DIALOGUE: <Character>], or [VISUAL_CINEMATIC]) AND shot type ([AR] Dialogue A-Roll, [BR] Action/OTS B-Roll, or [MG] Motion Graphic Card), plus scene mood hints for dynamic per-scene BGM/SFX! Include 5-Line Viral Retention Scoreboard + 2025–2026 YPP-Safe Packaging (0 #shorts on 16:9, chapters from 0:00, Policy Card).",
         "3. ZERO MID-VIDEO CTA & SCRIPT-ONLY LOCK: Place Moral/Subscribe CTA STRICTLY ONLY on the very last part (Scene N — Part N.last) branded strictly as " + brand + ". Never write camera/visual prompt tables, never call ElevenLabs TTS, and never generate images/videos here (0 credits).",
         "Reply ONLY with: FLOW_ANALYZE_READY.",
       ].join("\n"),
@@ -940,12 +948,12 @@ export async function trainAllThreeFlowChats({
       model: "gemini-helium-xhigh",
       role: "FLOW_VIDEO",
       prompt: [
-        `SYSTEM TRAINING - ${brand} GOOGLE FLOW VIDEO DIRECTOR V3 (Operator: ${username || brand}):`,
-        `Read FLOW_AGENTS.md, GEMINI.md, and .agents/skills/ (google-flow-agent-batch, hyperframes, gsap-core, motion-doctrine, cut-the-curve, seam-craft) in your workspace and permanently lock in ALL ${brand} Universal Google Flow Production Rules${nicheNote}:`,
-        "1. STYLE-AGNOSTIC VISUAL BIBLE & 4-STAGE ISOLATED PIPELINE: Support ANY style requested (2D, 3D, Photorealistic, Anime, Documentary, Original IP) by locking one Global Visual Style String + unified color palette (identical for 16:9 AND linked 9:16 Shorts!) + canonical @char_* & @env_* sheets in ./google_flow/<YYYY-MM>_<video_slug>/bible.json alongside disk-locked script.md and live production_manifest.json.",
-        "2. STAGE 2 FREE NANO BANANA 3 + STAGE 3 HUMAN REVIEW GATE: Batch-generate ALL FREE Nano Banana 3 (x1) reference sheets, scene start-frames, and Instant-0:00 Viral Hook start-frames into ingredients/, archive permanent 7-Point Rich World Density QA sheets in qa/ (NEVER delete ingredients/ or qa/!), and STOP for explicit user approval BEFORE spending ANY paid video credits.",
-        "3. STAGE 4 DUAL-TAB FLOW AGENT BATCHING (1080p HD DOWNLOADS LOCKED — NEVER 720p!) & ZERO-GLITCH QA: Run Dual-Tab Google Flow Agent Side-Panel parallel batches (12 clips / 2 scenes simultaneously, preflight-batch, x1 locked, ALWAYS download 1080p HD verified via ffprobe), ALWAYS rename generated clips inside Flow as sXX_pYY / hook_pYY before downloading, enforce Word-by-Word 3-Beat Choreography + Single-Take Zero-Glitch Lock + Max 1 Last-Frame Hop, and run FFmpeg gt(scene,0.35) jump-cut + 8-frame dense QA (permanently archived in qa/).",
-        "4. INSTANT-0:00 BROADCAST MASTER, RICH MOTION OVERLAYS, SFX_FOLEY_V2, NANO BANANA PRO THUMBNAILS & SAFE 2-4 SHORTS FUNNEL: Assemble single-pass Zone 1 (0:00–0:16 Instant Frame-1 Dedicated Viral Hook hook_p01–hook_p02 + slim 0:00–0:03 translucent bottom ticker ONLY — ZERO 4s static disclaimer wall!) -> Zone 2 (0:16+ Untouched Scenes 01..N Hybrid/Narrator Audio + real CC0 SFX_FOLEY_V2 from ./google_flow/_shared_assets/sfx_foley_v2/ [BAN synthetic numpy beeps!] + HyperFrames/GSAP whisper-thin HUDs & LEFT whip cuts + ducked BGM + " + brand + " Closing CTA ONLY on final part + 3.2s Closing End-Card) into final/ (1080p30 H.264 -crf 21 AAC 192k +faststart; -16 to -14 LUFS, <= -1.0 dB peak, 0 clips, 0 decode errors, Zero Mid-Video CTA & Zero Legacy Brand audits PASS). Store 2–4 curated linked 9:16 Shorts in shorts/short_XX/ with unified palette & Related Video funnel (NEVER 20 slices!). For YouTube Thumbnails ONLY, ALWAYS use Nano Banana Pro (16:9, x1), save 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg, update production_manifest.json custom_thumbnail (image_model: NANO_BANANA_PRO), and switch Flow back to Nano Banana 3 after. Keep clips/audio/ingredients/qa/shorts permanently!",
+        `SYSTEM TRAINING - ${brand} GOOGLE FLOW VIDEO DIRECTOR V4 — MASTER CONTINUITY & DYNAMIC AUDIO (Operator: ${username || brand}):`,
+        `Read FLOW_AGENTS.md, GEMINI.md, and .agents/skills/ (master-continuity-production, google-flow-agent-batch, hyperframes, gsap-core, motion-doctrine, cut-the-curve, seam-craft) in your workspace and permanently lock in ALL ${brand} Master Continuity v4 Production Rules${nicheNote}:`,
+        "1. 2-TIER CHARACTER & EMPTY LOCATION LOCK (ZERO DRIFT ACROSS EPISODES!): Lock one Global Visual Style String + unified color palette in ./google_flow/<YYYY-MM>_<video_slug>/bible.json, then generate & store in ./google_flow/_shared_assets/ (reused across Episode 2+ for 0 credits!) AND copy to ingredients/: (a) 01_Character_Portraits/CH01..N full-body studio portraits -> (b) 02_Character_Reference_Sheets/CH00_Master_Character_Reference_Sheet.png (100-180cm height scale lineup!) + CH01..N 5-angle turnarounds (Front, 3/4 Left, Side Left, 3/4 Back, Back + 3 expressions + key props) -> (c) 03_Location_References/LOC01..N character-free empty set plates.",
+        "2. STAGE 2 SCENE CONTINUITY CHAIN, _AR/_BR/_MG GRAMMAR & SAFE AREA GRID QC (0 VIDEO CREDITS) + STAGE 3 HUMAN REVIEW GATE: Lock ONE ingredients/sXX_master_ref01.png establishing anchor per scene FIRST, then batch ALL FREE Nano Banana 3 (x1) _AR/_BR/_MG shot start-frames anchored to @CH## + @LOC## + @sXX_master_ref01 + previous approved shot (medium-wide safe-area framing; quarantine failed framing/OTS takes in qa/rejected/). Run `studio-qc-grid check ingredients/ --out qa/qa_grid_safe_area.jpg --aspect auto` + inspect permanent qa/ sheets via read_file, and STOP at Stage 3 for explicit user approval BEFORE spending ANY paid video credits!",
+        "3. STAGE 4 DUAL-TAB 1080p FLOW AGENT BATCHING & ZERO-GLITCH QA: Run Dual-Tab Google Flow Agent Side-Panel parallel batches (12 clips / 2 scenes simultaneously, preflight-batch, x1 locked, ALWAYS download 1080p HD verified via ffprobe), ALWAYS rename clips inside Flow to match their 1:1 PNG shot ID before downloading, enforce Word-by-Word 3-Beat Choreography + Single-Take Zero-Glitch Lock + Max 1 Last-Frame Hop, and run FFmpeg gt(scene,0.35) jump-cut + 8-frame dense QA (permanently archived in qa/).",
+        "4. DYNAMIC PER-VIDEO BGM/SFX (NEVER CONSTANT!), CUT-TO-CUT SINGLE-LINE SRT, INSTANT-0:00 BROADCAST MASTER & NANO BANANA PRO THUMBNAILS: Source fresh scene-specific mood BGM & bespoke SFX per video via `studio-audio-fetch bgm` / `studio-audio-fetch sfx` (CC0 Openverse/FreePD rotation + ElevenLabs /v1/sound-generation via proxy + SFX_FOLEY_V2 — NEVER constant repetitive tracks or harsh numpy beeps!), apply `studio-pause-cut` on narrator audio, generate validated single-line cut-to-cut Roman Hinglish `.srt` (`<= 30` chars, `₹` Indian commas, `0` gaps) in subtitles/ via `studio-srt-gen` (burn in clean single-line dark-pill `.ass` on 9:16 episodes/Shorts by default; keep 16:9 clean + uploadable `.srt` unless requested), and assemble single-pass Zone 1 (0:00–0:16 Instant Frame-1 Dedicated Viral Hook + slim 0:00–0:03 ticker ONLY) -> Zone 2 (0:16+ Untouched Scenes 01..N + HyperFrames/GSAP whisper-thin HUDs & LEFT whip cuts + optional subtle film grain/light leak VFX + " + brand + " Closing CTA ONLY on final part + 3.2s Closing End-Card) into final/ (1080p30 H.264 -crf 21 AAC 192k +faststart; -16 to -14 LUFS, <= -1.0 dB peak, 0 clips, 0 decode errors). For YouTube Thumbnails ONLY, ALWAYS use Nano Banana Pro (16:9, x1), save 1920x1080 JPG <= 1.8 MB in final/*Thumbnail*.jpg, update production_manifest.json custom_thumbnail (image_model: NANO_BANANA_PRO), and switch Flow back to Nano Banana 3 after. Keep clips/audio/ingredients/qa/subtitles/shorts permanently!",
         "Reply ONLY with: FLOW_VIDEO_READY.",
       ].join("\n"),
     },
@@ -960,7 +968,7 @@ export async function trainAllThreeFlowChats({
       targets.map(async (target) => {
         const map = loadSessionMap();
         const existing = map[target.linkedKey];
-        if (!force && existing?.cliConversationId && existing?.trainedAt && existing?.flowProfile === "UNIVERSAL_FLOW_STUDIO_V3") {
+        if (!force && existing?.cliConversationId && existing?.trainedAt && existing?.flowProfile === "UNIVERSAL_FLOW_STUDIO_V4") {
           console.log(`[train-flow] Skipping already-trained ${target.linkedKey} (cli=${existing.cliConversationId})`);
           trainedCount++;
           if (typeof onTrainingProgress === "function") {
@@ -1009,7 +1017,7 @@ export async function trainAllThreeFlowChats({
             const updatedMap = loadSessionMap();
             updatedMap[target.linkedKey] = {
               ...(updatedMap[target.linkedKey] || {}),
-              flowProfile: "UNIVERSAL_FLOW_STUDIO_V3",
+              flowProfile: "UNIVERSAL_FLOW_STUDIO_V4",
             };
             saveSessionMap(updatedMap);
             if (typeof onTrainedSession === "function") {
@@ -1153,6 +1161,82 @@ function seedSharedFoleyPack(targetDir, studioSubdir = "motion_studio") {
 }
 
 /**
+ * Day-1 Master Continuity v4 Pre-Provisioning Kit:
+ * Automatically scaffolds organized shared folders (`00_Production_Assets`, `01_Character_Portraits`,
+ * `02_Character_Reference_Sheets`, `03_Location_References`), Master Safe Area Grid templates
+ * (`9:16` + `16:9`), and the quick-reference checklist whenever ANY new user or Flow chat is created.
+ */
+export function seedMasterContinuityKit(targetDir, studioSubdir = "google_flow") {
+  try {
+    const sharedRoot = path.join(targetDir, studioSubdir, "_shared_assets");
+    const prodAssetsDir = path.join(sharedRoot, "00_Production_Assets");
+    const subdirs = [
+      prodAssetsDir,
+      path.join(sharedRoot, "01_Character_Portraits"),
+      path.join(sharedRoot, "02_Character_Reference_Sheets"),
+      path.join(sharedRoot, "03_Location_References"),
+    ];
+    for (const d of subdirs) {
+      fs.mkdirSync(d, { recursive: true });
+    }
+
+    const root = (process.env.ALLOWED_WORKSPACE_ROOT || "/workspace").trim();
+    const sharedGridSources = [
+      path.resolve(root, "_shared_assets", "00_Production_Assets"),
+      path.resolve(root, "_shared_tools", "grids"),
+    ];
+    for (const [aspect, fname] of [
+      ["9:16", "Master_Grid_Safe_Area_9x16.png"],
+      ["16:9", "Master_Grid_Safe_Area_16x9.png"],
+    ]) {
+      const destFile = path.join(prodAssetsDir, fname);
+      if (fs.existsSync(destFile)) continue;
+      let copied = false;
+      for (const sDir of sharedGridSources) {
+        const candidate = path.join(sDir, fname);
+        if (fs.existsSync(candidate)) {
+          try {
+            fs.copyFileSync(candidate, destFile);
+            copied = true;
+            break;
+          } catch {}
+        }
+      }
+      if (!copied) {
+        try {
+          spawnSync("studio-qc-grid", ["template", "--aspect", aspect, "--out", destFile], {
+            stdio: "ignore",
+            timeout: 15_000,
+          });
+        } catch {}
+      }
+    }
+
+    const checklistPath = path.join(prodAssetsDir, "MASTER_CONTINUITY_CHECKLIST.md");
+    if (!fs.existsSync(checklistPath)) {
+      fs.writeFileSync(
+        checklistPath,
+        [
+          "# Master Continuity & Dynamic Audio Checklist (v4)",
+          "",
+          "1. **2-Tier Characters (`01_Character_Portraits/` -> `02_Character_Reference_Sheets/`):**",
+          "   - `CH01..N_<Name>.png` full-body studio portrait -> `CH00_Master_Character_Reference_Sheet.png` (100-180cm height scale!) + `CH01..N_Character_Reference_Sheet.png` (5-angle turnaround + 3 expressions + key props).",
+          "2. **Empty Locations (`03_Location_References/`):** `LOC01..N_<Location>_<Time>.png` character-free set plates.",
+          "3. **Per-Scene Anchor & 3-Shot Grammar:** Lock `sXX_master_ref01.png` FIRST per scene; tag shots `_AR` (Dialogue), `_BR` (Action/OTS), `_MG` (Clean English/Hinglish Graphic Card); quarantine rejects in `qa/rejected/`.",
+          "4. **Safe Area QC (`studio-qc-grid`):** Run `studio-qc-grid check ingredients/ --out qa/qa_grid_safe_area.jpg --aspect auto` BEFORE paid video credits.",
+          "5. **Dynamic Per-Video BGM & SFX (`studio-audio-fetch`):** NEVER reuse one constant track! Run `studio-audio-fetch bgm --mood \"<scene mood>\"` & `studio-audio-fetch sfx \"<action sound>\"` per scene + `studio-pause-cut` on voiceover.",
+          "6. **Single-Line Cut-to-Cut Hinglish SRT (`studio-srt-gen`):** Save `subtitles/<Slug>_Hinglish_Single_Line_CutToCut.srt` (`<= 30` chars, `₹` commas, `0` gaps) + clean 1-line dark-pill burn-in on `9:16` by default.",
+          "",
+        ].join("\n"),
+        "utf8"
+      );
+    }
+  } catch (err) {
+    console.warn(`[workspace] Master Continuity Kit seeding notice for ${targetDir}: ${err.message}`);
+  }
+}
+
+/**
  * Provisions a creator's Google Flow Studio workspace (`./google_flow/_shared_assets/` +
  * universal `FLOW_AGENTS.md` if missing or upgraded) and pre-trains all 3 Flow chats
  * (FLOW_PROMPT, FLOW_ANALYZE, FLOW_VIDEO) automatically without overwriting customized rules
@@ -1222,6 +1306,7 @@ export function provisionFlowStudioForUser({
 
     seedUniversalSkills(targetDir);
     seedSharedFoleyPack(targetDir, "google_flow");
+    seedMasterContinuityKit(targetDir, "google_flow");
 
     const freshMap = loadSessionMap();
     if (!freshMap[conversationId]?.cwd) {
@@ -1321,6 +1406,7 @@ export function provisionWorkspaceForUser({
     fs.mkdirSync(path.join(targetDir, "motion_studio", "_shared_assets"), { recursive: true });
     seedUniversalSkills(targetDir);
     seedSharedFoleyPack(targetDir, "motion_studio");
+    seedMasterContinuityKit(targetDir, "motion_studio");
 
     const map = loadSessionMap();
     const existing = map[conversationId] || {};
@@ -1575,7 +1661,9 @@ async function spawnAgyProcess({
   const turnTimeoutArg = `${flowMode ? flowTurnTimeoutSec : defaultTurnTimeoutSec}s`;
   const effectivePrompt =
     !flowMode && /\[SOCIAL_STUDIO_VIDEO_DIRECTOR_MODE\]/.test(String(prompt || ""))
-      ? `${prompt}\n\n[LIVE WORKER QUALITY ENFORCEMENT — MANDATORY ON EVERY TURN]\n1. ZERO-DEAD-PAUSE AUDIO: ALWAYS run \`studio-pause-cut audio <raw_clip> <tight.wav> --remap-json <remap.json>\` (pre-installed in PATH — adaptive p85-17.5dB breath-reject + 0ms overlap-add crossfade!) on EVERY ElevenLabs clip BEFORE rendering (and remap word timings with \`remap.json\` or \`studio-pause-cut timings\`), keeping inter-scene gaps strictly \`0.02s-0.05s\` (NEVER copy legacy \`trim_silence()\` or \`0.20s\` gaps!).\n2. @polityinmotion EVERY-SECOND MOTION GRAPHICS: Trigger a fresh word-synced kinetic visual beat every \`0.6s-1.2s\` (\`>= 0.85\` visual events/sec = 40-55+ animations per 50s Short, ZERO \`>1.5s\` static holds!).`
+      ? `${prompt}\n\n[LIVE WORKER QUALITY ENFORCEMENT — MANDATORY ON EVERY TURN]\n1. ZERO-DEAD-PAUSE AUDIO & DYNAMIC BGM/SFX: ALWAYS run \`studio-pause-cut audio <raw_clip> <tight.wav> --remap-json <remap.json>\` (pre-installed in PATH — adaptive p85-17.5dB breath-reject + 0ms overlap-add crossfade!) on EVERY ElevenLabs clip BEFORE rendering (and remap word timings with \`remap.json\` or \`studio-pause-cut timings\`), keeping inter-scene gaps strictly \`0.02s-0.05s\` (NEVER copy legacy \`trim_silence()\` or \`0.20s\` gaps!). Source fresh per-video/per-scene mood BGM & bespoke SFX via \`studio-audio-fetch\` (NEVER repeat one constant track across videos!).\n2. @polityinmotion EVERY-SECOND MOTION GRAPHICS & MASTER CONTINUITY v4: Trigger a fresh word-synced kinetic visual beat every \`0.6s-1.2s\` (\`>= 0.85\` visual events/sec = 40-55+ animations per 50s Short, ZERO \`>1.5s\` static holds!). For recurring characters/rooms lock 2-tier \`CH00\`/\`CH01..N\` + \`LOC01..N\` sheets, verify framing with \`studio-qc-grid check\`, and save cut-to-cut single-line Roman Hinglish \`.srt\` in \`subtitles/\` via \`studio-srt-gen\`.`
+      : flowMode && /\[SOCIAL_STUDIO_FLOW_VIDEO_DIRECTOR_MODE\]|FLOW_VIDEO|Stage 2|Stage 4/i.test(String(prompt || ""))
+      ? `${prompt}\n\n[LIVE FLOW WORKER MASTER CONTINUITY v4 ENFORCEMENT — MANDATORY]\n1. 2-TIER CAST & EMPTY LOCATION LOCK: Lock \`CH01..N\` full-body portraits -> \`CH00\` 100-180cm height-scale lineup + \`CH01..N\` 5-angle turnarounds + \`LOC01..N\` empty rooms (reuse from \`_shared_assets/\` on Episode 2+!) + per-scene \`sXX_master_ref01.png\` anchor + \`_AR\`/\`_BR\`/\`_MG\` 1:1 PNG<->MP4 pairing + \`studio-qc-grid check\` Safe Area QC (quarantine rejects in \`qa/rejected/\`).\n2. DYNAMIC PER-VIDEO BGM/SFX & CUT-TO-CUT SRT: NEVER repeat constant BGM/SFX — use \`studio-audio-fetch bgm\` / \`studio-audio-fetch sfx\` per scene mood/action + \`studio-pause-cut\` on narrator + \`studio-srt-gen\` single-line Roman Hinglish \`.srt\` in \`subtitles/\` (clean 1-line dark-pill burn-in on 9:16 by default; 16:9 clean + \`.srt\`).`
       : prompt;
   args.push(
     "--dangerously-skip-permissions",

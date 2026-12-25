@@ -648,20 +648,20 @@ export function buildFlowProgressSnapshot(
       });
     }
   }
-  // Also auto-discover any char_*.jpg/png in ingredients/ not listed in bible.json
+  // Also auto-discover any char_*.jpg/png or CH##_*.jpg/png in ingredients/ not listed in bible.json
   for (const info of ingredientsIdx.entries) {
-    if (!/^char_.*\.(jpg|jpeg|png|webp)$/i.test(info.name)) continue;
+    if (!/^(?:char_|ch\d{2}[_\-. ]).*\.(jpg|jpeg|png|webp)$/i.test(info.name)) continue;
     const baseIdChar = info.name.replace(/\.[^.]+$/, "");
     if (seenCharIds.has(baseIdChar.toLowerCase())) continue;
     seenCharIds.add(baseIdChar.toLowerCase());
     const imageRelPath = toRelNoStat(info.absPath);
     if (!imageRelPath) continue;
-    const label = baseIdChar.replace(/^char_/i, "").replace(/_/g, " ");
+    const label = baseIdChar.replace(/^(?:char_|ch\d{2}[_\-. ])/i, "").replace(/_/g, " ");
     characters.push({
       id: baseIdChar,
       nameHi: label,
       nameEn: label,
-      role: "Character Sheet",
+      role: /^ch00/i.test(baseIdChar) ? "Master Cast Lineup" : "Character Sheet",
       faceHairLock: "",
       wardrobeLock: "",
       voiceProfile: "",
@@ -730,15 +730,15 @@ export function buildFlowProgressSnapshot(
       });
     }
   }
-  // Auto-discover any env_*.jpg/png in ingredients/
+  // Auto-discover any env_*.jpg/png or LOC##_*.jpg/png in ingredients/
   for (const info of ingredientsIdx.entries) {
-    if (!/^env_.*\.(jpg|jpeg|png|webp)$/i.test(info.name)) continue;
+    if (!/^(?:env_|loc\d{2}[_\-. ]).*\.(jpg|jpeg|png|webp)$/i.test(info.name)) continue;
     const baseIdEnv = info.name.replace(/\.[^.]+$/, "");
     if (seenEnvIds.has(baseIdEnv.toLowerCase())) continue;
     seenEnvIds.add(baseIdEnv.toLowerCase());
     const imageRelPath = toRelNoStat(info.absPath);
     if (!imageRelPath) continue;
-    const label = baseIdEnv.replace(/^env_/i, "").replace(/_/g, " ");
+    const label = baseIdEnv.replace(/^(?:env_|loc\d{2}[_\-. ])/i, "").replace(/_/g, " ");
     environments.push({
       id: baseIdEnv,
       nameHi: label,

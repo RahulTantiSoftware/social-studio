@@ -776,6 +776,104 @@ export function startTtsProxy({
         return;
       }
 
+      // Dynamic Per-Video ElevenLabs Sound Effects v2 Proxy (POST /v1/sound-generation)
+      if (req.method === "POST" && upstreamPath.startsWith("/v1/sound-generation")) {
+        const apiKey = getActiveElevenLabsApiKey();
+        if (!apiKey) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "ELEVENLABS_API_KEY not configured on connector" }));
+          return;
+        }
+        const chunks = [];
+        let totalBytes = 0;
+        for await (const chunk of req) {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_BODY_BYTES) {
+            res.writeHead(413, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "SFX request payload too large" }));
+            return;
+          }
+          chunks.push(chunk);
+        }
+        const body = Buffer.concat(chunks);
+        let parsedSfx = {};
+        try {
+          parsedSfx = JSON.parse(body.toString("utf8"));
+        } catch {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Invalid JSON body for sound-generation" }));
+          return;
+        }
+        const sfxText = String(parsedSfx?.text || "").trim();
+        if (!sfxText) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "text prompt is required for sound-generation" }));
+          return;
+        }
+        const rawDur = Number(parsedSfx?.duration_seconds);
+        const safeDur = Number.isFinite(rawDur) ? Math.max(0.5, Math.min(22, rawDur)) : 2.5;
+        const estSfxCredits = Math.max(40, Math.ceil(safeDur * 40));
+        const budget = resolveBudget(turnToken);
+        if (budget && !budget.unlimitedCredits) {
+          if (budget.creditBlocked || budget.remainingCredits < estSfxCredits) {
+            sendCreditsBlockedResponse(res, budget, estSfxCredits);
+            return;
+          }
+        }
+        const upstreamUrl = `https://api.elevenlabs.io${upstreamPath}`;
+        const upstream = await fetch(upstreamUrl, {
+          method: "POST",
+          headers: {
+            "xi-api-key": apiKey,
+            "Content-Type": "application/json",
+            Accept: req.headers["accept"] || "audio/mpeg",
+          },
+          body: JSON.stringify({
+            text: sfxText,
+            duration_seconds: safeDur,
+            prompt_influence:
+              Number.isFinite(Number(parsedSfx?.prompt_influence))
+                ? Math.max(0, Math.min(1, Number(parsedSfx.prompt_influence)))
+                : 0.35,
+          }),
+          signal: AbortSignal.timeout(60_000),
+        });
+        const responseBuf = Buffer.from(await upstream.arrayBuffer());
+        const contentType = upstream.headers.get("content-type") || "audio/mpeg";
+        if (upstream.ok) {
+          const headerCost = Number.parseInt(upstream.headers.get("character-cost") || "", 10);
+          const creditsUsed = Number.isFinite(headerCost) && headerCost > 0 ? headerCost : estSfxCredits;
+          let callSeq = 1;
+          if (budget) {
+            budget.calls += 1;
+            callSeq = budget.calls;
+            if (!budget.unlimitedCredits) {
+              budget.remainingCredits = Math.max(0, budget.remainingCredits - creditsUsed);
+            }
+          }
+          const callId = `sfx-${budget?.turnToken || turnToken || "anon"}-${callSeq}`;
+          if (typeof onUsage === "function" && creditsUsed > 0) {
+            try {
+              onUsage({
+                conversationId: budget?.conversationId || "",
+                requestId: budget?.requestId || "",
+                callId,
+                turnToken: budget?.turnToken || turnToken,
+                credits: creditsUsed,
+                characters: sfxText.length,
+                audioSeconds: Math.round(safeDur * 10) / 10,
+              });
+            } catch {}
+          }
+          console.log(
+            `[tts-proxy] SFX #${callSeq} for ${budget?.conversationId || turnToken || "direct"}: "${sfxText.slice(0, 48)}" (${safeDur}s, -${creditsUsed} cr)`
+          );
+        }
+        res.writeHead(upstream.status, { "Content-Type": contentType });
+        res.end(responseBuf);
+        return;
+      }
+
       if (req.method !== "POST" || !upstreamPath.startsWith("/v1/text-to-speech/")) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Not found" }));
