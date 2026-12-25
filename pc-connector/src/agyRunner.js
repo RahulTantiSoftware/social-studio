@@ -1573,13 +1573,17 @@ async function spawnAgyProcess({
     Number.parseInt(process.env.FLOW_TURN_TIMEOUT_SEC || "14400", 10) || 14400
   );
   const turnTimeoutArg = `${flowMode ? flowTurnTimeoutSec : defaultTurnTimeoutSec}s`;
+  const effectivePrompt =
+    !flowMode && /\[SOCIAL_STUDIO_VIDEO_DIRECTOR_MODE\]/.test(String(prompt || ""))
+      ? `${prompt}\n\n[LIVE WORKER QUALITY ENFORCEMENT — MANDATORY ON EVERY TURN]\n1. ZERO-DEAD-PAUSE AUDIO: ALWAYS run \`studio-pause-cut audio <raw_clip> <tight.wav> --remap-json <remap.json>\` (pre-installed in PATH — adaptive p85-17.5dB breath-reject + 0ms overlap-add crossfade!) on EVERY ElevenLabs clip BEFORE rendering (and remap word timings with \`remap.json\` or \`studio-pause-cut timings\`), keeping inter-scene gaps strictly \`0.02s-0.05s\` (NEVER copy legacy \`trim_silence()\` or \`0.20s\` gaps!).\n2. @polityinmotion EVERY-SECOND MOTION GRAPHICS: Trigger a fresh word-synced kinetic visual beat every \`0.6s-1.2s\` (\`>= 0.85\` visual events/sec = 40-55+ animations per 50s Short, ZERO \`>1.5s\` static holds!).`
+      : prompt;
   args.push(
     "--dangerously-skip-permissions",
     "--print-timeout",
     turnTimeoutArg,
     "--output-format",
     "stream-json",
-    `--print=${prompt}`
+    `--print=${effectivePrompt}`
   );
 
   const ttsSessionToken = crypto.randomUUID().replace(/-/g, "");
