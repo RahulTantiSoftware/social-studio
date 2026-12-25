@@ -17,7 +17,17 @@ services:
       - MAX_CONCURRENT_TURNS=${MAX_CONCURRENT_TURNS:-4}
       - FLOW_BROWSER_CDP_URL=${FLOW_BROWSER_CDP_URL:-http://flow-browser:9222}
       - FLOW_STAGING_DIR=/flow-staging
+      - LD_LIBRARY_PATH=/usr/lib/wsl/lib
+      - NVIDIA_VISIBLE_DEVICES=0
+      - NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
+      - SOCIAL_STUDIO_GPU_ENCODER=h264_nvenc
+      - SOCIAL_STUDIO_GPU_INDEX=0
+    devices:
+      # WSL2 NVIDIA RTX 3050 (GPU 0) hardware NVENC/CUDA passthrough
+      - /dev/dxg:/dev/dxg
     volumes:
+      # WSL2 NVIDIA driver libraries for h264_nvenc / nvidia-smi inside container
+      - /usr/lib/wsl:/usr/lib/wsl:ro
       # ONLY mount the isolated studio workspaces folder — never host C:\ or /etc
       - ${HOST_WORKSPACES_DIR:-./workspaces}:/workspace
       # Persistent CLI sessions & Antigravity CLI auth/brain state

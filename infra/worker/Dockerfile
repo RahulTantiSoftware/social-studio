@@ -55,7 +55,15 @@ RUN pip install --no-cache-dir --upgrade pip \
        requests \
        edge-tts \
        mutagen \
-       yt-dlp
+       yt-dlp \
+       auto-editor
+
+# Install Social Studio production CLI utilities (pause-cut, safe-area grid QC, cut-to-cut SRT, dynamic audio)
+COPY pc-connector/tools/studio_pause_cut.py /usr/local/bin/studio-pause-cut
+COPY pc-connector/tools/studio_qc_grid.py /usr/local/bin/studio-qc-grid
+COPY pc-connector/tools/studio_srt_gen.py /usr/local/bin/studio-srt-gen
+COPY pc-connector/tools/studio_audio_fetch.py /usr/local/bin/studio-audio-fetch
+RUN chmod 0755 /usr/local/bin/studio-pause-cut /usr/local/bin/studio-qc-grid /usr/local/bin/studio-srt-gen /usr/local/bin/studio-audio-fetch
 
 # Non-root user for strict OS-level sandbox isolation
 RUN useradd -m -s /bin/bash -u 1001 studio \
@@ -93,7 +101,12 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
 RUN npm install --prefix /home/studio/.flow-mcp --no-audit --no-fund chrome-devtools-mcp@latest
 # Pre-install open-source HyperFrames + GSAP + Three.js for agency-grade motion graphics (Apache 2.0, local render)
 RUN mkdir -p /home/studio/hyperframes-studio && cd /home/studio/hyperframes-studio && npm init -y >/dev/null && npm install --no-audit --no-fund hyperframes@0.10.40 gsap three
-ENV PATH="/home/studio/hyperframes-studio/node_modules/.bin:${PATH}" \
+ENV PATH="/usr/lib/wsl/lib:/home/studio/hyperframes-studio/node_modules/.bin:${PATH}" \
+    LD_LIBRARY_PATH="/usr/lib/wsl/lib" \
+    NVIDIA_VISIBLE_DEVICES=0 \
+    NVIDIA_DRIVER_CAPABILITIES=compute,video,utility \
+    SOCIAL_STUDIO_GPU_ENCODER=h264_nvenc \
+    SOCIAL_STUDIO_GPU_INDEX=0 \
     HYPERFRAMES_STUDIO_ROOT="/home/studio/hyperframes-studio" \
     HYPERFRAMES_BROWSER_PATH="/opt/remotion-studio/node_modules/.remotion/chrome-headless-shell/158.0.8127.2-remotion-v3/linux64/chrome-headless-shell-linux64/chrome-headless-shell" \
     CHROME_DEVTOOLS_MCP_BIN=/home/studio/.flow-mcp/node_modules/.bin/chrome-devtools-mcp \

@@ -74,3 +74,7 @@ studio-srt-gen --timings audio/timings.json --out srt/<Slug>_Hinglish_Single_Lin
 - **Roman Hinglish** (exact spoken dialogue, Indian Rupee formatting `₹500`, `₹1,00,000`, `20%`).
 - **Cut-to-Cut Zero Gaps:** `Caption A end == Caption B start` during continuous speech, `0` overlaps.
 - **Delivery Default:** On **`9:16` Shorts/Episodes**, burn in the sleek single-line translucent dark-pill `.ass` inside the Subtitle Reserve Band (`Y=1360..1464`) unless user requests clean/no-subs; on **`16:9` YouTube Long-Form**, deliver clean video + uploadable `.srt` (unless user requests burned-in subtitles).
+
+## 8. NVIDIA GPU 0 (`h264_nvenc`) Hardware Video Editing Lock
+- `social-studio-worker` exposes **GPU 0 (`NVIDIA GeForce RTX 3050 6GB`)** directly to FFmpeg!
+- ALWAYS use **`-c:v h264_nvenc -gpu 0 -preset p5 -rc vbr -cq 21 -b:v 0 -pix_fmt yuv420p -movflags +faststart`** for ALL FFmpeg scene assembly, scaling, subtitle burn-in, VFX compositing, and final mastering (5–10× faster than CPU `libx264`!). Fall back to `-c:v libx264 -crf 21` ONLY if `h264_nvenc` fails.
