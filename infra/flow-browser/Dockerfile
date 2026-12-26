@@ -54,8 +54,10 @@ RUN useradd -m -s /bin/bash -u 1001 chrome \
 COPY infra/flow-browser/seed-prefs.py /usr/local/bin/seed-prefs.py
 COPY infra/flow-browser/flow-mode.sh /usr/local/bin/flow-mode
 COPY infra/flow-browser/entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY infra/flow-browser/download-policy.json /etc/opt/chrome/policies/managed/social_studio_downloads.json
 
-RUN sed -i 's/\r$//' /usr/local/bin/seed-prefs.py /usr/local/bin/flow-mode /usr/local/bin/entrypoint.sh \
+RUN sed -i 's/\r$//' /usr/local/bin/seed-prefs.py /usr/local/bin/flow-mode /usr/local/bin/entrypoint.sh /etc/opt/chrome/policies/managed/social_studio_downloads.json \
+    && chmod 644 /etc/opt/chrome/policies/managed/social_studio_downloads.json \
     && chmod +x /usr/local/bin/seed-prefs.py /usr/local/bin/flow-mode /usr/local/bin/entrypoint.sh
 
 USER chrome

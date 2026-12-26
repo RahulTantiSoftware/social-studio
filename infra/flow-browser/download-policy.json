@@ -1,0 +1,14 @@
+{
+  "DefaultDownloadDirectory": "/flow-staging/downloads",
+  "DownloadDirectory": "/flow-staging/downloads",
+  "PromptForDownloadLocation": false,
+  "DownloadBubbleEnabled": false,
+  "DefaultAutomaticDownloadsSetting": 1,
+  "AutomaticDownloadsAllowedForUrls": [
+    "https://flow.google.com",
+    "https://labs.google",
+    "https://*.googleusercontent.com",
+    "https://*.googleapis.com",
+    "https://*.google.com"
+  ]
+}
