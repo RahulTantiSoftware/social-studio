@@ -211,6 +211,7 @@ public class ConnectorHubService {
                 case "chat.status" -> handleChatStatus(root);
                 case "chat.chunk" -> handleChatChunk(root);
                 case "chat.done" -> handleChatDone(root);
+                case "chat.stopped" -> handleChatStopped(root);
                 case "chat.error" -> handleChatError(root);
                 case "media.detected" -> handleMediaDetected(session, root);
                 case "media.uploaded" -> handleMediaUploaded(root);
@@ -1180,6 +1181,23 @@ public class ConnectorHubService {
         completeChatTurn(agyId, requestId, finalText);
     }
 
+    private void handleChatStopped(JsonNode root) {
+        String agyId = root.path("conversationId").asString("");
+        String requestId = root.path("requestId").asString("user-stop");
+        if (agyId.isBlank()) return;
+        liveTurns.remove(agyId);
+        conversationRepository.findByAgyConversationId(agyId).ifPresent(conv -> {
+            conv.setRunState(UserConversation.RunState.IDLE);
+            conversationRepository.save(conv);
+            sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.done", Map.of(
+                    "conversationId", conv.getId(),
+                    "agyConversationId", agyId,
+                    "requestId", requestId,
+                    "stopped", true
+            ));
+        });
+    }
+
     private void handleChatError(JsonNode root) {
         String agyId = root.path("conversationId").asString("");
         String requestId = root.path("requestId").asString("");
@@ -1746,6 +1764,11 @@ public class ConnectorHubService {
                 "",
                 System.currentTimeMillis()
         ));
+    }
+
+    public void markTurnStopped(String agyConversationId) {
+        if (agyConversationId == null || agyConversationId.isBlank()) return;
+        liveTurns.remove(agyConversationId);
     }
 
     public ConnectorStatusDto getStatus() {

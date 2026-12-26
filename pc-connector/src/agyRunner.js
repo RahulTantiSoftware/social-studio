@@ -24,6 +24,84 @@ const activeTurns = new Map();
 const pendingQueue = [];
 /** Per-conversation follow-up prompts added while a turn is already running (Antigravity-style queue) */
 const perConvFollowUpQueue = new Map();
+/** Conversations explicitly stopped by user (covers in-flight Prompt Engineer / low-priority delay before spawn) */
+const cancelledTurns = new Set();
+
+function killProcessTree(rootPid) {
+  if (!rootPid || !Number.isFinite(Number(rootPid))) return;
+  const pid = Number(rootPid);
+  if (process.platform === "win32") {
+    try {
+      spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    } catch {}
+    return;
+  }
+  try {
+    const out = spawnSync("ps", ["-eo", "pid=,ppid="], { encoding: "utf8" });
+    const childrenMap = new Map();
+    for (const line of String(out.stdout || "").split(/\r?\n/)) {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length === 2) {
+        const p = Number(parts[0]);
+        const pp = Number(parts[1]);
+        if (Number.isFinite(p) && Number.isFinite(pp)) {
+          if (!childrenMap.has(pp)) childrenMap.set(pp, []);
+          childrenMap.get(pp).push(p);
+        }
+      }
+    }
+    const order = [];
+    const visit = (p) => {
+      for (const c of childrenMap.get(p) || []) visit(c);
+      order.push(p);
+    };
+    visit(pid);
+    for (const p of order) {
+      try { process.kill(p, "SIGTERM"); } catch {}
+    }
+    setTimeout(() => {
+      for (const p of order) {
+        try { process.kill(p, "SIGKILL"); } catch {}
+      }
+    }, 1500);
+  } catch {
+    try { process.kill(pid, "SIGTERM"); } catch {}
+  }
+}
+
+export function stopAgyTurn(linkedConversationId) {
+  const convId = String(linkedConversationId || "").trim();
+  if (!convId) return { stopped: false, clearedQueue: 0 };
+
+  cancelledTurns.add(convId);
+  setTimeout(() => cancelledTurns.delete(convId), 20000);
+
+  let clearedQueue = 0;
+  const followUps = perConvFollowUpQueue.get(convId);
+  if (followUps && followUps.length > 0) {
+    clearedQueue += followUps.length;
+    perConvFollowUpQueue.delete(convId);
+  }
+
+  for (let i = pendingQueue.length - 1; i >= 0; i--) {
+    if (pendingQueue[i]?.linkedConversationId === convId) {
+      pendingQueue.splice(i, 1);
+      clearedQueue++;
+    }
+  }
+
+  const child = activeTurns.get(convId);
+  if (child) {
+    child._stoppedByUser = true;
+    activeTurns.delete(convId);
+    console.log(`[agy] User requested STOP for ${convId} (pid=${child.pid}, clearedQueue=${clearedQueue})`);
+    killProcessTree(child.pid);
+    return { stopped: true, clearedQueue };
+  }
+
+  console.log(`[agy] User requested STOP for ${convId} (no spawned child yet; marked cancelled, clearedQueue=${clearedQueue})`);
+  return { stopped: clearedQueue > 0, clearedQueue };
+}
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
 const MAX_CONCURRENT_TURNS = Math.max(1, Number.parseInt(process.env.MAX_CONCURRENT_TURNS || "4", 10) || 4);
 const LOW_PRIORITY_BUSY_DELAY_MS = Math.max(0, Number.parseInt(process.env.LOW_PRIORITY_BUSY_DELAY_MS || "25000", 10) || 25000);
@@ -1808,6 +1886,17 @@ async function spawnAgyProcess({
     const flowStatus = getFlowTurnStatus(flowSessionToken);
     clearTtsTurnBudget(ttsSessionToken);
     clearFlowTurnBudget(flowSessionToken);
+    if (child._stoppedByUser) {
+      cancelledTurns.delete(linkedConversationId);
+      console.log(`[agy] Turn ${requestId} stopped cleanly by user (${linkedConversationId})`);
+      onDone("", {
+        stoppedByUser: true,
+        creditBlockedZeroSpend:
+          (ttsStatus?.calls || 0) === 0 && (flowStatus?.scenesGenerated || 0) === 0,
+      });
+      drainQueue();
+      return;
+    }
     if (stdoutBuf.trim()) {
       processLine(stdoutBuf);
     }
@@ -2390,7 +2479,14 @@ export async function runAgyTurn({
     effectivePrompt = `${effectivePrompt}${vidiqHint}`;
   }
 
-  const startTurn = () =>
+  const startTurn = () => {
+    if (cancelledTurns.has(conversationId)) {
+      cancelledTurns.delete(conversationId);
+      console.log(`[agy] Turn ${requestId} cancelled before spawn (${conversationId})`);
+      onDone("", { stoppedByUser: true, creditBlockedZeroSpend: true });
+      drainQueue();
+      return;
+    }
     spawnAgyProcess({
       linkedConversationId: conversationId,
       ttsConversationId: effectiveTtsConvId,
@@ -2414,6 +2510,7 @@ export async function runAgyTurn({
       onDone: wrappedOnDone,
       onError,
     });
+  };
 
   const isLowPriority = String(priority || "NORMAL").toUpperCase() === "LOW";
 

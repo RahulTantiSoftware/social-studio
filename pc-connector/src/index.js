@@ -16,6 +16,7 @@ import {
   provisionFlowStudioForUser,
   provisionWorkspaceForUser,
   runAgyTurn,
+  stopAgyTurn,
 } from "./agyRunner.js";
 import {
   isDesktopApiAvailable,
@@ -902,6 +903,18 @@ function connect() {
           }
         },
       });
+    }
+
+    if (msg.type === "chat.stop" && msg.conversationId) {
+      const stopRes = stopAgyTurn(msg.conversationId);
+      sendReliable({
+        type: "chat.stopped",
+        conversationId: msg.conversationId,
+        requestId: msg.requestId || "",
+        stopped: Boolean(stopRes.stopped),
+        clearedQueue: Number(stopRes.clearedQueue || 0),
+      });
+      return;
     }
 
     if (msg.type === "chat.send" && msg.conversationId && msg.prompt) {

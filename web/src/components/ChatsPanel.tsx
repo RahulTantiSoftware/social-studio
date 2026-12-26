@@ -58,6 +58,8 @@ import {
   AudioLines,
   SlidersHorizontal,
   TrendingUp,
+  Square,
+  Undo2,
 } from "lucide-react";
 
 export interface StreamState {
@@ -1732,6 +1734,8 @@ export function ChatsPanel({
   }, [isStreamingHere, waitStartedAt]);
 
   const [refreshingChat, setRefreshingChat] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [undoing, setUndoing] = useState(false);
 
   useEffect(() => {
     if (refreshSignal > 0) {
@@ -2057,6 +2061,74 @@ export function ChatsPanel({
       setTimeout(() => setCopiedId(null), 1800);
     } catch {
       // ignore
+    }
+  }
+
+  async function handleStopChat() {
+    if (!selected || stopping) return;
+    setStopping(true);
+    setError(null);
+    try {
+      await conversationsApi.stop(selected.id);
+      setAwaitingReply(false);
+      setHydratedStatus(null);
+      setHydratedText("");
+      setWaitStartedAt(null);
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === selected.id
+            ? { ...c, runState: "IDLE", liveStatus: null, liveText: null }
+            : c
+        )
+      );
+      setHandoffNotice("Chat generation stopped.");
+      setTimeout(() => setHandoffNotice(null), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to stop chat");
+    } finally {
+      setStopping(false);
+    }
+  }
+
+  async function handleUndoLastTurn() {
+    if (!selected || undoing) return;
+    const ok = window.confirm(
+      "Undo last turn? Your last prompt and its reply will be removed from this chat, and your prompt will be placed back in the input box to edit."
+    );
+    if (!ok) return;
+    setUndoing(true);
+    setError(null);
+    try {
+      const res = await conversationsApi.undoLast(selected.id);
+      const delSet = new Set(res.deletedIds || []);
+      if (delSet.size > 0) {
+        setMessages((prev) => prev.filter((m) => !delSet.has(m.id)));
+      }
+      setAwaitingReply(false);
+      setHydratedStatus(null);
+      setHydratedText("");
+      setWaitStartedAt(null);
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === selected.id
+            ? { ...c, runState: "IDLE", liveStatus: null, liveText: null }
+            : c
+        )
+      );
+      if (res.restoredPrompt) {
+        setPromptInput(res.restoredPrompt);
+        setTimeout(() => textareaRef.current?.focus(), 60);
+      }
+      setHandoffNotice(
+        res.restoredPrompt
+          ? "Undid last turn — your prompt is back in the input box."
+          : "Undid last turn."
+      );
+      setTimeout(() => setHandoffNotice(null), 4500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to undo last turn");
+    } finally {
+      setUndoing(false);
     }
   }
 
@@ -3018,6 +3090,28 @@ export function ChatsPanel({
                       <span className="whitespace-nowrap">
                         {formatTime(m.createdAt)}
                       </span>
+                      {isUser && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyText(m.id, stripImageMarkdownLines(m.content) || m.content)
+                          }
+                          title="Copy prompt"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-indigo-100/85 transition hover:bg-white/15 hover:text-white"
+                        >
+                          {copiedId === m.id ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-300" />
+                              <span className="text-emerald-200">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                       {!isUser && (
                         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                           {isAnalyzeTab && videoConv && (
@@ -3203,13 +3297,29 @@ export function ChatsPanel({
             <div className="flex min-w-0 justify-start">
               <div className="w-full min-w-0 overflow-hidden rounded-2xl border border-indigo-500/40 bg-gradient-to-b from-indigo-950/35 to-zinc-900/95 px-3 py-2.5 text-xs leading-relaxed text-zinc-200 shadow-lg shadow-indigo-950/30">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-                    {liveStatusText}
+                  <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 truncate text-[11px] font-medium text-indigo-300">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
+                    <span className="truncate">{liveStatusText}</span>
                   </span>
-                  <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] text-indigo-200">
-                    {elapsedFormatted}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="whitespace-nowrap rounded-full bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] text-indigo-200">
+                      {elapsedFormatted}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={stopping}
+                      onClick={handleStopChat}
+                      title="Stop current generation"
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-rose-500/50 bg-rose-500/20 px-2.5 py-0.5 text-[10px] font-bold text-rose-200 transition hover:bg-rose-500/35 hover:text-white disabled:opacity-50"
+                    >
+                      {stopping ? (
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      ) : (
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                      )}
+                      <span>Stop</span>
+                    </button>
+                  </div>
                 </div>
                 {liveStreamText ? (
                   <div className="text-zinc-100">
@@ -3757,40 +3867,74 @@ export function ChatsPanel({
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
                   )}
                 </button>
+                {visibleMessages.some((m) => m.role === "USER") && (
+                  <button
+                    type="button"
+                    disabled={undoing || sending}
+                    onClick={handleUndoLastTurn}
+                    title="Undo last conversation turn (removes last prompt & reply and restores prompt to edit)"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-zinc-700/80 bg-zinc-900/70 px-2 text-[11px] font-medium text-zinc-300 transition hover:border-amber-500/50 hover:bg-amber-500/15 hover:text-amber-200 disabled:opacity-40"
+                  >
+                    {undoing ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                    ) : (
+                      <Undo2 className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span className="hidden sm:inline">Undo</span>
+                  </button>
+                )}
               </div>
 
-              <button
-                type="submit"
-                disabled={
-                  !pcOnline ||
-                  sending ||
-                  (!promptInput.trim() && pendingFiles.length === 0)
-                }
-                title={
-                  isStreamingHere
-                    ? "Queue follow-up prompt (runs right after current step)"
-                    : "Send message"
-                }
-                className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs font-bold shadow-sm transition disabled:opacity-40 ${
-                  isStreamingHere && (promptInput.trim() || pendingFiles.length > 0)
-                    ? "bg-amber-500 text-zinc-950 hover:bg-amber-400"
-                    : "studio-violet-glow bg-gradient-to-r from-violet-600 via-indigo-600 to-amber-500/90 text-white hover:brightness-110"
-                }`}
-              >
-                {sending ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : isStreamingHere && (promptInput.trim() || pendingFiles.length > 0) ? (
-                  <>
-                    <Send className="h-3.5 w-3.5" />
-                    <span>Add</span>
-                  </>
-                ) : (
-                  <>
-                    <Send className="h-3.5 w-3.5" />
-                    <span>Send</span>
-                  </>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {isStreamingHere && (
+                  <button
+                    type="button"
+                    disabled={stopping}
+                    onClick={handleStopChat}
+                    title="Stop active generation"
+                    className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-500/60 bg-rose-600/90 px-3 text-xs font-bold text-white shadow-sm transition hover:bg-rose-500 disabled:opacity-50"
+                  >
+                    {stopping ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Square className="h-3 w-3 fill-current" />
+                    )}
+                    <span>Stop</span>
+                  </button>
                 )}
-              </button>
+                <button
+                  type="submit"
+                  disabled={
+                    !pcOnline ||
+                    sending ||
+                    (!promptInput.trim() && pendingFiles.length === 0)
+                  }
+                  title={
+                    isStreamingHere
+                      ? "Queue follow-up prompt (runs right after current step)"
+                      : "Send message"
+                  }
+                  className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs font-bold shadow-sm transition disabled:opacity-40 ${
+                    isStreamingHere && (promptInput.trim() || pendingFiles.length > 0)
+                      ? "bg-amber-500 text-zinc-950 hover:bg-amber-400"
+                      : "studio-violet-glow bg-gradient-to-r from-violet-600 via-indigo-600 to-amber-500/90 text-white hover:brightness-110"
+                  }`}
+                >
+                  {sending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : isStreamingHere && (promptInput.trim() || pendingFiles.length > 0) ? (
+                    <>
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Add</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Send</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </form>
         </div>

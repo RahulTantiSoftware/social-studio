@@ -1165,6 +1165,106 @@ public class ConversationController {
         return new SendMessageResponse(requestId, ChatMessageDto.from(saved));
     }
 
+    @PostMapping("/conversations/{id}/stop")
+    @Transactional
+    public Map<String, Object> stopConversation(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id
+    ) {
+        UserConversation conv = requireAccess(currentUser, id);
+        boolean dispatched = false;
+        if (connectorHubService.getStatus().online()) {
+            dispatched = connectorHubService.sendToConnector(Map.of(
+                    "type", "chat.stop",
+                    "conversationId", conv.getAgyConversationId(),
+                    "requestId", "user-stop-" + UUID.randomUUID()
+            ));
+        }
+        connectorHubService.markTurnStopped(conv.getAgyConversationId());
+        conv.setRunState(UserConversation.RunState.IDLE);
+        conversationRepository.save(conv);
+        sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.done", Map.of(
+                "conversationId", conv.getId(),
+                "agyConversationId", conv.getAgyConversationId(),
+                "requestId", "user-stop",
+                "stopped", true
+        ));
+        return Map.of(
+                "ok", true,
+                "stopped", true,
+                "dispatched", dispatched,
+                "conversationId", conv.getId()
+        );
+    }
+
+    @PostMapping("/conversations/{id}/undo-last")
+    @Transactional
+    public Map<String, Object> undoLastTurn(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id
+    ) {
+        UserConversation conv = requireAccess(currentUser, id);
+        if (conv.getRunState() == UserConversation.RunState.RUNNING) {
+            if (connectorHubService.getStatus().online()) {
+                connectorHubService.sendToConnector(Map.of(
+                        "type", "chat.stop",
+                        "conversationId", conv.getAgyConversationId(),
+                        "requestId", "undo-stop-" + UUID.randomUUID()
+                ));
+            }
+            connectorHubService.markTurnStopped(conv.getAgyConversationId());
+            conv.setRunState(UserConversation.RunState.IDLE);
+            conversationRepository.save(conv);
+            sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.done", Map.of(
+                    "conversationId", conv.getId(),
+                    "agyConversationId", conv.getAgyConversationId(),
+                    "requestId", "undo-stop",
+                    "stopped", true
+            ));
+        }
+
+        List<ChatMessage> msgs = chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(conv.getId());
+        int lastUserIdx = -1;
+        for (int i = msgs.size() - 1; i >= 0; i--) {
+            if (msgs.get(i).getRole() == ChatMessage.Role.USER) {
+                lastUserIdx = i;
+                break;
+            }
+        }
+        if (lastUserIdx == -1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No user message to undo in this chat");
+        }
+
+        String rawContent = msgs.get(lastUserIdx).getContent() != null ? msgs.get(lastUserIdx).getContent() : "";
+        StringBuilder cleaned = new StringBuilder();
+        for (String line : rawContent.split("\\r?\\n")) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("![") && trimmed.endsWith(")")) continue;
+            if (trimmed.startsWith("📎 ")) continue;
+            if (cleaned.length() > 0) cleaned.append('\n');
+            cleaned.append(line);
+        }
+        String restoredPrompt = cleaned.toString().trim();
+
+        List<ChatMessage> toDelete = new ArrayList<>(msgs.subList(lastUserIdx, msgs.size()));
+        List<String> deletedIds = toDelete.stream().map(ChatMessage::getId).toList();
+        chatMessageRepository.deleteAll(toDelete);
+
+        sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.undo", Map.of(
+                "conversationId", conv.getId(),
+                "agyConversationId", conv.getAgyConversationId(),
+                "deletedIds", deletedIds
+        ));
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("ok", true);
+        resp.put("conversationId", conv.getId());
+        resp.put("deletedIds", deletedIds);
+        resp.put("deletedCount", deletedIds.size());
+        resp.put("restoredPrompt", restoredPrompt);
+        return resp;
+    }
+
     private UserConversation requireAccess(User user, String conversationId) {
         UserConversation conv = conversationRepository.findById(conversationId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found"));

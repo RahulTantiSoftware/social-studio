@@ -1227,6 +1227,25 @@ export const conversationsApi = {
         }),
       }
     ),
+  stop: (id: string) =>
+    apiFetch<{
+      ok: boolean;
+      stopped: boolean;
+      dispatched: boolean;
+      conversationId: string;
+    }>(`/api/conversations/${id}/stop`, {
+      method: "POST",
+    }),
+  undoLast: (id: string) =>
+    apiFetch<{
+      ok: boolean;
+      conversationId: string;
+      deletedIds: string[];
+      deletedCount: number;
+      restoredPrompt: string;
+    }>(`/api/conversations/${id}/undo-last`, {
+      method: "POST",
+    }),
 };
 
 export interface CreditPackDto {
