@@ -338,32 +338,36 @@ export function BuyCreditsModal({
   const finalCredits = quote?.totalCredits ?? selectedPack?.effectiveCredits ?? 0;
 
   const content = (
-    <div className="flex flex-col overflow-hidden rounded-3xl border border-white/[0.1] bg-[#090B14] shadow-2xl">
+    <div
+      className={`studio-modal flex flex-col overflow-hidden rounded-3xl ${
+        inline ? "" : "max-h-[92dvh]"
+      }`}
+    >
       {/* Header — Obsidian & Champagne Gold */}
-      <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] bg-gradient-to-r from-amber-500/12 via-violet-950/50 to-[#090B14] px-5 py-4">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-gradient-to-r from-amber-500/12 via-violet-950/45 to-transparent px-4 py-3.5 sm:px-5 sm:py-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-400/15 text-amber-300 ring-1 ring-amber-300/35">
             <Zap className="h-5 w-5" />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <h2 className="truncate text-sm font-extrabold text-white">
                 Studio Credits
               </h2>
               {testMode && (
-                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[9px] font-bold uppercase text-amber-300">
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-500/20 px-2 py-0.5 text-[9px] font-bold uppercase text-amber-300">
                   Test Mode
                 </span>
               )}
             </div>
             <p className="truncate text-[11px] text-zinc-400">
-              Current Balance:{" "}
+              Balance:{" "}
               <strong className="text-amber-200">
                 {user.role === "ADMIN"
                   ? "Unlimited"
-                  : `${(user.creditBalance ?? 0).toLocaleString()} credits`}
+                  : `${(user.creditBalance ?? 0).toLocaleString()} cr`}
               </strong>{" "}
-              • Prepaid, never expires
+              • Never expires
             </p>
           </div>
         </div>
@@ -371,14 +375,14 @@ export function BuyCreditsModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-white/[0.1] bg-white/[0.03] p-1.5 text-zinc-400 hover:bg-white/[0.08] hover:text-white"
+            className="shrink-0 rounded-xl border border-white/[0.1] bg-white/[0.04] p-2 text-zinc-400 hover:bg-white/[0.1] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         )}
       </div>
 
-      <div className="space-y-4 overflow-y-auto p-5">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-5">
         {/* Transparent ElevenLabs-style credit rate strip */}
         <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 text-[11px] text-zinc-300">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -628,14 +632,14 @@ export function BuyCreditsModal({
 
         {/* Viral +300 Credits 1-Tap Referral Booster (Non-Admin Creators) */}
         {user.role !== "ADMIN" && (
-          <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <Gift className="h-4 w-4 shrink-0 text-emerald-300" />
+          <div className="flex flex-col items-stretch justify-between gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-3 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <Gift className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[11px] font-bold text-emerald-200">
+                <div className="text-[11px] font-bold leading-snug text-emerald-200">
                   Invite 1 Creator Friend = +300 FREE Credits Each!
                 </div>
-                <div className="truncate text-[10px] text-emerald-300/80">
+                <div className="mt-0.5 text-[10px] leading-snug text-emerald-300/80">
                   Unlocked automatically when your friend buys any ₹99+ pack
                 </div>
               </div>
@@ -648,31 +652,31 @@ export function BuyCreditsModal({
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-emerald-600 px-3 py-1.5 text-[10px] font-bold text-white shadow hover:bg-emerald-500"
+              className="inline-flex w-full shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-emerald-600 px-3 py-2 text-[11px] font-bold text-white shadow hover:bg-emerald-500 sm:w-auto sm:py-1.5"
             >
-              <MessageCircle className="h-3 w-3 shrink-0" />
+              <MessageCircle className="h-3.5 w-3.5 shrink-0" />
               <span>Share on WA</span>
             </a>
           </div>
         )}
 
-        {/* VIP Google Flow Studio Upgrade Card */}
+        {/* VIP Google Flow Studio Upgrade Card — Obsidian & Champagne Gold */}
         {user.role !== "ADMIN" && !user.flowStudioEnabled && (
-          <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-fuchsia-500/35 bg-gradient-to-r from-fuchsia-950/40 via-indigo-950/40 to-zinc-900 px-3.5 py-3">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-fuchsia-500/20 text-fuchsia-300 ring-1 ring-fuchsia-500/35">
+          <div className="flex flex-col items-stretch justify-between gap-2.5 rounded-2xl border border-amber-300/35 bg-gradient-to-r from-amber-400/10 via-violet-500/10 to-transparent px-3.5 py-3 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-amber-300/35 bg-amber-400/15 text-amber-300">
                 <Crown className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-[11px] font-extrabold text-white">
-                    Upgrade to Google Flow Studio
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-extrabold text-white">
+                    Upgrade to Google Flow
                   </span>
-                  <span className="shrink-0 whitespace-nowrap rounded-full bg-fuchsia-500/25 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
-                    PRO 3D
+                  <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-zinc-950">
+                    PRO
                   </span>
                 </div>
-                <p className="truncate text-[10px] text-zinc-300">
+                <p className="mt-0.5 text-[10px] leading-snug text-zinc-300">
                   10–15 Min Cinema Stories (Veo/Omni) + FREE Images + 4K Thumbnail
                 </p>
               </div>
@@ -685,7 +689,7 @@ export function BuyCreditsModal({
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-fuchsia-600 px-3 py-1.5 text-[10px] font-bold text-white shadow hover:bg-fuchsia-500"
+              className="studio-gold-glow inline-flex w-full shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-gradient-to-r from-amber-400 to-amber-300 px-3 py-2 text-[11px] font-extrabold text-zinc-950 transition hover:brightness-105 sm:w-auto sm:py-1.5"
             >
               <span>Upgrade Now</span>
             </a>
@@ -700,11 +704,11 @@ export function BuyCreditsModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4 py-6 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg max-h-[92dvh] overflow-y-auto"
+        className="w-full max-w-lg"
       >
         {content}
       </div>

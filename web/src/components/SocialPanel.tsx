@@ -312,18 +312,18 @@ export function SocialPanel({
       {/* Dual-Studio Social Switcher (Shown ONLY when Google Flow Studio is enabled for this creator) */}
       {flowStudioEnabled && (
         <div className="space-y-2">
-          <div className="studio-glass grid grid-cols-2 gap-1.5 rounded-2xl p-1.5">
+          <div className="studio-glass grid grid-cols-2 gap-1.5 rounded-2xl p-1">
             <button
               type="button"
               onClick={() => selectStudio("MOTION")}
-              className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
+              className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2 text-xs font-semibold transition ${
                 effectiveStudio === "MOTION"
                   ? "studio-violet-glow bg-gradient-to-r from-violet-600 to-indigo-600 text-white"
                   : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
               }`}
             >
               <Film className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Motion Studio</span>
+              <span className="truncate">Motion</span>
               <span
                 className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                   effectiveStudio === "MOTION"
@@ -337,9 +337,9 @@ export function SocialPanel({
             <button
               type="button"
               onClick={() => selectStudio("FLOW")}
-              className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
+              className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2 text-xs font-semibold transition ${
                 effectiveStudio === "FLOW"
-                  ? "studio-gold-glow bg-gradient-to-r from-amber-400 via-amber-300 to-violet-400 font-bold text-zinc-950"
+                  ? "studio-gold-glow bg-gradient-to-r from-amber-400 to-amber-300 font-bold text-zinc-950"
                   : "text-zinc-300 hover:bg-white/[0.04] hover:text-amber-200"
               }`}
             >
@@ -358,8 +358,8 @@ export function SocialPanel({
           </div>
           <p className="px-1 text-[11px] leading-snug text-zinc-400">
             {effectiveStudio === "FLOW"
-              ? "Same Google Drive works for both studios automatically (Flow videos save in \"Social Studio - Google Flow\" and stay separate from Motion videos), or connect a different Drive anytime."
-              : "Same Google Drive works for both studios automatically (Motion videos save in \"Social Studio\" and stay separate from Google Flow videos), or connect a different Drive anytime."}
+              ? "Auto-shared Google Drive saves Flow videos separately in \"Social Studio - Google Flow\"."
+              : "Auto-shared Google Drive saves Motion videos in \"Social Studio\"."}
           </p>
         </div>
       )}
@@ -370,9 +370,9 @@ export function SocialPanel({
           <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
             {flowStudioEnabled
               ? effectiveStudio === "FLOW"
-                ? "Google Flow — Connect Accounts"
-                : "Motion Studio — Connect Accounts"
-              : "Connect Accounts (Sign in with Email or Mobile)"}
+                ? "Google Flow Accounts"
+                : "Motion Studio Accounts"
+              : "Connect Accounts"}
           </h2>
         </div>
 
@@ -399,10 +399,10 @@ export function SocialPanel({
             return (
               <div
                 key={p.platform}
-                className={`flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:items-center sm:justify-between ${
+                className={`flex flex-col gap-3 rounded-2xl p-3.5 sm:flex-row sm:items-center sm:justify-between ${
                   isComingSoon
-                    ? "border-zinc-800/80 bg-zinc-900/40"
-                    : "border-zinc-800 bg-zinc-900/70"
+                    ? "border border-white/[0.06] bg-white/[0.02]"
+                    : "studio-card"
                 }`}
               >
                 <div className="flex min-w-0 items-start gap-3 sm:items-center">
@@ -431,14 +431,14 @@ export function SocialPanel({
                         isSharedDrive && (
                           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                             <CheckCircle2 className="h-3 w-3 shrink-0" />
-                            Shared (Separate Folder)
+                            Auto-Shared
                           </span>
                         )
                       )}
                     </div>
                     <div className="mt-0.5 break-words [overflow-wrap:anywhere] text-[11px] leading-snug text-zinc-400">
                       {isComingSoon
-                        ? "Direct auto-upload is coming soon! Ask AI in Chat for viral Title/Caption/Hashtags, download your video from the Videos tab, and post it directly."
+                        ? "Direct auto-upload is coming soon! Ask AI in Create for viral captions, download from Videos, and share in 1 tap."
                         : isConnected
                         ? connectedForPlatform.map((a) => a.accountName).join(", ")
                         : isSharedDrive && sharedDriveFallback
@@ -468,10 +468,10 @@ export function SocialPanel({
                         ? "Creator must sign in with their own account to connect OAuth"
                         : undefined
                     }
-                    className={`inline-flex w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto ${
+                    className={`inline-flex w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto ${
                       isConnected || isSharedDrive
-                        ? "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
-                        : "bg-indigo-600 text-white hover:bg-indigo-500"
+                        ? "border border-white/[0.1] bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1]"
+                        : "studio-violet-glow bg-gradient-to-r from-violet-600 to-indigo-600 text-white hover:brightness-110"
                     }`}
                   >
                     <LogIn className="h-3.5 w-3.5 shrink-0" />
@@ -544,7 +544,7 @@ export function SocialPanel({
             return (
               <div
                 key={acc.id}
-                className="space-y-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5"
+                className="studio-card space-y-2.5 rounded-2xl p-3.5"
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -563,20 +563,20 @@ export function SocialPanel({
                         ) : (
                           <AlertCircle className="h-3 w-3 shrink-0 text-amber-400" />
                         )}
-                        <span>{acc.platform}</span>
+                        <span>{meta.label}</span>
                         <span>•</span>
                         <span>Token saved securely</span>
                       </div>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-2">
                     {isMetaAcc && acc.status === "CONNECTED" && (
                       <button
                         type="button"
                         onClick={() => loadMetaSummary(acc.id)}
                         disabled={summaryBusy}
                         title="Refresh live Page / Instagram insights"
-                        className="shrink-0 rounded-lg border border-zinc-800 p-2 text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-50"
+                        className="shrink-0 rounded-lg border border-white/[0.1] bg-white/[0.04] p-2.5 text-zinc-400 hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
                       >
                         <RefreshCw
                           className={`h-3.5 w-3.5 ${

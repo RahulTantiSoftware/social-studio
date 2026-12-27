@@ -482,32 +482,31 @@ export function VoiceConfigModal({
               </div>
             )}
 
-            {/* Separate Studio Scope Switcher (Motion Studio vs Google Flow Studio) */}
+            {/* Separate Studio Scope Switcher (Motion vs Google Flow — Mobile-Safe!) */}
             {!isAdminMode && flowEnabled && (
-              <div className="space-y-1.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-2.5">
-                <div className="flex items-center gap-1.5">
+              <div className="space-y-1.5 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-2">
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() => handleSwitchScope("MOTION")}
-                    className={`min-w-0 flex-1 whitespace-nowrap rounded-xl px-2.5 py-2 text-[11px] font-bold transition ${
+                    className={`min-w-0 truncate whitespace-nowrap rounded-xl px-2 py-2 text-[11px] font-bold transition ${
                       activeScope === "MOTION"
-                        ? "bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/45"
-                        : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                        ? "bg-violet-600 text-white"
+                        : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
                     }`}
                   >
-                    Motion Studio Voice
+                    Motion Voice
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSwitchScope("FLOW")}
-                    className={`min-w-0 flex-1 whitespace-nowrap rounded-xl px-2.5 py-2 text-[11px] font-bold transition ${
+                    className={`min-w-0 truncate whitespace-nowrap rounded-xl px-2 py-2 text-[11px] font-bold transition ${
                       activeScope === "FLOW"
-                        ? "bg-fuchsia-500/20 text-fuchsia-200 ring-1 ring-fuchsia-500/45"
-                        : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                        ? "bg-amber-400 text-zinc-950"
+                        : "text-zinc-400 hover:bg-white/[0.05] hover:text-amber-200"
                     }`}
                   >
-                    Google Flow Voice
-                    {hasFlowUserOverride ? " • Custom" : ""}
+                    Flow Voice{hasFlowUserOverride ? " • Custom" : ""}
                   </button>
                 </div>
                 <p className="px-1 text-[10px] text-zinc-400">
@@ -903,14 +902,14 @@ export function VoiceConfigModal({
                     </>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-col gap-1.5 pt-1 sm:flex-row sm:items-center sm:justify-between">
                     <span className="text-[11px] font-medium text-zinc-400">
                       Audio Format
                     </span>
                     <select
                       value={outputFormat}
                       onChange={(e) => setOutputFormat(e.target.value)}
-                      className="rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-white focus:border-cyan-500 focus:outline-none"
+                      className="w-full max-w-full rounded-xl border border-white/[0.1] bg-[#080A12] px-2.5 py-1.5 text-[11px] text-white focus:border-amber-300/60 focus:outline-none sm:w-auto"
                     >
                       {FORMAT_OPTIONS.map((f) => (
                         <option key={f.id} value={f.id}>
@@ -926,15 +925,15 @@ export function VoiceConfigModal({
             {/* 5. Admin-Only Encrypted API Key Rotation */}
             {isAdminMode && (
               <div className="space-y-2.5 rounded-2xl border border-amber-500/30 bg-amber-950/15 p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-200">
-                    <KeyRound className="h-3.5 w-3.5" />
-                    <span>ElevenLabs API Key (Admin Only)</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-bold text-amber-200">
+                    <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">ElevenLabs API Key (Admin)</span>
                   </span>
-                  <span className="rounded-full bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-300">
+                  <span className="shrink-0 whitespace-nowrap rounded-full bg-black/50 px-2 py-0.5 font-mono text-[10px] text-zinc-300">
                     {hasCustomApiKey
                       ? `Custom: ${apiKeyHint || "Saved"}`
-                      : "Using Worker Env Key"}
+                      : "Worker Env Key"}
                   </span>
                 </div>
                 <input

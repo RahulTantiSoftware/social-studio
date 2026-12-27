@@ -348,8 +348,8 @@ export default function LoginPage() {
         type="button"
         disabled={googleLoading}
         onClick={handleGoogleContinue}
-        className={`flex items-center justify-center gap-2.5 rounded-xl bg-white font-bold text-zinc-900 shadow-lg shadow-indigo-950/40 transition hover:bg-zinc-100 active:scale-[0.99] disabled:opacity-60 ${
-          compact ? "px-3.5 py-2 text-xs" : "w-full px-4 py-3.5 text-sm"
+        className={`flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white font-bold text-zinc-950 shadow-lg shadow-black/40 transition hover:bg-zinc-100 active:scale-[0.99] disabled:opacity-60 ${
+          compact ? "px-3.5 py-2 text-xs" : "w-full px-3.5 py-3.5 text-xs sm:text-sm"
         }`}
       >
         {googleLoading ? (
@@ -394,19 +394,9 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="relative min-h-dvh overflow-x-hidden bg-zinc-950 text-zinc-100">
-      {/* Ambient studio background glows */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed -top-32 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-indigo-600/20 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed right-0 top-1/3 h-80 w-80 rounded-full bg-cyan-500/10 blur-3xl"
-      />
-
-      {/* Sticky Top Header */}
-      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-md">
+    <div className="studio-ambient-bg relative min-h-dvh overflow-x-hidden text-zinc-100">
+      {/* Sticky Top Header — Obsidian Glass */}
+      <header className="studio-glass sticky top-0 z-30 border-b border-white/[0.08]">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <img
@@ -469,7 +459,7 @@ export default function LoginPage() {
               <span className="truncate">
                 {capacity?.waitlistOpen
                   ? `Waitlist Open (${capacity.maxUsers}/${capacity.maxUsers} filled)`
-                  : "Try 1st 3D Reel for ₹99 • No Subscription"}
+                  : "Try 3 HD 3D Reels for ₹99 • No Subscription"}
               </span>
             </div>
 
@@ -564,27 +554,27 @@ export default function LoginPage() {
               </div>
 
               {/* 3 Quick Highlight Chips inside Sign-In Card */}
-              <div className="mt-3.5 grid grid-cols-3 gap-1.5 border-t border-zinc-800/80 pt-3.5 text-center">
-                <div className="rounded-xl bg-zinc-950/80 px-2 py-2">
-                  <Mic className="mx-auto mb-1 h-3.5 w-3.5 text-indigo-400" />
-                  <div className="text-[10px] font-bold text-white">
-                    Custom Voice ID
+              <div className="mt-3.5 grid grid-cols-3 gap-1.5 border-t border-white/[0.08] pt-3.5 text-center">
+                <div className="flex flex-col justify-center rounded-xl bg-black/35 px-1.5 py-2">
+                  <Mic className="mx-auto mb-1 h-3.5 w-3.5 text-amber-300" />
+                  <div className="text-[10px] font-bold leading-tight text-white">
+                    Custom Voice
                   </div>
-                  <div className="text-[9px] text-zinc-500">20+ Hindi Voices</div>
+                  <div className="mt-0.5 text-[9px] text-zinc-500">20+ Voices</div>
                 </div>
-                <div className="rounded-xl bg-zinc-950/80 px-2 py-2">
+                <div className="flex flex-col justify-center rounded-xl bg-black/35 px-1.5 py-2">
                   <RefreshCw className="mx-auto mb-1 h-3.5 w-3.5 text-emerald-400" />
-                  <div className="text-[10px] font-bold text-white">
+                  <div className="text-[10px] font-bold leading-tight text-white">
                     Free Re-Edits
                   </div>
-                  <div className="text-[9px] text-zinc-500">0 cr visual fix</div>
+                  <div className="mt-0.5 text-[9px] text-zinc-500">0 cr fix</div>
                 </div>
-                <div className="rounded-xl bg-zinc-950/80 px-2 py-2">
-                  <ShieldCheck className="mx-auto mb-1 h-3.5 w-3.5 text-cyan-400" />
-                  <div className="text-[10px] font-bold text-white">
+                <div className="flex flex-col justify-center rounded-xl bg-black/35 px-1.5 py-2">
+                  <ShieldCheck className="mx-auto mb-1 h-3.5 w-3.5 text-violet-300" />
+                  <div className="text-[10px] font-bold leading-tight text-white">
                     Zero Auto-Pay
                   </div>
-                  <div className="text-[9px] text-zinc-500">Prepaid UPI</div>
+                  <div className="mt-0.5 text-[9px] text-zinc-500">Prepaid UPI</div>
                 </div>
               </div>
 
@@ -611,15 +601,15 @@ export default function LoginPage() {
           </div>
 
           {/* Right Column: Real Verified Viral Proof Showcase */}
-          <div className="rounded-3xl border border-zinc-800/90 bg-zinc-900/70 p-4 shadow-2xl lg:col-span-6 sm:p-5">
+          <div className="studio-card rounded-3xl p-4 lg:col-span-6 sm:p-5">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span className="truncate text-xs font-bold text-white">
-                  Real Reels Made 100% by AI
+                  100% AI-Made Reels
                 </span>
               </div>
-              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-indigo-500/15 py-0.5 pl-1 pr-2.5 text-[10px] font-bold text-indigo-200 ring-1 ring-indigo-500/25">
+              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300/30 bg-amber-400/10 py-0.5 pl-1 pr-2.5 text-[10px] font-bold text-amber-200">
                 <img
                   src="/logo-64.png"
                   alt="RivaanshPrep"
@@ -629,14 +619,14 @@ export default function LoginPage() {
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
               {PROOF_REELS.map((reel) => (
                 <button
                   key={reel.views}
                   type="button"
                   onClick={() => setActiveProofReel(reel)}
                   aria-label={`Play ${reel.views} views sample Reel — ${reel.label}`}
-                  className="group relative aspect-[9/15] overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 text-left shadow-lg transition hover:border-indigo-500/60 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="group relative aspect-[9/15] overflow-hidden rounded-2xl border border-white/[0.1] bg-black text-left shadow-lg transition hover:border-amber-300/50 focus:outline-none focus:ring-2 focus:ring-amber-300/60"
                 >
                   <img
                     src={reel.src}
@@ -645,14 +635,14 @@ export default function LoginPage() {
                     className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-105"
                   />
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/95 via-black/55 to-transparent" />
-                  <div className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full bg-black/80 px-2 py-0.5 text-[10px] font-extrabold text-white ring-1 ring-white/15 backdrop-blur-sm">
+                  <div className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full bg-black/80 px-1.5 py-0.5 text-[9px] font-extrabold text-white ring-1 ring-white/15 backdrop-blur-sm sm:px-2 sm:text-[10px]">
                     <Play className="h-2.5 w-2.5 fill-emerald-400 text-emerald-400" />
                     <span>{reel.views}</span>
                   </div>
                   {/* Crisp Center Play Overlay Button */}
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                    <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/30 bg-black/55 text-white shadow-xl backdrop-blur-sm transition duration-200 group-hover:scale-110 group-hover:bg-indigo-600/90">
-                      <Play className="ml-0.5 h-4 w-4 fill-white" />
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full border border-white/30 bg-black/60 text-white shadow-xl backdrop-blur-sm transition duration-200 group-hover:scale-110 group-hover:bg-amber-400/90 group-hover:text-zinc-950 sm:h-10 sm:w-10">
+                      <Play className="ml-0.5 h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" />
                     </span>
                   </div>
                   <div className="absolute inset-x-1.5 bottom-1.5 text-center">
@@ -989,8 +979,13 @@ export default function LoginPage() {
             {showAdminLogin && (
               <form
                 onSubmit={handleAdminPasswordLogin}
-                className="mt-3 space-y-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4 text-left"
+                className="studio-card mt-3 space-y-2.5 rounded-2xl p-4 text-left"
               >
+                {error && (
+                  <div className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                    {error}
+                  </div>
+                )}
                 <div className="relative">
                   <UserIcon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
                   <input
@@ -1000,7 +995,7 @@ export default function LoginPage() {
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Username"
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2 pl-9 pr-3 text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-xl border border-white/[0.1] bg-black/40 py-2 pl-9 pr-3 text-base text-white placeholder-zinc-500 focus:border-amber-300/60 focus:outline-none sm:text-xs"
                   />
                 </div>
                 <div className="relative">
@@ -1012,13 +1007,13 @@ export default function LoginPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Password"
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2 pl-9 pr-3 text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-xl border border-white/[0.1] bg-black/40 py-2 pl-9 pr-3 text-base text-white placeholder-zinc-500 focus:border-amber-300/60 focus:outline-none sm:text-xs"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full rounded-xl bg-zinc-800 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-50"
+                  className="w-full rounded-xl border border-white/[0.1] bg-white/[0.08] py-2 text-xs font-semibold text-white transition hover:bg-white/[0.14] disabled:opacity-50"
                 >
                   {loading ? "Signing in..." : "Sign In with Password"}
                 </button>

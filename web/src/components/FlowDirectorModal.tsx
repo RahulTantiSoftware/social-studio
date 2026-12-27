@@ -440,7 +440,7 @@ export function FlowDirectorModal({
                     }`}
                   >
                     <Icon className="h-3 w-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    <span className="min-w-0 flex-1 leading-tight">{item.label}</span>
                   </button>
                 );
               })}
@@ -462,12 +462,12 @@ export function FlowDirectorModal({
           </div>
         </div>
 
-        {/* Footer Actions (Mobile-Safe!) */}
-        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 bg-zinc-900/80 px-4 py-3">
+        {/* Footer Actions (Mobile-Safe: Full-Width Primary CTA on <sm!) */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.08] bg-[#080A12] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
             onClick={() => handleRunStage2(false)}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 py-2 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700"
+            className="order-2 inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-white/[0.1] bg-white/[0.04] px-2.5 py-2 text-[11px] font-semibold text-zinc-200 hover:bg-white/[0.08] sm:order-1 sm:flex-none"
           >
             <Pencil className="h-3 w-3 shrink-0" />
             <span>Edit Prompt</span>
@@ -475,18 +475,18 @@ export function FlowDirectorModal({
           <button
             type="button"
             onClick={() => handleRunStage2(Boolean(onSendPrompt && canSendNow))}
-            className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 px-3 py-2 text-[11px] font-bold text-zinc-950 shadow-md transition hover:brightness-110"
+            className="studio-gold-glow order-1 inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-amber-400 to-amber-300 px-3 py-2.5 text-[11px] font-extrabold text-zinc-950 transition hover:brightness-105 sm:order-2 sm:w-auto sm:flex-1 sm:py-2"
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Generate All Images + 5-Angle (0 cr)</span>
+            <span className="truncate">Generate All Images (0 cr)</span>
           </button>
           <button
             type="button"
             onClick={() => handleRunStage4(Boolean(onSendPrompt && canSendNow))}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-cyan-400/50 bg-cyan-500/20 px-3 py-2 text-[11px] font-bold text-cyan-100 transition hover:bg-cyan-500/30"
+            className="order-3 inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-violet-400/45 bg-violet-500/15 px-3 py-2 text-[11px] font-bold text-violet-100 transition hover:bg-violet-500/25 sm:flex-none"
           >
             <Video className="h-3.5 w-3.5 shrink-0" />
-            <span>Render GPU 0 Master</span>
+            <span>GPU 0 Master</span>
           </button>
         </div>
       </div>

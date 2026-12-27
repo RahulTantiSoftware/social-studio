@@ -557,45 +557,45 @@ export function AdminPricingPanel({
                 </div>
               </div>
 
-              {/* 3-Column Live Pool Solvency Boxes */}
+              {/* 3-Column Live Pool Solvency Boxes (2-col on 375px mobile -> 3-col on sm+) */}
               {pool && (
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-2.5">
-                    <div className="text-[9px] uppercase tracking-wide text-cyan-200/80">
-                      Tracked App Used
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <div className="min-w-0 rounded-xl border border-white/[0.08] bg-white/[0.03] p-2.5">
+                    <div className="truncate text-[9px] uppercase tracking-wide text-zinc-400">
+                      App Used
                     </div>
-                    <div className="mt-0.5 text-sm font-bold text-white">
+                    <div className="mt-0.5 truncate text-sm font-bold tabular-nums text-white">
                       {pool.trackedUserElevenLabsCredits.toLocaleString()}
                     </div>
-                    <div className="text-[9px] text-zinc-400">
+                    <div className="truncate text-[9px] text-zinc-400">
                       {(summary.totalElevenLabsAudioSeconds / 60).toFixed(1)} min audio
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-2.5">
-                    <div className="text-[9px] uppercase tracking-wide text-amber-200/80">
-                      User Wallets Left
+                  <div className="min-w-0 rounded-xl border border-amber-400/25 bg-amber-400/5 p-2.5">
+                    <div className="truncate text-[9px] uppercase tracking-wide text-amber-200/80">
+                      Wallets Left
                     </div>
-                    <div className="mt-0.5 text-sm font-bold text-amber-300">
+                    <div className="mt-0.5 truncate text-sm font-bold tabular-nums text-amber-300">
                       {pool.totalCreatorWalletLiability.toLocaleString()}
                     </div>
-                    <div className="text-[9px] text-zinc-400">
+                    <div className="truncate text-[9px] text-zinc-400">
                       unspent creator cr
                     </div>
                   </div>
 
                   <div
-                    className={`rounded-xl border p-2.5 ${
+                    className={`col-span-2 min-w-0 rounded-xl border p-2.5 sm:col-span-1 ${
                       pool.surplusOrDeficit >= 0
                         ? "border-emerald-500/25 bg-emerald-500/10"
                         : "border-rose-500/35 bg-rose-500/15"
                     }`}
                   >
-                    <div className="text-[9px] uppercase tracking-wide text-zinc-300">
+                    <div className="truncate text-[9px] uppercase tracking-wide text-zinc-300">
                       Pool Buffer
                     </div>
                     <div
-                      className={`mt-0.5 text-sm font-bold ${
+                      className={`mt-0.5 truncate text-sm font-bold tabular-nums ${
                         pool.surplusOrDeficit >= 0
                           ? "text-emerald-300"
                           : "text-rose-300"
@@ -604,7 +604,7 @@ export function AdminPricingPanel({
                       {pool.surplusOrDeficit >= 0 ? "+" : ""}
                       {pool.surplusOrDeficit.toLocaleString()}
                     </div>
-                    <div className="text-[9px] text-zinc-400">
+                    <div className="truncate text-[9px] text-zinc-400">
                       {pool.surplusOrDeficit >= 0 ? "wallets covered" : "top up needed"}
                     </div>
                   </div>
@@ -1525,17 +1525,17 @@ export function AdminPricingPanel({
                 {pendingOrders.map((ord) => (
                   <div
                     key={ord.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/75 px-3 py-2 text-[11px]"
+                    className="flex flex-col items-stretch justify-between gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2.5 text-[11px] sm:flex-row sm:items-center"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate font-bold text-white">
                           {ord.channelName || ord.username}
                         </span>
                         <span className="shrink-0 font-mono text-[10px] text-zinc-500">
                           @{ord.username}
                         </span>
-                        <span className="shrink-0 whitespace-nowrap rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                        <span className="shrink-0 whitespace-nowrap rounded bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
                           ₹{ord.amountInr} • {ord.creditsToGrant.toLocaleString()} cr
                         </span>
                       </div>

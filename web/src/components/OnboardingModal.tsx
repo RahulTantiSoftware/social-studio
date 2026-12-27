@@ -81,24 +81,24 @@ export function OnboardingModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 px-4 py-6 backdrop-blur-sm">
-      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-indigo-500/30 bg-zinc-950 shadow-2xl">
-        <div className="border-b border-zinc-800 bg-gradient-to-r from-indigo-950/60 via-zinc-900 to-zinc-950 px-5 py-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/85 p-3 backdrop-blur-sm sm:items-center sm:p-4">
+      <div className="studio-modal flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl">
+        <div className="shrink-0 border-b border-white/[0.08] bg-gradient-to-r from-amber-400/10 via-violet-500/10 to-transparent px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="flex items-center gap-3">
             {user.avatarUrl ? (
               <img
                 src={user.avatarUrl}
                 alt={user.fullName || user.username}
-                className="h-11 w-11 shrink-0 rounded-2xl border border-indigo-500/40 object-cover"
+                className="h-11 w-11 shrink-0 rounded-2xl border border-amber-300/40 object-cover"
               />
             ) : (
               <img
                 src="/logo-192.png"
                 alt="Social Studio"
-                className="h-11 w-11 shrink-0 rounded-full object-cover ring-1 ring-indigo-500/40"
+                className="h-11 w-11 shrink-0 rounded-full object-cover ring-1 ring-amber-300/40"
               />
             )}
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="truncate text-sm font-bold text-white">
                 Welcome{user.fullName ? `, ${user.fullName.split(" ")[0]}` : ""}!
               </h2>
@@ -109,7 +109,7 @@ export function OnboardingModal({
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5 p-5">
+        <form onSubmit={handleSubmit} className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-5">
           <div>
             <label className="mb-1 block text-xs font-medium text-zinc-300">
               Channel / Brand Name *

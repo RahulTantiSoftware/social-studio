@@ -440,7 +440,8 @@ export default function HomePage() {
     if (!q) return true;
     return `${u.username} ${u.channelName || ""}`.toLowerCase().includes(q);
   });
-  const showStandaloneRightEye = isRealAdmin && (!isChatsTab || viewAsUserMode);
+  const showStandaloneRightEye =
+    isRealAdmin && (!isChatsTab || viewAsUserMode) && !isPreviewingOtherOrUserUi;
 
   return (
     <div
@@ -449,12 +450,12 @@ export default function HomePage() {
       }`}
     >
       {/* Ultra-Premium Frosted Obsidian Top Header (48px) */}
-      <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#070911]/88 px-3 backdrop-blur-xl">
+      <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#070911]/90 px-3 backdrop-blur-xl">
         <button
           type="button"
           onClick={() => setProfileOpen(true)}
           title="Open Profile & Account Settings"
-          className="flex min-w-0 items-center gap-2.5 rounded-xl py-1 pr-2 text-left transition hover:bg-white/[0.04]"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1 pr-1.5 text-left transition hover:bg-white/[0.04]"
         >
           <div className="relative shrink-0">
             <img
@@ -469,21 +470,21 @@ export default function HomePage() {
               }`}
             />
           </div>
-          <div className="min-w-0 leading-tight">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-xs font-bold tracking-tight text-white">
-                {effectiveUser.channelName || effectiveUser.username}
-              </span>
-              {!pcOnline && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
-                  <WifiOff className="h-2.5 w-2.5" />
-                  <span>Offline</span>
-                </span>
-              )}
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="truncate text-xs font-bold tracking-tight text-white">
+              {effectiveUser.channelName || effectiveUser.username}
             </div>
-            <div className="truncate text-[10px] font-medium text-zinc-400">
-              @{effectiveUser.username}
-              {isChatsTab && sseConnected ? " • Live" : ""}
+            <div className="flex items-center gap-1 truncate text-[10px] font-medium text-zinc-400">
+              <span className="truncate">@{effectiveUser.username}</span>
+              {!pcOnline ? (
+                <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-amber-300">
+                  • Offline
+                </span>
+              ) : isChatsTab && sseConnected ? (
+                <span className="shrink-0 whitespace-nowrap text-emerald-400/90">
+                  • Live
+                </span>
+              ) : null}
             </div>
           </div>
         </button>
@@ -493,7 +494,7 @@ export default function HomePage() {
             type="button"
             onClick={() => setProfileOpen(true)}
             title="Share Social Studio & Earn +300 Free Credits"
-            className="hidden min-[360px]:inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/20"
+            className="hidden items-center gap-1 whitespace-nowrap rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/20 sm:inline-flex"
           >
             <Gift className="h-3 w-3 shrink-0" />
             <span>+300</span>
@@ -582,8 +583,8 @@ export default function HomePage() {
       <main
         className={
           isChatsTab
-            ? "flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-[56px] pt-2"
-            : "flex-1 overflow-x-clip px-4 pb-24 pt-4"
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-[calc(56px+env(safe-area-inset-bottom))] pt-1.5"
+            : "flex-1 overflow-x-clip px-3 pb-[calc(84px+env(safe-area-inset-bottom))] pt-3 sm:px-4 sm:pt-4"
         }
       >
         {tab === "chats" && (
@@ -747,7 +748,7 @@ export default function HomePage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[82dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl border border-zinc-700/90 bg-zinc-950 p-4 shadow-2xl"
+            className="studio-modal flex max-h-[82dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
           >
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
@@ -873,7 +874,7 @@ export default function HomePage() {
       )}
 
       {/* Ultra-Premium Frosted Bottom Lifecycle Dock (Create -> Videos -> Publish) */}
-      <nav className="fixed bottom-0 left-0 right-0 z-20 border-t border-white/[0.08] bg-[#070911]/92 backdrop-blur-xl">
+      <nav className="fixed bottom-0 left-0 right-0 z-20 border-t border-white/[0.08] bg-[#070911]/94 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl">
         <div className="mx-auto flex h-[54px] max-w-2xl items-center justify-around px-2">
           <TabButton
             active={tab === "chats"}

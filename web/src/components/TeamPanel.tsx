@@ -880,10 +880,10 @@ export function TeamPanel({
             return (
               <div
                 key={u.id}
-                className="space-y-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5"
+                className="studio-card space-y-2.5 rounded-2xl p-3.5"
               >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-800 text-zinc-300">
                       {u.role === "ADMIN" ? (
                         <Shield className="h-4 w-4 text-amber-400" />
@@ -971,7 +971,7 @@ export function TeamPanel({
                           const waPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
                           const firstName = (u.fullName || u.channelName || u.username).split(" ")[0];
                           const msg = (u.totalCreditsPurchased ?? 0) === 0
-                            ? `Hey ${firstName}! Rahul here from Social Studio (@rivaanshprep). Aapne Social Studio par sign in kiya - koi bhi help chahiye 1st 3D Reel banane mein? Code VIP300 use karoge toh ₹99 1st Reel trial par +300 FREE bonus credits mil jayenge: https://studio.rivaanshprep.com/login?coupon=VIP300`
+                            ? `Hey ${firstName}! Rahul here from Social Studio (@rivaanshprep). Aapne Social Studio par sign in kiya - koi bhi help chahiye 1st 3D Reel banane mein? Code VIP300 use karoge toh ₹99 mein 3 HD Reels trial par +300 FREE bonus credits mil jayenge: https://studio.rivaanshprep.com/login?coupon=VIP300`
                             : `Hey ${firstName}! Rahul here from Social Studio. Kaisa lag raha hai 3D Reel Studio? Koi bhi voice ya animation help chahiye toh yahin message kar dena!`;
                           return (
                             <a
@@ -989,7 +989,7 @@ export function TeamPanel({
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     {onViewAsUser && (
                       <button
                         type="button"
@@ -1288,7 +1288,7 @@ export function TeamPanel({
                       </span>
                     )}
                   </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     {(u.flowStudioEnabled || u.role === "ADMIN") && (
                       <>
                         <button
@@ -1342,7 +1342,7 @@ export function TeamPanel({
                         : "Off (Pure Motion Graphics)"}
                     </strong>
                   </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       disabled={updatingSubId === u.id}

@@ -721,6 +721,7 @@ export function FlowProgressPanel({
   canSendNow = false,
   openThumbModalSignal = 0,
   defaultExpanded = false,
+  embeddedInModal = false,
 }: {
   studioMode?: "FLOW" | "MOTION";
   conversationId?: string | null;
@@ -736,6 +737,7 @@ export function FlowProgressPanel({
   canSendNow?: boolean;
   openThumbModalSignal?: number;
   defaultExpanded?: boolean;
+  embeddedInModal?: boolean;
 }) {
   const effectiveMode: "FLOW" | "MOTION" =
     studioMode || (progress?.studioScope === "MOTION" ? "MOTION" : "FLOW");
@@ -1410,9 +1412,9 @@ export function FlowProgressPanel({
   }
 
   return (
-    <div className="shrink-0 overflow-hidden rounded-2xl border border-cyan-500/30 bg-zinc-950/95 shadow-lg shadow-cyan-950/20">
-      {/* Upgraded Mobile-Safe 2-Row Top Bar: Row 1 = Title + Video Switcher, Row 2 = Progress + Quick Actions */}
-      <div className="space-y-1.5 px-3 py-2 transition hover:bg-zinc-900/50">
+    <div className="studio-card shrink-0 overflow-hidden rounded-2xl">
+      {/* Mobile-Safe 3-Row Top Bar: Row 1 = Title + Switch, Row 2 = Dedicated Progress Bar, Row 3 = Quick Actions Strip */}
+      <div className="space-y-2 px-3 py-2.5">
         {/* Row 1: Video Title + Live/History indicator + Switch Video Picker */}
         <div className="flex w-full items-center gap-1.5">
           <button
@@ -1430,11 +1432,11 @@ export function FlowProgressPanel({
               }
               size="md"
             />
-            <span className="min-w-0 flex-1 truncate text-[11px] font-bold text-white">
+            <span className="min-w-0 flex-1 truncate text-xs font-bold text-white">
               {merged.titleHi}
             </span>
             {isViewingArchivedVideo && (
-              <span className="shrink-0 whitespace-nowrap rounded-md border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+              <span className="shrink-0 whitespace-nowrap rounded-md border border-amber-400/45 bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
                 History
               </span>
             )}
@@ -1449,7 +1451,7 @@ export function FlowProgressPanel({
                 onSelectVideo(null);
               }}
               title="Jump back to current latest video"
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
             >
               <RotateCcw className="h-2.5 w-2.5 shrink-0" />
               <span>Latest</span>
@@ -1463,17 +1465,17 @@ export function FlowProgressPanel({
               title={`Switch video (${availableVideos.length} videos in workspace)`}
               className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
                 videoSwitcherOpen || isViewingArchivedVideo
-                  ? "border-cyan-400/70 bg-cyan-500/20 text-cyan-100 shadow-sm shadow-cyan-950/40"
-                  : "border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
+                  ? "border-amber-300/60 bg-amber-400/15 text-amber-100"
+                  : "border-white/[0.1] bg-white/[0.04] text-zinc-200 hover:border-amber-300/40 hover:text-amber-100"
               }`}
             >
               {switchingVideo ? (
-                <Loader2 className="h-3 w-3 shrink-0 animate-spin text-cyan-300" />
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin text-amber-300" />
               ) : (
-                <Film className="h-3 w-3 shrink-0 text-cyan-300" />
+                <Film className="h-3 w-3 shrink-0 text-amber-300" />
               )}
               <span>Switch</span>
-              <span className="rounded bg-black/35 px-1 font-mono text-[9px] text-cyan-100">
+              <span className="rounded bg-black/40 px-1 font-mono text-[9px] text-amber-200">
                 {availableVideos.length}
               </span>
               <ChevronDown
@@ -1485,14 +1487,14 @@ export function FlowProgressPanel({
           )}
         </div>
 
-        {/* Row 2: Progress Bar + Step Pill + Thumb / Sheets / QA / Steps Controls */}
-        <div className="flex w-full items-center gap-1.5">
+        {/* Row 2: Dedicated Progress Bar Row (Never Crushed on 375px!) */}
+        <div className="flex w-full items-center gap-2">
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
-            <span className="shrink-0 whitespace-nowrap rounded-md border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
+            <span className="shrink-0 whitespace-nowrap rounded-md border border-amber-300/30 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
               Step {merged.activeStep?.id || merged.doneStepsCount}/{merged.steps.length}
             </span>
             <div className="min-w-0 flex-1">
@@ -1511,76 +1513,10 @@ export function FlowProgressPanel({
               {merged.completedParts}/{merged.totalPartsPlanned} • {merged.overallPct}%
             </span>
           </button>
-
-          {!isMotion && (onQuickPrompt || onSendPrompt) && (
-            <button
-              type="button"
-              onClick={() => setDirectorModalOpen(true)}
-              title="OpenArt-Grade Google Flow Director Studio (Generate All FREE Images, 5-Angle Sheets, Camera Angles, Color Grade & GPU 0 Multi-Track Master)"
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/55 bg-gradient-to-r from-amber-500/20 to-yellow-500/20 px-2 py-1 text-[10px] font-bold text-amber-100 transition hover:brightness-110"
-            >
-              <Clapperboard className="h-3 w-3 shrink-0 text-amber-300" />
-              <span>Director</span>
-            </button>
-          )}
-          {!isMotion && (onQuickPrompt || onSendPrompt) && (
-            <button
-              type="button"
-              onClick={() => {
-                if (thumbnailItems.length > 0 && !thumbFrontOpen) {
-                  setThumbFrontOpen(true);
-                } else {
-                  openThumbnailGeneratorModal();
-                }
-              }}
-              title="Generate High-CTR YouTube Thumbnail (Nano Banana Pro ONLY) & Front Preview"
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-fuchsia-500/50 bg-gradient-to-r from-fuchsia-500/20 to-amber-500/20 px-2 py-1 text-[10px] font-semibold text-fuchsia-100 transition hover:brightness-110"
-            >
-              <ImagePlus className="h-3 w-3 shrink-0 text-amber-300" />
-              <span>Thumb</span>
-              {thumbnailItems.length > 0 && (
-                <span className="rounded bg-black/35 px-1 font-mono text-[9px] text-amber-200">
-                  {thumbnailItems.length}
-                </span>
-              )}
-            </button>
-          )}
-          {canOpenSheets && (
-            <button
-              type="button"
-              onClick={() =>
-                openSheetsGallery(
-                  charItems.length > 0 ? "characters" : envItems.length > 0 ? "environments" : "qa"
-                )
-              }
-              title="View Character Sheets & Environment Plates"
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/45 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
-            >
-              <Images className="h-3 w-3 shrink-0" />
-              <span>Sheets</span>
-              <span className="rounded bg-black/30 px-1 font-mono text-[9px] text-amber-100">
-                {charItems.length + envItems.length || totalRefSheetsCount}
-              </span>
-            </button>
-          )}
-          {conversationId && qaSheetItems.length > 0 && (
-            <button
-              type="button"
-              onClick={() => openSheetsGallery("qa")}
-              title="View Saved QA Contact Sheets"
-              className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-violet-500/45 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 transition hover:bg-violet-500/25 sm:inline-flex"
-            >
-              <Layers className="h-3 w-3 shrink-0" />
-              <span>QA</span>
-              <span className="rounded bg-black/30 px-1 font-mono text-[9px] text-violet-100">
-                {qaSheetItems.length}
-              </span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-zinc-800 bg-zinc-900/90 px-2 py-1 text-[10px] font-medium text-zinc-300 hover:bg-zinc-800"
+            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-[10px] font-medium text-zinc-200 hover:bg-white/[0.08]"
           >
             <span>{expanded ? "Hide" : "Steps"}</span>
             {expanded ? (
@@ -1590,6 +1526,77 @@ export function FlowProgressPanel({
             )}
           </button>
         </div>
+
+        {/* Row 3: Clean Horizontal Action Strip (Zero Overflow/Clipping on 375px!) */}
+        {((!isMotion && (onQuickPrompt || onSendPrompt)) || canOpenSheets || (conversationId && qaSheetItems.length > 0)) && (
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pt-0.5">
+            {!isMotion && (onQuickPrompt || onSendPrompt) && (
+              <button
+                type="button"
+                onClick={() => setDirectorModalOpen(true)}
+                title="OpenArt-Grade Google Flow Director Studio"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-300/45 bg-amber-400/15 px-2.5 py-1 text-[10px] font-bold text-amber-100 transition hover:bg-amber-400/25"
+              >
+                <Clapperboard className="h-3 w-3 shrink-0 text-amber-300" />
+                <span>Director</span>
+              </button>
+            )}
+            {!isMotion && (onQuickPrompt || onSendPrompt) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (thumbnailItems.length > 0 && !thumbFrontOpen) {
+                    setThumbFrontOpen(true);
+                  } else {
+                    openThumbnailGeneratorModal();
+                  }
+                }}
+                title="YouTube Thumbnail (Nano Banana Pro)"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 transition hover:border-amber-300/40 hover:text-amber-100"
+              >
+                <ImagePlus className="h-3 w-3 shrink-0 text-amber-300" />
+                <span>Thumbnail</span>
+                {thumbnailItems.length > 0 && (
+                  <span className="rounded bg-black/40 px-1 font-mono text-[9px] text-amber-200">
+                    {thumbnailItems.length}
+                  </span>
+                )}
+              </button>
+            )}
+            {canOpenSheets && (
+              <button
+                type="button"
+                onClick={() =>
+                  openSheetsGallery(
+                    charItems.length > 0 ? "characters" : envItems.length > 0 ? "environments" : "qa"
+                  )
+                }
+                title="View Character Sheets & Environment Plates"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 transition hover:border-amber-300/40 hover:text-amber-100"
+              >
+                <Images className="h-3 w-3 shrink-0 text-amber-300" />
+                <span>Sheets</span>
+                <span className="rounded bg-black/40 px-1 font-mono text-[9px] text-amber-200">
+                  {charItems.length + envItems.length || totalRefSheetsCount}
+                </span>
+              </button>
+            )}
+            {conversationId && qaSheetItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => openSheetsGallery("qa")}
+                title="View Saved QA Contact Sheets"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 transition hover:border-amber-300/40 hover:text-amber-100"
+              >
+                <Layers className="h-3 w-3 shrink-0 text-violet-300" />
+                <span>QA</span>
+                <span className="rounded bg-black/40 px-1 font-mono text-[9px] text-zinc-200">
+                  {qaSheetItems.length}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Expandable Video Switcher Drawer (Switch between ALL videos in workspace!) */}
@@ -1890,21 +1897,21 @@ export function FlowProgressPanel({
               )}
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                <span className="truncate text-[10px] font-semibold text-zinc-200">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span className="truncate text-[11px] font-semibold text-zinc-200">
                   YouTube Thumbnail
                 </span>
-                <span className="shrink-0 whitespace-nowrap rounded-full border border-fuchsia-500/35 bg-fuchsia-500/15 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
-                  Nano Banana Pro ONLY
+                <span className="shrink-0 whitespace-nowrap rounded-full border border-amber-300/35 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                  Pro
                 </span>
               </div>
               {(onQuickPrompt || onSendPrompt) && (
                 <button
                   type="button"
                   onClick={openThumbnailGeneratorModal}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-gradient-to-r from-fuchsia-600 to-amber-500 px-2.5 py-1 text-[10px] font-bold text-white shadow-sm transition hover:brightness-110"
+                  className="inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-gradient-to-r from-amber-400 to-amber-300 px-2.5 py-1 text-[10px] font-extrabold text-zinc-950 shadow-sm transition hover:brightness-105"
                 >
                   <ImagePlus className="h-3 w-3 shrink-0" />
                   <span>Generate Thumbnail</span>
@@ -1917,22 +1924,15 @@ export function FlowProgressPanel({
 
       {/* Linked 9:16 Shorts Funnel Strip (Attached to Active 16:9 Google Flow Long Video!) */}
       {!isMotion && (
-        <div className="border-t border-sky-500/20 bg-gradient-to-r from-zinc-950 via-sky-950/15 to-zinc-950 px-2.5 py-2">
+        <div className="border-t border-white/[0.06] bg-white/[0.015] px-2.5 py-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <Smartphone className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-              <span className="truncate text-[10px] font-bold uppercase tracking-wide text-sky-200">
-                Linked 9:16 Shorts
+              <Smartphone className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span className="truncate text-[10px] font-bold uppercase tracking-wide text-zinc-200">
+                Linked Shorts
               </span>
-              <span className="shrink-0 whitespace-nowrap rounded-full border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
-                {linkedShortsItems.length} {linkedShortsItems.length === 1 ? "Short" : "Shorts"}
-              </span>
-              <span
-                title={`Related Video Funnel -> ${merged.titleHi}`}
-                className="hidden min-w-0 max-w-[180px] items-center gap-1 truncate rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-medium text-emerald-200 sm:inline-flex"
-              >
-                <Link2 className="h-2.5 w-2.5 shrink-0" />
-                <span className="truncate">Related: {merged.titleHi}</span>
+              <span className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.1] bg-white/[0.05] px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                {linkedShortsItems.length}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -1940,10 +1940,13 @@ export function FlowProgressPanel({
                 <button
                   type="button"
                   onClick={() => setShortsModalOpen(true)}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-gradient-to-r from-sky-600 to-cyan-500 px-2 py-1 text-[10px] font-bold text-white shadow-sm transition hover:brightness-110"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-300/40 bg-amber-400/15 px-2 py-1 text-[10px] font-bold text-amber-100 transition hover:bg-amber-400/25"
                 >
                   <Smartphone className="h-3 w-3 shrink-0" />
-                  <span>{linkedShortsItems.length > 0 ? "+ Linked Shorts" : "Create Linked Shorts"}</span>
+                  <span className="sm:hidden">+ Shorts</span>
+                  <span className="hidden sm:inline">
+                    {linkedShortsItems.length > 0 ? "+ Linked Shorts" : "Create Linked Shorts"}
+                  </span>
                 </button>
               )}
               {linkedShortsItems.length > 0 && (
@@ -2088,9 +2091,13 @@ export function FlowProgressPanel({
         </div>
       )}
 
-      {/* Expanded Antigravity Hierarchical Progress Tree */}
+      {/* Expanded Antigravity Hierarchical Progress Tree (No Nested Scroll Trap when Embedded in Modal!) */}
       {expanded && (
-        <div className="max-h-[58vh] space-y-2.5 overflow-y-auto overflow-x-hidden border-t border-zinc-800/90 bg-zinc-950/90 px-2.5 py-2.5">
+        <div
+          className={`space-y-2.5 overflow-x-hidden border-t border-white/[0.08] bg-[#080A12]/90 px-2.5 py-2.5 ${
+            embeddedInModal ? "" : "max-h-[58vh] overflow-y-auto"
+          }`}
+        >
           {/* Quick Meta Badges */}
           <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
             <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-zinc-300">
@@ -2562,53 +2569,37 @@ export function FlowProgressPanel({
                                 <StatusCircle status={part.status} size="xs" />
                               </div>
                               <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-1">
-                                  <span className="whitespace-nowrap text-[11px] font-semibold text-zinc-100">
-                                    {part.label}
-                                  </span>
-                                  <span className="whitespace-nowrap font-mono text-[9px] text-zinc-500">
-                                    [{part.timeRange}]
-                                  </span>
-                                  <span
-                                    className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded px-1.5 py-0.2 text-[9px] font-semibold ${
-                                      isDialogue
-                                        ? "bg-amber-500/15 text-amber-200"
-                                        : "bg-violet-500/15 text-violet-200"
-                                    }`}
-                                  >
-                                    {isDialogue ? (
-                                      <Volume2 className="h-2.5 w-2.5" />
-                                    ) : (
-                                      <Mic className="h-2.5 w-2.5" />
-                                    )}
-                                    <span>
-                                      {isDialogue ? part.speakerName : "Narrator"}
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                                    <span className="shrink-0 whitespace-nowrap text-[11px] font-semibold text-zinc-100">
+                                      {part.label}
                                     </span>
-                                  </span>
-                                  {part.shotType && (
+                                    <span className="shrink-0 whitespace-nowrap font-mono text-[9px] text-zinc-500">
+                                      {part.timeRange}
+                                    </span>
                                     <span
-                                      className={`whitespace-nowrap rounded px-1.5 py-0.2 text-[9px] font-bold ${
-                                        part.shotType === "AR"
-                                          ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/35"
-                                          : part.shotType === "BR"
-                                          ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/35"
-                                          : "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/35"
+                                      className={`inline-flex min-w-0 max-w-[110px] items-center gap-0.5 truncate rounded px-1.5 py-0.2 text-[9px] font-semibold ${
+                                        isDialogue
+                                          ? "bg-amber-400/15 text-amber-200"
+                                          : "bg-white/[0.06] text-zinc-300"
                                       }`}
                                     >
-                                      {part.shotType}
+                                      {isDialogue ? (
+                                        <Volume2 className="h-2.5 w-2.5 shrink-0" />
+                                      ) : (
+                                        <Mic className="h-2.5 w-2.5 shrink-0" />
+                                      )}
+                                      <span className="truncate">
+                                        {isDialogue ? part.speakerName : "Narrator"}
+                                      </span>
                                     </span>
-                                  )}
-                                  {part.cameraAngle && (
-                                    <span className="hidden whitespace-nowrap rounded bg-zinc-800/90 px-1.5 py-0.2 text-[9px] font-medium text-zinc-300 sm:inline">
-                                      {part.cameraAngle}
-                                    </span>
-                                  )}
-                                  {part.tag && (
-                                    <span className="whitespace-nowrap rounded bg-zinc-800 px-1 py-0.2 text-[9px] font-medium text-cyan-300">
-                                      {part.tag}
-                                    </span>
-                                  )}
-                                  <span className="ml-auto shrink-0 whitespace-nowrap font-mono text-[9px] text-zinc-400">
+                                    {part.shotType && (
+                                      <span className="hidden shrink-0 whitespace-nowrap rounded bg-white/[0.06] px-1.5 py-0.2 text-[9px] font-bold text-amber-200 sm:inline">
+                                        {part.shotType}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="shrink-0 whitespace-nowrap font-mono text-[9px] text-zinc-400">
                                     {stagesDone}/5
                                   </span>
                                 </div>
@@ -2982,15 +2973,15 @@ export function FlowProgressPanel({
               </div>
             )}
 
-            {/* Tab Switcher (Mobile-Safe Scrollable Pill Bar: Chars | Envs | QA | Frames | Thumb | Shorts) */}
-            <div className="flex items-center gap-1 overflow-x-auto border-b border-zinc-800/80 bg-zinc-900/50 p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {/* Tab Switcher (Unified Champagne Gold Active Pill Bar) */}
+            <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-white/[0.08] bg-white/[0.02] p-2">
               <button
                 type="button"
                 onClick={() => setSheetsTab("characters")}
                 className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "characters"
-                    ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/45"
-                    : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                    ? "bg-amber-400/20 text-amber-100 ring-1 ring-amber-300/50"
+                    : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
                 }`}
               >
                 <Users className="h-3 w-3 shrink-0" />
@@ -3001,8 +2992,8 @@ export function FlowProgressPanel({
                 onClick={() => setSheetsTab("environments")}
                 className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "environments"
-                    ? "bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/45"
-                    : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                    ? "bg-amber-400/20 text-amber-100 ring-1 ring-amber-300/50"
+                    : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
                 }`}
               >
                 <MapPin className="h-3 w-3 shrink-0" />
@@ -3013,8 +3004,8 @@ export function FlowProgressPanel({
                 onClick={() => setSheetsTab("qa")}
                 className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "qa"
-                    ? "bg-violet-500/20 text-violet-200 ring-1 ring-violet-500/45"
-                    : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                    ? "bg-amber-400/20 text-amber-100 ring-1 ring-amber-300/50"
+                    : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
                 }`}
               >
                 <Layers className="h-3 w-3 shrink-0" />
@@ -3025,8 +3016,8 @@ export function FlowProgressPanel({
                 onClick={() => setSheetsTab("frames")}
                 className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                   sheetsTab === "frames"
-                    ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/45"
-                    : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                    ? "bg-amber-400/20 text-amber-100 ring-1 ring-amber-300/50"
+                    : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
                 }`}
               >
                 <Images className="h-3 w-3 shrink-0" />
@@ -3038,8 +3029,8 @@ export function FlowProgressPanel({
                   onClick={() => setSheetsTab("thumbnails")}
                   className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                     sheetsTab === "thumbnails"
-                      ? "bg-fuchsia-500/20 text-fuchsia-200 ring-1 ring-fuchsia-500/45"
-                      : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                      ? "bg-amber-400/20 text-amber-100 ring-1 ring-amber-300/50"
+                      : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
                   }`}
                 >
                   <ImagePlus className="h-3 w-3 shrink-0" />
@@ -3052,7 +3043,7 @@ export function FlowProgressPanel({
                   onClick={() => setSheetsTab("shorts")}
                   className={`inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition sm:text-[11px] ${
                     sheetsTab === "shorts"
-                      ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-500/45"
+                      ? "bg-amber-400/20 text-amber-100 ring-1 ring-amber-300/50"
                       : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
                   }`}
                 >
@@ -3625,8 +3616,8 @@ export function FlowProgressPanel({
             onClick={(e) => e.stopPropagation()}
             className="mx-auto flex w-full max-w-5xl flex-1 flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-4 py-2.5">
-              <div className="min-w-0">
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5">
+              <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-bold text-white sm:text-sm">
                   {activeLightbox.title}
                   {lightboxList.length > 1
@@ -3639,49 +3630,49 @@ export function FlowProgressPanel({
                   </div>
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {activeLightbox.driveViewUrl && (
-                  <a
-                    href={activeLightbox.driveViewUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
-                  >
-                    <FolderOpen className="h-3 w-3" />
-                    <span>Open in Drive</span>
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerThumbDownload(
-                      activeLightbox.url,
-                      activeLightbox.fallbackUrl,
-                      activeLightbox.fileName || `${activeLightbox.id}.jpg`
-                    )
-                  }
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
-                >
-                  <Download className="h-3 w-3" />
-                  <span>Download</span>
-                </button>
+              <button
+                type="button"
+                onClick={() => setLightboxList([])}
+                className="shrink-0 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1.5 text-zinc-300 hover:bg-white/[0.1] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] bg-white/[0.02] px-3.5 py-2">
+              {activeLightbox.driveViewUrl && (
                 <a
-                  href={activeLightbox.url}
+                  href={activeLightbox.driveViewUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-zinc-800"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
                 >
-                  <ExternalLink className="h-3 w-3" />
-                  <span>Full Res</span>
+                  <FolderOpen className="h-3 w-3 shrink-0" />
+                  <span>Open in Drive</span>
                 </a>
-                <button
-                  type="button"
-                  onClick={() => setLightboxList([])}
-                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  triggerThumbDownload(
+                    activeLightbox.url,
+                    activeLightbox.fallbackUrl,
+                    activeLightbox.fileName || `${activeLightbox.id}.jpg`
+                  )
+                }
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-300/40 bg-amber-400/15 px-2.5 py-1 text-[10px] font-semibold text-amber-100 hover:bg-amber-400/25"
+              >
+                <Download className="h-3 w-3 shrink-0" />
+                <span>Download</span>
+              </button>
+              <a
+                href={activeLightbox.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-white/[0.08]"
+              >
+                <ExternalLink className="h-3 w-3 shrink-0" />
+                <span>Full Res</span>
+              </a>
             </div>
 
             <div className="relative flex min-h-0 flex-1 items-center justify-center bg-black p-2">
@@ -3920,43 +3911,40 @@ export function FlowProgressPanel({
         </div>
       )}
 
-      {/* Linked 9:16 Shorts Builder Modal (Script-First + Linked to Parent 16:9 Long Video!) */}
+      {/* Linked 9:16 Shorts Builder Modal (Mobile-Safe Scroll + Safe-Area + Obsidian Brand!) */}
       {shortsModalOpen && !isMotion && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center sm:p-4"
           onClick={() => setShortsModalOpen(false)}
         >
           <div
-            className="flex w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-sky-500/35 bg-zinc-950 shadow-2xl"
+            className="studio-modal flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-3xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-gradient-to-r from-sky-950/50 via-zinc-900 to-cyan-950/35 px-4 py-3">
-              <div className="min-w-0">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-white/[0.02] px-4 py-3">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
-                  <Smartphone className="h-4 w-4 shrink-0 text-sky-400" />
+                  <Smartphone className="h-4 w-4 shrink-0 text-amber-300" />
                   <h3 className="truncate text-sm font-bold text-white">
                     Linked 9:16 Shorts Builder
                   </h3>
-                  <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[9px] font-bold text-emerald-200">
-                    YPP-Safe Funnel
-                  </span>
                 </div>
                 <p className="mt-0.5 truncate text-[10px] text-zinc-400">
-                  Linked Long Video: {merged.titleHi}
+                  YPP-Safe Funnel • {merged.titleHi}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShortsModalOpen(false)}
-                className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-white"
+                className="shrink-0 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1.5 text-zinc-300 hover:bg-white/[0.1] hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {/* Body */}
-            <div className="space-y-3 p-4">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4">
               <div className="flex items-center gap-1.5 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-[10px] text-sky-100">
                 <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                 <span className="min-w-0 flex-1 truncate font-mono">

@@ -1272,6 +1272,7 @@ export function ChatsPanel({
   const [lightboxImage, setLightboxImage] = useState<ExtractedMediaItem | null>(null);
   const [showQuickPrompts, setShowQuickPrompts] = useState(false);
   const [topPopupOpen, setTopPopupOpen] = useState(false);
+  const [toolsSheetOpen, setToolsSheetOpen] = useState(false);
   const [dragOverComposer, setDragOverComposer] = useState(false);
   const [thumbModalSignal, setThumbModalSignal] = useState(0);
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
@@ -1917,13 +1918,16 @@ export function ChatsPanel({
   }, [messages.length, selectedStream?.text, isStreamingHere]);
 
   useEffect(() => {
-    if (!topPopupOpen) return;
+    if (!topPopupOpen && !toolsSheetOpen) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setTopPopupOpen(false);
+      if (e.key === "Escape") {
+        setTopPopupOpen(false);
+        setToolsSheetOpen(false);
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [topPopupOpen]);
+  }, [topPopupOpen, toolsSheetOpen]);
 
   function attachFiles(files: File[], sourceLabel?: string) {
     if (files.length === 0) return;
@@ -2359,8 +2363,8 @@ export function ChatsPanel({
                     style={{ width: `${creditsProgressPct}%` }}
                   />
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1 text-[10px] text-zinc-400">
-                  <span className="truncate">
+                <div className="flex flex-col gap-2 pt-1 text-[10px] text-zinc-400 sm:flex-row sm:items-center sm:justify-between">
+                  <span className="leading-snug">
                     Your created videos stay safe in the Videos tab.
                   </span>
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -2697,7 +2701,7 @@ export function ChatsPanel({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[84dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-white/[0.12] bg-[#090C16]/98 shadow-2xl shadow-black/80"
+              className="studio-modal flex max-h-[84dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl"
             >
               {/* Popup Header */}
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0D1120] px-3.5 py-2.5">
@@ -2717,7 +2721,7 @@ export function ChatsPanel({
                   </span>
                   <div className="min-w-0">
                     <div className="truncate text-xs font-bold text-white">
-                      {isFlowMode ? "Google Flow PRO 3D" : "Motion Studio"}
+                      {isFlowMode ? "Google Flow PRO" : "Motion Studio"}
                     </div>
                     <div className="truncate text-[10px] text-zinc-400">
                       {activeChannelUser?.channelName || selected.username} • {activeChatModeLabel}
@@ -2735,7 +2739,7 @@ export function ChatsPanel({
               </div>
 
               {/* Popup Body */}
-              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                 {/* Studio Switcher Pill: Obsidian & Champagne Gold */}
                 <div className="studio-glass flex shrink-0 items-center justify-between gap-1.5 rounded-2xl p-1 text-[11px]">
                   <button
@@ -2745,14 +2749,14 @@ export function ChatsPanel({
                       if (target) openConversation(target, target.userId);
                       setTopPopupOpen(false);
                     }}
-                    className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
+                    className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 font-semibold transition sm:px-2.5 ${
                       !isFlowMode
                         ? "studio-violet-glow bg-gradient-to-r from-violet-600 to-indigo-600 text-white"
                         : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
                     }`}
                   >
                     <Film className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">Motion Studio</span>
+                    <span className="truncate">Motion</span>
                   </button>
                   {hasFlowStudio ? (
                     <button
@@ -2762,9 +2766,9 @@ export function ChatsPanel({
                         if (target) openConversation(target, target.userId);
                         setTopPopupOpen(false);
                       }}
-                      className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
+                      className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 font-semibold transition sm:px-2.5 ${
                         isFlowMode
-                          ? "studio-gold-glow bg-gradient-to-r from-amber-400 via-amber-300 to-violet-400 text-zinc-950 font-bold"
+                          ? "studio-gold-glow bg-gradient-to-r from-amber-400 via-amber-300 to-amber-400 text-zinc-950 font-bold"
                           : "text-zinc-300 hover:bg-white/[0.04] hover:text-amber-200"
                       }`}
                     >
@@ -2777,7 +2781,7 @@ export function ChatsPanel({
                             : "bg-amber-400/15 text-amber-200"
                         }`}
                       >
-                        PRO 3D
+                        PRO
                       </span>
                     </button>
                   ) : (
@@ -2788,11 +2792,11 @@ export function ChatsPanel({
                         setFlowUpgradeModalOpen(true);
                       }}
                       title="Upgrade to Google Flow Studio for 10–15 min 3D/Cinema AI stories"
-                      className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300/30 bg-gradient-to-r from-amber-400/12 via-violet-500/12 to-amber-300/10 px-2.5 py-1.5 font-semibold text-amber-100 transition hover:border-amber-300/60 hover:from-amber-400/20 hover:to-violet-500/20"
+                      className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300/30 bg-amber-400/10 px-2 py-1.5 font-semibold text-amber-100 transition hover:border-amber-300/60 hover:bg-amber-400/20 sm:px-2.5"
                     >
                       <Lock className="h-3 w-3 shrink-0 text-amber-300" />
                       <span className="truncate">Google Flow</span>
-                      <span className="shrink-0 whitespace-nowrap rounded-full bg-gradient-to-r from-amber-400 to-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-zinc-950 shadow-sm">
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-zinc-950 shadow-sm">
                         PRO
                       </span>
                     </button>
@@ -2801,31 +2805,31 @@ export function ChatsPanel({
 
                 {/* Admin-Only Channel & Chat Mode Indicator */}
                 {showAdminUi && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab || isFlowMode) && (
-                  <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-indigo-500/25 bg-zinc-900/90 px-3 py-1.5 text-[11px]">
-                    <div className="flex min-w-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[11px]">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
                       <span
                         className={`h-2 w-2 shrink-0 rounded-full ${
                           isPromptEngTab
                             ? "bg-amber-400"
                             : isAnalyzeTab
                             ? "bg-violet-400"
-                            : "bg-indigo-400"
+                            : "bg-emerald-400"
                         }`}
                       />
                       <span className="truncate font-semibold text-white">
                         {activeChannelUser?.channelName || selected.username}
                       </span>
-                      <span className="shrink-0 text-zinc-400">
+                      <span className="hidden shrink-0 text-zinc-400 sm:inline">
                         @{activeChannelUser?.username || selected.username}
                       </span>
                       <span className="shrink-0 text-zinc-600">•</span>
                       <span
-                        className={`shrink-0 font-medium ${
+                        className={`min-w-0 truncate font-medium ${
                           isPromptEngTab
                             ? "text-amber-300"
                             : isAnalyzeTab
                             ? "text-violet-300"
-                            : "text-indigo-300"
+                            : "text-zinc-200"
                         }`}
                       >
                         {activeChatModeLabel}
@@ -2839,7 +2843,7 @@ export function ChatsPanel({
                             openConversation(videoConv, videoConv.userId);
                             setTopPopupOpen(false);
                           }}
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-white/[0.1]"
                         >
                           <Film className="h-2.5 w-2.5" />
                           <span>Video</span>
@@ -2851,7 +2855,7 @@ export function ChatsPanel({
                             openConversation(promptEngConv, promptEngConv.userId);
                             setTopPopupOpen(false);
                           }}
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 transition hover:bg-amber-500/20"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 transition hover:bg-amber-400/20"
                         >
                           <Wand2 className="h-2.5 w-2.5" />
                           <span>Prompt</span>
@@ -2867,7 +2871,7 @@ export function ChatsPanel({
                             loadUserChat("PROMPT_ENGINEER", user.id);
                             setTopPopupOpen(false);
                           }}
-                          className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-zinc-700 hover:text-white"
+                          className="shrink-0 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-white/[0.1] hover:text-white"
                         >
                           My Chat
                         </button>
@@ -2895,6 +2899,7 @@ export function ChatsPanel({
                   canSendNow={pcOnline && !sending}
                   openThumbModalSignal={thumbModalSignal}
                   defaultExpanded={true}
+                  embeddedInModal={true}
                   onSendPrompt={(promptText) => {
                     setTopPopupOpen(false);
                     void submitPrompt(promptText);
@@ -3093,8 +3098,8 @@ export function ChatsPanel({
             </div>
           ) : visibleMessages.length === 0 && !isStreamingHere ? (
             <div className="studio-card space-y-4 rounded-3xl p-4 sm:p-5">
-              {/* Luxury Welcome Header */}
-              <div className="flex items-start justify-between gap-3">
+              {/* Luxury Welcome Header (pr-10 keeps clear of top-right floating indicator icon) */}
+              <div className="flex items-start justify-between gap-3 pr-10">
                 <div className="min-w-0 flex-1">
                   <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/30 bg-amber-400/10 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
                     <Sparkles className="h-3 w-3 text-amber-300" />
@@ -3375,25 +3380,27 @@ export function ChatsPanel({
                           <button
                             type="button"
                             onClick={() => setFullViewMessage(m)}
-                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-950/70 px-2 py-0.5 font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:bg-indigo-500/15 hover:text-indigo-200"
+                            title="Open full screen response"
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-medium text-zinc-300 transition hover:border-amber-300/40 hover:bg-amber-400/10 hover:text-amber-100"
                           >
-                            <Maximize2 className="h-3 w-3" />
-                            <span>Full View</span>
+                            <Maximize2 className="h-3 w-3 shrink-0" />
+                            <span className="hidden sm:inline">Full View</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => copyText(m.id, m.content)}
-                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
+                            title="Copy entire reply"
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
                           >
                             {copiedId === m.id ? (
                               <>
-                                <Check className="h-3 w-3 text-emerald-400" />
-                                <span className="text-emerald-300">Copied</span>
+                                <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+                                <span className="hidden text-emerald-300 sm:inline">Copied</span>
                               </>
                             ) : (
                               <>
-                                <Copy className="h-3 w-3" />
-                                <span>Copy all</span>
+                                <Copy className="h-3 w-3 shrink-0" />
+                                <span className="hidden sm:inline">Copy all</span>
                               </>
                             )}
                           </button>
@@ -3703,6 +3710,8 @@ export function ChatsPanel({
               !isStage2Review &&
               /scene\s*0?1|viral hook|0 credits|script only|part\s*1\.1|do not render/i.test(txt);
 
+            if (!isVideoDone && !isStage2Review && !isScriptDraft) return null;
+
             return (
               <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider text-zinc-500">
@@ -3795,29 +3804,7 @@ export function ChatsPanel({
                       <span>Tweak Script (0 cr)</span>
                     </button>
                   </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      disabled={!pcOnline}
-                      onClick={() => setShowQuickPrompts(true)}
-                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:border-amber-300/40 hover:text-amber-100 disabled:opacity-40"
-                    >
-                      <Sparkles className="h-3 w-3 text-amber-300" />
-                      <span>Quick Templates</span>
-                    </button>
-                    {onNavigateTab && (
-                      <button
-                        type="button"
-                        onClick={() => onNavigateTab("videos")}
-                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-300 hover:border-violet-400/40 hover:text-white"
-                      >
-                        <Film className="h-3 w-3 text-violet-300" />
-                        <span>My Videos</span>
-                      </button>
-                    )}
-                  </>
-                )}
+                ) : null}
               </div>
             );
           })()}
@@ -3849,13 +3836,13 @@ export function ChatsPanel({
           {!isAdmin &&
             user &&
             (user.creditBalance ?? 0) < (isAnalyzeTab ? 100 : 800) && (
-              <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+              <div className="mb-1.5 flex flex-col gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200 sm:flex-row sm:items-center sm:justify-between">
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <Zap className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                  <span className="truncate">
+                  <span className="leading-snug">
                     Low Credits:{" "}
                     <strong>{(user.creditBalance ?? 0).toLocaleString()} cr</strong>{" "}
-                    left (~1 video)
+                    left
                   </span>
                 </span>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -3867,7 +3854,7 @@ export function ChatsPanel({
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                    className="whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25"
                   >
                     +300 Free
                   </a>
@@ -3972,9 +3959,9 @@ export function ChatsPanel({
               className="max-h-[200px] min-h-[56px] w-full resize-none bg-transparent px-3.5 pb-1.5 pt-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
             />
 
-            {/* Row 2: Integrated Action Bar (Attach, Paste Image, Quick Prompts, Flow/Voice/vidIQ Pills, Send) */}
-            <div className="flex items-end justify-between gap-1.5 border-t border-zinc-800/70 bg-zinc-950/40 px-2 py-1.5">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            {/* Row 2: Strictly Single-Row Mobile-Safe Action Bar (Zero 2-3 Row Wrapping!) */}
+            <div className="flex h-11 flex-nowrap items-center justify-between gap-1.5 border-t border-white/[0.06] bg-black/25 px-2">
+              <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -3988,7 +3975,7 @@ export function ChatsPanel({
                   disabled={!pcOnline || sending}
                   onClick={() => fileInputRef.current?.click()}
                   title="Attach photo, PDF, or script"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-zinc-800 hover:text-indigo-300 disabled:opacity-40"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-white/[0.07] hover:text-amber-200 disabled:opacity-40"
                 >
                   <Paperclip className="h-4 w-4" />
                 </button>
@@ -3997,152 +3984,51 @@ export function ChatsPanel({
                   disabled={!pcOnline || sending}
                   onClick={handlePasteImageButton}
                   title="Paste copied image from clipboard (or press Ctrl+V in input)"
-                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-2 text-[11px] font-medium text-zinc-300 transition hover:border-amber-300/45 hover:bg-amber-400/10 hover:text-amber-200 disabled:opacity-40"
+                  className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-2 text-[11px] font-medium text-zinc-300 transition hover:border-amber-300/45 hover:bg-amber-400/10 hover:text-amber-200 disabled:opacity-40 sm:inline-flex"
                 >
                   <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                  <span className="hidden sm:inline">Paste Img</span>
+                  <span>Paste Img</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowQuickPrompts((v) => !v)}
-                  title="Quick prompts"
+                  title="Quick prompts & templates"
                   className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2 text-[11px] font-medium transition ${
                     showQuickPrompts
-                      ? "bg-indigo-500/20 text-indigo-300"
-                      : "text-zinc-400 hover:bg-zinc-800 hover:text-indigo-300"
+                      ? "border border-amber-300/40 bg-amber-400/15 text-amber-200"
+                      : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
                   }`}
                 >
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">Prompts</span>
                 </button>
-                {isFlowMode && !isAnalyzeTab && (
-                  <button
-                    type="button"
-                    disabled={!pcOnline || sending}
-                    onClick={() => {
-                      if (activeFlowProgress) {
-                        setTopPopupOpen(true);
-                        setTimeout(() => setThumbModalSignal((n) => n + 1), 60);
-                      } else {
-                        setPromptInput(
-                          buildNanoBananaProThumbnailPrompt({
-                            variantCount: 1,
-                            includeText: true,
-                          })
-                        );
-                        setHandoffNotice(
-                          "Loaded Nano Banana Pro YouTube Thumbnail prompt — review or tap Send!"
-                        );
-                        setTimeout(() => setHandoffNotice(null), 5000);
-                        setTimeout(() => textareaRef.current?.focus(), 60);
-                      }
-                    }}
-                    title="Generate High-CTR YouTube Thumbnail using Nano Banana Pro ONLY"
-                    className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-500/45 bg-gradient-to-r from-fuchsia-500/15 to-amber-500/15 px-2 text-[11px] font-semibold text-amber-200 transition hover:brightness-110 disabled:opacity-40"
-                  >
-                    <ImagePlus className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                    <span className="hidden sm:inline">Thumbnail (Pro)</span>
-                    <span className="sm:hidden">Thumb</span>
-                  </button>
-                )}
-                {isFlowMode && (
-                  <button
-                    type="button"
-                    onClick={() => setFlowModalOpen(true)}
-                    title="Choose Google Flow Video Model (Veo 3.1-Lite / Omni 1.1 / Omni 1.2), Image-to-Video & Audio Mode (Images FREE)"
-                    className="inline-flex h-8 min-w-[115px] flex-1 max-w-[200px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 text-[11px] font-semibold text-fuchsia-200 transition hover:border-fuchsia-400/70 hover:bg-fuchsia-500/25 sm:max-w-[240px]"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
-                    <span className="min-w-0 flex-1 truncate text-left">
-                      {`${flowConfig?.modelLabel || "Veo 3.1-Lite"} • ${(
-                        flowConfig?.creditsPerScene ?? 500
-                      ).toLocaleString()}cr`}
-                    </span>
-                    <span className="hidden shrink-0 rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-bold text-emerald-300 sm:inline">
-                      {flowConfig?.generationMode === "INGREDIENTS_TO_VIDEO"
-                        ? "ING"
-                        : flowConfig?.generationMode === "TEXT_TO_VIDEO"
-                        ? "T2V"
-                        : "I2V"}
-                    </span>
-                    <SlidersHorizontal className="h-3 w-3 shrink-0 text-fuchsia-300/80" />
-                  </button>
-                )}
-                {(!isFlowMode || flowConfig?.audioMode !== "NATIVE_LIPSYNC") && (
-                  <button
-                    type="button"
-                    onClick={() => setVoiceModalOpen(true)}
-                    title="Change ElevenLabs Voice ID, Model, Stability, Similarity & Energy"
-                    className={`inline-flex h-8 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2 text-[11px] font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 ${
-                      isFlowMode ? "max-w-[110px] shrink-0 sm:max-w-[170px]" : "flex-1 max-w-[230px] sm:max-w-[260px]"
-                    }`}
-                  >
-                    <AudioLines className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                    <span className="min-w-0 flex-1 truncate text-left">
-                      {(() => {
-                        const scopedCfg = isFlowMode
-                          ? activeFlowVoiceCfg || activeVoiceCfg
-                          : activeVoiceCfg;
-                        const vid =
-                          scopedCfg?.voiceId ||
-                          user?.elevenLabsVoiceId ||
-                          "FZkK3TvQ0pjyDmT8fzIW";
-                        const match = voiceCatalog.find((v) => v.voiceId === vid);
-                        const label = match
-                          ? match.name
-                          : vid.length > 10
-                          ? `${vid.slice(0, 9)}…`
-                          : vid;
-                        return isFlowMode
-                          ? label
-                          : `${label} • ${getShortModelLabel(
-                              scopedCfg?.modelId || user?.elevenLabsModelId
-                            )}`;
-                      })()}
-                    </span>
-                    <SlidersHorizontal className="h-3 w-3 shrink-0 text-cyan-300/80" />
-                  </button>
-                )}
+                {/* Single Unified Studio Tools Trigger (Model, Voice, vidIQ, Thumbnail Pro, Undo) */}
                 <button
                   type="button"
-                  onClick={() => setVidiqModalOpen(true)}
-                  title={
-                    vidiqConfig?.linked
-                      ? `vidIQ Connected (${vidiqConfig.keyHint || "linked"}) — click to test, update, or unlink`
-                      : "Link vidIQ API Key for live YouTube outliers, hooks & title checks (Motion + Flow)"
-                  }
-                  className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 text-[11px] font-semibold transition ${
-                    vidiqConfig?.linked
-                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:border-emerald-400/70 hover:bg-emerald-500/25"
-                      : "border-zinc-700/80 bg-zinc-900/70 text-zinc-300 hover:border-sky-500/50 hover:bg-sky-500/15 hover:text-sky-200"
-                  }`}
+                  onClick={() => setToolsSheetOpen(true)}
+                  title="Studio Tools: Video Model, Voice, vidIQ, Thumbnail Pro & Undo"
+                  className="inline-flex h-8 min-w-0 max-w-[180px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.1] bg-white/[0.04] px-2.5 text-[11px] font-semibold text-zinc-200 transition hover:border-amber-300/45 hover:bg-white/[0.08] hover:text-amber-100 sm:max-w-[230px]"
                 >
-                  <TrendingUp
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      vidiqConfig?.linked ? "text-emerald-400" : "text-sky-400"
-                    }`}
-                  />
-                  <span>{vidiqConfig?.linked ? "vidIQ" : "Link vidIQ"}</span>
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span className="min-w-0 flex-1 truncate text-left">
+                    {isFlowMode
+                      ? flowConfig?.modelLabel || "Veo 3.1-Lite"
+                      : (() => {
+                          const vid =
+                            activeVoiceCfg?.voiceId ||
+                            user?.elevenLabsVoiceId ||
+                            "FZkK3TvQ0pjyDmT8fzIW";
+                          const match = voiceCatalog.find((v) => v.voiceId === vid);
+                          return match ? match.name : "Studio Tools";
+                        })()}
+                  </span>
                   {vidiqConfig?.linked && (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                    <span
+                      title="vidIQ Connected"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
+                    />
                   )}
                 </button>
-                {visibleMessages.some((m) => m.role === "USER") && (
-                  <button
-                    type="button"
-                    disabled={undoing || sending}
-                    onClick={handleUndoLastTurn}
-                    title="Undo last conversation turn (removes last prompt & reply and restores prompt to edit)"
-                    className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-zinc-700/80 bg-zinc-900/70 px-2 text-[11px] font-medium text-zinc-300 transition hover:border-amber-500/50 hover:bg-amber-500/15 hover:text-amber-200 disabled:opacity-40"
-                  >
-                    {undoing ? (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                    ) : (
-                      <Undo2 className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                    <span className="hidden sm:inline">Undo</span>
-                  </button>
-                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
@@ -4152,7 +4038,7 @@ export function ChatsPanel({
                     disabled={stopping}
                     onClick={handleStopChat}
                     title="Stop active generation"
-                    className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-500/60 bg-rose-600/90 px-3 text-xs font-bold text-white shadow-sm transition hover:bg-rose-500 disabled:opacity-50"
+                    className="inline-flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-rose-500/60 bg-rose-600/90 px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-rose-500 disabled:opacity-50"
                   >
                     {stopping ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4176,8 +4062,8 @@ export function ChatsPanel({
                   }
                   className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs font-bold shadow-sm transition disabled:opacity-40 ${
                     isStreamingHere && (promptInput.trim() || pendingFiles.length > 0)
-                      ? "bg-amber-500 text-zinc-950 hover:bg-amber-400"
-                      : "studio-violet-glow bg-gradient-to-r from-violet-600 via-indigo-600 to-amber-500/90 text-white hover:brightness-110"
+                      ? "bg-amber-400 text-zinc-950 hover:bg-amber-300"
+                      : "studio-violet-glow bg-gradient-to-r from-violet-600 to-indigo-600 text-white hover:brightness-110"
                   }`}
                 >
                   {sending ? (
@@ -4198,6 +4084,218 @@ export function ChatsPanel({
             </div>
           </form>
         </div>
+
+        {/* Clean Obsidian & Champagne Gold Studio Tools Bottom-Sheet (Model, Voice, vidIQ, Thumbnail Pro, Paste Img, Undo) */}
+        {toolsSheetOpen && (
+          <div
+            onClick={() => setToolsSheetOpen(false)}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 backdrop-blur-sm sm:items-center"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="studio-modal flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-amber-300/35 bg-amber-400/15 text-amber-300">
+                    <SlidersHorizontal className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="truncate text-sm font-bold text-white">Studio Tools</h3>
+                    <p className="truncate text-[10px] text-zinc-400">
+                      {isFlowMode ? "Google Flow PRO Settings" : "Motion Studio Settings"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setToolsSheetOpen(false)}
+                  className="shrink-0 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1.5 text-zinc-400 hover:bg-white/[0.1] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3.5 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                {isFlowMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsSheetOpen(false);
+                      setFlowModalOpen(true);
+                    }}
+                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-300/30 bg-amber-400/[0.07] px-3.5 py-3 text-left transition hover:border-amber-300/55 hover:bg-amber-400/[0.12]"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <Crown className="h-4 w-4 shrink-0 text-amber-300" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-white">
+                          Video Model &amp; Mode
+                        </div>
+                        <div className="truncate text-[11px] text-amber-200/85">
+                          {flowConfig?.modelLabel || "Veo 3.1-Lite"} •{" "}
+                          {(flowConfig?.creditsPerScene ?? 500).toLocaleString()} cr/scene •{" "}
+                          {flowConfig?.generationMode === "INGREDIENTS_TO_VIDEO"
+                            ? "Ingredients"
+                            : flowConfig?.generationMode === "TEXT_TO_VIDEO"
+                            ? "Text-to-Video"
+                            : "Image-to-Video"}
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-amber-300" />
+                  </button>
+                )}
+
+                {(!isFlowMode || flowConfig?.audioMode !== "NATIVE_LIPSYNC") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsSheetOpen(false);
+                      setVoiceModalOpen(true);
+                    }}
+                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 text-left transition hover:border-amber-300/40 hover:bg-white/[0.06]"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <AudioLines className="h-4 w-4 shrink-0 text-amber-300" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-white">
+                          ElevenLabs Voice
+                        </div>
+                        <div className="truncate text-[11px] text-zinc-400">
+                          {(() => {
+                            const scopedCfg = isFlowMode
+                              ? activeFlowVoiceCfg || activeVoiceCfg
+                              : activeVoiceCfg;
+                            const vid =
+                              scopedCfg?.voiceId ||
+                              user?.elevenLabsVoiceId ||
+                              "FZkK3TvQ0pjyDmT8fzIW";
+                            const match = voiceCatalog.find((v) => v.voiceId === vid);
+                            const label = match ? match.name : vid;
+                            return `${label} • ${getShortModelLabel(
+                              scopedCfg?.modelId || user?.elevenLabsModelId
+                            )}`;
+                          })()}
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-zinc-400" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsSheetOpen(false);
+                    setVidiqModalOpen(true);
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 text-left transition hover:border-amber-300/40 hover:bg-white/[0.06]"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <TrendingUp
+                      className={`h-4 w-4 shrink-0 ${
+                        vidiqConfig?.linked ? "text-emerald-400" : "text-zinc-300"
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold text-white">
+                        vidIQ SEO &amp; Outliers
+                      </div>
+                      <div className="truncate text-[11px] text-zinc-400">
+                        {vidiqConfig?.linked
+                          ? `Connected (${vidiqConfig.keyHint || "active"})`
+                          : "Link API key for live viral hooks & titles"}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      vidiqConfig?.linked
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-white/[0.06] text-zinc-300"
+                    }`}
+                  >
+                    {vidiqConfig?.linked ? "Connected" : "Link"}
+                  </span>
+                </button>
+
+                {isFlowMode && !isAnalyzeTab && (
+                  <button
+                    type="button"
+                    disabled={!pcOnline || sending}
+                    onClick={() => {
+                      setToolsSheetOpen(false);
+                      if (activeFlowProgress) {
+                        setTopPopupOpen(true);
+                        setTimeout(() => setThumbModalSignal((n) => n + 1), 60);
+                      } else {
+                        setPromptInput(
+                          buildNanoBananaProThumbnailPrompt({
+                            variantCount: 1,
+                            includeText: true,
+                          })
+                        );
+                        setHandoffNotice(
+                          "Loaded Nano Banana Pro YouTube Thumbnail prompt — review or tap Send!"
+                        );
+                        setTimeout(() => setHandoffNotice(null), 5000);
+                        setTimeout(() => textareaRef.current?.focus(), 60);
+                      }
+                    }}
+                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 text-left transition hover:border-amber-300/40 hover:bg-white/[0.06] disabled:opacity-40"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <ImagePlus className="h-4 w-4 shrink-0 text-amber-300" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-white">
+                          YouTube Thumbnail (Nano Banana Pro)
+                        </div>
+                        <div className="truncate text-[11px] text-zinc-400">
+                          Generate high-CTR 16:9 thumbnail preview
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-zinc-400" />
+                  </button>
+                )}
+
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={!pcOnline || sending}
+                    onClick={() => {
+                      setToolsSheetOpen(false);
+                      void handlePasteImageButton();
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2.5 text-xs font-semibold text-zinc-200 transition hover:border-amber-300/40 hover:text-amber-100 disabled:opacity-40"
+                  >
+                    <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <span>Paste Image</span>
+                  </button>
+                  {visibleMessages.some((m) => m.role === "USER") && (
+                    <button
+                      type="button"
+                      disabled={undoing || sending}
+                      onClick={() => {
+                        setToolsSheetOpen(false);
+                        void handleUndoLastTurn();
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2.5 text-xs font-semibold text-zinc-200 transition hover:border-rose-400/45 hover:bg-rose-500/10 hover:text-rose-200 disabled:opacity-40"
+                    >
+                      {undoing ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      ) : (
+                        <Undo2 className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      )}
+                      <span>Undo Turn</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {voiceModalOpen && (
           <VoiceConfigModal
@@ -4232,20 +4330,20 @@ export function ChatsPanel({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-fuchsia-500/40 bg-zinc-950 shadow-2xl"
+              className="studio-modal flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-gradient-to-r from-fuchsia-950/50 via-indigo-950/40 to-zinc-950 px-4 py-3.5">
+              <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-gradient-to-r from-amber-400/12 via-violet-500/10 to-transparent px-4 py-3.5">
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-fuchsia-500/20 text-fuchsia-300 ring-1 ring-fuchsia-500/40">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-300/35 bg-amber-400/15 text-amber-300">
                     <Crown className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <h3 className="truncate text-sm font-extrabold text-white">
-                        Upgrade to Google Flow Studio
+                        Upgrade to Google Flow
                       </h3>
-                      <span className="shrink-0 whitespace-nowrap rounded-full bg-fuchsia-500/25 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
-                        PRO 3D
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-zinc-950">
+                        PRO
                       </span>
                     </div>
                     <p className="truncate text-[11px] text-zinc-400">
@@ -4256,15 +4354,15 @@ export function ChatsPanel({
                 <button
                   type="button"
                   onClick={() => setFlowUpgradeModalOpen(false)}
-                  className="shrink-0 rounded-xl border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:text-white"
+                  className="shrink-0 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1.5 text-zinc-400 hover:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
               <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4 text-xs">
-                <div className="space-y-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3">
-                  <div className="text-[11px] font-bold text-fuchsia-200">
+                <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3">
+                  <div className="text-[11px] font-bold text-amber-200">
                     What unlocks with Google Flow Studio:
                   </div>
                   <ul className="space-y-2 text-[11px] text-zinc-300">
@@ -4295,17 +4393,17 @@ export function ChatsPanel({
                   </ul>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-fuchsia-500/25 bg-fuchsia-500/10 px-3 py-2 text-[11px]">
-                  <span className="min-w-0 flex-1 text-fuchsia-100">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300/30 bg-amber-400/10 px-3 py-2 text-[11px]">
+                  <span className="min-w-0 flex-1 text-amber-100">
                     VIP Pro Access • Instant Admin Activation
                   </span>
-                  <span className="shrink-0 whitespace-nowrap font-extrabold text-white">
+                  <span className="shrink-0 whitespace-nowrap font-extrabold text-amber-200">
                     ₹1,999–₹2,999/mo
                   </span>
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2 border-t border-zinc-800 bg-zinc-950 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-2 border-t border-white/[0.08] bg-[#080A12] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between">
                 {onOpenBuyCredits ? (
                   <button
                     type="button"
@@ -4313,16 +4411,16 @@ export function ChatsPanel({
                       setFlowUpgradeModalOpen(false);
                       onOpenBuyCredits();
                     }}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/[0.08]"
                   >
-                    <Zap className="h-3.5 w-3.5 text-amber-400" />
+                    <Zap className="h-3.5 w-3.5 text-amber-300" />
                     <span>Buy Credits</span>
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setFlowUpgradeModalOpen(false)}
-                    className="shrink-0 whitespace-nowrap rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:text-white"
+                    className="shrink-0 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.04] px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:text-white"
                   >
                     Maybe Later
                   </button>
@@ -4335,7 +4433,7 @@ export function ChatsPanel({
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-fuchsia-950/40 hover:from-fuchsia-500 hover:to-indigo-500"
+                  className="studio-gold-glow inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-amber-400 to-amber-300 px-4 py-2 text-xs font-extrabold text-zinc-950 transition hover:brightness-105"
                 >
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span>Upgrade on WhatsApp</span>

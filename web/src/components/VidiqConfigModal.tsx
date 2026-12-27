@@ -153,39 +153,39 @@ export function VidiqConfigModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-emerald-500/35 bg-zinc-950 shadow-2xl"
+        className="studio-modal flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/15 text-emerald-300">
               <TrendingUp className="h-4 w-4" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <h3 className="truncate text-sm font-semibold text-white">
-                  vidIQ MCP Integration
+                  vidIQ Integration
                 </h3>
-                <span className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
+                <span className="max-w-[115px] shrink-0 truncate whitespace-nowrap rounded-full border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold text-amber-200">
                   {displayChannel}
                 </span>
               </div>
               <p className="truncate text-[11px] text-zinc-400">
-                Live YouTube outliers, hooks &amp; title scoring in Motion + Flow chats
+                Live YouTube outliers, hooks &amp; title scoring
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+            className="shrink-0 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1.5 text-zinc-400 hover:bg-white/[0.1] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="space-y-3 overflow-y-auto px-4 py-3.5 text-xs">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs">
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-8 text-zinc-400">
               <Loader2 className="h-4 w-4 animate-spin" />

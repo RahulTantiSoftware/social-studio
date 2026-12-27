@@ -1267,8 +1267,8 @@ export function VideosPanel({
         )}
 
         {/* Row 3: Library Summary + Sync / Clean Drive Actions */}
-        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-zinc-800/70 pt-2.5">
-          <div className="truncate text-[11px] font-medium text-zinc-300">
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5">
+          <div className="min-w-0 flex-1 truncate text-[11px] font-medium text-zinc-300">
             {sortedVideos.length} video{sortedVideos.length === 1 ? "" : "s"}
             {totalLibraryMb ? ` • ${totalLibraryMb}` : ""}
           </div>
@@ -1278,19 +1278,19 @@ export function VideosPanel({
                 type="button"
                 disabled={syncingDrive}
                 onClick={handleSyncDrive}
-                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5 text-[11px] font-semibold text-indigo-200 transition hover:bg-indigo-500/20 disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-white/[0.1] bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 transition hover:border-amber-300/40 hover:text-amber-100 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${syncingDrive ? "animate-spin" : ""}`} />
-                {syncingDrive ? "Syncing..." : "Sync Drive"}
+                <span>{syncingDrive ? "Syncing..." : "Sync"}</span>
               </button>
             )}
             {sortedVideos.length > 0 && (
               <button
                 onClick={() => setCleanModalOpen(true)}
-                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-400/20"
               >
                 <Eraser className="h-3.5 w-3.5 shrink-0" />
-                Clean Drive
+                <span>Clean</span>
               </button>
             )}
           </div>
@@ -1298,11 +1298,11 @@ export function VideosPanel({
       </div>
 
       {chatNotice && (
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
-          <span className="min-w-0 truncate">{chatNotice}</span>
+        <div className="flex items-start justify-between gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+          <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-snug">{chatNotice}</span>
           <button
             onClick={() => setChatNotice(null)}
-            className="shrink-0 text-emerald-400 hover:text-white"
+            className="mt-0.5 shrink-0 text-emerald-400 hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1333,9 +1333,9 @@ export function VideosPanel({
           <p className="mx-auto mt-1.5 max-w-xs text-xs leading-relaxed text-zinc-400">
             {flowStudioEnabled && effectiveStudio === "FLOW"
               ? storage?.reachable
-                ? "Generate a video in Google Flow chat — it automatically uploads into your \"Social Studio - Google Flow\" Drive folder and appears only here."
-                : "Connect Google Drive under the Social tab — Motion Studio and Google Flow can use the same Drive cleanly in separate folders."
-              : "Generate a video in Chats — it automatically saves metadata in DB, uploads to your \"Social Studio\" Drive folder, and appears only here."}
+                ? "Generate a video in the Create tab (Google Flow) — it automatically uploads into your \"Social Studio - Google Flow\" Drive folder and appears here."
+                : "Connect Google Drive under the Publish tab — Motion Studio and Google Flow share the same Drive cleanly in separate folders."
+              : "Generate a video in the Create tab — it automatically uploads to your \"Social Studio\" Google Drive folder and appears right here."}
           </p>
           {storage?.reachable && (
             <button
@@ -1354,7 +1354,7 @@ export function VideosPanel({
           {/* #1 LATEST FEATURED HERO CARD */}
           <div
             onClick={() => latestVideo.videoUrl && setPlayingVideo(latestVideo)}
-            className="group cursor-pointer overflow-hidden rounded-3xl border border-indigo-500/45 bg-gradient-to-b from-indigo-950/45 via-zinc-900/95 to-zinc-950 p-3.5 shadow-xl shadow-indigo-950/20 transition hover:border-indigo-400/70"
+            className="studio-card group cursor-pointer overflow-hidden rounded-3xl border-amber-300/30 p-3.5 transition hover:border-amber-300/55"
           >
             {/* Header Row: LATEST + Relative Time + Status */}
             <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -1470,27 +1470,15 @@ export function VideosPanel({
 
               <div className="flex items-center gap-2">
                 {latestVideo.videoUrl && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setPlayingVideo(latestVideo);
-                    }}
-                    className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-800/90 px-2.5 py-2 text-xs font-semibold text-white transition hover:bg-zinc-700"
-                  >
-                    <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
-                    <span>Play</span>
-                  </button>
-                )}
-                {latestVideo.videoUrl && (
                   <a
                     href={resolveDownloadUrl(latestVideo.videoUrl)}
                     download={latestVideo.fileName}
                     onClick={(e) => e.stopPropagation()}
                     title="Download video MP4"
-                    className="inline-flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-sky-500/40 bg-sky-500/10 px-2.5 py-2 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/20"
+                    className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 py-2 text-xs font-semibold text-zinc-100 transition hover:border-amber-300/45 hover:bg-white/[0.09]"
                   >
-                    <Download className="h-3.5 w-3.5 shrink-0" />
-                    <span>Download</span>
+                    <Download className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <span>Download MP4</span>
                   </a>
                 )}
                 {latestVideo.driveUrl && (
@@ -1906,12 +1894,18 @@ export function VideosPanel({
         </div>
       )}
 
-      {/* Upload Now Modal (sends prompt to linked Chat) */}
+      {/* Upload Now Modal (Mobile-Safe Scroll + Safe-Area + Obsidian Brand) */}
       {publishingVideo && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center">
-          <div className="w-full max-w-md rounded-3xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <div className="min-w-0">
+        <div
+          onClick={() => setPublishingVideo(null)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="studio-modal flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3.5">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <h3 className="truncate text-sm font-bold text-white">
                     Upload Now
@@ -1920,12 +1914,12 @@ export function VideosPanel({
                     className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                       isLongFormVideo(publishingVideo)
                         ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-                        : "border-sky-500/40 bg-sky-500/15 text-sky-200"
+                        : "border-amber-300/40 bg-amber-400/15 text-amber-200"
                     }`}
                   >
                     {isLongFormVideo(publishingVideo)
-                      ? "16:9 Long Video"
-                      : "9:16 Short / Reel"}
+                      ? "16:9 Long"
+                      : "9:16 Short"}
                   </span>
                 </div>
                 <p className="truncate text-[11px] text-zinc-400">
@@ -1934,29 +1928,32 @@ export function VideosPanel({
               </div>
               <button
                 onClick={() => setPublishingVideo(null)}
-                className="shrink-0 rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                className="shrink-0 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1.5 text-zinc-400 hover:bg-white/[0.1] hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <form onSubmit={handlePublishSubmit} className="space-y-3.5">
+            <form
+              onSubmit={handlePublishSubmit}
+              className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+            >
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="block text-[11px] font-medium text-zinc-400">
-                    Select Platforms (YT, Facebook, Insta)
+                  <label className="min-w-0 flex-1 truncate text-[11px] font-medium text-zinc-400">
+                    Platforms
                   </label>
                   {flowStudioEnabled && (
                     <span
                       className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                         publishingVideo.studioScope === "FLOW"
-                          ? "border-violet-500/40 bg-violet-500/15 text-violet-200"
-                          : "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
+                          ? "border-amber-300/40 bg-amber-400/15 text-amber-200"
+                          : "border-violet-400/40 bg-violet-500/15 text-violet-200"
                       }`}
                     >
                       {publishingVideo.studioScope === "FLOW"
-                        ? "Google Flow Accounts"
-                        : "Motion Studio Accounts"}
+                        ? "Google Flow"
+                        : "Motion Studio"}
                     </span>
                   )}
                 </div>
@@ -1977,7 +1974,7 @@ export function VideosPanel({
                         onClick={() => {
                           if (!isComingSoon) togglePlatform(opt.key);
                         }}
-                        className={`flex flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2.5 text-center transition ${
+                        className={`flex min-w-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl border px-2 py-2.5 text-center transition ${
                           isComingSoon
                             ? "cursor-not-allowed border-zinc-800/70 bg-zinc-950/60 text-zinc-500 opacity-75"
                             : active
