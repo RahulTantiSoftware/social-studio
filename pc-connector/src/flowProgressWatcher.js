@@ -112,18 +112,68 @@ function parsePartNums(partKey, fallbackScene, fallbackPart) {
 }
 
 /**
+ * Lightweight parser for `<projectDir>/script.md` so edits to `script.md` ALWAYS populate
+ * spoken Hindi lines in the Studio UI even when `production_manifest.json` omits or renames them.
+ */
+function parseScriptMdByPartKey(scriptMdPath) {
+  const map = new Map(); // lower part key (e.g. "hook_p01", "s01_p01") -> spoken text
+  try {
+    if (!scriptMdPath || !fs.existsSync(scriptMdPath)) return map;
+    const raw = fs.readFileSync(scriptMdPath, "utf8");
+    const lines = raw.split(/\r?\n/);
+    let currentKey = null;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      // Match headings like: #### `s01_p01` ... | ### `hook_p01` ... | ### Part 1.1 (`s01_p01_AR`, ...)
+      if (/^#{2,5}\s+/.test(line)) {
+        const keyMatch = line.match(/\b(hook[_\-.]?p\d+|s\d+[_\-.]?p\d+)\b/i);
+        if (keyMatch) {
+          currentKey = keyMatch[1].toLowerCase().replace(/[\-.]/g, "_");
+        } else {
+          currentKey = null;
+        }
+        continue;
+      }
+      if (!currentKey || map.has(currentKey)) continue;
+      // Format A: Blockquote line `> पैंतीस हज़ार ...`
+      if (line.startsWith(">")) {
+        const txt = line.replace(/^>+\s*/, "").replace(/^\*\*|\*\*$/g, "").trim();
+        if (txt && !/^(brand|stats|audio lock|opening lock|official sources|note)/i.test(txt)) {
+          map.set(currentKey, txt);
+        }
+        continue;
+      }
+      // Format B: Bullet `- **Spoken...:** ...` or `- **Dialogue:** ...` or `- **Narration:** ...`
+      const spMatch = line.match(/^[-*]\s*(?:\*\*|__)?(?:spoken(?:\s*\([^)]*\))?|dialogue|narration|voiceover|hindi)\s*(?:\*\*|__)?\s*[:\-–]\s*(.+)$/i);
+      if (spMatch) {
+        const txt = spMatch[1].replace(/^\*\*|\*\*$/g, "").trim();
+        if (txt) map.set(currentKey, txt);
+      }
+    }
+  } catch {
+    // ignore script.md read errors
+  }
+  return map;
+}
+
+/**
  * Normalizes top-level `manifest.scenes`, `manifest.zones.{instant_0_00_viral_hook, main_documentary}`,
- * AND flat top-level `manifest.parts[]` (grouping parts into their matching scenes automatically).
+ * `manifest.zone_1_instant_hook`, AND flat top-level `manifest.parts[]`.
  */
 function extractManifestSceneEntries(manifest) {
   const entries = [];
-  const hookBeats = manifest?.zones?.instant_0_00_viral_hook?.beats;
+  const hookBeats =
+    manifest?.zones?.instant_0_00_viral_hook?.beats ||
+    (Array.isArray(manifest?.zone_1_instant_hook) ? manifest.zone_1_instant_hook : null) ||
+    (Array.isArray(manifest?.zone_2_viral_hook) ? manifest.zone_2_viral_hook : null) ||
+    (Array.isArray(manifest?.viral_hook) ? manifest.viral_hook : null) ||
+    (Array.isArray(manifest?.hook_parts) ? manifest.hook_parts : null);
   if (Array.isArray(hookBeats) && hookBeats.length > 0) {
     entries.push([
       "scene_00_hook",
       {
         scene_number: 0,
-        title: "0:00 Instant Viral Hook (hook_p01–hook_p02)",
+        title: `0:00 Instant Viral Hook (${hookBeats.map((b, i) => b?.id || b?.part_key || `hook_p0${i + 1}`).join("–")})`,
         parts: hookBeats,
       },
     ]);
@@ -464,6 +514,8 @@ export function buildFlowProgressSnapshot(
   const thumbnailsDir = path.join(manifestDir, "thumbnails");
   const shortsDir = path.join(manifestDir, "shorts");
   const driveStatePath = path.join(manifestDir, ".drive-sync-state.json");
+  const scriptMdPath = path.join(manifestDir, "script.md");
+  const scriptMdMtimeMs = statMtimeMsSafe(scriptMdPath);
   const driveStateMtimeMs = statMtimeMsSafe(driveStatePath);
   let shortsFingerprintSig = String(statMtimeMsSafe(shortsDir));
   try {
@@ -488,6 +540,7 @@ export function buildFlowProgressSnapshot(
     scope,
     found.manifestPath,
     found.mtimeMs,
+    scriptMdMtimeMs,
     statMtimeMsSafe(ingredientsDir),
     statMtimeMsSafe(qaDir),
     statMtimeMsSafe(clipsDir),
@@ -904,6 +957,7 @@ export function buildFlowProgressSnapshot(
 
   // Normalize scenes -> parts hierarchy (supports both top-level manifest.scenes and zones.{instant_0_00_viral_hook, main_documentary})
   const sceneEntries = extractManifestSceneEntries(manifest);
+  const scriptLinesByKey = parseScriptMdByPartKey(scriptMdPath);
 
   let runningSec = 0;
   let totalPartsInManifest = 0;
@@ -913,13 +967,22 @@ export function buildFlowProgressSnapshot(
 
   const scenes = sceneEntries.map(([sceneKey, sc], sIdx) => {
     const numMatch = String(sceneKey).match(/(\d+)/);
-    const sceneNumber = sc?.scene_number !== undefined
-      ? Number(sc.scene_number)
-      : /^hook/i.test(String(sceneKey))
-      ? 0
-      : numMatch
-      ? Number.parseInt(numMatch[1], 10)
-      : sIdx + 1;
+    const explicitSceneNum =
+      sc?.scene_number !== undefined
+        ? Number(sc.scene_number)
+        : sc?.scene !== undefined
+        ? Number(sc.scene)
+        : sc?.scene_index !== undefined
+        ? Number(sc.scene_index)
+        : null;
+    const sceneNumber =
+      explicitSceneNum !== null && !Number.isNaN(explicitSceneNum)
+        ? explicitSceneNum
+        : /^hook/i.test(String(sceneKey))
+        ? 0
+        : numMatch
+        ? Number.parseInt(numMatch[1], 10)
+        : sIdx + 1;
     const rawParts = sc?.parts;
     const partEntries = Array.isArray(rawParts)
       ? rawParts.map((p, pIdx) => [
@@ -936,7 +999,7 @@ export function buildFlowProgressSnapshot(
       const nums = parsePartNums(partKey, sceneNumber, pIdx + 1);
       const partStatus = normalizeStatus(p?.status || p?.video_status || p?.image_status);
       const activeStage = String(p?.active_stage || "").trim().toLowerCase();
-      const rawType = String(p?.type || p?.audio_tag || "NARRATOR").replace(/^\[+|\]+$/g, "").trim();
+      const rawType = String(p?.type || p?.audio_tag || p?.audio_type || "NARRATOR").replace(/^\[+|\]+$/g, "").trim();
       const isDialogue = /^dialogue/i.test(rawType);
       const speakerName = isDialogue
         ? rawType.replace(/^dialogue\s*:?\s*/i, "").trim() || "Character"
@@ -946,7 +1009,7 @@ export function buildFlowProgressSnapshot(
         nums.sceneNumber === 0
           ? `hook_p${String(nums.partNumber).padStart(2, "0")}_start`
           : `s${String(nums.sceneNumber).padStart(2, "0")}_p${String(nums.partNumber).padStart(2, "0")}_start`;
-      let sfInfo = resolveIndexedFile(p?.start_frame || "", sfPrefix, ingredientsIdx);
+      let sfInfo = resolveIndexedFile(p?.start_frame || p?.image_file || p?.frame_file || "", sfPrefix, ingredientsIdx);
       if (!sfInfo && nums.sceneNumber > 0) {
         const sPad2 = String(nums.sceneNumber).padStart(2, "0");
         const pPad2 = String(nums.partNumber).padStart(2, "0");
@@ -959,9 +1022,10 @@ export function buildFlowProgressSnapshot(
       const rawShotHint = `${p?.shot_type || ""} ${partKey || ""} ${sfInfo?.name || ""}`;
       const shotMatch = rawShotHint.match(/(?:^|[_\s\[-])(AR|BR|MG)(?:$|[_\s\]-])/i);
       const shotType = shotMatch ? shotMatch[1].toUpperCase() : "";
+      const flowClipRef = p?.flow_clip || p?.clip_file || p?.video_file || "";
       const flowClipDone = Boolean(
         partStatus === "done" ||
-          (p?.flow_clip && resolveIndexedFile(p.flow_clip, "", clipsIdx))
+          (flowClipRef && resolveIndexedFile(flowClipRef, "", clipsIdx))
       );
       const audioDone = Boolean(
         partStatus === "done" ||
@@ -983,6 +1047,12 @@ export function buildFlowProgressSnapshot(
       const dur = Number(p?.flow_duration_sec || p?.duration_sec || 8);
       runningSec += 8;
       const timeRange = p?.time_range || p?.timecode || `${formatTimeSec(startSec)}–${formatTimeSec(startSec + 8)}`;
+      const canonicalScriptKey =
+        nums.sceneNumber === 0
+          ? `hook_p${String(nums.partNumber).padStart(2, "0")}`
+          : `s${String(nums.sceneNumber).padStart(2, "0")}_p${String(nums.partNumber).padStart(2, "0")}`;
+      const normPartKey = String(partKey || "").toLowerCase().replace(/[\-.]/g, "_");
+      const scriptMdLine = scriptLinesByKey.get(normPartKey) || scriptLinesByKey.get(canonicalScriptKey) || "";
 
       return {
         partKey,
@@ -997,14 +1067,19 @@ export function buildFlowProgressSnapshot(
         spokenHindi: String(
           p?.spoken_hindi ||
             p?.spoken_hi ||
+            p?.spoken_text ||
+            p?.spoken ||
             p?.vo_hi ||
             p?.dialogue_hi ||
             p?.narration_hi ||
             p?.voiceover_hi ||
+            p?.voiceover ||
             p?.script_line ||
             p?.script ||
             p?.dialogue ||
             p?.narration ||
+            p?.text ||
+            scriptMdLine ||
             ""
         ),
         status: partStatus,
@@ -1074,7 +1149,13 @@ export function buildFlowProgressSnapshot(
   );
   const totalPartsPlanned = Math.max(
     totalPartsInManifest,
-    Number(bible?.format?.total_parts_planned || manifest.total_parts_planned || manifest.total_beats_planned || 0)
+    Number(
+      bible?.format?.total_parts_planned ||
+        manifest.total_parts_planned ||
+        manifest.total_beats_planned ||
+        manifest.counts?.total_spoken_beats ||
+        0
+    )
   );
 
   const allRefCount = characters.length + environments.length;
@@ -1477,37 +1558,57 @@ export function buildFlowProgressSnapshot(
         ]
       : steps;
 
+  const spokenPartsCount = scenes.reduce(
+    (acc, sc) => acc + (sc.parts || []).filter((pt) => Boolean(pt.spokenHindi && pt.spokenHindi.trim())).length,
+    0
+  );
   const snapshot = {
     studioScope: scope,
     conversationId: scope === "MOTION" ? baseId : `flow-video-${baseId}`,
     baseConversationId: baseId,
     projectRelDir,
-    storySlug: String(manifest.story_slug || path.basename(path.dirname(found.manifestPath))),
+    storySlug: String(
+      manifest.story_slug || manifest.project_slug || path.basename(path.dirname(found.manifestPath))
+    ),
     titleHi: String(
       manifest.title_hi ||
+        manifest.title ||
         manifest.title_en ||
         manifest.story_slug ||
+        manifest.project_slug ||
         (scope === "MOTION" ? "Motion Studio Video" : "Google Flow Story")
     ),
     titleEn: String(manifest.title_en || ""),
     format: String(
-      manifest.format || (scope === "MOTION" ? "9:16 (1080x1920, 30fps)" : "16:9 (1920x1080, 30fps)")
+      manifest.format ||
+        (manifest.aspect_ratio === "9:16"
+          ? "9:16 (1080x1920, 30fps)"
+          : manifest.aspect_ratio === "16:9"
+          ? "16:9 (1920x1080, 30fps)"
+          : scope === "MOTION"
+          ? "9:16 (1080x1920, 30fps)"
+          : "16:9 (1920x1080, 30fps)")
     ),
-    model: String(manifest.model || (scope === "MOTION" ? "REMOTION_MANIM" : "VEO_3_1_LITE")),
+    model: String(
+      manifest.model ||
+        manifest.video_model ||
+        (scope === "MOTION" ? "REMOTION_MANIM" : "VEO_3_1_LITE")
+    ),
     status: String(manifest.status || "in_progress"),
     flowProjectUrl: manifest.flow_project_url || null,
     creditsPerPart: Number(manifest.credits_per_part ?? (scope === "MOTION" ? 0 : 500)),
-    totalCreditsUsed: Number(manifest.total_credits_used || 0),
+    totalCreditsUsed: Number(manifest.total_credits_used || manifest.counts?.video_credits_spent || 0),
     remainingCredits: manifest.remaining_credits_after_batch ?? null,
     totalScenesPlanned,
     totalPartsPlanned,
     completedParts,
     activeParts,
     startFramesDone,
+    spokenPartsCount,
     overallPct:
       totalPartsPlanned > 0 ? Math.round((completedParts / totalPartsPlanned) * 100) : 0,
     isTurnRunning: Boolean(isTurnRunning),
-    updatedAt: new Date(found.mtimeMs).toISOString(),
+    updatedAt: new Date(Math.max(found.mtimeMs, scriptMdMtimeMs)).toISOString(),
     characters,
     environments,
     qaSheets,
@@ -1587,7 +1688,7 @@ export function scanLinkedFlowProgress(
       const availSig = (snapshot.availableVideos || [])
         .map((v) => `${v.storySlug}:${v.updatedAt}:${v.completedParts}`)
         .join(",");
-      const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.assetCount}|${snapshot.thumbnails?.length || 0}|${snapshot.primaryThumbnail?.mtimeMs || 0}|${snapshot.linkedShortsCount || 0}|${snapshot.linkedShorts?.[0]?.mtimeMs || 0}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}|${availSig}`;
+      const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.spokenPartsCount || 0}|${snapshot.assetCount}|${snapshot.thumbnails?.length || 0}|${snapshot.primaryThumbnail?.mtimeMs || 0}|${snapshot.linkedShortsCount || 0}|${snapshot.linkedShorts?.[0]?.mtimeMs || 0}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}|${availSig}`;
       if (lastSignatureByConv.get(seenKey) === sig) continue;
       lastSignatureByConv.set(seenKey, sig);
     }
