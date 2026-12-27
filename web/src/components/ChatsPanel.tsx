@@ -60,6 +60,7 @@ import {
   TrendingUp,
   Square,
   Undo2,
+  ClipboardPaste,
 } from "lucide-react";
 
 export interface StreamState {
@@ -1270,6 +1271,8 @@ export function ChatsPanel({
   const [fullViewMessage, setFullViewMessage] = useState<ChatMessageDto | null>(null);
   const [lightboxImage, setLightboxImage] = useState<ExtractedMediaItem | null>(null);
   const [showQuickPrompts, setShowQuickPrompts] = useState(false);
+  const [topPopupOpen, setTopPopupOpen] = useState(false);
+  const [dragOverComposer, setDragOverComposer] = useState(false);
   const [thumbModalSignal, setThumbModalSignal] = useState(0);
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
@@ -1913,18 +1916,131 @@ export function ChatsPanel({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, selectedStream?.text, isStreamingHere]);
 
+  useEffect(() => {
+    if (!topPopupOpen) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setTopPopupOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [topPopupOpen]);
+
+  function attachFiles(files: File[], sourceLabel?: string) {
+    if (files.length === 0) return;
+    const next: PendingAttachment[] = files.map((file, idx) => {
+      let normalized = file;
+      if (!file.name || /^image\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+        const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+        const stamp = new Date()
+          .toTimeString()
+          .slice(0, 8)
+          .replace(/:/g, "");
+        normalized = new File(
+          [file],
+          `pasted-image-${stamp}${files.length > 1 ? `-${idx + 1}` : ""}.${ext}`,
+          { type: file.type || "image/png" }
+        );
+      }
+      return {
+        id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2)}`,
+        file: normalized,
+        previewUrl: normalized.type.startsWith("image/")
+          ? URL.createObjectURL(normalized)
+          : null,
+      };
+    });
+    setPendingFiles((prev) => [...prev, ...next].slice(0, 5));
+    if (sourceLabel) {
+      setHandoffNotice(
+        `${sourceLabel}: ${next.length} image${next.length > 1 ? "s" : ""} attached — ready to send!`
+      );
+      setTimeout(() => setHandoffNotice(null), 3200);
+    }
+  }
+
   function handleFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-    const next: PendingAttachment[] = files.map((file) => ({
-      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      file,
-      previewUrl: file.type.startsWith("image/")
-        ? URL.createObjectURL(file)
-        : null,
-    }));
-    setPendingFiles((prev) => [...prev, ...next].slice(0, 5));
+    attachFiles(files);
     e.target.value = "";
+  }
+
+  function handleComposerPaste(e: React.ClipboardEvent) {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    const imageFiles: File[] = [];
+    if (dt.items && dt.items.length > 0) {
+      for (let i = 0; i < dt.items.length; i++) {
+        const item = dt.items[i];
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) imageFiles.push(f);
+        }
+      }
+    }
+    if (imageFiles.length === 0 && dt.files && dt.files.length > 0) {
+      for (let i = 0; i < dt.files.length; i++) {
+        const f = dt.files[i];
+        if (f.type.startsWith("image/")) imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length > 0) {
+      const plainText = dt.getData("text/plain") || "";
+      if (!plainText.trim()) {
+        e.preventDefault();
+      }
+      attachFiles(imageFiles, "Pasted from clipboard");
+    }
+  }
+
+  async function handlePasteImageButton() {
+    if (!pcOnline || sending) return;
+    try {
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.read === "function"
+      ) {
+        const clipItems = await navigator.clipboard.read();
+        const extracted: File[] = [];
+        for (const clipItem of clipItems) {
+          const imgType = clipItem.types.find((t) => t.startsWith("image/"));
+          if (imgType) {
+            const blob = await clipItem.getType(imgType);
+            const ext = (imgType.split("/")[1] || "png").replace("jpeg", "jpg");
+            extracted.push(new File([blob], `image.${ext}`, { type: imgType }));
+          }
+        }
+        if (extracted.length > 0) {
+          attachFiles(extracted, "Pasted from clipboard");
+          textareaRef.current?.focus();
+          return;
+        }
+        setHandoffNotice(
+          "No image found in clipboard — copy any image/screenshot first, then tap Paste or press Ctrl+V."
+        );
+        setTimeout(() => setHandoffNotice(null), 4000);
+        textareaRef.current?.focus();
+        return;
+      }
+    } catch {
+      // Clipboard read permission denied or unsupported — guide user to Ctrl+V
+    }
+    textareaRef.current?.focus();
+    setHandoffNotice(
+      "Press Ctrl+V (or long-press Paste) inside the input box to paste a copied image."
+    );
+    setTimeout(() => setHandoffNotice(null), 4000);
+  }
+
+  function handleComposerDrop(e: React.DragEvent) {
+    e.preventDefault();
+    setDragOverComposer(false);
+    if (!pcOnline || sending) return;
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length > 0) {
+      attachFiles(files, "Dropped");
+    }
   }
 
   function removePendingFile(id: string) {
@@ -2531,132 +2647,267 @@ export function ChatsPanel({
         : {}
       : {};
 
+    const hasActiveProgress = Boolean(
+      activeFlowProgress ||
+        isStreamingHere ||
+        (videoConv && isConversationRunning(videoConv))
+    );
+
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
-        {/* Top Studio Switcher Pill: Obsidian & Champagne Gold */}
-        <div className="studio-glass flex shrink-0 items-center justify-between gap-1.5 rounded-2xl p-1 text-[11px]">
+        {/* Minimal Floating Top-Right Studio Indicator Icon (Maximizes Full Chat Area -> Opens Popup) */}
+        <div className="pointer-events-none absolute right-2 top-1.5 z-20 flex items-center">
           <button
             type="button"
-            onClick={() => {
-              const target = motionPromptConv || motionVideoConv;
-              if (target) openConversation(target, target.userId);
-            }}
-            className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
-              !isFlowMode
-                ? "studio-violet-glow bg-gradient-to-r from-violet-600 to-indigo-600 text-white"
-                : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
+            onClick={() => setTopPopupOpen(true)}
+            title={`${
+              isFlowMode ? "Google Flow PRO 3D" : "Motion Studio"
+            } • ${activeChatModeLabel} — Click to open studio switcher & live progress`}
+            aria-label="Open Studio Switcher and Live Progress"
+            className={`pointer-events-auto relative flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-xl transition active:scale-95 ${
+              isFlowMode
+                ? "border-amber-300/50 bg-[#0D101D]/90 text-amber-200 hover:border-amber-300 hover:bg-[#14192C]"
+                : "border-violet-400/45 bg-[#0D101D]/90 text-violet-200 hover:border-violet-300 hover:bg-[#14192C]"
             }`}
           >
-            <Film className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Motion Studio</span>
-          </button>
-          {hasFlowStudio ? (
-            <button
-              type="button"
-              onClick={() => {
-                const target = flowPromptConv || flowVideoConv;
-                if (target) openConversation(target, target.userId);
-              }}
-              className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
-                isFlowMode
-                  ? "studio-gold-glow bg-gradient-to-r from-amber-400 via-amber-300 to-violet-400 text-zinc-950 font-bold"
-                  : "text-zinc-300 hover:bg-white/[0.04] hover:text-amber-200"
+            {isFlowMode ? (
+              <Crown className="h-4 w-4 text-amber-300" />
+            ) : (
+              <Film className="h-4 w-4 text-violet-300" />
+            )}
+            <span
+              className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#070911] ${
+                isStreamingHere || (videoConv && isConversationRunning(videoConv))
+                  ? "animate-pulse bg-emerald-400"
+                  : hasActiveProgress
+                  ? "bg-cyan-400"
+                  : isFlowMode
+                  ? "bg-amber-400"
+                  : "bg-violet-400"
               }`}
-            >
-              <Crown className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Google Flow</span>
-              <span
-                className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${
-                  isFlowMode
-                    ? "bg-black/20 text-zinc-950"
-                    : "bg-amber-400/15 text-amber-200"
-                }`}
-              >
-                PRO 3D
-              </span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setFlowUpgradeModalOpen(true)}
-              title="Upgrade to Google Flow Studio for 10–15 min 3D/Cinema AI stories"
-              className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300/30 bg-gradient-to-r from-amber-400/12 via-violet-500/12 to-amber-300/10 px-2.5 py-1.5 font-semibold text-amber-100 transition hover:border-amber-300/60 hover:from-amber-400/20 hover:to-violet-500/20"
-            >
-              <Lock className="h-3 w-3 shrink-0 text-amber-300" />
-              <span className="truncate">Google Flow</span>
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-gradient-to-r from-amber-400 to-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-zinc-950 shadow-sm">
-                PRO
-              </span>
-            </button>
-          )}
+            />
+          </button>
         </div>
 
-        {/* Compact Admin-Only Channel & Chat Mode Indicator */}
-        {showAdminUi && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab || isFlowMode) && (
-          <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-indigo-500/25 bg-zinc-900/90 px-3 py-1.5 text-[11px]">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span
-                className={`h-2 w-2 shrink-0 rounded-full ${
-                  isPromptEngTab
-                    ? "bg-amber-400"
-                    : isAnalyzeTab
-                    ? "bg-violet-400"
-                    : "bg-indigo-400"
-                }`}
-              />
-              <span className="truncate font-semibold text-white">
-                {activeChannelUser?.channelName || selected.username}
-              </span>
-              <span className="shrink-0 text-zinc-400">
-                @{activeChannelUser?.username || selected.username}
-              </span>
-              <span className="shrink-0 text-zinc-600">•</span>
-              <span
-                className={`shrink-0 font-medium ${
-                  isPromptEngTab
-                    ? "text-amber-300"
-                    : isAnalyzeTab
-                    ? "text-violet-300"
-                    : "text-indigo-300"
-                }`}
-              >
-                {activeChatModeLabel}
-              </span>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {isPromptEngTab && videoConv ? (
+        {/* Studio Top Controls & Live Progress Popup Modal */}
+        {topPopupOpen && (
+          <div
+            onClick={() => setTopPopupOpen(false)}
+            className="fixed inset-0 z-40 flex items-start justify-center bg-black/75 p-2.5 pt-14 backdrop-blur-sm sm:p-4 sm:pt-16"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[84dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-white/[0.12] bg-[#090C16]/98 shadow-2xl shadow-black/80"
+            >
+              {/* Popup Header */}
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0D1120] px-3.5 py-2.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
+                      isFlowMode
+                        ? "border-amber-300/40 bg-amber-400/15 text-amber-300"
+                        : "border-violet-400/40 bg-violet-500/15 text-violet-300"
+                    }`}
+                  >
+                    {isFlowMode ? (
+                      <Crown className="h-3.5 w-3.5" />
+                    ) : (
+                      <Film className="h-3.5 w-3.5" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-bold text-white">
+                      {isFlowMode ? "Google Flow PRO 3D" : "Motion Studio"}
+                    </div>
+                    <div className="truncate text-[10px] text-zinc-400">
+                      {activeChannelUser?.channelName || selected.username} • {activeChatModeLabel}
+                    </div>
+                  </div>
+                </div>
                 <button
                   type="button"
-                  onClick={() => openConversation(videoConv, videoConv.userId)}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+                  onClick={() => setTopPopupOpen(false)}
+                  title="Close popup"
+                  className="shrink-0 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1.5 text-zinc-300 transition hover:bg-white/[0.1] hover:text-white"
                 >
-                  <Film className="h-2.5 w-2.5" />
-                  <span>Video</span>
+                  <X className="h-4 w-4" />
                 </button>
-              ) : !isPromptEngTab && promptEngConv ? (
-                <button
-                  type="button"
-                  onClick={() => openConversation(promptEngConv, promptEngConv.userId)}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 transition hover:bg-amber-500/20"
-                >
-                  <Wand2 className="h-2.5 w-2.5" />
-                  <span>Prompt</span>
-                </button>
-              ) : null}
-              {isViewingOtherChannel && user?.id && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    viewingUserIdRef.current = user.id;
-                    setViewingUserId(user.id);
-                    onViewingUserChange?.(user.id);
-                    loadUserChat("PROMPT_ENGINEER", user.id);
+              </div>
+
+              {/* Popup Body */}
+              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+                {/* Studio Switcher Pill: Obsidian & Champagne Gold */}
+                <div className="studio-glass flex shrink-0 items-center justify-between gap-1.5 rounded-2xl p-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = motionPromptConv || motionVideoConv;
+                      if (target) openConversation(target, target.userId);
+                      setTopPopupOpen(false);
+                    }}
+                    className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
+                      !isFlowMode
+                        ? "studio-violet-glow bg-gradient-to-r from-violet-600 to-indigo-600 text-white"
+                        : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
+                    }`}
+                  >
+                    <Film className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Motion Studio</span>
+                  </button>
+                  {hasFlowStudio ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = flowPromptConv || flowVideoConv;
+                        if (target) openConversation(target, target.userId);
+                        setTopPopupOpen(false);
+                      }}
+                      className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 font-semibold transition ${
+                        isFlowMode
+                          ? "studio-gold-glow bg-gradient-to-r from-amber-400 via-amber-300 to-violet-400 text-zinc-950 font-bold"
+                          : "text-zinc-300 hover:bg-white/[0.04] hover:text-amber-200"
+                      }`}
+                    >
+                      <Crown className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">Google Flow</span>
+                      <span
+                        className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${
+                          isFlowMode
+                            ? "bg-black/20 text-zinc-950"
+                            : "bg-amber-400/15 text-amber-200"
+                        }`}
+                      >
+                        PRO 3D
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopPopupOpen(false);
+                        setFlowUpgradeModalOpen(true);
+                      }}
+                      title="Upgrade to Google Flow Studio for 10–15 min 3D/Cinema AI stories"
+                      className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300/30 bg-gradient-to-r from-amber-400/12 via-violet-500/12 to-amber-300/10 px-2.5 py-1.5 font-semibold text-amber-100 transition hover:border-amber-300/60 hover:from-amber-400/20 hover:to-violet-500/20"
+                    >
+                      <Lock className="h-3 w-3 shrink-0 text-amber-300" />
+                      <span className="truncate">Google Flow</span>
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-gradient-to-r from-amber-400 to-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-zinc-950 shadow-sm">
+                        PRO
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Admin-Only Channel & Chat Mode Indicator */}
+                {showAdminUi && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab || isFlowMode) && (
+                  <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-indigo-500/25 bg-zinc-900/90 px-3 py-1.5 text-[11px]">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          isPromptEngTab
+                            ? "bg-amber-400"
+                            : isAnalyzeTab
+                            ? "bg-violet-400"
+                            : "bg-indigo-400"
+                        }`}
+                      />
+                      <span className="truncate font-semibold text-white">
+                        {activeChannelUser?.channelName || selected.username}
+                      </span>
+                      <span className="shrink-0 text-zinc-400">
+                        @{activeChannelUser?.username || selected.username}
+                      </span>
+                      <span className="shrink-0 text-zinc-600">•</span>
+                      <span
+                        className={`shrink-0 font-medium ${
+                          isPromptEngTab
+                            ? "text-amber-300"
+                            : isAnalyzeTab
+                            ? "text-violet-300"
+                            : "text-indigo-300"
+                        }`}
+                      >
+                        {activeChatModeLabel}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {isPromptEngTab && videoConv ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openConversation(videoConv, videoConv.userId);
+                            setTopPopupOpen(false);
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+                        >
+                          <Film className="h-2.5 w-2.5" />
+                          <span>Video</span>
+                        </button>
+                      ) : !isPromptEngTab && promptEngConv ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openConversation(promptEngConv, promptEngConv.userId);
+                            setTopPopupOpen(false);
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 transition hover:bg-amber-500/20"
+                        >
+                          <Wand2 className="h-2.5 w-2.5" />
+                          <span>Prompt</span>
+                        </button>
+                      ) : null}
+                      {isViewingOtherChannel && user?.id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            viewingUserIdRef.current = user.id;
+                            setViewingUserId(user.id);
+                            onViewingUserChange?.(user.id);
+                            loadUserChat("PROMPT_ENGINEER", user.id);
+                            setTopPopupOpen(false);
+                          }}
+                          className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-zinc-700 hover:text-white"
+                        >
+                          My Chat
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Antigravity-Style Live Hierarchical Step & Scene/Part Progress & Preview Panel */}
+                <FlowProgressPanel
+                  studioMode={isFlowMode ? "FLOW" : "MOTION"}
+                  conversationId={selected?.id || null}
+                  progress={activeFlowProgress}
+                  selectedProjectRelDir={selectedProjectRelDir}
+                  switchingVideo={switchingVideo}
+                  onSelectVideo={(relDir) => {
+                    void handleSelectStudioVideo(relDir);
                   }}
-                  className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-zinc-700 hover:text-white"
-                >
-                  My Chat
-                </button>
-              )}
+                  messages={visibleMessages}
+                  extraScriptMessages={analyzeTraceMessages}
+                  isRunning={
+                    isStreamingHere ||
+                    Boolean(videoConv && isConversationRunning(videoConv))
+                  }
+                  canSendNow={pcOnline && !sending}
+                  openThumbModalSignal={thumbModalSignal}
+                  defaultExpanded={true}
+                  onSendPrompt={(promptText) => {
+                    setTopPopupOpen(false);
+                    void submitPrompt(promptText);
+                  }}
+                  onQuickPrompt={(promptText, noticeText) => {
+                    setTopPopupOpen(false);
+                    setPromptInput(promptText);
+                    setHandoffNotice(noticeText);
+                    setTimeout(() => setHandoffNotice(null), 5000);
+                    setTimeout(() => textareaRef.current?.focus(), 60);
+                  }}
+                />
+              </div>
             </div>
           </div>
         )}
@@ -2834,37 +3085,8 @@ export function ChatsPanel({
           </div>
         )}
 
-        {/* Antigravity-Style Live Hierarchical Step & Scene/Part Progress & Preview Panel (Flow + Motion Studio) */}
-        <FlowProgressPanel
-          studioMode={isFlowMode ? "FLOW" : "MOTION"}
-          conversationId={selected?.id || null}
-          progress={activeFlowProgress}
-          selectedProjectRelDir={selectedProjectRelDir}
-          switchingVideo={switchingVideo}
-          onSelectVideo={(relDir) => {
-            void handleSelectStudioVideo(relDir);
-          }}
-          messages={visibleMessages}
-          extraScriptMessages={analyzeTraceMessages}
-          isRunning={
-            isStreamingHere ||
-            Boolean(videoConv && isConversationRunning(videoConv))
-          }
-          canSendNow={pcOnline && !sending}
-          openThumbModalSignal={thumbModalSignal}
-          onSendPrompt={(promptText) => {
-            void submitPrompt(promptText);
-          }}
-          onQuickPrompt={(promptText, noticeText) => {
-            setPromptInput(promptText);
-            setHandoffNotice(noticeText);
-            setTimeout(() => setHandoffNotice(null), 5000);
-            setTimeout(() => textareaRef.current?.focus(), 60);
-          }}
-        />
-
-        {/* Independent Full-Width Scrollable Messages Feed (Reels rail floats cleanly over edge) */}
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-2">
+        {/* Independent Full-Width Full-Height Scrollable Messages Feed */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-2 pt-1">
           {loadingMsgs ? (
             <div className="studio-card rounded-2xl p-6 text-center text-xs text-zinc-400">
               Loading synced studio...
@@ -3662,27 +3884,53 @@ export function ChatsPanel({
               </div>
             )}
 
-          {/* Luxury Obsidian & Champagne Gold Composer */}
+          {/* Luxury Obsidian & Champagne Gold Composer (Supports Ctrl+V Image Paste & Drag-Drop) */}
           <form
             onSubmit={handleSend}
-            className="overflow-hidden rounded-2xl border border-white/[0.11] bg-[#0F1220]/95 shadow-xl shadow-black/60 transition focus-within:border-amber-300/55 focus-within:ring-1 focus-within:ring-amber-300/20"
+            onPaste={handleComposerPaste}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!dragOverComposer) setDragOverComposer(true);
+            }}
+            onDragLeave={() => setDragOverComposer(false)}
+            onDrop={handleComposerDrop}
+            className={`overflow-hidden rounded-2xl border bg-[#0F1220]/95 shadow-xl shadow-black/60 transition focus-within:border-amber-300/55 focus-within:ring-1 focus-within:ring-amber-300/20 ${
+              dragOverComposer
+                ? "border-amber-300 ring-2 ring-amber-300/40"
+                : "border-white/[0.11]"
+            }`}
           >
-            {/* Attached File Preview Chips */}
+            {/* Attached / Pasted File Preview Chips */}
             {pendingFiles.length > 0 && (
               <div className="flex flex-wrap gap-1.5 border-b border-zinc-800/80 px-3 py-2">
                 {pendingFiles.map((item) => (
                   <div
                     key={item.id}
-                    className="flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
+                    className="flex max-w-full items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
                   >
                     {item.previewUrl ? (
-                      <img
-                        src={item.previewUrl}
-                        alt={item.file.name}
-                        className="h-5 w-5 shrink-0 rounded object-cover"
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightboxImage({
+                            kind: "image",
+                            url: item.previewUrl!,
+                            previewUrl: item.previewUrl!,
+                            downloadUrl: item.previewUrl!,
+                            fileName: item.file.name,
+                          })
+                        }
+                        title="Preview pasted/attached image"
+                        className="shrink-0 overflow-hidden rounded-lg ring-1 ring-white/15 transition hover:ring-amber-300/60"
+                      >
+                        <img
+                          src={item.previewUrl}
+                          alt={item.file.name}
+                          className="h-9 w-9 object-cover"
+                        />
+                      </button>
                     ) : (
-                      <FileText className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                      <FileText className="h-4 w-4 shrink-0 text-indigo-400" />
                     )}
                     <span className="max-w-[140px] truncate font-medium">
                       {item.file.name}
@@ -3690,6 +3938,7 @@ export function ChatsPanel({
                     <button
                       type="button"
                       onClick={() => removePendingFile(item.id)}
+                      title="Remove attachment"
                       className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
                     >
                       <X className="h-3 w-3" />
@@ -3707,23 +3956,23 @@ export function ChatsPanel({
               value={promptInput}
               onChange={(e) => setPromptInput(e.target.value)}
               onKeyDown={handleKeyDown}
-                  placeholder={
-                    !pcOnline
-                      ? "Studio offline..."
-                      : isStreamingHere
-                      ? "Add a follow-up prompt while AI is working..."
-                      : isFlowMode && isAnalyzeTab
-                      ? "Ask for a 6–8s scene-by-scene Hindi script for Google Flow (0 credits)..."
-                      : isFlowMode
-                      ? "Describe your character, outfit & story for 6–8s Google Flow Image-to-Video..."
-                      : isAnalyzeTab
-                      ? "Paste an Instagram Reel / YouTube Short URL or topic to analyze..."
-                      : "Describe your Reel topic, paste a script or URL, or ask to edit visuals..."
-                  }
+              placeholder={
+                !pcOnline
+                  ? "Studio offline..."
+                  : isStreamingHere
+                  ? "Add a follow-up prompt or Ctrl+V paste an image..."
+                  : isFlowMode && isAnalyzeTab
+                  ? "Ask for a 6–8s scene-by-scene Hindi script or Ctrl+V paste reference image..."
+                  : isFlowMode
+                  ? "Describe your story or Ctrl+V paste a reference image for Google Flow..."
+                  : isAnalyzeTab
+                  ? "Paste a Reel/Short URL, topic, or Ctrl+V paste screenshot to analyze..."
+                  : "Describe your Reel topic, paste a URL/script, or Ctrl+V paste an image..."
+              }
               className="max-h-[200px] min-h-[56px] w-full resize-none bg-transparent px-3.5 pb-1.5 pt-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 focus:outline-none disabled:opacity-50"
             />
 
-            {/* Row 2: Integrated Action Bar (Attach, Quick Prompts, Flow/Voice/vidIQ Pills, Send) */}
+            {/* Row 2: Integrated Action Bar (Attach, Paste Image, Quick Prompts, Flow/Voice/vidIQ Pills, Send) */}
             <div className="flex items-end justify-between gap-1.5 border-t border-zinc-800/70 bg-zinc-950/40 px-2 py-1.5">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                 <input
@@ -3745,6 +3994,16 @@ export function ChatsPanel({
                 </button>
                 <button
                   type="button"
+                  disabled={!pcOnline || sending}
+                  onClick={handlePasteImageButton}
+                  title="Paste copied image from clipboard (or press Ctrl+V in input)"
+                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-2 text-[11px] font-medium text-zinc-300 transition hover:border-amber-300/45 hover:bg-amber-400/10 hover:text-amber-200 disabled:opacity-40"
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span className="hidden sm:inline">Paste Img</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowQuickPrompts((v) => !v)}
                   title="Quick prompts"
                   className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2 text-[11px] font-medium transition ${
@@ -3762,7 +4021,8 @@ export function ChatsPanel({
                     disabled={!pcOnline || sending}
                     onClick={() => {
                       if (activeFlowProgress) {
-                        setThumbModalSignal((n) => n + 1);
+                        setTopPopupOpen(true);
+                        setTimeout(() => setThumbModalSignal((n) => n + 1), 60);
                       } else {
                         setPromptInput(
                           buildNanoBananaProThumbnailPrompt({

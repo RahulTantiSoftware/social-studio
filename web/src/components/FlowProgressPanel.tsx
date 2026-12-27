@@ -720,6 +720,7 @@ export function FlowProgressPanel({
   onSendPrompt,
   canSendNow = false,
   openThumbModalSignal = 0,
+  defaultExpanded = false,
 }: {
   studioMode?: "FLOW" | "MOTION";
   conversationId?: string | null;
@@ -734,11 +735,12 @@ export function FlowProgressPanel({
   onSendPrompt?: (prompt: string) => void;
   canSendNow?: boolean;
   openThumbModalSignal?: number;
+  defaultExpanded?: boolean;
 }) {
   const effectiveMode: "FLOW" | "MOTION" =
     studioMode || (progress?.studioScope === "MOTION" ? "MOTION" : "FLOW");
   const isMotion = effectiveMode === "MOTION";
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [videoSwitcherOpen, setVideoSwitcherOpen] = useState(false);
   const [videoSearch, setVideoSearch] = useState("");
   const [stepsExpanded, setStepsExpanded] = useState(true);
