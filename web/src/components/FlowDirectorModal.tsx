@@ -257,21 +257,21 @@ export function FlowDirectorModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-2 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-[65] flex items-end justify-center bg-black/85 backdrop-blur-md sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-amber-400/35 bg-zinc-950 shadow-2xl shadow-amber-950/30"
+        className="studio-modal flex h-[100dvh] w-full flex-col overflow-hidden rounded-none sm:h-auto sm:max-h-[92dvh] sm:max-w-3xl sm:rounded-3xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-gradient-to-r from-amber-500/15 via-zinc-950 to-cyan-500/10 px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B0E19] px-4 py-3">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/15 text-amber-300">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-300/40 bg-amber-400/15 text-amber-300">
               <Clapperboard className="h-4 w-4" />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <h3 className="truncate text-sm font-bold text-white">
+                <h3 className="truncate text-sm font-extrabold text-white">
                   Google Flow Director Studio
                 </h3>
                 <span className="shrink-0 whitespace-nowrap rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[9px] font-bold text-emerald-200">
@@ -288,7 +288,7 @@ export function FlowDirectorModal({
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-xl border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+            className="shrink-0 rounded-xl border border-white/[0.1] bg-white/[0.04] p-1.5 text-zinc-300 hover:bg-white/[0.1] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>

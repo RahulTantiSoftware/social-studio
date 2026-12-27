@@ -2693,226 +2693,253 @@ export function ChatsPanel({
           </button>
         </div>
 
-        {/* Studio Top Controls & Live Progress Popup Modal */}
+        {/* Full-Screen Google Flow PRO / Motion Studio Workspace (Zero Cramped Popups!) */}
         {topPopupOpen && (
-          <div
-            onClick={() => setTopPopupOpen(false)}
-            className="fixed inset-0 z-40 flex items-start justify-center bg-black/75 p-2.5 pt-14 backdrop-blur-sm sm:p-4 sm:pt-16"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="studio-modal flex max-h-[84dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl"
-            >
-              {/* Popup Header */}
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0D1120] px-3.5 py-2.5">
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <span
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
-                      isFlowMode
-                        ? "border-amber-300/40 bg-amber-400/15 text-amber-300"
-                        : "border-violet-400/40 bg-violet-500/15 text-violet-300"
-                    }`}
-                  >
-                    {isFlowMode ? (
-                      <Crown className="h-3.5 w-3.5" />
-                    ) : (
-                      <Film className="h-3.5 w-3.5" />
+          <div className="fixed inset-0 z-50 flex h-[100dvh] w-full flex-col bg-[#06070D]">
+            {/* Sleek Full-Screen Studio Top Bar */}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B0E19]/95 px-3 py-2 backdrop-blur-xl sm:px-5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${
+                    isFlowMode
+                      ? "border-amber-300/45 bg-amber-400/15 text-amber-300"
+                      : "border-violet-400/45 bg-violet-500/15 text-violet-300"
+                  }`}
+                >
+                  {isFlowMode ? (
+                    <Crown className="h-4 w-4" />
+                  ) : (
+                    <Film className="h-4 w-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-extrabold tracking-tight text-white sm:text-sm">
+                      {isFlowMode ? "Google Flow" : "Motion Studio"}
+                    </span>
+                    {isFlowMode && (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-gradient-to-r from-amber-400 to-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-zinc-950">
+                        PRO
+                      </span>
                     )}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-bold text-white">
-                      {isFlowMode ? "Google Flow PRO" : "Motion Studio"}
-                    </div>
-                    <div className="truncate text-[10px] text-zinc-400">
-                      {activeChannelUser?.channelName || selected.username} • {activeChatModeLabel}
-                    </div>
+                  </div>
+                  <div className="truncate text-[10px] text-zinc-400">
+                    {activeChannelUser?.channelName || selected.username} • {activeChatModeLabel}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTopPopupOpen(false)}
-                  title="Close popup"
-                  className="shrink-0 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1.5 text-zinc-300 transition hover:bg-white/[0.1] hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
               </div>
 
-              {/* Popup Body */}
-              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-                {/* Studio Switcher Pill: Obsidian & Champagne Gold */}
-                <div className="studio-glass flex shrink-0 items-center justify-between gap-1.5 rounded-2xl p-1 text-[11px]">
+              {/* Desktop Compact Studio Switcher */}
+              <div className="hidden items-center gap-1 rounded-xl border border-white/[0.08] bg-white/[0.03] p-0.5 text-[11px] sm:flex">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = motionPromptConv || motionVideoConv;
+                    if (target) openConversation(target, target.userId);
+                    setTopPopupOpen(false);
+                  }}
+                  className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 font-semibold transition ${
+                    !isFlowMode
+                      ? "bg-gradient-to-r from-violet-600 to-indigo-600 text-white"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  <Film className="h-3 w-3 shrink-0" />
+                  <span>Motion</span>
+                </button>
+                {hasFlowStudio ? (
                   <button
                     type="button"
                     onClick={() => {
-                      const target = motionPromptConv || motionVideoConv;
+                      const target = flowPromptConv || flowVideoConv;
                       if (target) openConversation(target, target.userId);
                       setTopPopupOpen(false);
                     }}
-                    className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 font-semibold transition sm:px-2.5 ${
-                      !isFlowMode
-                        ? "studio-violet-glow bg-gradient-to-r from-violet-600 to-indigo-600 text-white"
-                        : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
+                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 font-bold transition ${
+                      isFlowMode
+                        ? "bg-gradient-to-r from-amber-400 to-amber-300 text-zinc-950"
+                        : "text-zinc-300 hover:text-amber-200"
                     }`}
                   >
-                    <Film className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">Motion</span>
+                    <Crown className="h-3 w-3 shrink-0" />
+                    <span>Flow PRO</span>
                   </button>
-                  {hasFlowStudio ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const target = flowPromptConv || flowVideoConv;
-                        if (target) openConversation(target, target.userId);
-                        setTopPopupOpen(false);
-                      }}
-                      className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 font-semibold transition sm:px-2.5 ${
-                        isFlowMode
-                          ? "studio-gold-glow bg-gradient-to-r from-amber-400 via-amber-300 to-amber-400 text-zinc-950 font-bold"
-                          : "text-zinc-300 hover:bg-white/[0.04] hover:text-amber-200"
-                      }`}
-                    >
-                      <Crown className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">Google Flow</span>
-                      <span
-                        className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${
-                          isFlowMode
-                            ? "bg-black/20 text-zinc-950"
-                            : "bg-amber-400/15 text-amber-200"
-                        }`}
-                      >
-                        PRO
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTopPopupOpen(false);
-                        setFlowUpgradeModalOpen(true);
-                      }}
-                      title="Upgrade to Google Flow Studio for 10–15 min 3D/Cinema AI stories"
-                      className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300/30 bg-amber-400/10 px-2 py-1.5 font-semibold text-amber-100 transition hover:border-amber-300/60 hover:bg-amber-400/20 sm:px-2.5"
-                    >
-                      <Lock className="h-3 w-3 shrink-0 text-amber-300" />
-                      <span className="truncate">Google Flow</span>
-                      <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-zinc-950 shadow-sm">
-                        PRO
-                      </span>
-                    </button>
-                  )}
-                </div>
-
-                {/* Admin-Only Channel & Chat Mode Indicator */}
-                {showAdminUi && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab || isFlowMode) && (
-                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[11px]">
-                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                      <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${
-                          isPromptEngTab
-                            ? "bg-amber-400"
-                            : isAnalyzeTab
-                            ? "bg-violet-400"
-                            : "bg-emerald-400"
-                        }`}
-                      />
-                      <span className="truncate font-semibold text-white">
-                        {activeChannelUser?.channelName || selected.username}
-                      </span>
-                      <span className="hidden shrink-0 text-zinc-400 sm:inline">
-                        @{activeChannelUser?.username || selected.username}
-                      </span>
-                      <span className="shrink-0 text-zinc-600">•</span>
-                      <span
-                        className={`min-w-0 truncate font-medium ${
-                          isPromptEngTab
-                            ? "text-amber-300"
-                            : isAnalyzeTab
-                            ? "text-violet-300"
-                            : "text-zinc-200"
-                        }`}
-                      >
-                        {activeChatModeLabel}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {isPromptEngTab && videoConv ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            openConversation(videoConv, videoConv.userId);
-                            setTopPopupOpen(false);
-                          }}
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-white/[0.1]"
-                        >
-                          <Film className="h-2.5 w-2.5" />
-                          <span>Video</span>
-                        </button>
-                      ) : !isPromptEngTab && promptEngConv ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            openConversation(promptEngConv, promptEngConv.userId);
-                            setTopPopupOpen(false);
-                          }}
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 transition hover:bg-amber-400/20"
-                        >
-                          <Wand2 className="h-2.5 w-2.5" />
-                          <span>Prompt</span>
-                        </button>
-                      ) : null}
-                      {isViewingOtherChannel && user?.id && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            viewingUserIdRef.current = user.id;
-                            setViewingUserId(user.id);
-                            onViewingUserChange?.(user.id);
-                            loadUserChat("PROMPT_ENGINEER", user.id);
-                            setTopPopupOpen(false);
-                          }}
-                          className="shrink-0 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-white/[0.1] hover:text-white"
-                        >
-                          My Chat
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTopPopupOpen(false);
+                      setFlowUpgradeModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 font-semibold text-amber-200 hover:bg-amber-400/10"
+                  >
+                    <Lock className="h-3 w-3 shrink-0 text-amber-300" />
+                    <span>Flow PRO</span>
+                  </button>
                 )}
-
-                {/* Antigravity-Style Live Hierarchical Step & Scene/Part Progress & Preview Panel */}
-                <FlowProgressPanel
-                  studioMode={isFlowMode ? "FLOW" : "MOTION"}
-                  conversationId={selected?.id || null}
-                  progress={activeFlowProgress}
-                  selectedProjectRelDir={selectedProjectRelDir}
-                  switchingVideo={switchingVideo}
-                  onSelectVideo={(relDir) => {
-                    void handleSelectStudioVideo(relDir);
-                  }}
-                  messages={visibleMessages}
-                  extraScriptMessages={analyzeTraceMessages}
-                  isRunning={
-                    isStreamingHere ||
-                    Boolean(videoConv && isConversationRunning(videoConv))
-                  }
-                  canSendNow={pcOnline && !sending}
-                  openThumbModalSignal={thumbModalSignal}
-                  defaultExpanded={true}
-                  embeddedInModal={true}
-                  onSendPrompt={(promptText) => {
-                    setTopPopupOpen(false);
-                    void submitPrompt(promptText);
-                  }}
-                  onQuickPrompt={(promptText, noticeText) => {
-                    setTopPopupOpen(false);
-                    setPromptInput(promptText);
-                    setHandoffNotice(noticeText);
-                    setTimeout(() => setHandoffNotice(null), 5000);
-                    setTimeout(() => textareaRef.current?.focus(), 60);
-                  }}
-                />
               </div>
+
+              <button
+                type="button"
+                onClick={() => setTopPopupOpen(false)}
+                title="Back to Chat"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.1] bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 transition hover:border-amber-300/40 hover:bg-white/[0.1] hover:text-white"
+              >
+                <X className="h-3.5 w-3.5 shrink-0" />
+                <span>Chat</span>
+              </button>
+            </div>
+
+            {/* Mobile Studio Switcher + Admin Channel Strip */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-[#080B14] px-3 py-1.5 sm:px-5">
+              <div className="flex w-full items-center gap-1 rounded-xl border border-white/[0.08] bg-white/[0.03] p-0.5 text-[11px] sm:hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = motionPromptConv || motionVideoConv;
+                    if (target) openConversation(target, target.userId);
+                    setTopPopupOpen(false);
+                  }}
+                  className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 font-semibold transition ${
+                    !isFlowMode
+                      ? "bg-gradient-to-r from-violet-600 to-indigo-600 text-white"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  <Film className="h-3 w-3 shrink-0" />
+                  <span>Motion</span>
+                </button>
+                {hasFlowStudio ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = flowPromptConv || flowVideoConv;
+                      if (target) openConversation(target, target.userId);
+                      setTopPopupOpen(false);
+                    }}
+                    className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 font-bold transition ${
+                      isFlowMode
+                        ? "bg-gradient-to-r from-amber-400 to-amber-300 text-zinc-950"
+                        : "text-zinc-300 hover:text-amber-200"
+                    }`}
+                  >
+                    <Crown className="h-3 w-3 shrink-0" />
+                    <span>Google Flow PRO</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTopPopupOpen(false);
+                      setFlowUpgradeModalOpen(true);
+                    }}
+                    className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-400/10 px-2 py-1 font-semibold text-amber-200"
+                  >
+                    <Lock className="h-3 w-3 shrink-0 text-amber-300" />
+                    <span>Google Flow PRO</span>
+                  </button>
+                )}
+              </div>
+
+              {showAdminUi && (isViewingOtherChannel || isAnalyzeTab || isPromptEngTab || isFlowMode) && (
+                <div className="flex w-full items-center justify-between gap-2 text-[11px]">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        isPromptEngTab
+                          ? "bg-amber-400"
+                          : isAnalyzeTab
+                          ? "bg-violet-400"
+                          : "bg-emerald-400"
+                      }`}
+                    />
+                    <span className="truncate font-semibold text-white">
+                      {activeChannelUser?.channelName || selected.username}
+                    </span>
+                    <span className="shrink-0 text-zinc-600">•</span>
+                    <span className="min-w-0 truncate font-medium text-amber-200/90">
+                      {activeChatModeLabel}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isPromptEngTab && videoConv ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openConversation(videoConv, videoConv.userId);
+                          setTopPopupOpen(false);
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-zinc-200 hover:bg-white/[0.1]"
+                      >
+                        <Film className="h-2.5 w-2.5" />
+                        <span>Video</span>
+                      </button>
+                    ) : !isPromptEngTab && promptEngConv ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openConversation(promptEngConv, promptEngConv.userId);
+                          setTopPopupOpen(false);
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-400/20"
+                      >
+                        <Wand2 className="h-2.5 w-2.5" />
+                        <span>Prompt</span>
+                      </button>
+                    ) : null}
+                    {isViewingOtherChannel && user?.id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          viewingUserIdRef.current = user.id;
+                          setViewingUserId(user.id);
+                          onViewingUserChange?.(user.id);
+                          loadUserChat("PROMPT_ENGINEER", user.id);
+                          setTopPopupOpen(false);
+                        }}
+                        className="shrink-0 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-200 hover:bg-white/[0.1]"
+                      >
+                        My Chat
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Full-Height Dedicated Studio Workspace Body */}
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <FlowProgressPanel
+                studioMode={isFlowMode ? "FLOW" : "MOTION"}
+                conversationId={selected?.id || null}
+                progress={activeFlowProgress}
+                selectedProjectRelDir={selectedProjectRelDir}
+                switchingVideo={switchingVideo}
+                onSelectVideo={(relDir) => {
+                  void handleSelectStudioVideo(relDir);
+                }}
+                messages={visibleMessages}
+                extraScriptMessages={analyzeTraceMessages}
+                isRunning={
+                  isStreamingHere ||
+                  Boolean(videoConv && isConversationRunning(videoConv))
+                }
+                canSendNow={pcOnline && !sending}
+                openThumbModalSignal={thumbModalSignal}
+                defaultExpanded={true}
+                embeddedInModal={true}
+                onSendPrompt={(promptText) => {
+                  setTopPopupOpen(false);
+                  void submitPrompt(promptText);
+                }}
+                onQuickPrompt={(promptText, noticeText) => {
+                  setTopPopupOpen(false);
+                  setPromptInput(promptText);
+                  setHandoffNotice(noticeText);
+                  setTimeout(() => setHandoffNotice(null), 5000);
+                  setTimeout(() => textareaRef.current?.focus(), 60);
+                }}
+              />
             </div>
           </div>
         )}
