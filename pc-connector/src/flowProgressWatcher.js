@@ -301,6 +301,109 @@ function isManifestForScope(manifestPath, dirPath, studioScope) {
   return true;
 }
 
+function detectVideoKindAndLink(manifest, manifestDir, scope, totalPartsPlanned = 0) {
+  const rawKind = String(manifest?.video_kind || manifest?.videoKind || "").trim().toUpperCase();
+  const aspectRaw = String(manifest?.aspect_ratio || manifest?.aspectRatio || manifest?.format || "").trim();
+  const slugLower = String(manifest?.story_slug || manifest?.project_slug || path.basename(manifestDir || "")).toLowerCase();
+  const linkedLongSlug = String(
+    manifest?.linked_long_project ||
+      manifest?.linked_long_slug ||
+      manifest?.parent_long_slug ||
+      manifest?.linkedLongSlug ||
+      ""
+  ).trim();
+  const linkedLongTitle = String(
+    manifest?.linked_long_title ||
+      manifest?.parent_long_title ||
+      manifest?.linkedLongTitle ||
+      ""
+  ).trim();
+
+  let videoKind = "";
+  if (rawKind === "LONG" || rawKind === "LONG_VIDEO" || rawKind === "16:9") {
+    videoKind = "LONG";
+  } else if (rawKind === "SHORT" || rawKind === "REEL" || rawKind === "9:16") {
+    videoKind = "SHORT";
+  } else if (linkedLongSlug) {
+    videoKind = "SHORT";
+  } else if (/16:9|1920\s*[x×]\s*1080|1280\s*[x×]\s*720|landscape|widescreen/i.test(aspectRaw)) {
+    videoKind = "LONG";
+  } else if (/9:16|1080\s*[x×]\s*1920|vertical|shorts?|reel/i.test(aspectRaw)) {
+    videoKind = "SHORT";
+  } else if (/(?:^|[_-])(short|reel|shorts)(?:[_-]|$)/i.test(slugLower)) {
+    videoKind = "SHORT";
+  } else if (
+    /(?:^|[_-])(long|roadmap|masterclass|documentary|ep\d+|chapter|ch\d+)(?:[_-]|$)/i.test(slugLower) ||
+    Number(totalPartsPlanned || 0) >= 12
+  ) {
+    videoKind = "LONG";
+  } else {
+    videoKind = scope === "FLOW" ? "LONG" : "SHORT";
+  }
+
+  let engine = String(manifest?.engine || manifest?.render_engine || manifest?.model || manifest?.video_model || "").trim();
+  if (!engine) {
+    if (scope === "MOTION") {
+      const hasRemotion =
+        Boolean(manifestDir) &&
+        (fs.existsSync(path.join(manifestDir, "raw", "remotion_app")) ||
+          fs.existsSync(path.join(manifestDir, "remotion_app")));
+      engine = hasRemotion ? "REMOTION" : "REMOTION_MOTION";
+    } else {
+      engine = "VEO_3_1_LITE";
+    }
+  }
+
+  const linkMode = videoKind === "SHORT" ? (linkedLongSlug ? "linked" : "standalone") : null;
+  const defaultFormat =
+    videoKind === "LONG" ? "16:9 (1920x1080, 30fps)" : "9:16 (1080x1920, 30fps)";
+
+  return {
+    videoKind,
+    linkMode,
+    linkedLongSlug,
+    linkedLongTitle,
+    engine,
+    defaultFormat,
+  };
+}
+
+function pickFirstImageInProjectDirs(projectDir, subDirs = ["final", "thumbnails", "output", "qa", "ingredients"]) {
+  for (const sub of subDirs) {
+    const scanDir = sub ? path.join(projectDir, sub) : projectDir;
+    try {
+      if (!fs.existsSync(scanDir)) continue;
+      const img = fs
+        .readdirSync(scanDir, { withFileTypes: true })
+        .find((e) => e.isFile() && /\.(jpg|jpeg|png|webp)$/i.test(e.name));
+      if (img) {
+        return path.join(scanDir, img.name);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return "";
+}
+
+function findFinishedMp4InProject(projectDir) {
+  for (const sub of ["final", "output", ""]) {
+    const scanDir = sub ? path.join(projectDir, sub) : projectDir;
+    try {
+      if (!fs.existsSync(scanDir)) continue;
+      const mp4 = fs
+        .readdirSync(scanDir, { withFileTypes: true })
+        .find((e) => e.isFile() && /\.mp4$/i.test(e.name) && !/^raw_|silent|preview|temp/i.test(e.name));
+      if (mp4) {
+        return path.join(scanDir, mp4.name);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return "";
+}
+
 function summarizeManifestOption(entry, resolvedCwd, scope, isLatest) {
   const manifestDir = path.dirname(entry.manifestPath);
   const rel = path.relative(resolvedCwd, path.resolve(manifestDir));
@@ -343,9 +446,24 @@ function summarizeManifestOption(entry, resolvedCwd, scope, isLatest) {
     totalPartsPlanned > 0
       ? Math.round((completedParts / totalPartsPlanned) * 100)
       : Number(manifest.progress_pct || (normalizeStatus(manifest.status) === "done" ? 100 : 0));
+  const kindMeta = detectVideoKindAndLink(manifest, manifestDir, scope, totalPartsPlanned);
+
+  let hasDiskThumb = false;
+  for (const tDirName of ["final", "thumbnails", "output"]) {
+    try {
+      const tDir = path.join(manifestDir, tDirName);
+      if (fs.existsSync(tDir) && fs.readdirSync(tDir).some((f) => /\.(jpg|jpeg|png|webp)$/i.test(f))) {
+        hasDiskThumb = true;
+        break;
+      }
+    } catch {
+      // ignore
+    }
+  }
   const hasThumbnail = Boolean(
     manifest.custom_thumbnail ||
-      (Array.isArray(manifest.thumbnails) && manifest.thumbnails.length > 0)
+      (Array.isArray(manifest.thumbnails) && manifest.thumbnails.length > 0) ||
+      hasDiskThumb
   );
   let linkedShortsCount = 0;
   try {
@@ -355,18 +473,17 @@ function summarizeManifestOption(entry, resolvedCwd, scope, isLatest) {
         if (ent.name.startsWith(".")) continue;
         if (ent.isFile() && /\.mp4$/i.test(ent.name)) {
           linkedShortsCount += 1;
-        } else if (ent.isDirectory()) {
+        } else if (ent.isDirectory() && !/^(build|clips|audio|scripts|tmp|temp)$/i.test(ent.name)) {
           const subPath = path.join(shDir, ent.name);
-          const subHasMp4 = fs
-            .readdirSync(subPath, { withFileTypes: true })
-            .some(
-              (s) =>
-                (s.isFile() && /\.mp4$/i.test(s.name)) ||
-                (s.isDirectory() &&
-                  /^(final|output)$/i.test(s.name) &&
-                  fs.readdirSync(path.join(subPath, s.name)).some((f) => /\.mp4$/i.test(f)))
-            );
-          if (subHasMp4) linkedShortsCount += 1;
+          const subEntries = fs.readdirSync(subPath, { withFileTypes: true });
+          const subHasShort = subEntries.some(
+            (s) =>
+              (s.isFile() && /\.(mp4|md)$/i.test(s.name)) ||
+              (s.isDirectory() &&
+                /^(final|output)$/i.test(s.name) &&
+                fs.readdirSync(path.join(subPath, s.name)).some((f) => /\.mp4$/i.test(f)))
+          );
+          if (subHasShort) linkedShortsCount += 1;
         }
       }
     }
@@ -375,16 +492,52 @@ function summarizeManifestOption(entry, resolvedCwd, scope, isLatest) {
   }
   const driveState = readJsonSafe(path.join(manifestDir, ".drive-sync-state.json"));
   const driveFolderUrl = driveState?.videoFolderUrl || null;
+  const posterAbs = pickFirstImageInProjectDirs(manifestDir, ["thumbnails", "final", "output", "qa", "ingredients"]);
+  const posterRelPath =
+    posterAbs && !path.relative(resolvedCwd, posterAbs).startsWith("..")
+      ? path.relative(resolvedCwd, posterAbs).split(path.sep).join("/")
+      : "";
+  const posterMtimeMs = posterAbs ? statMtimeMsSafe(posterAbs) || null : null;
+  const finishedMp4Abs = findFinishedMp4InProject(manifestDir);
+  let finishedMp4Size = null;
+  let finishedMp4RelPath = "";
+  let finishedMp4DriveFileId = null;
+  if (finishedMp4Abs) {
+    try {
+      finishedMp4Size = Number(fs.statSync(finishedMp4Abs).size || 0) || null;
+      const rMp4 = path.relative(resolvedCwd, finishedMp4Abs);
+      if (rMp4 && !rMp4.startsWith("..")) finishedMp4RelPath = rMp4.split(path.sep).join("/");
+    } catch {}
+  }
+  let posterDriveFileId = null;
+  if (driveState?.files && typeof driveState.files === "object") {
+    const resolvedMDir = path.resolve(manifestDir);
+    const findDriveId = (absP) => {
+      if (!absP) return null;
+      const relFromStory = path.relative(resolvedMDir, path.resolve(absP)).split(path.sep).join("/").toLowerCase();
+      for (const [k, v] of Object.entries(driveState.files)) {
+        if (k.replace(/\\/g, "/").toLowerCase() === relFromStory && v?.fileId && v.fileId !== "ok") {
+          return String(v.fileId);
+        }
+      }
+      return null;
+    };
+    posterDriveFileId = findDriveId(posterAbs);
+    finishedMp4DriveFileId = findDriveId(finishedMp4Abs);
+  }
 
   return {
     projectRelDir,
     storySlug,
     titleHi,
     titleEn,
+    videoKind: kindMeta.videoKind,
+    linkMode: kindMeta.linkMode,
+    linkedLongSlug: kindMeta.linkedLongSlug,
+    linkedLongTitle: kindMeta.linkedLongTitle,
+    engine: kindMeta.engine,
     status: String(manifest.status || (overallPct >= 100 ? "complete" : completedParts > 0 ? "in_progress" : "pending")),
-    format: String(
-      manifest.format || (scope === "MOTION" ? "9:16 (1080x1920, 30fps)" : "16:9 (1920x1080, 30fps)")
-    ),
+    format: String(manifest.format || kindMeta.defaultFormat),
     completedParts,
     totalPartsPlanned,
     overallPct: Math.max(0, Math.min(100, overallPct)),
@@ -392,6 +545,13 @@ function summarizeManifestOption(entry, resolvedCwd, scope, isLatest) {
     hasThumbnail,
     linkedShortsCount,
     driveFolderUrl,
+    posterRelPath,
+    posterMtimeMs,
+    posterDriveFileId,
+    finishedMp4RelPath,
+    finishedMp4Size,
+    finishedMp4DriveFileId,
+    hookText: String(manifest.hook || manifest.summary || manifest.description || ""),
     isLatest: Boolean(isLatest),
   };
 }
@@ -511,6 +671,7 @@ export function buildFlowProgressSnapshot(
   const clipsDir = path.join(manifestDir, "clips");
   const audioDir = path.join(manifestDir, "audio");
   const finalDir = path.join(manifestDir, "final");
+  const outputDir = path.join(manifestDir, "output");
   const thumbnailsDir = path.join(manifestDir, "thumbnails");
   const shortsDir = path.join(manifestDir, "shorts");
   const driveStatePath = path.join(manifestDir, ".drive-sync-state.json");
@@ -546,6 +707,7 @@ export function buildFlowProgressSnapshot(
     statMtimeMsSafe(clipsDir),
     statMtimeMsSafe(audioDir),
     statMtimeMsSafe(finalDir),
+    statMtimeMsSafe(outputDir),
     statMtimeMsSafe(thumbnailsDir),
     shortsFingerprintSig,
     driveStateMtimeMs,
@@ -559,9 +721,51 @@ export function buildFlowProgressSnapshot(
     return cachedSnap.snapshot;
   }
 
-  const availableVideos = allManifests.slice(0, 40).map((m, idx) => ({
+  const rawAvailableVideos = allManifests.slice(0, 40).map((m, idx) => ({
     ...summarizeManifestOption(m, resolvedCwd, scope, idx === 0),
     isCurrent: m.manifestPath === found.manifestPath,
+  }));
+  // Cross-count top-level linked Shorts onto their parent Long Videos + resolve parent titles
+  const longBySlug = new Map();
+  for (const v of rawAvailableVideos) {
+    if (v.videoKind === "LONG") {
+      longBySlug.set(v.storySlug.toLowerCase(), v);
+      if (v.projectRelDir) longBySlug.set(v.projectRelDir.toLowerCase(), v);
+    }
+  }
+  const crossLinkedCountBySlug = new Map();
+  for (const v of rawAvailableVideos) {
+    if (v.videoKind === "SHORT" && v.linkedLongSlug) {
+      const parent = longBySlug.get(v.linkedLongSlug.toLowerCase());
+      if (parent) {
+        if (!v.linkedLongTitle) v.linkedLongTitle = parent.titleHi;
+        const pk = parent.storySlug.toLowerCase();
+        crossLinkedCountBySlug.set(pk, (crossLinkedCountBySlug.get(pk) || 0) + 1);
+      }
+    }
+  }
+  const availableVideos = rawAvailableVideos.map((v) => ({
+    projectRelDir: v.projectRelDir,
+    storySlug: v.storySlug,
+    titleHi: v.titleHi,
+    titleEn: v.titleEn,
+    videoKind: v.videoKind,
+    linkMode: v.linkMode,
+    linkedLongSlug: v.linkedLongSlug,
+    linkedLongTitle: v.linkedLongTitle,
+    engine: v.engine,
+    status: v.status,
+    format: v.format,
+    completedParts: v.completedParts,
+    totalPartsPlanned: v.totalPartsPlanned,
+    overallPct: v.overallPct,
+    updatedAt: v.updatedAt,
+    hasThumbnail: v.hasThumbnail,
+    linkedShortsCount:
+      v.linkedShortsCount + (crossLinkedCountBySlug.get(v.storySlug.toLowerCase()) || 0),
+    driveFolderUrl: v.driveFolderUrl,
+    isLatest: v.isLatest,
+    isCurrent: v.isCurrent,
   }));
 
   const manifest = readJsonSafe(found.manifestPath);
@@ -589,6 +793,7 @@ export function buildFlowProgressSnapshot(
   const clipsIdx = indexDirFiles(clipsDir);
   const audioIdx = indexDirFiles(audioDir);
   const finalIdx = indexDirFiles(finalDir);
+  const outputIdx = indexDirFiles(outputDir);
   const thumbnailsIdx = indexDirFiles(thumbnailsDir);
 
   const toRelNoStat = (absPath) => {
@@ -905,6 +1110,7 @@ export function buildFlowProgressSnapshot(
     if (!raw) return null;
     const baseLower = path.basename(raw).toLowerCase();
     if (finalIdx.byLowerName.has(baseLower)) return finalIdx.byLowerName.get(baseLower);
+    if (outputIdx.byLowerName.has(baseLower)) return outputIdx.byLowerName.get(baseLower);
     if (thumbnailsIdx.byLowerName.has(baseLower)) return thumbnailsIdx.byLowerName.get(baseLower);
     if (ingredientsIdx.byLowerName.has(baseLower)) return ingredientsIdx.byLowerName.get(baseLower);
     if (qaIdx.byLowerName.has(baseLower)) return qaIdx.byLowerName.get(baseLower);
@@ -941,8 +1147,8 @@ export function buildFlowProgressSnapshot(
       }
     }
   }
-  // Auto-discover any thumbnail/poster images saved inside final/ or thumbnails/
-  for (const idxDir of [finalIdx, thumbnailsIdx]) {
+  // Auto-discover any thumbnail/poster images saved inside final/, output/, or thumbnails/
+  for (const idxDir of [finalIdx, outputIdx, thumbnailsIdx]) {
     for (const info of idxDir.entries) {
       if (!/\.(jpg|jpeg|png|webp)$/i.test(info.name)) continue;
       registerThumbnail(info, {});
@@ -1339,7 +1545,7 @@ export function buildFlowProgressSnapshot(
     return { posterRelPath: "", posterMtimeMs: null, posterDriveFileId: null };
   };
 
-  if (scope === "FLOW" && fs.existsSync(shortsDir)) {
+  if (fs.existsSync(shortsDir)) {
     try {
       const topEntries = fs.readdirSync(shortsDir, { withFileTypes: true });
       for (const ent of topEntries) {
@@ -1375,6 +1581,7 @@ export function buildFlowProgressSnapshot(
             relPath,
             shortSubDir: "shorts",
             aspectRatio: "9:16",
+            linkMode: "linked",
             status: "done",
             sizeBytes: stSize || null,
             mtimeMs: stMtime || null,
@@ -1430,6 +1637,7 @@ export function buildFlowProgressSnapshot(
             relPath,
             shortSubDir: `shorts/${ent.name}`,
             aspectRatio: "9:16",
+            linkMode: "linked",
             status: mp4Abs ? "done" : "script_ready",
             sizeBytes: mp4Abs ? stSize || null : null,
             mtimeMs: stMtime || null,
@@ -1447,12 +1655,76 @@ export function buildFlowProgressSnapshot(
       // ignore read errors
     }
   }
+
+  // Also cross-link any top-level Short project pointing to this Long Video via manifest.linked_long_project,
+  // AND collect all Standalone Short projects in the same studio scope!
+  const currentKindMeta = detectVideoKindAndLink(manifest, manifestDir, scope, totalPartsPlanned);
+  if (currentKindMeta.linkedLongSlug && !currentKindMeta.linkedLongTitle) {
+    const parentMatch = longBySlug.get(currentKindMeta.linkedLongSlug.toLowerCase());
+    if (parentMatch) currentKindMeta.linkedLongTitle = parentMatch.titleHi;
+  }
+
+  const standaloneShorts = [];
+  for (const opt of rawAvailableVideos) {
+    if (opt.videoKind !== "SHORT") continue;
+    const optStatus =
+      opt.finishedMp4RelPath || opt.overallPct >= 100
+        ? "done"
+        : opt.completedParts > 0 || /in_progress|running|active/i.test(opt.status || "")
+        ? "in_progress"
+        : "script_ready";
+    const asShortItem = {
+      id: opt.storySlug,
+      title: opt.titleHi || opt.storySlug,
+      fileName: opt.finishedMp4RelPath ? path.basename(opt.finishedMp4RelPath) : `${opt.storySlug}`,
+      relPath: opt.finishedMp4RelPath || opt.projectRelDir,
+      projectRelDir: opt.projectRelDir,
+      shortSubDir: opt.projectRelDir,
+      aspectRatio: "9:16",
+      linkMode: opt.linkMode || "standalone",
+      engine: opt.engine,
+      overallPct: opt.overallPct,
+      status: optStatus,
+      sizeBytes: opt.finishedMp4Size || null,
+      mtimeMs: opt.updatedAt ? new Date(opt.updatedAt).getTime() : null,
+      driveFileId: opt.finishedMp4DriveFileId || null,
+      driveFolderUrl: opt.driveFolderUrl || null,
+      posterRelPath: opt.posterRelPath || "",
+      posterMtimeMs: opt.posterMtimeMs || null,
+      posterDriveFileId: opt.posterDriveFileId || null,
+      linkedLongTitle: opt.linkedLongTitle || "",
+      linkedLongSlug: opt.linkedLongSlug || "",
+      linkedLongYoutubeId: "",
+      sourceWindow: "",
+      hookText: opt.hookText || "",
+    };
+
+    if (opt.linkMode === "linked") {
+      const matchesCurrentLong =
+        currentKindMeta.videoKind === "LONG" &&
+        (opt.linkedLongSlug.toLowerCase() === linkedLongSlug.toLowerCase() ||
+          opt.linkedLongSlug.toLowerCase() === projectRelDir.toLowerCase());
+      const key = (asShortItem.relPath || asShortItem.id).toLowerCase();
+      if (matchesCurrentLong && !seenShortKeys.has(key)) {
+        seenShortKeys.add(key);
+        linkedShorts.push({
+          ...asShortItem,
+          linkedLongTitle: opt.linkedLongTitle || linkedLongTitle,
+          linkedLongSlug: opt.linkedLongSlug || linkedLongSlug,
+          linkedLongYoutubeId,
+        });
+      }
+    } else {
+      standaloneShorts.push(asShortItem);
+    }
+  }
   linkedShorts.sort(
     (a, b) =>
       (a.status === "done" ? 0 : 1) - (b.status === "done" ? 0 : 1) ||
       (b.mtimeMs || 0) - (a.mtimeMs || 0) ||
       a.id.localeCompare(b.id)
   );
+  standaloneShorts.sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
 
   const persistedDriveSync = driveState?.videoFolderUrl
     ? {
@@ -1585,14 +1857,17 @@ export function buildFlowProgressSnapshot(
           ? "9:16 (1080x1920, 30fps)"
           : manifest.aspect_ratio === "16:9"
           ? "16:9 (1920x1080, 30fps)"
-          : scope === "MOTION"
-          ? "9:16 (1080x1920, 30fps)"
-          : "16:9 (1920x1080, 30fps)")
+          : currentKindMeta.defaultFormat)
     ),
+    videoKind: currentKindMeta.videoKind,
+    linkMode: currentKindMeta.linkMode,
+    linkedLongSlug: currentKindMeta.linkedLongSlug,
+    linkedLongTitle: currentKindMeta.linkedLongTitle,
+    engine: currentKindMeta.engine,
     model: String(
       manifest.model ||
         manifest.video_model ||
-        (scope === "MOTION" ? "REMOTION_MANIM" : "VEO_3_1_LITE")
+        (scope === "MOTION" ? currentKindMeta.engine || "REMOTION_MANIM" : "VEO_3_1_LITE")
     ),
     status: String(manifest.status || "in_progress"),
     flowProjectUrl: manifest.flow_project_url || null,
@@ -1616,6 +1891,8 @@ export function buildFlowProgressSnapshot(
     primaryThumbnail,
     linkedShorts,
     linkedShortsCount: linkedShorts.length,
+    standaloneShorts,
+    standaloneShortsCount: standaloneShorts.length,
     linkedShortsScriptRelPath,
     linkedLongYoutubeId,
     assetCount,
@@ -1688,7 +1965,7 @@ export function scanLinkedFlowProgress(
       const availSig = (snapshot.availableVideos || [])
         .map((v) => `${v.storySlug}:${v.updatedAt}:${v.completedParts}`)
         .join(",");
-      const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.spokenPartsCount || 0}|${snapshot.assetCount}|${snapshot.thumbnails?.length || 0}|${snapshot.primaryThumbnail?.mtimeMs || 0}|${snapshot.linkedShortsCount || 0}|${snapshot.linkedShorts?.[0]?.mtimeMs || 0}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}|${availSig}`;
+      const sig = `${snapshot.updatedAt}|${snapshot.completedParts}|${snapshot.activeParts}|${snapshot.spokenPartsCount || 0}|${snapshot.assetCount}|${snapshot.thumbnails?.length || 0}|${snapshot.primaryThumbnail?.mtimeMs || 0}|${snapshot.linkedShortsCount || 0}|${snapshot.linkedShorts?.[0]?.mtimeMs || 0}|${snapshot.standaloneShortsCount || 0}|${snapshot.videoKind || ""}|${snapshot.driveSyncedCount || 0}|${snapshot.status}|${busy}|${availSig}`;
       if (lastSignatureByConv.get(seenKey) === sig) continue;
       lastSignatureByConv.set(seenKey, sig);
     }

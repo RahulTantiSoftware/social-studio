@@ -1,9 +1,12 @@
-# Use this compose file when deploying on the SAME GCP VM as www.rivaanshprep.com.
+# Shared-VM compose (coexists with another site on the same server behind Host Nginx).
 # Exposes server on 127.0.0.1:8090 and web on 127.0.0.1:3010 (zero conflict with ports 80/443/3000/8080).
 services:
   server:
+    image: social-studio-server:latest
     build:
       context: ../server
+      dockerfile: Dockerfile
+    container_name: social-studio-server
     restart: unless-stopped
     env_file:
       - .env.prod
@@ -11,15 +14,30 @@ services:
       - "127.0.0.1:8090:8080"
     volumes:
       - h2_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 20s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
 
   web:
+    image: social-studio-web:latest
     build:
       context: ../web
+      dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: https://${APP_DOMAIN:-studio.rivaanshprep.com}
+        NEXT_PUBLIC_API_URL: ""
+    container_name: social-studio-web
     restart: unless-stopped
     ports:
       - "127.0.0.1:3010:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 20s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
 volumes:
   h2_data:

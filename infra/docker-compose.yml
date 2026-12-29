@@ -1,33 +1,56 @@
 services:
   caddy:
     image: caddy:2-alpine
+    container_name: social-studio-caddy
     restart: unless-stopped
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-studio.rivaanshprep.com}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - web
-      - server
+      server:
+        condition: service_healthy
+      web:
+        condition: service_healthy
 
   server:
+    image: social-studio-server:latest
     build:
       context: ../server
+      dockerfile: Dockerfile
+    container_name: social-studio-server
     restart: unless-stopped
     env_file:
       - .env.prod
     volumes:
       - h2_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 20s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
 
   web:
+    image: social-studio-web:latest
     build:
       context: ../web
+      dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: https://${APP_DOMAIN}
+        NEXT_PUBLIC_API_URL: ""
+    container_name: social-studio-web
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 20s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
 volumes:
   h2_data:

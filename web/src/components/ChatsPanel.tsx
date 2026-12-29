@@ -25,7 +25,9 @@ import { VidiqConfigModal } from "./VidiqConfigModal";
 import {
   FlowProgressPanel,
   buildLinkedShortsPrompt,
+  buildMotionRemotionLongPrompt,
   buildNanoBananaProThumbnailPrompt,
+  buildStandaloneShortPrompt,
 } from "./FlowProgressPanel";
 import { getShortModelLabel, VoiceConfigModal } from "./VoiceConfigModal";
 import {
@@ -61,6 +63,9 @@ import {
   Square,
   Undo2,
   ClipboardPaste,
+  Monitor,
+  Smartphone,
+  Unlink,
 } from "lucide-react";
 
 export interface StreamState {
@@ -80,19 +85,24 @@ interface PendingAttachment {
 
 const QUICK_PROMPTS = [
   {
-    label: "New 9:16 Reel",
-    icon: Film,
-    template: "Create a new 9:16 viral Short/Reel on this topic/script:\n\nTopic: ",
+    label: "16:9 Remotion Long",
+    icon: Monitor,
+    template: buildMotionRemotionLongPrompt({ scriptFirst: true }),
+  },
+  {
+    label: "Standalone 9:16 Short",
+    icon: Smartphone,
+    template: buildStandaloneShortPrompt({ studioMode: "MOTION", scriptFirst: false }),
+  },
+  {
+    label: "Linked 9:16 Shorts",
+    icon: Link2,
+    template: buildLinkedShortsPrompt({ studioMode: "MOTION", shortCount: 3, scriptFirst: true }),
   },
   {
     label: "Analyze URL (Free)",
     icon: Globe,
     template: "Analyze this Instagram Reel / YouTube Short URL (0-3s hook, pacing, visuals) and write a 100% original better Hindi/Hinglish script only (do not render video yet):\n",
-  },
-  {
-    label: "Write Script (Free)",
-    icon: FileText,
-    template: "Write a high-retention 60-second scene-by-scene Hindi/Hinglish script with 3 hooks only (do not render video yet) on the topic: ",
   },
   {
     label: "Edit Visuals (Free)",
@@ -103,47 +113,47 @@ const QUICK_PROMPTS = [
 
 const ANALYZER_QUICK_PROMPTS = [
   {
+    label: "16:9 Remotion Long Script",
+    icon: Monitor,
+    template: buildMotionRemotionLongPrompt({ scriptFirst: true }),
+  },
+  {
+    label: "Standalone Short Script",
+    icon: Smartphone,
+    template: buildStandaloneShortPrompt({ studioMode: "MOTION", scriptFirst: true }),
+  },
+  {
+    label: "Linked Shorts Scripts",
+    icon: Link2,
+    template: buildLinkedShortsPrompt({ studioMode: "MOTION", shortCount: 3, scriptFirst: true }),
+  },
+  {
     label: "Analyze Reel URL",
     icon: Globe,
     template: "Analyze this Instagram Reel / YouTube Short URL (hook, pacing, visual beats, retention) and write a 100% original better Hindi/Hinglish script for our channel:\n",
-  },
-  {
-    label: "Write 60s Script",
-    icon: FileText,
-    template: "Write a high-retention 60-second scene-by-scene Hindi/Hinglish script (with visual cues & SFX beats) on the topic: ",
-  },
-  {
-    label: "Upgrade Hook",
-    icon: Sparkles,
-    template: "Give me 5 scroll-stopping 3-second Hindi hooks for this topic/script:\n",
-  },
-  {
-    label: "Competitor Audit",
-    icon: Wand2,
-    template: "Compare this video URL with our channel style and suggest how to make our version 10x more viral:\n",
   },
 ];
 
 const FLOW_QUICK_PROMPTS = [
   {
-    label: "Thumbnail (Nano Banana Pro)",
-    icon: ImagePlus,
-    template: buildNanoBananaProThumbnailPrompt({ variantCount: 1, includeText: true }),
-  },
-  {
-    label: "2 A/B Thumbnails (Pro)",
-    icon: Sparkles,
-    template: buildNanoBananaProThumbnailPrompt({ variantCount: 2, includeText: true }),
+    label: "New 16:9 Story Script",
+    icon: Monitor,
+    template: "Write a high-retention 10–15 minute 16:9 viral documentary/story script (Instant 0:00 Hook + Scene 01..15 x 8s Parts, script only — 0 credits) on the topic: ",
   },
   {
     label: "Linked 9:16 Shorts (4 Clips)",
-    icon: Film,
-    template: buildLinkedShortsPrompt({ shortCount: 4, scriptFirst: true }),
+    icon: Link2,
+    template: buildLinkedShortsPrompt({ studioMode: "FLOW", shortCount: 4, scriptFirst: true }),
   },
   {
-    label: "New 16:9 Story Script",
-    icon: FileText,
-    template: "Write a high-retention 10–15 minute 16:9 viral documentary/story script (Instant 0:00 Hook + Scene 01..15 x 8s Parts, script only — 0 credits) on the topic: ",
+    label: "Standalone 9:16 Short",
+    icon: Unlink,
+    template: buildStandaloneShortPrompt({ studioMode: "FLOW", scriptFirst: true }),
+  },
+  {
+    label: "Thumbnail (Nano Banana Pro)",
+    icon: ImagePlus,
+    template: buildNanoBananaProThumbnailPrompt({ studioMode: "FLOW", variantCount: 1, includeText: true }),
   },
   {
     label: "Generate Stage 2 Sheets (Free)",
@@ -155,18 +165,18 @@ const FLOW_QUICK_PROMPTS = [
 const FLOW_ANALYZER_QUICK_PROMPTS = [
   {
     label: "New 16:9 Story Script",
-    icon: FileText,
+    icon: Monitor,
     template: "Write a 10–15 minute 16:9 viral documentary/story script (Instant 0:00 Hook + 3 Viral Angle Options + Scene 01..15 sequential 8s parts, Pure Devanagari Hindi, 0 credits) on the topic: ",
   },
   {
     label: "4 Linked 9:16 Shorts Scripts",
-    icon: Film,
-    template: buildLinkedShortsPrompt({ shortCount: 4, scriptFirst: true }),
+    icon: Link2,
+    template: buildLinkedShortsPrompt({ studioMode: "FLOW", shortCount: 4, scriptFirst: true }),
   },
   {
-    label: "Upgrade Viral Hook",
-    icon: Sparkles,
-    template: "Give me 3 scroll-stopping 16-second zero-narrator viral cold-open hooks (character voice + dramatic conflict) for our current story:\n",
+    label: "Standalone 9:16 Short Script",
+    icon: Unlink,
+    template: buildStandaloneShortPrompt({ studioMode: "FLOW", scriptFirst: true }),
   },
   {
     label: "Thumbnail Hooks & Titles",
@@ -1275,6 +1285,7 @@ export function ChatsPanel({
   const [toolsSheetOpen, setToolsSheetOpen] = useState(false);
   const [dragOverComposer, setDragOverComposer] = useState(false);
   const [thumbModalSignal, setThumbModalSignal] = useState(0);
+  const [shortsModalSignal, setShortsModalSignal] = useState(0);
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [activeVoiceCfg, setActiveVoiceCfg] = useState<ElevenLabsVoiceConfigDto | null>(null);
@@ -1817,14 +1828,19 @@ export function ChatsPanel({
           isAdmin && ownerUid && ownerUid !== user?.id
             ? conversationsApi.listForUserAdmin(ownerUid)
             : conversationsApi.list();
+        const pinnedRelAtStart = selectedProjectRelDirRef.current;
         const [list, latest, fpRes] = await Promise.all([
           listPromise,
           conversationsApi.messages(convId),
-          conversationsApi.flowProgress(convId).catch(() => null),
+          conversationsApi.flowProgress(convId, pinnedRelAtStart).catch(() => null),
         ]);
         if (activeConvIdRef.current !== convId) return;
         if (ownerUid && viewingUserIdRef.current && viewingUserIdRef.current !== ownerUid) return;
-        if (fpRes?.available && fpRes.progress) {
+        if (
+          fpRes?.available &&
+          fpRes.progress &&
+          selectedProjectRelDirRef.current === pinnedRelAtStart
+        ) {
           setFetchedFlowProgress(fpRes.progress);
         }
         setConversations(list);
@@ -1879,10 +1895,12 @@ export function ChatsPanel({
         return;
       }
       try {
-        const res = await conversationsApi.flowProgress(convId);
+        const pinnedRelAtStart = selectedProjectRelDirRef.current;
+        const res = await conversationsApi.flowProgress(convId, pinnedRelAtStart);
         if (
           !cancelled &&
           activeConvIdRef.current === convId &&
+          selectedProjectRelDirRef.current === pinnedRelAtStart &&
           res?.available &&
           res.progress
         ) {
@@ -2926,6 +2944,7 @@ export function ChatsPanel({
                 }
                 canSendNow={pcOnline && !sending}
                 openThumbModalSignal={thumbModalSignal}
+                openShortsModalSignal={shortsModalSignal}
                 defaultExpanded={true}
                 embeddedInModal={true}
                 onSendPrompt={(promptText) => {
@@ -3143,8 +3162,8 @@ export function ChatsPanel({
                   </h2>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-400">
                     {isFlowMode
-                      ? "Pick a goal below — AI scripts, creates FREE Nano Banana 3 previews for your review, then renders cinema 3D scenes."
-                      : "Pick a quick start below or type any topic. Scripts & visual re-edits are FREE (0 credits)."}
+                      ? "Pick a goal below — create 16:9 Cinema Long Videos, Linked 9:16 Shorts, or Standalone 9:16 Shorts."
+                      : "Create 16:9 Remotion Long Videos OR 9:16 Shorts (Linked to a Long Video or Standalone). Scripts & visual edits are FREE (0 cr)."}
                   </p>
                 </div>
               </div>
@@ -3178,28 +3197,27 @@ export function ChatsPanel({
                       {
                         title: "New 10–15 Min Cinema Script",
                         desc: "Full 3-zone Hindi story with 8s scenes & viral hooks",
-                        badge: "FREE • 0 cr",
-                        badgeTone: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
-                        icon: FileText,
+                        badge: "16:9 LONG",
+                        badgeTone: "bg-amber-400/15 text-amber-200 border-amber-300/35",
+                        icon: Monitor,
                         prompt:
                           "Write a high-retention 10–15 minute 16:9 viral story script (Instant 0:00 Hook + Scene 01..15 x 8s Parts, Pure Devanagari Hindi, script only — 0 credits) on the topic: ",
                       },
                       {
-                        title: "Generate FREE 3D Preview Sheets",
-                        desc: "Nano Banana 3 characters & scene frames before rendering",
-                        badge: "FREE • 0 cr",
+                        title: "Linked 9:16 Shorts Funnel",
+                        desc: "2–4 vertical Shorts linked back to your 16:9 Long Video",
+                        badge: "LINKED",
                         badgeTone: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
-                        icon: ImageIcon,
-                        prompt:
-                          "Generate Stage 1 (script.md, bible.json, production_manifest.json) and Stage 2 FREE Nano Banana 3 character sheets, environment plates, and scene start-frame images with qa/ contact sheets — then PAUSE at Stage 3 for my review.",
+                        icon: Link2,
+                        prompt: buildLinkedShortsPrompt({ studioMode: "FLOW", shortCount: 4, scriptFirst: true }),
                       },
                       {
-                        title: "Cut 4 Linked 9:16 Shorts",
-                        desc: "YPP-safe vertical Shorts linked back to your 16:9 video",
-                        badge: "Growth Funnel",
+                        title: "Standalone 9:16 Short",
+                        desc: "Independent vertical 9:16 Short (not linked to any Long Video)",
+                        badge: "STANDALONE",
                         badgeTone: "bg-violet-500/20 text-violet-200 border-violet-400/30",
-                        icon: Film,
-                        prompt: buildLinkedShortsPrompt({ shortCount: 4, scriptFirst: true }),
+                        icon: Unlink,
+                        prompt: buildStandaloneShortPrompt({ studioMode: "FLOW", scriptFirst: true }),
                       },
                       {
                         title: "4K YouTube Thumbnail (Pro)",
@@ -3208,6 +3226,7 @@ export function ChatsPanel({
                         badgeTone: "bg-amber-400/15 text-amber-200 border-amber-300/35",
                         icon: ImagePlus,
                         prompt: buildNanoBananaProThumbnailPrompt({
+                          studioMode: "FLOW",
                           variantCount: 1,
                           includeText: true,
                         }),
@@ -3215,40 +3234,37 @@ export function ChatsPanel({
                     ]
                   : [
                       {
-                        title: "Create Viral 9:16 3D Reel",
-                        desc: "Type 1 topic → Hindi voice + 3D motion + Drive upload",
-                        badge: "HD 9:16",
+                        title: "16:9 Remotion Long Video",
+                        desc: "8–15 min editorial Remotion 4 widescreen + 16:9 thumbnail",
+                        badge: "16:9 LONG",
                         badgeTone: "bg-amber-400/15 text-amber-200 border-amber-300/35",
-                        icon: Film,
-                        prompt:
-                          "Create a new 9:16 viral Short/Reel on this topic (high-energy Hindi voice + crisp 3D/motion visuals):\n\nTopic: ",
+                        icon: Monitor,
+                        prompt: buildMotionRemotionLongPrompt({ scriptFirst: true }),
                       },
                       {
-                        title: "Write Viral Script First",
-                        desc: "Get 3 scroll-stopping hooks & script before rendering",
-                        badge: "FREE • 0 cr",
+                        title: "Standalone 9:16 Short",
+                        desc: "Independent viral Reel/Short (not linked to any Long Video)",
+                        badge: "STANDALONE",
+                        badgeTone: "bg-violet-500/20 text-violet-200 border-violet-400/30",
+                        icon: Smartphone,
+                        prompt: buildStandaloneShortPrompt({ studioMode: "MOTION", scriptFirst: false }),
+                      },
+                      {
+                        title: "Linked 9:16 Shorts Funnel",
+                        desc: "Tie 2–4 Remotion Shorts to a parent 16:9 Long Video",
+                        badge: "LINKED",
                         badgeTone: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
-                        icon: FileText,
-                        prompt:
-                          "Write a high-retention 60-second scene-by-scene Hindi/Hinglish script with 3 viral hooks only (do not render video yet) on the topic: ",
+                        icon: Link2,
+                        prompt: buildLinkedShortsPrompt({ studioMode: "MOTION", shortCount: 3, scriptFirst: true }),
                       },
                       {
-                        title: "Beat a Viral Reel / Short URL",
-                        desc: "Paste any IG or YouTube link for a 100% original better script",
+                        title: "Beat a Viral URL / Script First",
+                        desc: "Paste any Reel/Short link or topic for a 0-credit viral script",
                         badge: "FREE • 0 cr",
                         badgeTone: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
                         icon: Globe,
                         prompt:
                           "Analyze this Instagram Reel / YouTube Short URL (0-3s hook, pacing, visuals) and write a 100% original better Hindi/Hinglish script only (do not render video yet):\n",
-                      },
-                      {
-                        title: "Edit Previous Video Visuals",
-                        desc: "Change colors, captions or layout reusing the same voice",
-                        badge: "FREE • 0 cr",
-                        badgeTone: "bg-violet-500/20 text-violet-200 border-violet-400/30",
-                        icon: Wand2,
-                        prompt:
-                          "Edit the visuals of my latest video reusing the exact same voiceover (0 ElevenLabs credits). Here are the visual changes I want: ",
                       },
                     ]
                 ).map((card) => {
@@ -3391,10 +3407,18 @@ export function ChatsPanel({
                                 type="button"
                                 disabled={!pcOnline || sending}
                                 onClick={() => {
+                                  const looksLong =
+                                    /16:9|1920\s*[x×]\s*1080|long\s+video|remotion.*long|8[–-]15\s*min|10[–-]15\s*min|scene\s*0?5/i.test(
+                                      m.content
+                                    ) && !/9:16|1080\s*[x×]\s*1920|\bshort\b/i.test(m.content);
                                   setPromptInput(
                                     isFlowMode
-                                      ? "Start Stage 1 & Stage 2 ONLY in 16:9 widescreen (fresh Nano Banana 3 Story Image Sheets first — pause at Stage 3 for my approval before any paid video credits) using the approved script above!"
-                                      : "Create and render the final 9:16 HD video using the approved script above!"
+                                      ? looksLong
+                                        ? "Start Stage 1 & Stage 2 ONLY in 16:9 widescreen (fresh Nano Banana 3 Story Image Sheets first — pause at Stage 3 for my approval before any paid video credits) using the approved script above!"
+                                        : "Start Stage 1 & Stage 2 ONLY in the exact aspect ratio & link mode (Linked vs Standalone) specified in the approved script above (fresh Nano Banana 3 sheets first — pause at Stage 3 for my review before paid video credits)!"
+                                      : looksLong
+                                      ? "Create and render the final 16:9 Remotion 4 Long Video (1920x1080, video_kind: LONG, studio-edit V6 GPU 0) using the approved script above!"
+                                      : "Create and render the final 9:16 HD Remotion/Motion video (honoring the exact Linked vs Standalone folder rule above) using the approved script above!"
                                   );
                                   setTimeout(() => textareaRef.current?.focus(), 60);
                                 }}
@@ -3804,13 +3828,19 @@ export function ChatsPanel({
                     <button
                       type="button"
                       disabled={!pcOnline}
-                      onClick={() =>
+                      onClick={() => {
+                        const looksLong =
+                          /16:9|1920\s*[x×]\s*1080|long\s+video|remotion.*long|8[–-]15\s*min|10[–-]15\s*min|scene\s*0?5/i.test(
+                            txt
+                          ) && !/9:16|1080\s*[x×]\s*1920|\bshort\b/i.test(txt);
                         void submitPrompt(
                           isFlowMode
-                            ? "Script approved! Generate Stage 1 files + Stage 2 FREE Nano Banana 3 character & scene preview sheets and pause for my review before paid video credits."
-                            : "Script approved! Please render the full 9:16 HD video now with Hindi voiceover and crisp motion graphics."
-                        )
-                      }
+                            ? "Script approved! Generate Stage 1 files + Stage 2 FREE Nano Banana 3 preview sheets in the exact format & link mode above and pause for my review before paid video credits."
+                            : looksLong
+                            ? "Script approved! Please render the full 16:9 Remotion 4 Long Video (1920x1080, video_kind: LONG, studio-edit V6 GPU 0) now with Hindi voiceover and crisp motion graphics."
+                            : "Script approved! Please render the full 9:16 HD Motion video now with Hindi voiceover and crisp motion graphics."
+                        );
+                      }}
                       className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/50 bg-gradient-to-r from-amber-400 to-amber-300 px-3 py-1 text-[10px] font-extrabold text-zinc-950 shadow-sm transition hover:brightness-110 disabled:opacity-40"
                     >
                       <Check className="h-3 w-3" />
@@ -4247,44 +4277,87 @@ export function ChatsPanel({
                   </span>
                 </button>
 
-                {isFlowMode && !isAnalyzeTab && (
-                  <button
-                    type="button"
-                    disabled={!pcOnline || sending}
-                    onClick={() => {
-                      setToolsSheetOpen(false);
-                      if (activeFlowProgress) {
-                        setTopPopupOpen(true);
-                        setTimeout(() => setThumbModalSignal((n) => n + 1), 60);
-                      } else {
-                        setPromptInput(
-                          buildNanoBananaProThumbnailPrompt({
-                            variantCount: 1,
-                            includeText: true,
-                          })
-                        );
-                        setHandoffNotice(
-                          "Loaded Nano Banana Pro YouTube Thumbnail prompt — review or tap Send!"
-                        );
-                        setTimeout(() => setHandoffNotice(null), 5000);
-                        setTimeout(() => textareaRef.current?.focus(), 60);
-                      }
-                    }}
-                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 text-left transition hover:border-amber-300/40 hover:bg-white/[0.06] disabled:opacity-40"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <ImagePlus className="h-4 w-4 shrink-0 text-amber-300" />
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-bold text-white">
-                          YouTube Thumbnail (Nano Banana Pro)
-                        </div>
-                        <div className="truncate text-[11px] text-zinc-400">
-                          Generate high-CTR 16:9 thumbnail preview
+                {!isAnalyzeTab && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!pcOnline || sending}
+                      onClick={() => {
+                        setToolsSheetOpen(false);
+                        if (activeFlowProgress) {
+                          setTopPopupOpen(true);
+                          setTimeout(() => setShortsModalSignal((n) => n + 1), 60);
+                        } else {
+                          setPromptInput(
+                            buildStandaloneShortPrompt({
+                              studioMode: isFlowMode ? "FLOW" : "MOTION",
+                              scriptFirst: true,
+                            })
+                          );
+                          setHandoffNotice(
+                            "Loaded 9:16 Short prompt (switch to Linked inside Full-Screen Studio -> Shorts anytime)!"
+                          );
+                          setTimeout(() => setHandoffNotice(null), 5000);
+                          setTimeout(() => textareaRef.current?.focus(), 60);
+                        }
+                      }}
+                      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 text-left transition hover:border-amber-300/40 hover:bg-white/[0.06] disabled:opacity-40"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <Smartphone className="h-4 w-4 shrink-0 text-emerald-300" />
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-white">
+                            9:16 Shorts Studio (Linked &amp; Standalone)
+                          </div>
+                          <div className="truncate text-[11px] text-zinc-400">
+                            Organize &amp; build Linked Funnel or Standalone Shorts
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <ArrowRight className="h-4 w-4 shrink-0 text-zinc-400" />
-                  </button>
+                      <ArrowRight className="h-4 w-4 shrink-0 text-zinc-400" />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!pcOnline || sending}
+                      onClick={() => {
+                        setToolsSheetOpen(false);
+                        if (activeFlowProgress) {
+                          setTopPopupOpen(true);
+                          setTimeout(() => setThumbModalSignal((n) => n + 1), 60);
+                        } else {
+                          setPromptInput(
+                            buildNanoBananaProThumbnailPrompt({
+                              studioMode: isFlowMode ? "FLOW" : "MOTION",
+                              variantCount: 1,
+                              includeText: true,
+                            })
+                          );
+                          setHandoffNotice(
+                            isFlowMode
+                              ? "Loaded Nano Banana Pro YouTube Thumbnail prompt — review or tap Send!"
+                              : "Loaded 16:9 Remotion YouTube Thumbnail prompt — review or tap Send!"
+                          );
+                          setTimeout(() => setHandoffNotice(null), 5000);
+                          setTimeout(() => textareaRef.current?.focus(), 60);
+                        }
+                      }}
+                      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 text-left transition hover:border-amber-300/40 hover:bg-white/[0.06] disabled:opacity-40"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <ImagePlus className="h-4 w-4 shrink-0 text-amber-300" />
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-white">
+                            YouTube Thumbnail ({isFlowMode ? "Nano Banana Pro" : "16:9 Remotion / Pro"})
+                          </div>
+                          <div className="truncate text-[11px] text-zinc-400">
+                            Generate high-CTR 16:9 thumbnail preview
+                          </div>
+                        </div>
+                      </div>
+                      <ArrowRight className="h-4 w-4 shrink-0 text-zinc-400" />
+                    </button>
+                  </>
                 )}
 
                 <div className="grid grid-cols-2 gap-2 pt-1">

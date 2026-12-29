@@ -1,0 +1,77 @@
+# Native Linux NVIDIA GPU Server Worker Stack (Ubuntu/Debian + NVIDIA Container Toolkit)
+# Use this on dedicated Linux cloud GPU servers (RunPod, Vast, GCP L4/T4, Ubuntu RTX host)
+# instead of the WSL2 /dev/dxg compose file:
+#
+#   cd infra/worker
+#   cp .env.example .env && nano .env
+#   docker compose -f docker-compose.linux-gpu.yml up -d --build
+
+services:
+  studio-worker:
+    image: social-studio-worker:latest
+    build:
+      context: ../..
+      dockerfile: infra/worker/Dockerfile
+    container_name: social-studio-worker
+    restart: unless-stopped
+    shm_size: "2gb"
+    env_file:
+      - path: ${WORKER_ENV_FILE:-.env}
+        required: false
+    environment:
+      - ALLOWED_WORKSPACE_ROOT=/workspace
+      - AGY_CLI_BRAIN_DIR=/home/studio/.gemini/antigravity-cli/brain
+      - SOCIAL_STUDIO_REMOTION_ROOT=/opt/remotion-studio
+      - MAX_CONCURRENT_TURNS=${MAX_CONCURRENT_TURNS:-4}
+      - FLOW_BROWSER_CDP_URL=${FLOW_BROWSER_CDP_URL:-http://flow-browser:9222}
+      - FLOW_STAGING_DIR=/flow-staging
+      - NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:-0}
+      - NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
+      - SOCIAL_STUDIO_GPU_ENCODER=h264_nvenc
+      - SOCIAL_STUDIO_GPU_INDEX=0
+    volumes:
+      - ${HOST_WORKSPACES_DIR:-/srv/social-studio/workspaces}:/workspace
+      - ${HOST_AGY_CONFIG_DIR:-/srv/social-studio/gemini-state}:/home/studio/.gemini
+      - ${HOST_SESSIONS_FILE:-/srv/social-studio/.cli-sessions.json}:/app/pc-connector/.cli-sessions.json
+      - ${HOST_FLOW_STAGING_DIR:-/srv/social-studio/flow-staging}:/flow-staging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "${WORKER_CPUS:-6.0}"
+          memory: "${WORKER_MEMORY:-10G}"
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu, video]
+
+  flow-browser:
+    image: social-studio-flow-browser:latest
+    build:
+      context: ../..
+      dockerfile: infra/flow-browser/Dockerfile
+    container_name: social-studio-flow-browser
+    restart: unless-stopped
+    shm_size: "2gb"
+    environment:
+      - FLOW_START_MODE=${FLOW_START_MODE:-login}
+      - FLOW_HOME_URL=https://labs.google/fx/tools/flow
+      - SCREEN_WIDTH=1440
+      - SCREEN_HEIGHT=900
+    ports:
+      # Localhost-only noVNC web view for one-time Google sign-in (SSH tunnel: ssh -L 6080:127.0.0.1:6080 user@server)
+      - "127.0.0.1:6080:6080"
+    volumes:
+      - ${HOST_FLOW_PROFILE_DIR:-/srv/social-studio/flow-chrome-profile}:/data/chrome-profile
+      - ${HOST_FLOW_STAGING_DIR:-/srv/social-studio/flow-staging}:/flow-staging
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${FLOW_BROWSER_CPUS:-2.0}"
+          memory: "${FLOW_BROWSER_MEMORY:-4G}"

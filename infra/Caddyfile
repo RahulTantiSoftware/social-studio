@@ -1,6 +1,20 @@
 {$APP_DOMAIN:studio.rivaanshprep.com} {
+    encode zstd gzip
+
+    request_body {
+        max_size 500MB
+    }
+
     # SSE live stream — disable response buffering
     handle /api/events {
+        reverse_proxy server:8080 {
+            flush_interval -1
+        }
+    }
+
+    # Streaming video/media endpoints — zero buffering
+    @media_stream path_regexp ^/api/media/.+/stream$
+    handle @media_stream {
         reverse_proxy server:8080 {
             flush_interval -1
         }
@@ -11,12 +25,16 @@
         reverse_proxy server:8080
     }
 
-    # Outbound PC Connector WebSocket (WSS)
+    handle /oauth2/* {
+        reverse_proxy server:8080
+    }
+
+    # Outbound PC / Worker Connector WebSocket (WSS)
     handle /ws/* {
         reverse_proxy server:8080
     }
 
-    # Next.js Mobile PWA
+    # Next.js Static Mobile PWA (served by lightweight Nginx)
     handle {
         reverse_proxy web:3000
     }

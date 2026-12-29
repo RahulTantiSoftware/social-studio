@@ -1,6 +1,9 @@
 # Secrets & local configs
 dist/
+.env.prod
 infra/.env.prod
+infra/worker/.env
+backups/
 server/src/main/resources/application-local.yml
 web/.env.local
 pc-connector/.env
@@ -9,6 +12,7 @@ pc-connector/.env
 server/target/
 server/data/
 web/.next/
+web/out/
 web/node_modules/
 pc-connector/node_modules/
 .DS_Store

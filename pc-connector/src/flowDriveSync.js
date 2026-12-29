@@ -206,7 +206,7 @@ async function collectStoryAssets(storyDir) {
   }
 
   // Organized subdirectories
-  for (const dirName of ["ingredients", "qa", "subtitles", "thumbnails", "final", "shorts"]) {
+  for (const dirName of ["ingredients", "qa", "subtitles", "thumbnails", "final", "output", "shorts"]) {
     const subDir = path.join(storyDir, dirName);
     let entries;
     try {
