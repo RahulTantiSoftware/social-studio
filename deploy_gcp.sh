@@ -74,8 +74,9 @@ sudo systemctl enable "$SERVICE_NAME"
 sudo systemctl restart "$SERVICE_NAME"
 
 # 4. Configure Nginx site for studio.rivaanshprep.com (never touches rivaanshprep!)
+# Note: /etc/letsencrypt/live is root-only (0700), so ALWAYS check with `sudo test -f`!
 echo "🌐 [4/5] Configuring Nginx for $DOMAIN..."
-if [ -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]; then
+if sudo test -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem"; then
     echo "🔒 Existing SSL certificate found for $DOMAIN!"
     sudo tee "/etc/nginx/sites-available/$DOMAIN" > /dev/null << EOF
 server {
@@ -211,7 +212,7 @@ sudo nginx -t
 sudo systemctl reload nginx
 
 # 5. Issue SSL cert automatically on first deploy
-if [ ! -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]; then
+if ! sudo test -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem"; then
     echo "🔒 [5/5] Issuing Let's Encrypt HTTPS certificate for $DOMAIN..."
     sudo certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email --redirect || \
         echo "⚠️  Run manually: sudo certbot --nginx -d $DOMAIN"
