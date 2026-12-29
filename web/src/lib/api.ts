@@ -1653,3 +1653,62 @@ export const adminCreditsApi = {
       method: "POST",
     }),
 };
+
+export type CloudGpuProvider = "NONE" | "RUNPOD" | "VASTAI" | "WEBHOOK";
+
+export interface AdminCloudGpuStatusDto {
+  configured: boolean;
+  provider: CloudGpuProvider;
+  instanceId: string | null;
+  label: string;
+  apiKeySet: boolean;
+  apiKeyHint: string | null;
+  startWebhookUrl: string | null;
+  stopWebhookUrl: string | null;
+  hourlyRateInr: number;
+  autoStopMinutes: number;
+  desiredState: "ON" | "OFF";
+  status: "RUNNING" | "STARTING" | "STOPPING" | "STOPPED" | "ERROR" | "UNCONFIGURED";
+  startedAt: string | null;
+  currentSessionSeconds: number;
+  totalSecondsUsed: number;
+  estimatedSessionCostInr: number;
+  estimatedTotalCostInr: number;
+  autoStopInSeconds: number | null;
+  activeTurns: number;
+  workerOnline: boolean;
+  workerPcName: string | null;
+  lastActionMsg: string | null;
+  livePolled: boolean;
+}
+
+export interface UpdateAdminCloudGpuConfigPayload {
+  provider?: CloudGpuProvider;
+  instanceId?: string;
+  label?: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  startWebhookUrl?: string;
+  stopWebhookUrl?: string;
+  hourlyRateInr?: number;
+  autoStopMinutes?: number;
+}
+
+export const adminCloudGpuApi = {
+  status: (live = false) =>
+    apiFetch<AdminCloudGpuStatusDto>(`/api/admin/cloud-gpu/status?live=${live ? "true" : "false"}`),
+  updateConfig: (payload: UpdateAdminCloudGpuConfigPayload) =>
+    apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/config", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  setPower: (action: "ON" | "OFF", force = false) =>
+    apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/power", {
+      method: "POST",
+      body: JSON.stringify({ action, force }),
+    }),
+  resetUsage: () =>
+    apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/reset-usage", {
+      method: "POST",
+    }),
+};

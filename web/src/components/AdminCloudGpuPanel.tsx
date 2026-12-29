@@ -1,0 +1,573 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  adminCloudGpuApi,
+  AdminCloudGpuStatusDto,
+  CloudGpuProvider,
+} from "@/lib/api";
+import {
+  Cpu,
+  Power,
+  RefreshCw,
+  Settings2,
+  ShieldCheck,
+  Clock,
+  IndianRupee,
+  AlertTriangle,
+  Loader2,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+
+function fmtDuration(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return `${mins}m`;
+  return `${s}s`;
+}
+
+export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) {
+  const [data, setData] = useState<AdminCloudGpuStatusDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyPower, setBusyPower] = useState(false);
+  const [busyRefresh, setBusyRefresh] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
+  const [forceStopPrompt, setForceStopPrompt] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Form fields
+  const [provider, setProvider] = useState<CloudGpuProvider>("VASTAI");
+  const [label, setLabel] = useState("Cloud GPU Render Node");
+  const [instanceId, setInstanceId] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [startWebhookUrl, setStartWebhookUrl] = useState("");
+  const [stopWebhookUrl, setStopWebhookUrl] = useState("");
+  const [hourlyRateInr, setHourlyRateInr] = useState("12");
+  const [autoStopMinutes, setAutoStopMinutes] = useState("20");
+
+  function syncForm(d: AdminCloudGpuStatusDto) {
+    setProvider(d.provider === "NONE" ? "VASTAI" : d.provider);
+    setLabel(d.label || "Cloud GPU Render Node");
+    setInstanceId(d.instanceId || "");
+    setStartWebhookUrl(d.startWebhookUrl || "");
+    setStopWebhookUrl(d.stopWebhookUrl || "");
+    setHourlyRateInr(String(d.hourlyRateInr ?? 12));
+    setAutoStopMinutes(String(d.autoStopMinutes ?? 20));
+  }
+
+  async function loadStatus(live = false) {
+    if (live) setBusyRefresh(true);
+    try {
+      const res = await adminCloudGpuApi.status(live);
+      setData(res);
+      if (!configOpen) syncForm(res);
+      if (live) {
+        setNotice(res.lastActionMsg || "Synced live Cloud GPU status.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load Cloud GPU status");
+    } finally {
+      setLoading(false);
+      setBusyRefresh(false);
+    }
+  }
+
+  useEffect(() => {
+    loadStatus(false);
+    // Refresh uptime/auto-stop countdown every 20s while panel is open
+    const id = setInterval(() => {
+      adminCloudGpuApi
+        .status(false)
+        .then((res) => setData(res))
+        .catch(() => {});
+    }, 20000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey]);
+
+  async function handlePower(target: "ON" | "OFF", force = false) {
+    setBusyPower(true);
+    setError(null);
+    setNotice(null);
+    setForceStopPrompt(null);
+    try {
+      const res = await adminCloudGpuApi.setPower(target, force);
+      setData(res);
+      setNotice(
+        target === "ON"
+          ? `Cloud GPU turned ON (${res.label}). Worker will connect within ~30–60s.`
+          : `Cloud GPU turned OFF — zero billing while stopped.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Power toggle failed";
+      if (target === "OFF" && !force && /active render|force stop/i.test(msg)) {
+        setForceStopPrompt(msg);
+      } else {
+        setError(msg);
+      }
+    } finally {
+      setBusyPower(false);
+    }
+  }
+
+  async function handleSaveConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminCloudGpuApi.updateConfig({
+        provider,
+        label: label.trim(),
+        instanceId: instanceId.trim(),
+        apiKey: apiKey.trim() || undefined,
+        startWebhookUrl: provider === "WEBHOOK" ? startWebhookUrl.trim() : undefined,
+        stopWebhookUrl: provider === "WEBHOOK" ? stopWebhookUrl.trim() : undefined,
+        hourlyRateInr: Number(hourlyRateInr) || 0,
+        autoStopMinutes: Number(autoStopMinutes) || 0,
+      });
+      setData(res);
+      setApiKey("");
+      setConfigOpen(false);
+      setNotice(`Saved ${res.provider} Cloud GPU settings (API key AES-256 encrypted).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save Cloud GPU settings");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleClearKey() {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await adminCloudGpuApi.updateConfig({ clearApiKey: true });
+      setData(res);
+      setApiKey("");
+      setNotice("Cleared stored Cloud GPU API key.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to clear API key");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleResetUsage() {
+    setError(null);
+    try {
+      const res = await adminCloudGpuApi.resetUsage();
+      setData(res);
+      setNotice("Reset Cloud GPU usage counter to ₹0.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reset usage");
+    }
+  }
+
+  if (loading && !data) {
+    return (
+      <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
+        <div className="flex items-center gap-2 text-xs text-zinc-400">
+          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+          Loading Cloud GPU Power Control...
+        </div>
+      </section>
+    );
+  }
+
+  const isOn = data?.desiredState === "ON" && Boolean(data?.configured);
+  const isConfigured = Boolean(data?.configured);
+  const statusBadge = !isConfigured
+    ? { label: "NOT SETUP", cls: "border-amber-500/30 bg-amber-500/10 text-amber-300" }
+    : isOn
+      ? { label: "GPU ON", cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" }
+      : { label: "GPU OFF", cls: "border-zinc-700 bg-zinc-800/80 text-zinc-300" };
+
+  return (
+    <section className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-4 space-y-3">
+      {/* Top Row: Title + Live Status + 1-Tap ON/OFF Switch (375px mobile safe) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+              isOn
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                : "border-zinc-700 bg-zinc-800 text-zinc-400"
+            }`}
+          >
+            <Cpu className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h3 className="truncate text-sm font-semibold text-white">
+                {data?.label || "Cloud GPU Power"}
+              </h3>
+              <span
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-wide ${statusBadge.cls}`}
+              >
+                {isOn && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />}
+                {statusBadge.label}
+              </span>
+            </div>
+            <p className="truncate text-[11px] text-zinc-400">
+              {isConfigured
+                ? `${data?.provider} • ${data?.instanceId || "Webhook"} • ₹${data?.hourlyRateInr ?? 12}/hr`
+                : "Turn Cloud GPU ON only when rendering — zero waste when idle"}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {isConfigured ? (
+            <button
+              type="button"
+              disabled={busyPower}
+              onClick={() => handlePower(isOn ? "OFF" : "ON", false)}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                isOn
+                  ? "bg-red-600 text-white hover:bg-red-500"
+                  : "bg-emerald-600 text-white hover:bg-emerald-500"
+              }`}
+            >
+              {busyPower ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Power className="h-3.5 w-3.5" />
+              )}
+              {isOn ? "Turn OFF" : "Turn ON"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfigOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              Connect GPU
+            </button>
+          )}
+
+          {isConfigured && (
+            <button
+              type="button"
+              disabled={busyRefresh}
+              onClick={() => loadStatus(true)}
+              title="Poll live provider status"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800/80 text-zinc-300 hover:border-zinc-600 hover:text-white disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${busyRefresh ? "animate-spin" : ""}`} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!configOpen && data) syncForm(data);
+              setConfigOpen((v) => !v);
+            }}
+            title="Cloud GPU settings"
+            className="inline-flex h-8 items-center gap-1 shrink-0 whitespace-nowrap rounded-xl border border-zinc-700 bg-zinc-800/80 px-2.5 text-[11px] font-medium text-zinc-300 hover:border-zinc-600 hover:text-white"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Setup</span>
+            {configOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Compact No-Waste Telemetry Strip */}
+      <div className="grid grid-cols-3 gap-2">
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 min-w-0">
+          <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-400">
+            <span className="inline-flex items-center gap-1 truncate">
+              <IndianRupee className="h-3 w-3 shrink-0 text-amber-400" />
+              Spend
+            </span>
+            {(data?.totalSecondsUsed ?? 0) > 0 && (
+              <button
+                type="button"
+                onClick={handleResetUsage}
+                title="Reset usage counter"
+                className="text-zinc-500 hover:text-zinc-300"
+              >
+                <RotateCcw className="h-2.5 w-2.5" />
+              </button>
+            )}
+          </div>
+          <div className="mt-1 truncate text-xs font-bold text-white">
+            ₹{(data?.estimatedSessionCostInr ?? 0).toFixed(2)}
+            <span className="ml-1 text-[10px] font-normal text-zinc-400">
+              ({fmtDuration(data?.currentSessionSeconds ?? 0)})
+            </span>
+          </div>
+          <div className="truncate text-[10px] text-zinc-500">
+            Total: ₹{(data?.estimatedTotalCostInr ?? 0).toFixed(2)} ({fmtDuration(data?.totalSecondsUsed ?? 0)})
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 min-w-0">
+          <div className="flex items-center gap-1 text-[10px] text-zinc-400 truncate">
+            <Clock className="h-3 w-3 shrink-0 text-indigo-400" />
+            Auto-Stop
+          </div>
+          <div className="mt-1 truncate text-xs font-bold text-white">
+            {!data?.autoStopMinutes
+              ? "Manual Only"
+              : !isOn
+                ? `${data.autoStopMinutes}m idle`
+                : (data.activeTurns ?? 0) > 0
+                  ? "Paused (Busy)"
+                  : data.autoStopInSeconds != null
+                    ? `Off in ${fmtDuration(data.autoStopInSeconds)}`
+                    : `${data.autoStopMinutes}m idle`}
+          </div>
+          <div className="truncate text-[10px] text-zinc-500">
+            {(data?.activeTurns ?? 0) > 0
+              ? `${data?.activeTurns} active render(s)`
+              : "Protects zero waste"}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 min-w-0">
+          <div className="flex items-center gap-1 text-[10px] text-zinc-400 truncate">
+            {data?.workerOnline ? (
+              <Wifi className="h-3 w-3 shrink-0 text-emerald-400" />
+            ) : (
+              <WifiOff className="h-3 w-3 shrink-0 text-zinc-500" />
+            )}
+            Worker Link
+          </div>
+          <div
+            className={`mt-1 truncate text-xs font-bold ${
+              data?.workerOnline ? "text-emerald-300" : "text-zinc-400"
+            }`}
+          >
+            {data?.workerOnline ? "ONLINE" : "OFFLINE"}
+          </div>
+          <div className="truncate text-[10px] text-zinc-500">
+            {data?.workerPcName || "No node connected"}
+          </div>
+        </div>
+      </div>
+
+      {/* Active Render Safety Prompt (prevents accidental mid-render shutdown) */}
+      {forceStopPrompt && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>{forceStopPrompt}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setForceStopPrompt(null)}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busyPower}
+              onClick={() => handlePower("OFF", true)}
+              className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500"
+            >
+              Force Stop
+            </button>
+          </div>
+        </div>
+      )}
+
+      {notice && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+          {notice}
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          {error}
+        </div>
+      )}
+
+      {data?.lastActionMsg && !notice && !error && (
+        <div className="truncate text-[11px] text-zinc-500">
+          Last: {data.lastActionMsg}
+        </div>
+      )}
+
+      {/* Collapsible Provider Setup Form */}
+      {configOpen && (
+        <form
+          onSubmit={handleSaveConfig}
+          className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              Cloud GPU Provider &amp; No-Waste Auto-Stop Settings
+            </div>
+            {data?.apiKeySet && (
+              <button
+                type="button"
+                onClick={handleClearKey}
+                className="text-[11px] text-red-400 hover:text-red-300"
+              >
+                Clear Key ({data.apiKeyHint})
+              </button>
+            )}
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <label className="space-y-1 text-[11px] text-zinc-400">
+              <span>Cloud Provider</span>
+              <select
+                value={provider}
+                onChange={(e) => setProvider(e.target.value as CloudGpuProvider)}
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="VASTAI">Vast.ai (Lowest Cost • ~₹10–14/hr)</option>
+                <option value="RUNPOD">RunPod (Instant Pod Resume/Stop)</option>
+                <option value="WEBHOOK">Custom HTTPS Webhook (GCP / Kaggle / n8n)</option>
+                <option value="NONE">Disabled (Local PC Only)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1 text-[11px] text-zinc-400">
+              <span>Display Name</span>
+              <input
+                type="text"
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="e.g. Vast.ai RTX 4060"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+              />
+            </label>
+          </div>
+
+          {provider !== "NONE" && (
+            <>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <label className="space-y-1 text-[11px] text-zinc-400">
+                  <span>
+                    {provider === "RUNPOD"
+                      ? "RunPod Pod ID"
+                      : provider === "VASTAI"
+                        ? "Vast.ai Instance ID"
+                        : "Instance / Job ID (optional)"}
+                  </span>
+                  <input
+                    type="text"
+                    value={instanceId}
+                    onChange={(e) => setInstanceId(e.target.value)}
+                    placeholder={provider === "VASTAI" ? "e.g. 14829310" : "e.g. x7k9m2p4q8"}
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+
+                <label className="space-y-1 text-[11px] text-zinc-400">
+                  <span>
+                    {provider === "WEBHOOK"
+                      ? "Bearer Token (optional, AES-256 encrypted)"
+                      : "Provider API Key (AES-256 encrypted)"}
+                  </span>
+                  <input
+                    type="password"
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                    placeholder={
+                      data?.apiKeySet
+                        ? `Saved (${data.apiKeyHint}) — paste to replace`
+                        : "Paste API key..."
+                    }
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              {provider === "WEBHOOK" && (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Start Webhook URL (https://)</span>
+                    <input
+                      type="url"
+                      value={startWebhookUrl}
+                      onChange={(e) => setStartWebhookUrl(e.target.value)}
+                      placeholder="https://.../gpu-start"
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Stop Webhook URL (https://)</span>
+                    <input
+                      type="url"
+                      value={stopWebhookUrl}
+                      onChange={(e) => setStopWebhookUrl(e.target.value)}
+                      placeholder="https://.../gpu-stop"
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </label>
+                </div>
+              )}
+
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <label className="space-y-1 text-[11px] text-zinc-400">
+                  <span>Auto-Stop When Idle (0 Active Turns)</span>
+                  <select
+                    value={autoStopMinutes}
+                    onChange={(e) => setAutoStopMinutes(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                  >
+                    <option value="10">10 minutes idle (Strictest Savings)</option>
+                    <option value="15">15 minutes idle</option>
+                    <option value="20">20 minutes idle (Recommended)</option>
+                    <option value="30">30 minutes idle</option>
+                    <option value="60">60 minutes idle</option>
+                    <option value="0">Disabled (Manual OFF only)</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1 text-[11px] text-zinc-400">
+                  <span>Estimated Rate (₹ / hour)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="5000"
+                    step="0.5"
+                    value={hourlyRateInr}
+                    onChange={(e) => setHourlyRateInr(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+            </>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setConfigOpen(false)}
+              className="rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs text-zinc-300 hover:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Save Cloud GPU Config
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

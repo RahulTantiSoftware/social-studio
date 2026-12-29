@@ -1,0 +1,558 @@
+package com.socialstudio.server.billing;
+
+import com.socialstudio.server.connector.ConnectorHubService;
+import com.socialstudio.server.domain.StudioSettings;
+import com.socialstudio.server.repository.StudioSettingsRepository;
+import com.socialstudio.server.security.TokenCryptoService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Admin-only Cloud GPU Power Control & No-Waste Auto-Stop Service.
+ *
+ * Supports:
+ *  - RUNPOD  (GraphQL API: podResume / podStop / pod status)
+ *  - VASTAI  (REST API: PUT /api/v0/instances/{id}/ state=running|stopped)
+ *  - WEBHOOK (Any custom HTTPS start/stop webhook — e.g. GCP VM / Kaggle / n8n / Cloudflare Worker)
+ *
+ * Security invariants:
+ *  - API keys encrypted at rest via AES-256-GCM (TokenCryptoService); UI receives ONLY masked hint.
+ *  - Custom webhooks enforce HTTPS + block private/loopback/link-local SSRF targets.
+ *  - Auto-stop idle watchdog checks ConnectorHubService.getActiveTurnCount() so active renders are NEVER killed.
+ */
+@Service
+public class CloudGpuService {
+
+    private static final Logger log = LoggerFactory.getLogger(CloudGpuService.class);
+    private static final Set<String> VALID_PROVIDERS = Set.of("NONE", "RUNPOD", "VASTAI", "WEBHOOK");
+    private static final Pattern SAFE_INSTANCE_ID = Pattern.compile("^[A-Za-z0-9._-]{1,120}$");
+
+    public record UpdateCloudGpuConfigRequest(
+            String provider,
+            String instanceId,
+            String label,
+            String apiKey,
+            Boolean clearApiKey,
+            String startWebhookUrl,
+            String stopWebhookUrl,
+            Double hourlyRateInr,
+            Integer autoStopMinutes
+    ) {}
+
+    private final StudioSettingsRepository settingsRepository;
+    private final TokenCryptoService tokenCryptoService;
+    private final ConnectorHubService connectorHubService;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
+
+    public CloudGpuService(
+            StudioSettingsRepository settingsRepository,
+            TokenCryptoService tokenCryptoService,
+            ConnectorHubService connectorHubService,
+            ObjectMapper objectMapper
+    ) {
+        this.settingsRepository = settingsRepository;
+        this.tokenCryptoService = tokenCryptoService;
+        this.connectorHubService = connectorHubService;
+        this.objectMapper = objectMapper;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    @Transactional
+    public StudioSettings getOrCreateSettings() {
+        return settingsRepository.findById(StudioSettings.SINGLETON_ID)
+                .orElseGet(() -> {
+                    StudioSettings s = new StudioSettings();
+                    s.setId(StudioSettings.SINGLETON_ID);
+                    s.setUpdatedAt(Instant.now());
+                    return settingsRepository.save(s);
+                });
+    }
+
+    public static String maskApiKey(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String clean = raw.trim();
+        if (clean.length() <= 8) return "••••" + clean.substring(Math.max(0, clean.length() - 2));
+        return clean.substring(0, 4) + "••••" + clean.substring(clean.length() - 4);
+    }
+
+    public static String validateHttpsWebhookUrl(String rawUrl, String fieldLabel) {
+        if (rawUrl == null || rawUrl.isBlank()) return null;
+        String trimmed = rawUrl.trim();
+        URI uri;
+        try {
+            uri = URI.create(trimmed);
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldLabel + " is not a valid URL");
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldLabel + " must use https://");
+        }
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldLabel + " must include a valid host");
+        }
+        String lowerHost = host.toLowerCase(Locale.ROOT);
+        if (lowerHost.equals("localhost") || lowerHost.endsWith(".local") || lowerHost.endsWith(".internal")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldLabel + " cannot target localhost or internal hosts");
+        }
+        try {
+            InetAddress[] addrs = InetAddress.getAllByName(host);
+            for (InetAddress addr : addrs) {
+                if (addr.isAnyLocalAddress()
+                        || addr.isLoopbackAddress()
+                        || addr.isLinkLocalAddress()
+                        || addr.isSiteLocalAddress()
+                        || addr.isMulticastAddress()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldLabel + " cannot target private or loopback IPs");
+                }
+            }
+        } catch (ResponseStatusException rse) {
+            throw rse;
+        } catch (Exception ignored) {
+            // Allow saving unresolvable hostnames in offline unit tests; runtime HTTP call will validate again
+        }
+        return trimmed;
+    }
+
+    @Transactional
+    public Map<String, Object> updateConfig(UpdateCloudGpuConfigRequest req) {
+        StudioSettings s = getOrCreateSettings();
+        if (req.provider() != null) {
+            String p = req.provider().trim().toUpperCase(Locale.ROOT);
+            if (!VALID_PROVIDERS.contains(p)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported Cloud GPU provider: " + p);
+            }
+            s.setCloudGpuProvider(p);
+        }
+        if (req.instanceId() != null) {
+            String iid = req.instanceId().trim();
+            if (!iid.isEmpty() && !SAFE_INSTANCE_ID.matcher(iid).matches()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Instance / Pod ID format");
+            }
+            s.setCloudGpuInstanceId(iid.isEmpty() ? null : iid);
+        }
+        if (req.label() != null) {
+            String lbl = req.label().trim();
+            s.setCloudGpuLabel(lbl.isEmpty() ? "Cloud GPU Render Node" : lbl.substring(0, Math.min(lbl.length(), 96)));
+        }
+        if (Boolean.TRUE.equals(req.clearApiKey())) {
+            s.setCloudGpuApiKeyEnc(null);
+            s.setCloudGpuApiKeyHint(null);
+        } else if (req.apiKey() != null && !req.apiKey().isBlank()) {
+            String cleanKey = req.apiKey().trim();
+            s.setCloudGpuApiKeyEnc(tokenCryptoService.encrypt(cleanKey));
+            s.setCloudGpuApiKeyHint(maskApiKey(cleanKey));
+        }
+        if (req.startWebhookUrl() != null) {
+            s.setCloudGpuStartWebhookUrl(validateHttpsWebhookUrl(req.startWebhookUrl(), "Start Webhook URL"));
+        }
+        if (req.stopWebhookUrl() != null) {
+            s.setCloudGpuStopWebhookUrl(validateHttpsWebhookUrl(req.stopWebhookUrl(), "Stop Webhook URL"));
+        }
+        if (req.hourlyRateInr() != null) {
+            if (req.hourlyRateInr() < 0.0 || req.hourlyRateInr() > 5000.0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hourly rate must be between ₹0 and ₹5,000");
+            }
+            s.setCloudGpuHourlyRateInr(req.hourlyRateInr());
+        }
+        if (req.autoStopMinutes() != null) {
+            if (req.autoStopMinutes() < 0 || req.autoStopMinutes() > 480) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Auto-stop timer must be 0 (off) to 480 minutes");
+            }
+            s.setCloudGpuAutoStopMinutes(req.autoStopMinutes());
+        }
+
+        if (!isConfigured(s)) {
+            s.setCloudGpuLastStatus("UNCONFIGURED");
+            s.setCloudGpuDesiredState("OFF");
+        } else if ("UNCONFIGURED".equalsIgnoreCase(s.getCloudGpuLastStatus())) {
+            s.setCloudGpuLastStatus("STOPPED");
+        }
+        s.setCloudGpuLastActionMsg("Configuration saved (" + s.getCloudGpuProvider() + ")");
+        s.setUpdatedAt(Instant.now());
+        settingsRepository.save(s);
+        return buildStatusPayload(s, false);
+    }
+
+    @Transactional
+    public Map<String, Object> getStatus(boolean pollLive) {
+        StudioSettings s = getOrCreateSettings();
+        if (pollLive && isConfigured(s)) {
+            pollRemoteProviderStatus(s);
+            s.setUpdatedAt(Instant.now());
+            settingsRepository.save(s);
+        }
+        return buildStatusPayload(s, pollLive);
+    }
+
+    @Transactional
+    public Map<String, Object> setPower(String actionRaw, boolean force) {
+        String action = actionRaw != null ? actionRaw.trim().toUpperCase(Locale.ROOT) : "";
+        if (!"ON".equals(action) && !"OFF".equals(action)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Action must be ON or OFF");
+        }
+        if ("ON".equals(action)) {
+            return startGpu("Started manually by Admin");
+        }
+        return stopGpu(force, "Stopped manually by Admin");
+    }
+
+    @Transactional
+    public Map<String, Object> resetUsageStats() {
+        StudioSettings s = getOrCreateSettings();
+        s.setCloudGpuTotalSecondsUsed(0L);
+        if ("ON".equalsIgnoreCase(s.getCloudGpuDesiredState()) && s.getCloudGpuStartedAt() != null) {
+            s.setCloudGpuStartedAt(Instant.now());
+        }
+        s.setCloudGpuLastActionMsg("Usage counter reset by Admin");
+        s.setUpdatedAt(Instant.now());
+        settingsRepository.save(s);
+        return buildStatusPayload(s, false);
+    }
+
+    @Transactional
+    public Map<String, Object> startGpu(String reason) {
+        StudioSettings s = getOrCreateSettings();
+        if (!isConfigured(s)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Configure Cloud GPU Provider (RunPod, Vast.ai, or HTTPS Webhook) + credentials first."
+            );
+        }
+        try {
+            String providerMsg = invokeProviderPower(s, true);
+            Instant now = Instant.now();
+            s.setCloudGpuDesiredState("ON");
+            s.setCloudGpuLastStatus("RUNNING");
+            if (s.getCloudGpuStartedAt() == null) {
+                s.setCloudGpuStartedAt(now);
+            }
+            s.setCloudGpuLastActivityAt(now);
+            s.setCloudGpuLastActionMsg(truncate(reason + " • " + providerMsg, 250));
+            s.setUpdatedAt(now);
+            settingsRepository.save(s);
+            log.info("[cloud-gpu] ON ({}) -> {}", s.getCloudGpuProvider(), providerMsg);
+            return buildStatusPayload(s, false);
+        } catch (ResponseStatusException rse) {
+            throw rse;
+        } catch (Exception e) {
+            s.setCloudGpuLastStatus("ERROR");
+            s.setCloudGpuLastActionMsg(truncate("Start failed: " + e.getMessage(), 250));
+            s.setUpdatedAt(Instant.now());
+            settingsRepository.save(s);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to start Cloud GPU: " + e.getMessage());
+        }
+    }
+
+    @Transactional
+    public Map<String, Object> stopGpu(boolean force, String reason) {
+        StudioSettings s = getOrCreateSettings();
+        if (!isConfigured(s)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cloud GPU is not configured.");
+        }
+        int activeTurns = connectorHubService.getActiveTurnCount();
+        if (activeTurns > 0 && !force) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    activeTurns + " active render/chat turn(s) running right now. Wait for finish or confirm Force Stop."
+            );
+        }
+        try {
+            String providerMsg = invokeProviderPower(s, false);
+            Instant now = Instant.now();
+            if (s.getCloudGpuStartedAt() != null) {
+                long elapsedSec = Math.max(0L, Duration.between(s.getCloudGpuStartedAt(), now).getSeconds());
+                s.setCloudGpuTotalSecondsUsed(s.getCloudGpuTotalSecondsUsed() + elapsedSec);
+            }
+            s.setCloudGpuDesiredState("OFF");
+            s.setCloudGpuLastStatus("STOPPED");
+            s.setCloudGpuStartedAt(null);
+            s.setCloudGpuLastActionMsg(truncate(reason + " • " + providerMsg, 250));
+            s.setUpdatedAt(now);
+            settingsRepository.save(s);
+            log.info("[cloud-gpu] OFF ({}) -> {}", s.getCloudGpuProvider(), providerMsg);
+            return buildStatusPayload(s, false);
+        } catch (ResponseStatusException rse) {
+            throw rse;
+        } catch (Exception e) {
+            s.setCloudGpuLastStatus("ERROR");
+            s.setCloudGpuLastActionMsg(truncate("Stop failed: " + e.getMessage(), 250));
+            s.setUpdatedAt(Instant.now());
+            settingsRepository.save(s);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to stop Cloud GPU: " + e.getMessage());
+        }
+    }
+
+    /**
+     * No-Waste Watchdog: runs every 60s.
+     *  - If any chat/video turn is active, refreshes lastActivityAt so active renders are NEVER interrupted.
+     *  - If idle for >= autoStopMinutes with 0 active turns, automatically powers OFF the Cloud GPU!
+     */
+    @Scheduled(fixedDelay = 60_000L, initialDelay = 45_000L)
+    public void enforceIdleAutoStop() {
+        try {
+            StudioSettings s = settingsRepository.findById(StudioSettings.SINGLETON_ID).orElse(null);
+            if (s == null || !isConfigured(s)) return;
+            if (!"ON".equalsIgnoreCase(s.getCloudGpuDesiredState())) return;
+
+            int autoMins = s.getCloudGpuAutoStopMinutes();
+            int activeTurns = connectorHubService.getActiveTurnCount();
+            Instant now = Instant.now();
+
+            if (activeTurns > 0) {
+                s.setCloudGpuLastActivityAt(now);
+                s.setUpdatedAt(now);
+                settingsRepository.save(s);
+                return;
+            }
+
+            if (autoMins <= 0) return;
+
+            Instant refTime = s.getCloudGpuLastActivityAt() != null
+                    ? s.getCloudGpuLastActivityAt()
+                    : (s.getCloudGpuStartedAt() != null ? s.getCloudGpuStartedAt() : now);
+            long idleMins = Duration.between(refTime, now).toMinutes();
+            if (idleMins >= autoMins) {
+                log.info("[cloud-gpu] Auto-stopping idle Cloud GPU after {}m (limit={}m, activeTurns=0)", idleMins, autoMins);
+                stopGpu(true, "Auto-stopped after " + idleMins + "m idle (0 active turns)");
+            }
+        } catch (Exception e) {
+            log.warn("[cloud-gpu] Auto-stop watchdog notice: {}", e.getMessage());
+        }
+    }
+
+    private boolean isConfigured(StudioSettings s) {
+        String p = s.getCloudGpuProvider();
+        if ("RUNPOD".equals(p) || "VASTAI".equals(p)) {
+            return s.getCloudGpuInstanceId() != null && !s.getCloudGpuInstanceId().isBlank()
+                    && s.getCloudGpuApiKeyEnc() != null && !s.getCloudGpuApiKeyEnc().isBlank();
+        }
+        if ("WEBHOOK".equals(p)) {
+            return s.getCloudGpuStartWebhookUrl() != null && !s.getCloudGpuStartWebhookUrl().isBlank()
+                    && s.getCloudGpuStopWebhookUrl() != null && !s.getCloudGpuStopWebhookUrl().isBlank();
+        }
+        return false;
+    }
+
+    private String decryptKeyOrNull(StudioSettings s) {
+        if (s.getCloudGpuApiKeyEnc() == null || s.getCloudGpuApiKeyEnc().isBlank()) return null;
+        return tokenCryptoService.decrypt(s.getCloudGpuApiKeyEnc());
+    }
+
+    private String invokeProviderPower(StudioSettings s, boolean turnOn) throws Exception {
+        String provider = s.getCloudGpuProvider();
+        String apiKey = decryptKeyOrNull(s);
+
+        if ("RUNPOD".equals(provider)) {
+            String podId = s.getCloudGpuInstanceId();
+            String query = turnOn
+                    ? "mutation($id: String!) { podResume(input: { podId: $id, gpuCount: 1 }) { id desiredStatus } }"
+                    : "mutation($id: String!) { podStop(input: { podId: $id }) { id desiredStatus } }";
+            String body = objectMapper.writeValueAsString(Map.of(
+                    "query", query,
+                    "variables", Map.of("id", podId)
+            ));
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.runpod.io/graphql"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + apiKey)
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() < 200 || res.statusCode() >= 300) {
+                throw new IllegalStateException("RunPod HTTP " + res.statusCode() + ": " + truncate(res.body(), 140));
+            }
+            JsonNode root = objectMapper.readTree(res.body());
+            if (root.has("errors") && root.path("errors").isArray() && !root.path("errors").isEmpty()) {
+                throw new IllegalStateException("RunPod API error: " + root.path("errors").get(0).path("message").asText("unknown"));
+            }
+            return "RunPod Pod " + podId + " -> " + (turnOn ? "RUNNING" : "STOPPED");
+        }
+
+        if ("VASTAI".equals(provider)) {
+            String instId = s.getCloudGpuInstanceId();
+            String body = objectMapper.writeValueAsString(Map.of("state", turnOn ? "running" : "stopped"));
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create("https://console.vast.ai/api/v0/instances/" + instId + "/"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .header("Authorization", "Bearer " + apiKey)
+                    .PUT(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() < 200 || res.statusCode() >= 300) {
+                throw new IllegalStateException("Vast.ai HTTP " + res.statusCode() + ": " + truncate(res.body(), 140));
+            }
+            return "Vast.ai Instance #" + instId + " -> " + (turnOn ? "running" : "stopped");
+        }
+
+        if ("WEBHOOK".equals(provider)) {
+            String url = turnOn ? s.getCloudGpuStartWebhookUrl() : s.getCloudGpuStopWebhookUrl();
+            validateHttpsWebhookUrl(url, turnOn ? "Start Webhook URL" : "Stop Webhook URL");
+            String body = objectMapper.writeValueAsString(Map.of(
+                    "action", turnOn ? "start" : "stop",
+                    "instanceId", s.getCloudGpuInstanceId() != null ? s.getCloudGpuInstanceId() : "",
+                    "label", s.getCloudGpuLabel(),
+                    "source", "social-studio-admin",
+                    "timestamp", Instant.now().toString()
+            ));
+            HttpRequest.Builder rb = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body));
+            if (apiKey != null && !apiKey.isBlank()) {
+                rb.header("Authorization", "Bearer " + apiKey);
+            }
+            HttpResponse<String> res = httpClient.send(rb.build(), HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() < 200 || res.statusCode() >= 300) {
+                throw new IllegalStateException("Webhook HTTP " + res.statusCode() + ": " + truncate(res.body(), 140));
+            }
+            return "Webhook " + (turnOn ? "START" : "STOP") + " acknowledged (HTTP " + res.statusCode() + ")";
+        }
+
+        throw new IllegalStateException("Provider is NONE");
+    }
+
+    private void pollRemoteProviderStatus(StudioSettings s) {
+        try {
+            String provider = s.getCloudGpuProvider();
+            String apiKey = decryptKeyOrNull(s);
+            if ("RUNPOD".equals(provider) && apiKey != null) {
+                String body = objectMapper.writeValueAsString(Map.of(
+                        "query", "query($id: String!) { pod(input: { podId: $id }) { id desiredStatus runtime { uptimeInSeconds } } }",
+                        "variables", Map.of("id", s.getCloudGpuInstanceId())
+                ));
+                HttpRequest req = HttpRequest.newBuilder()
+                        .uri(URI.create("https://api.runpod.io/graphql"))
+                        .timeout(Duration.ofSeconds(10))
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + apiKey)
+                        .POST(HttpRequest.BodyPublishers.ofString(body))
+                        .build();
+                HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                    JsonNode pod = objectMapper.readTree(res.body()).path("data").path("pod");
+                    String desired = pod.path("desiredStatus").asText("");
+                    if ("RUNNING".equalsIgnoreCase(desired)) {
+                        s.setCloudGpuLastStatus("RUNNING");
+                        s.setCloudGpuDesiredState("ON");
+                        if (s.getCloudGpuStartedAt() == null) s.setCloudGpuStartedAt(Instant.now());
+                    } else if (!desired.isBlank()) {
+                        s.setCloudGpuLastStatus("STOPPED");
+                        s.setCloudGpuDesiredState("OFF");
+                        s.setCloudGpuStartedAt(null);
+                    }
+                    s.setCloudGpuLastActionMsg("Live RunPod status: " + (desired.isBlank() ? "UNKNOWN" : desired));
+                }
+            } else if ("VASTAI".equals(provider) && apiKey != null) {
+                HttpRequest req = HttpRequest.newBuilder()
+                        .uri(URI.create("https://console.vast.ai/api/v0/instances/" + s.getCloudGpuInstanceId() + "/"))
+                        .timeout(Duration.ofSeconds(10))
+                        .header("Accept", "application/json")
+                        .header("Authorization", "Bearer " + apiKey)
+                        .GET()
+                        .build();
+                HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                    JsonNode inst = objectMapper.readTree(res.body()).path("instances");
+                    String actual = inst.path("actual_status").asText(inst.path("cur_state").asText(""));
+                    if ("running".equalsIgnoreCase(actual) || "loading".equalsIgnoreCase(actual)) {
+                        s.setCloudGpuLastStatus("running".equalsIgnoreCase(actual) ? "RUNNING" : "STARTING");
+                        s.setCloudGpuDesiredState("ON");
+                        if (s.getCloudGpuStartedAt() == null) s.setCloudGpuStartedAt(Instant.now());
+                    } else if (!actual.isBlank()) {
+                        s.setCloudGpuLastStatus("STOPPED");
+                        s.setCloudGpuDesiredState("OFF");
+                        s.setCloudGpuStartedAt(null);
+                    }
+                    s.setCloudGpuLastActionMsg("Live Vast.ai status: " + (actual.isBlank() ? "UNKNOWN" : actual));
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[cloud-gpu] Live status poll failed: {}", e.getMessage());
+            s.setCloudGpuLastActionMsg(truncate("Status check error: " + e.getMessage(), 250));
+        }
+    }
+
+    private Map<String, Object> buildStatusPayload(StudioSettings s, boolean livePolled) {
+        boolean configured = isConfigured(s);
+        boolean isOn = "ON".equalsIgnoreCase(s.getCloudGpuDesiredState()) && configured;
+        Instant now = Instant.now();
+        long currentSessionSec = (isOn && s.getCloudGpuStartedAt() != null)
+                ? Math.max(0L, Duration.between(s.getCloudGpuStartedAt(), now).getSeconds())
+                : 0L;
+        long totalSec = s.getCloudGpuTotalSecondsUsed() + currentSessionSec;
+        double rate = s.getCloudGpuHourlyRateInr();
+        double sessionCostInr = Math.round((currentSessionSec / 3600.0) * rate * 100.0) / 100.0;
+        double totalCostInr = Math.round((totalSec / 3600.0) * rate * 100.0) / 100.0;
+
+        int activeTurns = connectorHubService.getActiveTurnCount();
+        ConnectorHubService.ConnectorStatusDto conn = connectorHubService.getStatus();
+
+        Long autoStopInSeconds = null;
+        if (isOn && s.getCloudGpuAutoStopMinutes() > 0 && activeTurns == 0) {
+            Instant ref = s.getCloudGpuLastActivityAt() != null ? s.getCloudGpuLastActivityAt() : s.getCloudGpuStartedAt();
+            if (ref != null) {
+                long rem = (s.getCloudGpuAutoStopMinutes() * 60L) - Duration.between(ref, now).getSeconds();
+                autoStopInSeconds = Math.max(0L, rem);
+            }
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("configured", configured);
+        out.put("provider", s.getCloudGpuProvider());
+        out.put("instanceId", s.getCloudGpuInstanceId());
+        out.put("label", s.getCloudGpuLabel());
+        out.put("apiKeySet", s.getCloudGpuApiKeyEnc() != null && !s.getCloudGpuApiKeyEnc().isBlank());
+        out.put("apiKeyHint", s.getCloudGpuApiKeyHint());
+        out.put("startWebhookUrl", s.getCloudGpuStartWebhookUrl());
+        out.put("stopWebhookUrl", s.getCloudGpuStopWebhookUrl());
+        out.put("hourlyRateInr", rate);
+        out.put("autoStopMinutes", s.getCloudGpuAutoStopMinutes());
+        out.put("desiredState", configured ? s.getCloudGpuDesiredState() : "OFF");
+        out.put("status", configured ? s.getCloudGpuLastStatus() : "UNCONFIGURED");
+        out.put("startedAt", s.getCloudGpuStartedAt() != null ? s.getCloudGpuStartedAt().toString() : null);
+        out.put("currentSessionSeconds", currentSessionSec);
+        out.put("totalSecondsUsed", totalSec);
+        out.put("estimatedSessionCostInr", sessionCostInr);
+        out.put("estimatedTotalCostInr", totalCostInr);
+        out.put("autoStopInSeconds", autoStopInSeconds);
+        out.put("activeTurns", activeTurns);
+        out.put("workerOnline", conn.online());
+        out.put("workerPcName", conn.pcName());
+        out.put("lastActionMsg", s.getCloudGpuLastActionMsg());
+        out.put("livePolled", livePolled);
+        return out;
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null) return "";
+        return s.length() <= max ? s : s.substring(0, max - 3) + "...";
+    }
+}

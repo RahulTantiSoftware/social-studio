@@ -10,6 +10,7 @@ import {
   UserDto,
 } from "@/lib/api";
 import { AdminPricingPanel } from "./AdminPricingPanel";
+import { AdminCloudGpuPanel } from "./AdminCloudGpuPanel";
 import {
   UserPlus,
   Trash2,
@@ -625,6 +626,7 @@ export function TeamPanel({
 
   return (
     <div className="space-y-5">
+      <AdminCloudGpuPanel refreshKey={pricingRefresh + liveRefreshSignal} />
       <AdminPricingPanel refreshKey={pricingRefresh + liveRefreshSignal} />
 
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">

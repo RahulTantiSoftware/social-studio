@@ -1771,6 +1771,10 @@ public class ConnectorHubService {
         liveTurns.remove(agyConversationId);
     }
 
+    public int getActiveTurnCount() {
+        return liveTurns.size();
+    }
+
     public ConnectorStatusDto getStatus() {
         WebSocketSession session = activeSession.get();
         boolean online = session != null && session.isOpen();
