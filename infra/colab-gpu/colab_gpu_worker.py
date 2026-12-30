@@ -291,6 +291,29 @@ class ColabGpuQueueWorker:
             project_dir = bp_path.parent
 
         blender_bin = str(meta.get("blenderBin") or "/content/blender-4.5.10-linux-x64/blender")
+        if not Path(blender_bin).exists():
+            cached_tar = self.bundles_dir / "blender-4.5.10-linux-x64.tar.xz"
+            self._run_cmd(
+                [
+                    "bash",
+                    "-c",
+                    "apt-get -qq update && apt-get -qq install -y libegl1 libgl1 libxrender1 libxi6 libxkbcommon0 libsm6 fontconfig",
+                ],
+                cwd=job_work,
+                log_file=log_file,
+            )
+            if cached_tar.exists():
+                self._run_cmd(["tar", "-xf", str(cached_tar), "-C", "/content"], cwd=job_work, log_file=log_file)
+            else:
+                self._run_cmd(
+                    [
+                        "bash",
+                        "-c",
+                        "wget -qO /tmp/blender.tar.xz https://download.blender.org/release/Blender4.5/blender-4.5.10-linux-x64.tar.xz && tar -xf /tmp/blender.tar.xz -C /content && rm -f /tmp/blender.tar.xz",
+                    ],
+                    cwd=job_work,
+                    log_file=log_file,
+                )
         cmd = [
             sys.executable,
             str(engine_dir / "cli.py"),
@@ -322,6 +345,144 @@ class ColabGpuQueueWorker:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         resolved = [str(a).replace("{PROJECT}", str(project_dir)).replace("{OUTPUT}", str(out_path)) for a in ffmpeg_args]
         self._run_cmd(["ffmpeg", "-y", "-hide_banner", *resolved], cwd=project_dir, log_file=log_file)
+        return [out_path] if out_path.exists() else []
+
+    def _ensure_remotion_runner(self, log_file: Path) -> Path:
+        runner_dir = Path("/content/remotion-gpu-runner")
+        render_js = runner_dir / "render_bundle.mjs"
+        if render_js.exists() and (runner_dir / "node_modules" / "@remotion" / "renderer").exists():
+            return runner_dir
+        runner_dir.mkdir(parents=True, exist_ok=True)
+        # Ensure Node 20/22 exists on Colab (lazy one-time install per session ~25s)
+        node_ok = False
+        try:
+            ver = subprocess.check_output(["node", "-v"], text=True, timeout=5).strip()
+            major = int(ver.lstrip("v").split(".")[0])
+            node_ok = major >= 20
+        except Exception:
+            node_ok = False
+        if not node_ok:
+            self._run_cmd(
+                ["bash", "-c", "curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get -qq install -y nodejs"],
+                cwd=runner_dir,
+                log_file=log_file,
+            )
+        pkg_json = runner_dir / "package.json"
+        if not pkg_json.exists():
+            pkg_json.write_text(
+                json.dumps(
+                    {
+                        "name": "colab-remotion-gpu-runner",
+                        "private": True,
+                        "type": "module",
+                        "dependencies": {
+                            "@remotion/renderer": "^4.0.0",
+                        },
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        self._run_cmd(
+            ["npm", "install", "--no-audit", "--no-fund", "--silent"],
+            cwd=runner_dir,
+            log_file=log_file,
+        )
+        self._run_cmd(
+            ["npx", "remotion", "browser", "ensure"],
+            cwd=runner_dir,
+            log_file=log_file,
+        )
+        render_js.write_text(
+            """import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { renderMedia, selectComposition } from "@remotion/renderer";
+
+const specPath = process.argv[2];
+const spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
+const serveUrl = path.resolve(spec.bundleDir);
+const outMp4 = path.resolve(spec.outputPath);
+const compId = String(spec.compositionId || "MainVideo");
+const inputProps = spec.inputProps || {};
+const crf = Math.max(14, Math.min(28, Number(spec.crf || 19)));
+const cpuCount = os.cpus().length || 8;
+const concurrency = Math.max(2, Math.min(10, Number(spec.concurrency || Math.max(6, cpuCount - 2))));
+
+async function runWithGl(glMode) {
+  const chromiumOptions = { gl: glMode, disableWebSecurity: false };
+  const composition = await selectComposition({ serveUrl, id: compId, inputProps, chromiumOptions });
+  console.log(`[colab-remotion] ${composition.id}: ${composition.width}x${composition.height}@${composition.fps}fps (${composition.durationInFrames}f) | gl=${glMode} | workers=${concurrency}`);
+  let lastPct = -10;
+  const t0 = Date.now();
+  await renderMedia({
+    composition,
+    serveUrl,
+    codec: "h264",
+    pixelFormat: "yuv420p",
+    crf,
+    x264Preset: "fast",
+    imageFormat: "jpeg",
+    jpegQuality: 90,
+    concurrency,
+    outputLocation: outMp4,
+    inputProps,
+    chromiumOptions,
+    onProgress: ({ progress }) => {
+      const pct = Math.floor(progress * 100);
+      if (pct >= lastPct + 10) {
+        lastPct = pct;
+        console.log(`[colab-remotion] Progress: ${pct}% (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+      }
+    },
+  });
+  console.log(`[colab-remotion] DONE in ${((Date.now() - t0) / 1000).toFixed(1)}s -> ${outMp4}`);
+}
+
+try {
+  await runWithGl("angle-egl");
+} catch (err) {
+  console.warn(`[colab-remotion] angle-egl fallback to multi-core swangle (${err?.message || err})`);
+  await runWithGl("swangle");
+}
+""",
+            encoding="utf-8",
+        )
+        return runner_dir
+
+    def _execute_remotion_render(self, job_work: Path, meta: dict[str, Any], log_file: Path) -> list[Path]:
+        project_dir = job_work / "project"
+        bundle_dir = project_dir / "bundle"
+        if not bundle_dir.exists():
+            bundle_dir = project_dir
+        runner_dir = self._ensure_remotion_runner(log_file)
+        out_name = str(meta.get("outputFile") or "final_master.mp4")
+        out_path = job_work / out_name
+        spec_file = job_work / "render_spec.json"
+        spec_payload = {
+            "bundleDir": str(bundle_dir),
+            "outputPath": str(out_path),
+            "compositionId": meta.get("compositionId") or "MainVideo",
+            "inputProps": meta.get("inputProps") or {},
+            "crf": meta.get("crf") or 19,
+            "concurrency": meta.get("concurrency") or 8,
+        }
+        spec_file.write_text(json.dumps(spec_payload), encoding="utf-8")
+        self._run_cmd(["node", str(runner_dir / "render_bundle.mjs"), str(spec_file)], cwd=runner_dir, log_file=log_file)
+        return [out_path] if out_path.exists() else []
+
+    def _execute_hyperframes_render(self, job_work: Path, meta: dict[str, Any], log_file: Path) -> list[Path]:
+        project_dir = job_work / "project"
+        self._ensure_remotion_runner(log_file)
+        out_name = str(meta.get("outputFile") or "final_master.mp4")
+        out_path = project_dir / out_name
+        workers = str(meta.get("workers") or 8)
+        quality = str(meta.get("quality") or "high")
+        self._run_cmd(
+            ["npx", "--yes", "hyperframes@0.10.40", "render", "--workers", workers, "--quality", quality, "-o", str(out_path)],
+            cwd=project_dir,
+            log_file=log_file,
+        )
         return [out_path] if out_path.exists() else []
 
     def process_one_job(self, job_dir: Path, meta: dict[str, Any]) -> None:
@@ -377,6 +538,10 @@ class ColabGpuQueueWorker:
                 outputs = self._execute_studio_edit(job_work, meta, log_file)
             elif job_type == "STUDIO_3D":
                 outputs = self._execute_studio_3d(job_work, meta, log_file)
+            elif job_type == "REMOTION_RENDER":
+                outputs = self._execute_remotion_render(job_work, meta, log_file)
+            elif job_type == "HYPERFRAMES_RENDER":
+                outputs = self._execute_hyperframes_render(job_work, meta, log_file)
             elif job_type == "FFMPEG_NVENC":
                 outputs = self._execute_ffmpeg_nvenc(job_work, meta, log_file)
             else:

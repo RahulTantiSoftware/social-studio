@@ -41,7 +41,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "${WORKER_CPUS:-3.5}"
+          cpus: "${WORKER_CPUS:-4.0}"
           memory: "${WORKER_MEMORY:-11G}"
 
   flow-browser:

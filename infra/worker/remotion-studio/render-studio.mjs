@@ -68,8 +68,15 @@ async function main() {
   const outMp4 = args.out ? path.resolve(args.out) : null;
   const qaOut = args.qa ? path.resolve(args.qa) : null;
   const publicDir = args.public ? path.resolve(args.public) : undefined;
-  const concurrency = Math.max(1, Math.min(4, Number.parseInt(args.concurrency || "2", 10) || 2));
-  const crf = Math.max(14, Math.min(28, Number.parseInt(args.crf || "18", 10) || 18));
+  const cpuCount = Math.max(1, os.cpus()?.length || 2);
+  const concurrency = Math.max(
+    1,
+    Math.min(cpuCount, Number.parseInt(args.concurrency || String(Math.min(3, cpuCount)), 10) || 2)
+  );
+  const crf = Math.max(14, Math.min(28, Number.parseInt(args.crf || "20", 10) || 20));
+  const x264Preset = String(args.preset || process.env.REMOTION_X264_PRESET || "veryfast");
+  const jpegQuality = Math.max(70, Math.min(98, Number.parseInt(args.jpegQuality || "86", 10) || 86));
+  const allowColabOffload = !args["no-colab"] && process.env.REMOTION_DISABLE_COLAB_OFFLOAD !== "1";
 
   if (!entry || !fs.existsSync(entry)) {
     console.error("ERROR: --entry <path/to/Root.tsx> is required and must exist.");
@@ -196,34 +203,100 @@ async function main() {
     }
   }
 
-  // 2. Full video render (H.264 High yuv420p + AAC + faststart)
+  // 2. Full video render — Auto-offload to Google Colab Ultra NVIDIA L4 (10x faster!) if online, else fast Cloud CPU
   if (outMp4) {
     fs.mkdirSync(path.dirname(outMp4), { recursive: true });
     const started = Date.now();
-    let lastPct = -10;
-    await renderMedia({
-      composition,
-      serveUrl,
-      codec: "h264",
-      pixelFormat: "yuv420p",
-      crf,
-      imageFormat: "jpeg",
-      jpegQuality: 92,
-      concurrency,
-      outputLocation: outMp4,
-      inputProps,
-      chromiumOptions,
-      ...(browserExecutable ? { browserExecutable } : {}),
-      onProgress: ({ progress }) => {
-        const pct = Math.floor(progress * 100);
-        if (pct >= lastPct + 10) {
-          lastPct = pct;
-          console.log(`[remotion-studio] Render progress: ${pct}%`);
+    let renderedOnColab = false;
+
+    const colabBridge = "/workspace/studio-gpu-bridge/colab_gpu_client.py";
+    if (allowColabOffload && fs.existsSync(colabBridge)) {
+      try {
+        const statusRaw = execFileSync("python3", [colabBridge, "status"], {
+          encoding: "utf8",
+          timeout: 15_000,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        const st = JSON.parse(statusRaw);
+        if (st && st.online === true) {
+          console.log(
+            `[remotion-studio] Google Colab Ultra L4 is ONLINE (${st.gpuName}) — offloading full render for 6x-10x speed!`
+          );
+          const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), "remotion-colab-"));
+          try {
+            const propsTmp = path.join(stageDir, "props.json");
+            fs.writeFileSync(propsTmp, JSON.stringify(inputProps || {}), "utf8");
+            const subRaw = execFileSync(
+              "python3",
+              [
+                colabBridge,
+                "submit",
+                "--type",
+                "REMOTION_RENDER",
+                "--project",
+                serveUrl,
+                "--composition-id",
+                composition.id,
+                "--props-file",
+                propsTmp,
+                "--crf",
+                String(crf),
+                "--output-file",
+                path.basename(outMp4),
+                "--out-target",
+                outMp4,
+                "--no-fallback-cpu",
+              ],
+              {
+                encoding: "utf8",
+                timeout: 1800_000,
+                stdio: ["ignore", "pipe", "inherit"],
+              }
+            );
+            const subRes = JSON.parse(subRaw);
+            if (subRes && subRes.ok && fs.existsSync(outMp4) && fs.statSync(outMp4).size > 10_000) {
+              renderedOnColab = true;
+              const sec = ((Date.now() - started) / 1000).toFixed(1);
+              console.log(`[remotion-studio] Rendered via Colab Ultra L4 GPU in ${sec}s -> ${outMp4}`);
+            } else {
+              console.warn("[remotion-studio] Colab L4 offload returned non-ok; falling back to local CPU:", subRes?.error || "");
+            }
+          } finally {
+            fs.rmSync(stageDir, { recursive: true, force: true });
+          }
         }
-      },
-    });
-    const sec = ((Date.now() - started) / 1000).toFixed(1);
-    console.log(`[remotion-studio] Rendered ${outMp4} cleanly in ${sec}s!`);
+      } catch (err) {
+        console.warn(`[remotion-studio] Colab L4 check/offload skipped (${err?.message || err}); using local CPU.`);
+      }
+    }
+
+    if (!renderedOnColab) {
+      let lastPct = -10;
+      await renderMedia({
+        composition,
+        serveUrl,
+        codec: "h264",
+        pixelFormat: "yuv420p",
+        crf,
+        x264Preset,
+        imageFormat: "jpeg",
+        jpegQuality,
+        concurrency,
+        outputLocation: outMp4,
+        inputProps,
+        chromiumOptions,
+        ...(browserExecutable ? { browserExecutable } : {}),
+        onProgress: ({ progress }) => {
+          const pct = Math.floor(progress * 100);
+          if (pct >= lastPct + 10) {
+            lastPct = pct;
+            console.log(`[remotion-studio] Render progress: ${pct}%`);
+          }
+        },
+      });
+      const sec = ((Date.now() - started) / 1000).toFixed(1);
+      console.log(`[remotion-studio] Rendered ${outMp4} cleanly on CPU (${x264Preset}, crf=${crf}, w=${concurrency}) in ${sec}s!`);
+    }
   }
 }
 

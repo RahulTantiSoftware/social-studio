@@ -127,19 +127,23 @@ def submit_job(
     user: str = "studio",
     blueprint_path: str = "",
     mode: str = "qa",
+    composition_id: str = "MainVideo",
+    input_props: dict[str, Any] | None = None,
+    crf: int = 19,
     ffmpeg_args: list[str] | None = None,
     output_file: str = "final_master.mp4",
+    out_target_path: Path | None = None,
     wait: bool = True,
     timeout_sec: int = 1800,
     fallback_cpu: bool = True,
     queue_dir: Path = DEFAULT_QUEUE_DIR,
 ) -> dict[str, Any]:
     st = read_colab_status(queue_dir)
-    if not st["online"] and fallback_cpu and job_type.upper() == "STUDIO_EDIT":
+    if not st["online"] and fallback_cpu and job_type.upper() in ("STUDIO_EDIT", "REMOTION_RENDER", "HYPERFRAMES_RENDER"):
         return {
             "ok": True,
             "routed": "LOCAL_CPU_FALLBACK",
-            "reason": f"Colab Ultra L4 is currently {st['state']} — run studio-edit locally on Cloud VM CPU (libx264).",
+            "reason": f"Colab Ultra L4 is currently {st['state']} — run locally on Cloud VM CPU.",
             "colabStatus": st,
         }
 
@@ -158,10 +162,14 @@ def submit_job(
         "user": user,
         "blueprintPath": blueprint_path,
         "mode": mode,
+        "compositionId": composition_id,
+        "crf": crf,
         "outputFile": output_file,
         "fileCount": file_count,
         "createdAtEpoch": time.time(),
     }
+    if input_props is not None:
+        meta["inputProps"] = input_props
     if ffmpeg_args:
         meta["ffmpegArgs"] = ffmpeg_args
     (local_job_dir / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -204,7 +212,11 @@ def submit_job(
                 src = out_dir / name
                 if not src.exists():
                     continue
-                target = (dest_qa if name.lower().endswith((".jpg", ".png")) else dest_final) / name
+                if out_target_path is not None and name.lower().endswith(".mp4"):
+                    out_target_path.parent.mkdir(parents=True, exist_ok=True)
+                    target = out_target_path
+                else:
+                    target = (dest_qa if name.lower().endswith((".jpg", ".png")) else dest_final) / name
                 shutil.copy2(src, target)
                 copied.append(str(target))
             return {
@@ -236,12 +248,20 @@ def main() -> int:
     sub.add_parser("status", help="Check live Colab Ultra L4 heartbeat status")
 
     p_sub = sub.add_parser("submit", help="Submit a GPU job to Colab Ultra L4 queue")
-    p_sub.add_argument("--type", choices=["STUDIO_EDIT", "STUDIO_3D", "FFMPEG_NVENC"], default="STUDIO_EDIT")
-    p_sub.add_argument("--project", required=True, help="Project folder path")
+    p_sub.add_argument(
+        "--type",
+        choices=["STUDIO_EDIT", "STUDIO_3D", "REMOTION_RENDER", "HYPERFRAMES_RENDER", "FFMPEG_NVENC"],
+        default="STUDIO_EDIT",
+    )
+    p_sub.add_argument("--project", required=True, help="Project or bundle folder path")
     p_sub.add_argument("--blueprint", default="", help="Relative blueprint path inside project")
     p_sub.add_argument("--mode", default="qa", help="For STUDIO_3D: qa | render")
+    p_sub.add_argument("--composition-id", default="MainVideo", help="For REMOTION_RENDER")
+    p_sub.add_argument("--props-file", default="", help="JSON file of inputProps for REMOTION_RENDER")
+    p_sub.add_argument("--crf", type=int, default=19)
     p_sub.add_argument("--ffmpeg-args-json", default="", help="JSON list of ffmpeg args for FFMPEG_NVENC")
-    p_sub.add_argument("--output-file", default="final_master.mp4", help="Output filename for FFMPEG_NVENC")
+    p_sub.add_argument("--output-file", default="final_master.mp4", help="Output filename")
+    p_sub.add_argument("--out-target", default="", help="Exact local destination path for returned .mp4")
     p_sub.add_argument("--priority", choices=["HIGH", "NORMAL", "LOW"], default="NORMAL")
     p_sub.add_argument("--user", default="studio")
     p_sub.add_argument("--no-wait", action="store_true")
@@ -260,6 +280,7 @@ def main() -> int:
         return 0
     if args.cmd == "submit":
         ff_args = json.loads(args.ffmpeg_args_json) if args.ffmpeg_args_json else None
+        props_obj = json.loads(Path(args.props_file).read_text(encoding="utf-8")) if args.props_file else None
         res = submit_job(
             job_type=args.type,
             project_dir=Path(args.project).resolve(),
@@ -267,8 +288,12 @@ def main() -> int:
             user=args.user,
             blueprint_path=args.blueprint,
             mode=args.mode,
+            composition_id=args.composition_id,
+            input_props=props_obj,
+            crf=args.crf,
             ffmpeg_args=ff_args,
             output_file=args.output_file,
+            out_target_path=Path(args.out_target).resolve() if args.out_target else None,
             wait=not args.no_wait,
             timeout_sec=args.timeout,
             fallback_cpu=not args.no_fallback_cpu,
