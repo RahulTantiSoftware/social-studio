@@ -1,0 +1,67 @@
+# Native Linux Cloud VM (CPU-only — e.g. GCP e2-standard-4 4 vCPU / 16 GB RAM, Ubuntu 24.04 LTS)
+# Runs 24/7 with ZERO local laptop required! Heavy 3D GPU renders offload to Google Colab L4 GPU.
+services:
+  studio-worker:
+    image: social-studio-worker:latest
+    build:
+      context: ../..
+      dockerfile: infra/worker/Dockerfile
+    container_name: social-studio-worker
+    restart: unless-stopped
+    shm_size: "2gb"
+    env_file:
+      - path: ${WORKER_ENV_FILE:-.env}
+        required: false
+    environment:
+      - ALLOWED_WORKSPACE_ROOT=/workspace
+      - AGY_CLI_BRAIN_DIR=/home/studio/.gemini/antigravity-cli/brain
+      - SOCIAL_STUDIO_REMOTION_ROOT=/opt/remotion-studio
+      - MAX_CONCURRENT_TURNS=${MAX_CONCURRENT_TURNS:-3}
+      - FLOW_BROWSER_CDP_URL=${FLOW_BROWSER_CDP_URL:-http://flow-browser:9222}
+      - FLOW_STAGING_DIR=/flow-staging
+      - SOCIAL_STUDIO_GPU_ENCODER=libx264
+      - SOCIAL_STUDIO_GPU_INDEX=-1
+    volumes:
+      # Isolated studio workspaces folder
+      - ${HOST_WORKSPACES_DIR:-./workspaces}:/workspace
+      # Persistent CLI sessions & Antigravity CLI auth/brain state
+      - ${HOST_AGY_CONFIG_DIR:-./gemini-state}:/home/studio/.gemini
+      - ${HOST_SESSIONS_FILE:-./.cli-sessions.json}:/app/pc-connector/.cli-sessions.json
+      # Shared Flow upload/download staging folder
+      - ${HOST_FLOW_STAGING_DIR:-./flow-staging}:/flow-staging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "${WORKER_CPUS:-3.5}"
+          memory: "${WORKER_MEMORY:-11G}"
+
+  flow-browser:
+    image: social-studio-flow-browser:latest
+    build:
+      context: ../..
+      dockerfile: infra/flow-browser/Dockerfile
+    container_name: social-studio-flow-browser
+    restart: unless-stopped
+    shm_size: "2gb"
+    environment:
+      - FLOW_START_MODE=${FLOW_START_MODE:-login}
+      - FLOW_HOME_URL=https://labs.google/fx/tools/flow
+      - SCREEN_WIDTH=1440
+      - SCREEN_HEIGHT=900
+    ports:
+      # Localhost-only noVNC web view for one-time Google Flow sign-in over SSH tunnel
+      - "127.0.0.1:6080:6080"
+    volumes:
+      - ${HOST_FLOW_PROFILE_DIR:-./flow-chrome-profile}:/data/chrome-profile
+      - ${HOST_FLOW_STAGING_DIR:-./flow-staging}:/flow-staging
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${FLOW_BROWSER_CPUS:-2.0}"
+          memory: "${FLOW_BROWSER_MEMORY:-4G}"
