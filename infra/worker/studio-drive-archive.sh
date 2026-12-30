@@ -16,13 +16,21 @@
 # ==============================================================================
 set -euo pipefail
 
-WORKSPACES_ROOT="${STUDIO_WORKSPACES_ROOT:-/opt/social-studio-docker/workspaces}"
-RCLONE_BIN="${STUDIO_RCLONE_BIN:-/opt/social-studio-docker/workspaces/_shared_tools/rclone}"
-RCLONE_CONF="${STUDIO_RCLONE_CONF:-/opt/social-studio-docker/workspaces/studio-gpu-bridge/rclone.conf}"
+if [ -d "/workspace/_shared_tools" ] && [ ! -d "/opt/social-studio-docker/workspaces" ]; then
+  DEFAULT_WS_ROOT="/workspace"
+  DEFAULT_LOG="/workspace/_edit_queue/logs/studio-drive-archive.log"
+else
+  DEFAULT_WS_ROOT="/opt/social-studio-docker/workspaces"
+  DEFAULT_LOG="/var/log/studio-drive-archive.log"
+fi
+
+WORKSPACES_ROOT="${STUDIO_WORKSPACES_ROOT:-$DEFAULT_WS_ROOT}"
+RCLONE_BIN="${STUDIO_RCLONE_BIN:-${WORKSPACES_ROOT}/_shared_tools/rclone}"
+RCLONE_CONF="${STUDIO_RCLONE_CONF:-${WORKSPACES_ROOT}/studio-gpu-bridge/rclone.conf}"
 DRIVE_ARCHIVE_ROOT="${STUDIO_DRIVE_ARCHIVE_ROOT:-gdrive:Social_Studio_Archive}"
 PRUNE_AGE_DAYS="${STUDIO_PRUNE_AGE_DAYS:-3}"
 MIN_IDLE_HOURS="${STUDIO_MIN_IDLE_HOURS:-48}"
-LOG_FILE="${STUDIO_ARCHIVE_LOG:-/var/log/studio-drive-archive.log}"
+LOG_FILE="${STUDIO_ARCHIVE_LOG:-$DEFAULT_LOG}"
 
 if [ ! -x "$RCLONE_BIN" ]; then
   RCLONE_BIN="$(command -v rclone || true)"
@@ -109,7 +117,7 @@ archive_project_dir() {
   "slug": "${slug}",
   "remotePath": "${remote_dest}",
   "archivedAtIst": "$(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M:%S IST')",
-  "restoreCommand": "studio-drive-archive restore ${channel} ${studio_type} ${slug}"
+  "restoreCommand": "/workspace/_shared_tools/studio-drive-archive restore-dir /workspace/${channel}/${studio_type}/${slug}"
 }
 EOF
   chown 1001:1001 "${proj_dir}/.archived_to_drive.json" 2>/dev/null || true
@@ -203,9 +211,36 @@ restore_project() {
   local local_dest="${WORKSPACES_ROOT}/${channel}/${studio_type}/${slug}"
   mkdir -p "$local_dest"
   log_msg "[RESTORE] Downloading ${remote_src} -> ${local_dest}"
-  "$RCLONE_BIN" --config "$RCLONE_CONF" copy "$remote_src" "$local_dest" --transfers 4 --checkers 8 --progress
+  "$RCLONE_BIN" --config "$RCLONE_CONF" copy "$remote_src" "$local_dest" --transfers 4 --checkers 8 --stats 0 --quiet
   chown -R 1001:1001 "$local_dest" 2>/dev/null || true
   log_msg "[RESTORE_OK] Restored ${local_dest}"
+}
+
+restore_dir_from_receipt() {
+  require_rclone
+  local target_dir="${1:?Usage: studio-drive-archive restore-dir <project_dir>}"
+  local abs_dir
+  abs_dir="$(cd "$target_dir" 2>/dev/null && pwd || echo "$target_dir")"
+  local receipt="${abs_dir}/.archived_to_drive.json"
+  local remote_src=""
+  if [ -f "$receipt" ]; then
+    remote_src=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('remotePath',''))" "$receipt" 2>/dev/null || true)
+  fi
+  if [ -z "$remote_src" ]; then
+    # Fallback: infer <Channel>/<motion_studio|google_flow>/<slug> from path
+    local rel="${abs_dir#${WORKSPACES_ROOT}/}"
+    if [ "$rel" != "$abs_dir" ]; then
+      remote_src="${DRIVE_ARCHIVE_ROOT}/${rel}"
+    else
+      log_msg "ERROR: Cannot infer Drive archive path for ${target_dir} (missing .archived_to_drive.json)"
+      exit 1
+    fi
+  fi
+  mkdir -p "$abs_dir"
+  log_msg "[RESTORE_DIR] Pulling raw project from rivaanshprep Drive: ${remote_src} -> ${abs_dir}"
+  "$RCLONE_BIN" --config "$RCLONE_CONF" copy "$remote_src" "$abs_dir" --transfers 4 --checkers 8 --stats 0 --quiet
+  chown -R 1001:1001 "$abs_dir" 2>/dev/null || true
+  log_msg "[RESTORE_DIR_OK] Restored full raw data into ${abs_dir}"
 }
 
 cmd="${1:-backup-all}"
@@ -220,8 +255,12 @@ case "$cmd" in
     shift
     restore_project "$@"
     ;;
+  restore-dir)
+    shift
+    restore_dir_from_receipt "$@"
+    ;;
   *)
-    echo "Usage: $0 {backup-all|archive-and-prune|restore <Channel> <motion_studio|google_flow> <slug>}" >&2
+    echo "Usage: $0 {backup-all|archive-and-prune|restore <Channel> <motion_studio|google_flow> <slug>|restore-dir <project_dir>}" >&2
     exit 2
     ;;
 esac
