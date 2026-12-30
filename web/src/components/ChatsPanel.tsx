@@ -2669,6 +2669,18 @@ export function ChatsPanel({
         : {}
       : {};
 
+    const motionAnalyzeConv = conversations.find((c) => c.chatType === "ANALYZE") || null;
+    const isMotionRunning = Boolean(
+      (motionVideoConv && isConversationRunning(motionVideoConv)) ||
+        (motionPromptConv && isConversationRunning(motionPromptConv)) ||
+        (motionAnalyzeConv && isConversationRunning(motionAnalyzeConv))
+    );
+    const isFlowRunning = Boolean(
+      (flowVideoConv && isConversationRunning(flowVideoConv)) ||
+        (flowPromptConv && isConversationRunning(flowPromptConv)) ||
+        (flowAnalyzeConv && isConversationRunning(flowAnalyzeConv))
+    );
+
     const hasActiveProgress = Boolean(
       activeFlowProgress ||
         isStreamingHere ||
@@ -2677,37 +2689,108 @@ export function ChatsPanel({
 
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
-        {/* Minimal Floating Top-Right Studio Indicator Icon (Maximizes Full Chat Area -> Opens Popup) */}
-        <div className="pointer-events-none absolute right-2 top-1.5 z-20 flex items-center">
+        {/* Top-Right Stacked 2-Button Studio Switcher: Top = Motion Studio, Bottom = Google Flow */}
+        <div className="pointer-events-none absolute right-1.5 top-1.5 z-20 flex flex-col items-center gap-1.5">
+          {/* 1. TOP: Motion Studio Chat Button */}
           <button
             type="button"
-            onClick={() => setTopPopupOpen(true)}
-            title={`${
-              isFlowMode ? "Google Flow PRO 3D" : "Motion Studio"
-            } • ${activeChatModeLabel} — Click to open studio switcher & live progress`}
-            aria-label="Open Studio Switcher and Live Progress"
-            className={`pointer-events-auto relative flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-xl transition active:scale-95 ${
-              isFlowMode
-                ? "border-amber-300/50 bg-[#0D101D]/90 text-amber-200 hover:border-amber-300 hover:bg-[#14192C]"
-                : "border-violet-400/45 bg-[#0D101D]/90 text-violet-200 hover:border-violet-300 hover:bg-[#14192C]"
-            }`}
+            onClick={() => {
+              if (!isFlowMode) {
+                setTopPopupOpen(true);
+              } else {
+                const target = motionPromptConv || motionVideoConv;
+                if (target) openConversation(target, target.userId);
+              }
+            }}
+            title={
+              !isFlowMode
+                ? `Motion Studio (${activeChatModeLabel}) — Tap to view live progress`
+                : "Switch to Motion Studio Chat"
+            }
+            aria-label="Motion Studio Chat"
+            className="pointer-events-auto flex flex-col items-center gap-0.5"
           >
-            {isFlowMode ? (
-              <Crown className="h-4 w-4 text-amber-300" />
-            ) : (
-              <Film className="h-4 w-4 text-violet-300" />
-            )}
             <span
-              className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#070911] ${
-                isStreamingHere || (videoConv && isConversationRunning(videoConv))
-                  ? "animate-pulse bg-emerald-400"
-                  : hasActiveProgress
-                  ? "bg-cyan-400"
-                  : isFlowMode
-                  ? "bg-amber-400"
-                  : "bg-violet-400"
+              className={`relative flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-xl transition active:scale-95 ${
+                !isFlowMode
+                  ? "border-violet-400/80 bg-gradient-to-br from-violet-600 to-indigo-600 text-white shadow-violet-500/30"
+                  : "border-zinc-700/75 bg-[#0D101D]/85 text-violet-300 hover:border-violet-400/70 hover:bg-[#14192C]"
               }`}
-            />
+            >
+              <Film className="h-4 w-4" />
+              {(isMotionRunning || (!isFlowMode && hasActiveProgress)) && (
+                <span
+                  className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#070911] ${
+                    isMotionRunning ? "animate-pulse bg-emerald-400" : "bg-cyan-400"
+                  }`}
+                />
+              )}
+            </span>
+            <span
+              className={`rounded px-1 text-[8px] font-bold leading-tight ${
+                !isFlowMode
+                  ? "bg-violet-600/90 text-white"
+                  : "bg-black/60 text-violet-200"
+              }`}
+            >
+              Motion
+            </span>
+          </button>
+
+          {/* 2. BOTTOM: Google Flow Chat Button */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!hasFlowStudio) {
+                setFlowUpgradeModalOpen(true);
+                return;
+              }
+              if (isFlowMode) {
+                setTopPopupOpen(true);
+              } else {
+                const target = flowPromptConv || flowVideoConv;
+                if (target) openConversation(target, target.userId);
+              }
+            }}
+            title={
+              !hasFlowStudio
+                ? "Google Flow PRO — Tap to unlock"
+                : isFlowMode
+                ? `Google Flow PRO (${activeChatModeLabel}) — Tap to view live progress`
+                : "Switch to Google Flow Chat"
+            }
+            aria-label="Google Flow Chat"
+            className="pointer-events-auto flex flex-col items-center gap-0.5"
+          >
+            <span
+              className={`relative flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur-xl transition active:scale-95 ${
+                isFlowMode
+                  ? "border-amber-300/90 bg-gradient-to-br from-amber-400 to-amber-300 text-zinc-950 shadow-amber-500/30"
+                  : "border-zinc-700/75 bg-[#0D101D]/85 text-amber-300 hover:border-amber-300/70 hover:bg-[#14192C]"
+              }`}
+            >
+              {hasFlowStudio ? (
+                <Crown className="h-4 w-4" />
+              ) : (
+                <Lock className="h-3.5 w-3.5" />
+              )}
+              {(isFlowRunning || (isFlowMode && hasActiveProgress)) && (
+                <span
+                  className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#070911] ${
+                    isFlowRunning ? "animate-pulse bg-emerald-400" : "bg-cyan-400"
+                  }`}
+                />
+              )}
+            </span>
+            <span
+              className={`rounded px-1 text-[8px] font-bold leading-tight ${
+                isFlowMode
+                  ? "bg-amber-400 text-zinc-950"
+                  : "bg-black/60 text-amber-200"
+              }`}
+            >
+              Flow
+            </span>
           </button>
         </div>
 
