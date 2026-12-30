@@ -65,7 +65,8 @@ COPY pc-connector/tools/studio_srt_gen.py /usr/local/bin/studio-srt-gen
 COPY pc-connector/tools/studio_audio_fetch.py /usr/local/bin/studio-audio-fetch
 COPY pc-connector/tools/studio_multitrack_edit.py /usr/local/bin/studio-multitrack-edit
 RUN printf '#!/usr/bin/env bash\nexec env PYTHONPATH=/workspace/studio-edit-engine python3 -m studio_edit_engine.cli "$@"\n' > /usr/local/bin/studio-edit \
-    && chmod 0755 /usr/local/bin/studio-pause-cut /usr/local/bin/studio-qc-grid /usr/local/bin/studio-srt-gen /usr/local/bin/studio-audio-fetch /usr/local/bin/studio-multitrack-edit /usr/local/bin/studio-edit
+    && printf '#!/usr/bin/env bash\nexec python3 /workspace/studio-gpu-bridge/colab_gpu_client.py "$@"\n' > /usr/local/bin/studio-gpu \
+    && chmod 0755 /usr/local/bin/studio-pause-cut /usr/local/bin/studio-qc-grid /usr/local/bin/studio-srt-gen /usr/local/bin/studio-audio-fetch /usr/local/bin/studio-multitrack-edit /usr/local/bin/studio-edit /usr/local/bin/studio-gpu
 
 # Non-root user for strict OS-level sandbox isolation
 RUN useradd -m -s /bin/bash -u 1001 studio \

@@ -22,17 +22,45 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_QUEUE_DIR = Path(os.environ.get("COLAB_GPU_QUEUE_DIR", "/workspace/studio-gpu-bridge/queue"))
-DEFAULT_RCLONE_REMOTE = os.environ.get("COLAB_GPU_RCLONE_REMOTE", "").strip()  # e.g. "gdrive:StudioGPU_Queue"
+DEFAULT_RCLONE_CONF = Path(os.environ.get("COLAB_GPU_RCLONE_CONF", "/workspace/studio-gpu-bridge/rclone.conf"))
+DEFAULT_RCLONE_REMOTE = os.environ.get(
+    "COLAB_GPU_RCLONE_REMOTE",
+    "gdrive:StudioGPU_Queue" if DEFAULT_RCLONE_CONF.exists() else "",
+).strip()
 DEFAULT_SERVER_URL = os.environ.get("SOCIAL_STUDIO_SERVER_URL", "https://studio.rivaanshprep.com").rstrip("/")
-DEFAULT_HEARTBEAT_TTL_SEC = int(os.environ.get("COLAB_GPU_HEARTBEAT_TTL_SEC", "90"))
+DEFAULT_HEARTBEAT_TTL_SEC = int(os.environ.get("COLAB_GPU_HEARTBEAT_TTL_SEC", "120"))
+
+
+def _find_rclone_bin() -> str | None:
+    for candidate in (
+        os.environ.get("RCLONE_BIN", ""),
+        shutil.which("rclone") or "",
+        "/workspace/_shared_tools/rclone",
+        "/usr/local/bin/rclone",
+        "/usr/bin/rclone",
+    ):
+        if candidate and Path(candidate).exists():
+            return candidate
+    return None
+
+
+def _rclone_base_cmd() -> list[str] | None:
+    rclone_bin = _find_rclone_bin()
+    if not rclone_bin or not DEFAULT_RCLONE_REMOTE:
+        return None
+    cmd = [rclone_bin]
+    if DEFAULT_RCLONE_CONF.exists():
+        cmd.extend(["--config", str(DEFAULT_RCLONE_CONF)])
+    return cmd
 
 
 def _rclone_sync_down(subpath: str, local_dir: Path) -> bool:
-    if not DEFAULT_RCLONE_REMOTE or not shutil.which("rclone"):
+    base = _rclone_base_cmd()
+    if not base:
         return False
     local_dir.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(
-        ["rclone", "copy", f"{DEFAULT_RCLONE_REMOTE}/{subpath}", str(local_dir), "--quiet"],
+        [*base, "copy", f"{DEFAULT_RCLONE_REMOTE}/{subpath}", str(local_dir), "--quiet"],
         check=False,
         timeout=120,
     )
@@ -40,10 +68,11 @@ def _rclone_sync_down(subpath: str, local_dir: Path) -> bool:
 
 
 def _rclone_sync_up(local_dir: Path, subpath: str) -> bool:
-    if not DEFAULT_RCLONE_REMOTE or not shutil.which("rclone"):
+    base = _rclone_base_cmd()
+    if not base:
         return False
     proc = subprocess.run(
-        ["rclone", "copy", str(local_dir), f"{DEFAULT_RCLONE_REMOTE}/{subpath}", "--quiet"],
+        [*base, "copy", str(local_dir), f"{DEFAULT_RCLONE_REMOTE}/{subpath}", "--quiet"],
         check=False,
         timeout=300,
     )
@@ -98,6 +127,8 @@ def submit_job(
     user: str = "studio",
     blueprint_path: str = "",
     mode: str = "qa",
+    ffmpeg_args: list[str] | None = None,
+    output_file: str = "final_master.mp4",
     wait: bool = True,
     timeout_sec: int = 1800,
     fallback_cpu: bool = True,
@@ -127,15 +158,30 @@ def submit_job(
         "user": user,
         "blueprintPath": blueprint_path,
         "mode": mode,
+        "outputFile": output_file,
         "fileCount": file_count,
         "createdAtEpoch": time.time(),
     }
+    if ffmpeg_args:
+        meta["ffmpegArgs"] = ffmpeg_args
     (local_job_dir / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     uploading_flag.unlink(missing_ok=True)
     (local_job_dir / ".ready").write_text("ok\n", encoding="utf-8")
 
     if DEFAULT_RCLONE_REMOTE:
-        _rclone_sync_up(local_job_dir, f"inbox/{job_id}")
+        # Upload payload & job.json first, then .ready so Colab never sees a half-uploaded job
+        base = _rclone_base_cmd()
+        if base:
+            subprocess.run(
+                [*base, "copy", str(local_job_dir), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}", "--exclude", ".ready", "--quiet"],
+                check=False,
+                timeout=300,
+            )
+            subprocess.run(
+                [*base, "copyto", str(local_job_dir / ".ready"), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}/.ready", "--quiet"],
+                check=False,
+                timeout=60,
+            )
 
     if not wait:
         return {"ok": True, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "status": "QUEUED", "colabStatus": st}
@@ -194,6 +240,8 @@ def main() -> int:
     p_sub.add_argument("--project", required=True, help="Project folder path")
     p_sub.add_argument("--blueprint", default="", help="Relative blueprint path inside project")
     p_sub.add_argument("--mode", default="qa", help="For STUDIO_3D: qa | render")
+    p_sub.add_argument("--ffmpeg-args-json", default="", help="JSON list of ffmpeg args for FFMPEG_NVENC")
+    p_sub.add_argument("--output-file", default="final_master.mp4", help="Output filename for FFMPEG_NVENC")
     p_sub.add_argument("--priority", choices=["HIGH", "NORMAL", "LOW"], default="NORMAL")
     p_sub.add_argument("--user", default="studio")
     p_sub.add_argument("--no-wait", action="store_true")
@@ -211,6 +259,7 @@ def main() -> int:
         print(json.dumps(send_remote_stop("STOP_NOW" if args.now else "STOP_AFTER_CURRENT"), indent=2))
         return 0
     if args.cmd == "submit":
+        ff_args = json.loads(args.ffmpeg_args_json) if args.ffmpeg_args_json else None
         res = submit_job(
             job_type=args.type,
             project_dir=Path(args.project).resolve(),
@@ -218,6 +267,8 @@ def main() -> int:
             user=args.user,
             blueprint_path=args.blueprint,
             mode=args.mode,
+            ffmpeg_args=ff_args,
+            output_file=args.output_file,
             wait=not args.no_wait,
             timeout_sec=args.timeout,
             fallback_cpu=not args.no_fallback_cpu,
