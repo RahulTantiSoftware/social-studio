@@ -7,6 +7,7 @@ services:
       context: ../..
       dockerfile: infra/worker/Dockerfile
     container_name: social-studio-worker
+    init: true
     restart: unless-stopped
     shm_size: "2gb"
     env_file:

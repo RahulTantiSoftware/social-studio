@@ -1107,6 +1107,7 @@ function connect() {
               finalText,
               creditBlockedZeroSpend: Boolean(meta?.creditBlockedZeroSpend),
             });
+            // Wait 6s (> FILE_SETTLE_MS=5s) so newly exported final/*.mp4 files are settled and upload immediately!
             setTimeout(() => {
               syncAllLinkedTranscripts();
               try {
@@ -1134,7 +1135,7 @@ function connect() {
                 onlyConversationId: conversationId,
                 force: false,
               }).catch(() => {});
-            }, 3000);
+            }, 6000);
           },
           onError: (error, meta = {}) => {
             sendReliable({

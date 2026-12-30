@@ -23,6 +23,31 @@ export function resetReportedMedia() {
   reportedFiles.clear();
 }
 
+/**
+ * Prevents creating a duplicate Drive/Videos entry for a legacy nested Short .mp4
+ * that was previously uploaded via old flowDriveSync.js (recorded in parent story's
+ * `.drive-sync-state.json` with identical size, mtimeMs, and Drive fileId).
+ * Any brand-new Short or re-rendered edit (changed size/mtimeMs) returns false and
+ * uploads automatically via mediaWatcher -> MediaAsset + chat card!
+ */
+export function isAlreadySyncedLegacyShortMp4(filePath, stat) {
+  try {
+    const normSlash = String(filePath || "").replace(/\\/g, "/");
+    const m = normSlash.match(/^(.*?)\/(shorts\/.+\.mp4)$/i);
+    if (!m) return false;
+    const storyDir = m[1];
+    const relKey = m[2];
+    const statePath = path.join(storyDir, ".drive-sync-state.json");
+    if (!fs.existsSync(statePath)) return false;
+    const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    const prev = state?.files?.[relKey];
+    if (!prev || !prev.fileId) return false;
+    return Number(prev.size) === Number(stat.size) && Number(prev.mtimeMs) === Math.floor(stat.mtimeMs);
+  } catch {
+    return false;
+  }
+}
+
 export function isIgnoredVideoName(fileName) {
   return IGNORED_NAME_REGEX.test(path.basename(String(fileName || "")));
 }
@@ -130,6 +155,23 @@ function collectWorkspaceFlowSignals(cwd) {
             const storyManifest = path.join(storyDir, "production_manifest.json");
             if (fs.existsSync(storyManifest)) {
               inspectManifest(storyManifest, storyDir);
+            }
+            // Also inspect nested linked Shorts manifests inside ./google_flow/<story>/shorts/<short_slug>/
+            const shortsRoot = path.join(storyDir, "shorts");
+            if (fs.existsSync(shortsRoot)) {
+              try {
+                for (const shortEntry of fs.readdirSync(shortsRoot, { withFileTypes: true })) {
+                  if (!shortEntry.isDirectory() || shortEntry.name.startsWith(".")) continue;
+                  if (IGNORED_DIR_REGEX.test(shortEntry.name)) continue;
+                  const shortDir = path.join(shortsRoot, shortEntry.name);
+                  const shortManifest = path.join(shortDir, "production_manifest.json");
+                  if (fs.existsSync(shortManifest)) {
+                    inspectManifest(shortManifest, shortDir);
+                  }
+                }
+              } catch {
+                // ignore
+              }
             }
           }
         } catch {
@@ -260,9 +302,49 @@ export function pickLatestVideoPerFolder(
       }
     }
   }
+  const addProjectDeliveryDirs = (projectDir, { flowPreferred = false } = {}) => {
+    const subNames = flowPreferred ? ["final", "flow_output", "output"] : ["output", "final"];
+    let foundDeliverySub = false;
+    for (const subName of subNames) {
+      const subDir = path.join(projectDir, subName);
+      if (fs.existsSync(subDir)) {
+        dirsToCheck.add(subDir);
+        foundDeliverySub = true;
+      }
+    }
+    if (!foundDeliverySub) {
+      dirsToCheck.add(projectDir);
+    }
+    // Also scan nested linked Shorts inside <projectDir>/shorts/ and <projectDir>/shorts/<short_slug>/{final,flow_output,output}
+    const shortsDir = path.join(projectDir, "shorts");
+    if (fs.existsSync(shortsDir)) {
+      dirsToCheck.add(shortsDir);
+      try {
+        for (const shortEntry of fs.readdirSync(shortsDir, { withFileTypes: true })) {
+          if (!shortEntry.isDirectory() || shortEntry.name.startsWith(".")) continue;
+          if (IGNORED_DIR_REGEX.test(shortEntry.name)) continue;
+          const shortProjDir = path.join(shortsDir, shortEntry.name);
+          let foundShortSub = false;
+          for (const subName of subNames) {
+            const subDir = path.join(shortProjDir, subName);
+            if (fs.existsSync(subDir)) {
+              dirsToCheck.add(subDir);
+              foundShortSub = true;
+            }
+          }
+          if (!foundShortSub) {
+            dirsToCheck.add(shortProjDir);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   for (const rootDir of extraRootDirs) {
     if (!rootDir || !fs.existsSync(rootDir)) continue;
-    // Always include dedicated google_flow/<video_slug>/final/ AND legacy flow_output/ for FLOW_VIDEO chats (NEVER Motion!)
+    // Always include dedicated google_flow/<video_slug>/{final,shorts/*} AND legacy flow_output/ for FLOW_VIDEO chats (NEVER Motion!)
     if (isFlowConv) {
       for (const fDirName of FLOW_OUTPUT_DIR_NAMES) {
         const fDir = path.join(rootDir, fDirName);
@@ -276,25 +358,14 @@ export function pickLatestVideoPerFolder(
             if (!videoEntry.isDirectory() || videoEntry.name.startsWith(".")) continue;
             if (IGNORED_DIR_REGEX.test(videoEntry.name)) continue;
             const videoDir = path.join(fRoot, videoEntry.name);
-            const finalSub = path.join(videoDir, "final");
-            const flowOutSub = path.join(videoDir, "flow_output");
-            const outSub = path.join(videoDir, "output");
-            if (fs.existsSync(finalSub)) {
-              dirsToCheck.add(finalSub);
-            } else if (fs.existsSync(flowOutSub)) {
-              dirsToCheck.add(flowOutSub);
-            } else if (fs.existsSync(outSub)) {
-              dirsToCheck.add(outSub);
-            } else {
-              dirsToCheck.add(videoDir);
-            }
+            addProjectDeliveryDirs(videoDir, { flowPreferred: true });
           }
         } catch {
           // ignore
         }
       }
     } else {
-      // Dedicated motion_studio/<video_slug>/output/ for Motion Studio chats (NEVER Flow!)
+      // Dedicated motion_studio/<video_slug>/{output,final,shorts/*} for Motion Studio chats (NEVER Flow!)
       for (const mRootName of MOTION_ROOT_DIR_NAMES) {
         const mRoot = path.join(rootDir, mRootName);
         if (!fs.existsSync(mRoot)) continue;
@@ -303,15 +374,7 @@ export function pickLatestVideoPerFolder(
             if (!videoEntry.isDirectory() || videoEntry.name.startsWith(".")) continue;
             if (IGNORED_DIR_REGEX.test(videoEntry.name)) continue;
             const videoDir = path.join(mRoot, videoEntry.name);
-            const outSub = path.join(videoDir, "output");
-            const finalSub = path.join(videoDir, "final");
-            if (fs.existsSync(outSub)) {
-              dirsToCheck.add(outSub);
-            } else if (fs.existsSync(finalSub)) {
-              dirsToCheck.add(finalSub);
-            } else {
-              dirsToCheck.add(videoDir);
-            }
+            addProjectDeliveryDirs(videoDir, { flowPreferred: false });
           }
         } catch {
           // ignore
@@ -418,8 +481,13 @@ function findVideoFilesInTranscript(brainDir, convId) {
     const raw = fs.readFileSync(transcriptPath, "utf8");
     const matches = raw.match(WIN_VIDEO_REGEX) || [];
     for (let m of matches) {
-      // Unescape JSON backslashes and URL-encoded spaces
-      m = m.replace(/\\\\/g, "\\").replace(/\//g, "\\");
+      // Unescape JSON backslashes cleanly without breaking POSIX /workspace/... paths on Linux
+      m = m.replace(/\\\\/g, "\\");
+      if (process.platform === "win32") {
+        m = m.replace(/\//g, "\\");
+      } else if (m.startsWith("/")) {
+        m = m.replace(/\\/g, "/");
+      }
       try {
         m = decodeURIComponent(m);
       } catch {
@@ -656,6 +724,10 @@ export async function scanLinkedMedia(
       const key = `${convId}|${normPath}`;
       const fingerprint = `${stat.size}:${Math.floor(stat.mtimeMs)}`;
       if (reportedFiles.get(key) === fingerprint) continue;
+      if (isAlreadySyncedLegacyShortMp4(filePath, stat)) {
+        reportedFiles.set(key, fingerprint);
+        continue;
+      }
 
       const meta = await probeVideo(filePath);
       // Never upload or delete silent intermediate renders (no audio track yet) mid-build!

@@ -27,6 +27,14 @@ test("classifyStoryAssetSubPath organizes all story assets into clean per-video 
   assert.equal(classifyStoryAssetSubPath("subtitles/EP01_Hinglish_Single_Line_CutToCut.srt"), "05_Script_&_Bible");
   assert.equal(classifyStoryAssetSubPath("EP01_Single_Line.srt"), "05_Script_&_Bible");
 
+  // Linked 9:16 Shorts: images/scripts/SRTs go to 07_Linked_Shorts/<short_slug>,
+  // while final .mp4 videos are ignored here so mediaWatcher.js handles DB registration + Drive upload + chat card!
+  assert.equal(classifyStoryAssetSubPath("shorts/short_02_salary_63da_studio/script.md"), "07_Linked_Shorts/short_02_salary_63da_studio");
+  assert.equal(classifyStoryAssetSubPath("shorts/short_02_salary_63da_studio/qa/qa_master_12frames.jpg"), "07_Linked_Shorts/short_02_salary_63da_studio");
+  assert.equal(classifyStoryAssetSubPath("shorts/short_02_salary_63da_studio/final/Brainora_Short02_9x16.jpg"), "07_Linked_Shorts/short_02_salary_63da_studio");
+  assert.equal(classifyStoryAssetSubPath("shorts/short_02_salary_63da_studio/final/Brainora_Short02_9x16.mp4"), null);
+  assert.equal(classifyStoryAssetSubPath("shorts/short_02_salary_63da_studio/raw/a_roll/s01_p01.mp4"), null);
+
   // Non-deliverable/temp/dot files must be ignored
   assert.equal(classifyStoryAssetSubPath(".drive-sync-state.json"), null);
   assert.equal(classifyStoryAssetSubPath("clips/s01_p01.mp4"), null);

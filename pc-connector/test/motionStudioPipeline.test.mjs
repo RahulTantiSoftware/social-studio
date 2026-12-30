@@ -6,7 +6,11 @@ import path from "node:path";
 import { buildProductionAgentsMd } from "../src/agyRunner.js";
 import { buildFlowProgressSnapshot } from "../src/flowProgressWatcher.js";
 import { classifyStoryAssetSubPath } from "../src/flowDriveSync.js";
-import { classifyVideoStudioOwner, pickLatestVideoPerFolder } from "../src/mediaWatcher.js";
+import {
+  classifyVideoStudioOwner,
+  isAlreadySyncedLegacyShortMp4,
+  pickLatestVideoPerFolder,
+} from "../src/mediaWatcher.js";
 import {
   clearFlowTurnBudget,
   evaluateFlowSceneGate,
@@ -183,6 +187,71 @@ test("pickLatestVideoPerFolder discovers motion_studio/<slug>/output/*.mp4 ONLY 
   }
 });
 
+test("pickLatestVideoPerFolder auto-discovers nested linked Shorts in google_flow/*/shorts/*/final and motion_studio/*/shorts/*/output", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(process.cwd(), "zz-nested-shorts-watch-"));
+  try {
+    const flowStory = path.join(tmpRoot, "google_flow", "2026-12_rrb_group_d_cen10_2026");
+    const flowShortFinal = path.join(flowStory, "shorts", "short_02_salary_63da_studio", "final");
+    const flowShortClips = path.join(flowStory, "shorts", "short_02_salary_63da_studio", "clips");
+    const motionShortOut = path.join(
+      tmpRoot,
+      "motion_studio",
+      "2026-12_railways_long",
+      "shorts",
+      "short_01_hook",
+      "output"
+    );
+    fs.mkdirSync(flowShortFinal, { recursive: true });
+    fs.mkdirSync(flowShortClips, { recursive: true });
+    fs.mkdirSync(motionShortOut, { recursive: true });
+
+    const flowShortMp4 = path.join(
+      flowShortFinal,
+      "BrainoraCareers_RRB_Group_D_2027_Salary_63DA_Studio_Short02_9x16.mp4"
+    );
+    const flowRawClip = path.join(flowShortClips, "s01_p01.mp4");
+    const motionShortMp4 = path.join(motionShortOut, "Brainora_Railways_Short01_9x16.mp4");
+    fs.writeFileSync(flowShortMp4, Buffer.alloc(4096, 3));
+    fs.writeFileSync(flowRawClip, Buffer.alloc(4096, 4));
+    fs.writeFileSync(motionShortMp4, Buffer.alloc(4096, 5));
+
+    const flowFound = pickLatestVideoPerFolder([], [tmpRoot], { isFlowConv: true });
+    const motionFound = pickLatestVideoPerFolder([], [tmpRoot], { isFlowConv: false });
+
+    assert.deepEqual(flowFound, [path.normalize(flowShortMp4)]);
+    assert.deepEqual(motionFound, [path.normalize(motionShortMp4)]);
+    assert.equal(
+      classifyVideoStudioOwner(flowShortMp4, { hasFlowSibling: true, cwd: tmpRoot }),
+      "FLOW"
+    );
+    assert.equal(
+      classifyVideoStudioOwner(motionShortMp4, { hasFlowSibling: true, cwd: tmpRoot }),
+      "MOTION"
+    );
+
+    // Legacy Short dedup guard: brand-new Short returns false; exact legacy state match returns true
+    const st = fs.statSync(flowShortMp4);
+    assert.equal(isAlreadySyncedLegacyShortMp4(flowShortMp4, st), false);
+    fs.writeFileSync(
+      path.join(flowStory, ".drive-sync-state.json"),
+      JSON.stringify({
+        files: {
+          "shorts/short_02_salary_63da_studio/final/BrainoraCareers_RRB_Group_D_2027_Salary_63DA_Studio_Short02_9x16.mp4": {
+            fileId: "1ywfNzgal6nX4yrpIOiWPt76RQ5Lz40Oz",
+            size: st.size,
+            mtimeMs: Math.floor(st.mtimeMs),
+          },
+        },
+      })
+    );
+    assert.equal(isAlreadySyncedLegacyShortMp4(flowShortMp4, st), true);
+    // Re-rendered version (different size) must auto-upload immediately!
+    assert.equal(isAlreadySyncedLegacyShortMp4(flowShortMp4, { size: st.size + 128, mtimeMs: st.mtimeMs }), false);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
 test("Flow imageOnly fallback mode enforces 0 video credits and hard-blocks paid Veo video endpoints", () => {
   const token = "test-motion-img-only-token";
   try {
@@ -312,9 +381,11 @@ test("buildFlowProgressSnapshot groups top-level manifest.parts[] and populates 
   }
 });
 
-test("Linked 9:16 Shorts inside google_flow/<slug>/shorts/ are discovered, linked to parent long video, and classified to 07_Linked_Shorts on Drive", () => {
-  assert.equal(classifyStoryAssetSubPath("shorts/teaser_01_everest_9x16.mp4"), "07_Linked_Shorts");
-  assert.equal(classifyStoryAssetSubPath("shorts/short_01/ch8_short01_9x16.mp4"), "07_Linked_Shorts/short_01");
+test("Linked 9:16 Shorts inside google_flow/<slug>/shorts/ are discovered, linked to parent long video, and non-MP4 assets classified to 07_Linked_Shorts on Drive", () => {
+  // Final .mp4 files inside shorts/ are uploaded by mediaWatcher.js (not flowDriveSync) so they register in DB & post chat cards immediately!
+  assert.equal(classifyStoryAssetSubPath("shorts/teaser_01_everest_9x16.mp4"), null);
+  assert.equal(classifyStoryAssetSubPath("shorts/short_01/ch8_short01_9x16.mp4"), null);
+  assert.equal(classifyStoryAssetSubPath("shorts/short_01/qa/preview.jpg"), "07_Linked_Shorts/short_01");
   assert.equal(classifyStoryAssetSubPath("shorts/shorts_4_scripts.md"), "07_Linked_Shorts");
   assert.equal(classifyStoryAssetSubPath("shorts/short_01/build/temp.mp4"), null);
 
@@ -351,7 +422,7 @@ test("Linked 9:16 Shorts inside google_flow/<slug>/shorts/ are discovered, linke
     assert.ok(scriptShort);
     assert.equal(scriptShort.status, "script_ready");
     assert.ok(scriptShort.posterRelPath.endsWith("preview.jpg"));
-    assert.equal(snap.availableVideos[0].linkedShortsCount, 1);
+    assert.equal(snap.availableVideos[0].linkedShortsCount, 2);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

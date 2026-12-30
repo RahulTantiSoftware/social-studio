@@ -122,11 +122,13 @@ export function classifyStoryAssetSubPath(relPathFromStoryDir) {
 
   if (topDir === "shorts") {
     // Linked 9:16 Shorts belonging to this 16:9 Long Video -> 07_Linked_Shorts[/short_XX]
+    // NOTE: Final .mp4 videos inside shorts/ are uploaded by mediaWatcher.js so they register in DB,
+    // appear immediately in Videos tab without manual Sync, and post the "Video ready" card in chat!
     const middleDirs = parts.slice(1, -1).map((d) => d.toLowerCase());
-    if (middleDirs.some((d) => d === "build" || d === "clips" || d === "audio" || d === "scripts")) {
+    if (middleDirs.some((d) => d === "build" || d === "clips" || d === "audio" || d === "scripts" || d === "raw")) {
       return null;
     }
-    if (VIDEO_EXT_RE.test(lowerFile) || IMAGE_EXT_RE.test(lowerFile) || lowerFile.endsWith(".md")) {
+    if (IMAGE_EXT_RE.test(lowerFile) || lowerFile.endsWith(".md") || lowerFile.endsWith(".srt")) {
       const shortFolder = parts.length >= 3 ? parts[1] : "";
       return shortFolder ? `07_Linked_Shorts/${shortFolder}` : "07_Linked_Shorts";
     }
