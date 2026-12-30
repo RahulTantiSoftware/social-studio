@@ -193,6 +193,96 @@ class CloudGpuIntegrationTest {
                 });
     }
 
+    @Test
+    void colabUltraL4HeartbeatAuthenticatesUpdatesLiveStatusAndHonorsRemoteStop() throws Exception {
+        String adminToken = loginAsAdmin();
+        String colabSecret = "colab_ultra_l4_secret_token_2027";
+        String notebookUrl = "https://colab.research.google.com/drive/1Q4wGayDBsiwHjJa5ymspT2I0Tc4YmF4H";
+
+        // 1. Configure COLAB_ULTRA_L4 (₹0/hr included in Google AI Ultra)
+        mockMvc.perform(patch("/api/admin/cloud-gpu/config")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "provider": "COLAB_ULTRA_L4",
+                                  "label": "Google Colab Ultra L4 (24GB)",
+                                  "apiKey": "colab_ultra_l4_secret_token_2027",
+                                  "startWebhookUrl": "https://colab.research.google.com/drive/1Q4wGayDBsiwHjJa5ymspT2I0Tc4YmF4H",
+                                  "hourlyRateInr": 0,
+                                  "autoStopMinutes": 15
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.configured").value(true))
+                .andExpect(jsonPath("$.provider").value("COLAB_ULTRA_L4"))
+                .andExpect(jsonPath("$.hourlyRateInr").value(0.0))
+                .andExpect(jsonPath("$.startWebhookUrl").value(notebookUrl))
+                .andExpect(jsonPath("$.colabLive").value(false));
+
+        // 2. Wrong/missing X-Colab-Token rejected with 401
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", "wrong_token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"IDLE\",\"gpuName\":\"NVIDIA L4\"}"))
+                .andExpect(status().isUnauthorized());
+
+        // 3. Valid X-Colab-Token heartbeat marks Colab L4 live & returns CONTINUE
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "state": "RENDERING",
+                                  "gpuName": "NVIDIA L4",
+                                  "vramTotalMb": 23034,
+                                  "queueDepth": 2,
+                                  "completedJobs": 4,
+                                  "activeJobLabel": "STUDIO_3D (Brainora)"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(true))
+                .andExpect(jsonPath("$.command").value("CONTINUE"));
+
+        mockMvc.perform(get("/api/admin/cloud-gpu/status")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.colabLive").value(true))
+                .andExpect(jsonPath("$.status").value("RENDERING"))
+                .andExpect(jsonPath("$.colabGpuName").value("NVIDIA L4"))
+                .andExpect(jsonPath("$.colabQueueDepth").value(2))
+                .andExpect(jsonPath("$.colabCompletedJobs").value(4));
+
+        // 4. Admin clicks Stop -> next Colab heartbeat gets STOP_AFTER_CURRENT!
+        mockMvc.perform(post("/api/admin/cloud-gpu/power")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"OFF\",\"force\":true}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"IDLE\",\"gpuName\":\"NVIDIA L4\",\"queueDepth\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.command").value("STOP_AFTER_CURRENT"));
+
+        // 5. Colab sends SLEEPING before runtime.unassign() -> marks STOPPED & clears command
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"SLEEPING\",\"stopReason\":\"Remote Admin stop\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.command").value("CONTINUE"));
+
+        mockMvc.perform(get("/api/admin/cloud-gpu/status")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.colabLive").value(false))
+                .andExpect(jsonPath("$.status").value("STOPPED"));
+    }
+
     private String loginAsAdmin() throws Exception {
         MvcResult res = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

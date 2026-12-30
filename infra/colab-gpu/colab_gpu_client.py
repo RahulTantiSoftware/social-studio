@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""
+Social Studio — Cloud VM <-> Google Colab Ultra (NVIDIA L4) GPU Bridge CLI (`studio-gpu`).
+
+Lets any Cloud VM chat (`studio-edit`, `studio-3d-engine`, or `ffmpeg`) seamlessly check if
+Google Colab Ultra NVIDIA L4 is online, submit heavy GPU jobs via the Drive/rclone queue,
+and cleanly fall back to Cloud VM CPU (`libx264`) if Colab is sleeping (zero user stall!).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any
+
+DEFAULT_QUEUE_DIR = Path(os.environ.get("COLAB_GPU_QUEUE_DIR", "/workspace/studio-gpu-bridge/queue"))
+DEFAULT_RCLONE_REMOTE = os.environ.get("COLAB_GPU_RCLONE_REMOTE", "").strip()  # e.g. "gdrive:StudioGPU_Queue"
+DEFAULT_SERVER_URL = os.environ.get("SOCIAL_STUDIO_SERVER_URL", "https://studio.rivaanshprep.com").rstrip("/")
+DEFAULT_HEARTBEAT_TTL_SEC = int(os.environ.get("COLAB_GPU_HEARTBEAT_TTL_SEC", "90"))
+
+
+def _rclone_sync_down(subpath: str, local_dir: Path) -> bool:
+    if not DEFAULT_RCLONE_REMOTE or not shutil.which("rclone"):
+        return False
+    local_dir.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        ["rclone", "copy", f"{DEFAULT_RCLONE_REMOTE}/{subpath}", str(local_dir), "--quiet"],
+        check=False,
+        timeout=120,
+    )
+    return proc.returncode == 0
+
+
+def _rclone_sync_up(local_dir: Path, subpath: str) -> bool:
+    if not DEFAULT_RCLONE_REMOTE or not shutil.which("rclone"):
+        return False
+    proc = subprocess.run(
+        ["rclone", "copy", str(local_dir), f"{DEFAULT_RCLONE_REMOTE}/{subpath}", "--quiet"],
+        check=False,
+        timeout=300,
+    )
+    return proc.returncode == 0
+
+
+def read_colab_status(queue_dir: Path = DEFAULT_QUEUE_DIR) -> dict[str, Any]:
+    status_dir = queue_dir / "status"
+    _rclone_sync_down("status", status_dir)
+    hb_path = status_dir / "heartbeat.json"
+    if not hb_path.exists():
+        return {"online": False, "state": "SLEEPING", "reason": "No heartbeat found yet"}
+    try:
+        hb = json.loads(hb_path.read_text(encoding="utf-8"))
+        age = max(0.0, time.time() - float(hb.get("updatedAtEpoch", 0)))
+        state = str(hb.get("state", "SLEEPING")).upper()
+        online = state in ("IDLE", "RENDERING", "RUNNING") and age <= DEFAULT_HEARTBEAT_TTL_SEC
+        return {
+            "online": online,
+            "state": state if online else "SLEEPING",
+            "ageSec": round(age, 1),
+            "gpuName": hb.get("gpuName", "NVIDIA L4"),
+            "vramTotalMb": hb.get("vramTotalMb", 0),
+            "queueDepth": hb.get("queueDepth", 0),
+            "activeJobId": hb.get("activeJobId"),
+            "completedJobs": hb.get("completedJobs", 0),
+            "updatedAt": hb.get("updatedAt"),
+        }
+    except Exception as e:
+        return {"online": False, "state": "SLEEPING", "reason": str(e)}
+
+
+def zip_project_dir(project_dir: Path, zip_path: Path) -> int:
+    count = 0
+    skip_dirs = {".git", "node_modules", "__pycache__", ".remotion_cache", "partial_movie_files"}
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+        for root, dirs, files in os.walk(project_dir):
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            for fn in files:
+                fp = Path(root) / fn
+                rel = fp.relative_to(project_dir)
+                zf.write(fp, str(rel))
+                count += 1
+    return count
+
+
+def submit_job(
+    *,
+    job_type: str,
+    project_dir: Path,
+    priority: str = "NORMAL",
+    user: str = "studio",
+    blueprint_path: str = "",
+    mode: str = "qa",
+    wait: bool = True,
+    timeout_sec: int = 1800,
+    fallback_cpu: bool = True,
+    queue_dir: Path = DEFAULT_QUEUE_DIR,
+) -> dict[str, Any]:
+    st = read_colab_status(queue_dir)
+    if not st["online"] and fallback_cpu and job_type.upper() == "STUDIO_EDIT":
+        return {
+            "ok": True,
+            "routed": "LOCAL_CPU_FALLBACK",
+            "reason": f"Colab Ultra L4 is currently {st['state']} — run studio-edit locally on Cloud VM CPU (libx264).",
+            "colabStatus": st,
+        }
+
+    job_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+    local_job_dir = queue_dir / "inbox" / job_id
+    local_job_dir.mkdir(parents=True, exist_ok=True)
+    uploading_flag = local_job_dir / ".uploading"
+    uploading_flag.write_text("1\n", encoding="utf-8")
+
+    zip_path = local_job_dir / "payload.zip"
+    file_count = zip_project_dir(project_dir, zip_path)
+    meta = {
+        "jobId": job_id,
+        "type": job_type.upper(),
+        "priority": priority.upper(),
+        "user": user,
+        "blueprintPath": blueprint_path,
+        "mode": mode,
+        "fileCount": file_count,
+        "createdAtEpoch": time.time(),
+    }
+    (local_job_dir / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    uploading_flag.unlink(missing_ok=True)
+    (local_job_dir / ".ready").write_text("ok\n", encoding="utf-8")
+
+    if DEFAULT_RCLONE_REMOTE:
+        _rclone_sync_up(local_job_dir, f"inbox/{job_id}")
+
+    if not wait:
+        return {"ok": True, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "status": "QUEUED", "colabStatus": st}
+
+    out_dir = queue_dir / "outbox" / job_id
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        if DEFAULT_RCLONE_REMOTE:
+            _rclone_sync_down(f"outbox/{job_id}", out_dir)
+        done_flag = out_dir / ".done"
+        res_file = out_dir / "result.json"
+        if done_flag.exists() and res_file.exists():
+            res = json.loads(res_file.read_text(encoding="utf-8"))
+            copied: list[str] = []
+            dest_final = project_dir / "final"
+            dest_qa = project_dir / "qa"
+            dest_final.mkdir(parents=True, exist_ok=True)
+            dest_qa.mkdir(parents=True, exist_ok=True)
+            for name in res.get("outputs", []):
+                src = out_dir / name
+                if not src.exists():
+                    continue
+                target = (dest_qa if name.lower().endswith((".jpg", ".png")) else dest_final) / name
+                shutil.copy2(src, target)
+                copied.append(str(target))
+            return {
+                "ok": res.get("status") == "COMPLETED",
+                "routed": "COLAB_ULTRA_L4",
+                "jobId": job_id,
+                "result": res,
+                "downloadedFiles": copied,
+            }
+        time.sleep(6)
+
+    return {"ok": False, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "error": f"Timed out after {timeout_sec}s"}
+
+
+def send_remote_stop(command: str = "STOP_AFTER_CURRENT", queue_dir: Path = DEFAULT_QUEUE_DIR) -> dict[str, Any]:
+    status_dir = queue_dir / "status"
+    status_dir.mkdir(parents=True, exist_ok=True)
+    payload = {"command": command.upper(), "requestedAtEpoch": time.time()}
+    (status_dir / "control.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    if DEFAULT_RCLONE_REMOTE:
+        _rclone_sync_up(status_dir, "status")
+    return {"ok": True, **payload}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="studio-gpu", description="Social Studio Colab Ultra NVIDIA L4 GPU Bridge")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("status", help="Check live Colab Ultra L4 heartbeat status")
+
+    p_sub = sub.add_parser("submit", help="Submit a GPU job to Colab Ultra L4 queue")
+    p_sub.add_argument("--type", choices=["STUDIO_EDIT", "STUDIO_3D", "FFMPEG_NVENC"], default="STUDIO_EDIT")
+    p_sub.add_argument("--project", required=True, help="Project folder path")
+    p_sub.add_argument("--blueprint", default="", help="Relative blueprint path inside project")
+    p_sub.add_argument("--mode", default="qa", help="For STUDIO_3D: qa | render")
+    p_sub.add_argument("--priority", choices=["HIGH", "NORMAL", "LOW"], default="NORMAL")
+    p_sub.add_argument("--user", default="studio")
+    p_sub.add_argument("--no-wait", action="store_true")
+    p_sub.add_argument("--no-fallback-cpu", action="store_true")
+    p_sub.add_argument("--timeout", type=int, default=1800)
+
+    p_stop = sub.add_parser("stop", help="Ask Colab Ultra L4 worker to stop & unassign after current job")
+    p_stop.add_argument("--now", action="store_true")
+
+    args = ap.parse_args()
+    if args.cmd == "status":
+        print(json.dumps(read_colab_status(), indent=2))
+        return 0
+    if args.cmd == "stop":
+        print(json.dumps(send_remote_stop("STOP_NOW" if args.now else "STOP_AFTER_CURRENT"), indent=2))
+        return 0
+    if args.cmd == "submit":
+        res = submit_job(
+            job_type=args.type,
+            project_dir=Path(args.project).resolve(),
+            priority=args.priority,
+            user=args.user,
+            blueprint_path=args.blueprint,
+            mode=args.mode,
+            wait=not args.no_wait,
+            timeout_sec=args.timeout,
+            fallback_cpu=not args.no_fallback_cpu,
+        )
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

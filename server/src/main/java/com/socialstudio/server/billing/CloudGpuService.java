@@ -19,6 +19,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -44,8 +46,17 @@ import java.util.regex.Pattern;
 public class CloudGpuService {
 
     private static final Logger log = LoggerFactory.getLogger(CloudGpuService.class);
-    private static final Set<String> VALID_PROVIDERS = Set.of("NONE", "RUNPOD", "VASTAI", "WEBHOOK");
+    private static final Set<String> VALID_PROVIDERS = Set.of("NONE", "COLAB_ULTRA_L4", "RUNPOD", "VASTAI", "WEBHOOK");
     private static final Pattern SAFE_INSTANCE_ID = Pattern.compile("^[A-Za-z0-9._-]{1,120}$");
+    private static final long COLAB_HEARTBEAT_STALE_SECONDS = 120L;
+
+    private volatile Instant colabLastHeartbeatAt = null;
+    private volatile String colabGpuName = null;
+    private volatile int colabVramTotalMb = 0;
+    private volatile int colabQueueDepth = 0;
+    private volatile int colabCompletedJobs = 0;
+    private volatile String colabActiveJobLabel = null;
+    private volatile String colabPendingCommand = "CONTINUE";
 
     public record UpdateCloudGpuConfigRequest(
             String provider,
@@ -344,8 +355,99 @@ public class CloudGpuService {
         }
     }
 
+    @Transactional
+    public Map<String, Object> recordColabHeartbeat(String headerToken, Map<String, Object> body) {
+        StudioSettings s = getOrCreateSettings();
+        if (!"COLAB_ULTRA_L4".equals(s.getCloudGpuProvider())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cloud GPU provider is not configured as COLAB_ULTRA_L4");
+        }
+        String expectedToken = decryptKeyOrNull(s);
+        if (expectedToken == null || expectedToken.isBlank() || headerToken == null || headerToken.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing or invalid Colab GPU heartbeat token");
+        }
+        if (!MessageDigest.isEqual(
+                expectedToken.trim().getBytes(StandardCharsets.UTF_8),
+                headerToken.trim().getBytes(StandardCharsets.UTF_8))) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Colab GPU heartbeat token");
+        }
+
+        Map<String, Object> safeBody = body != null ? body : Map.of();
+        String state = String.valueOf(safeBody.getOrDefault("state", "IDLE")).trim().toUpperCase(Locale.ROOT);
+        String gpuName = String.valueOf(safeBody.getOrDefault("gpuName", "NVIDIA L4")).trim();
+        int vramMb = parseIntSafe(safeBody.get("vramTotalMb"), 0);
+        int queueDepth = parseIntSafe(safeBody.get("queueDepth"), 0);
+        int completed = parseIntSafe(safeBody.get("completedJobs"), 0);
+        String activeLabel = safeBody.get("activeJobLabel") != null ? String.valueOf(safeBody.get("activeJobLabel")).trim() : null;
+        if (activeLabel != null && activeLabel.isBlank()) activeLabel = null;
+
+        Instant now = Instant.now();
+        this.colabLastHeartbeatAt = now;
+        this.colabGpuName = gpuName.isBlank() ? "NVIDIA L4" : truncate(gpuName, 80);
+        this.colabVramTotalMb = vramMb;
+        this.colabQueueDepth = queueDepth;
+        this.colabCompletedJobs = completed;
+        this.colabActiveJobLabel = activeLabel != null ? truncate(activeLabel, 96) : null;
+
+        String commandToReturn = this.colabPendingCommand != null ? this.colabPendingCommand : "CONTINUE";
+
+        if ("SLEEPING".equals(state) || "STOPPED".equals(state)) {
+            if (s.getCloudGpuStartedAt() != null) {
+                long elapsedSec = Math.max(0L, Duration.between(s.getCloudGpuStartedAt(), now).getSeconds());
+                s.setCloudGpuTotalSecondsUsed(s.getCloudGpuTotalSecondsUsed() + elapsedSec);
+            }
+            s.setCloudGpuDesiredState("OFF");
+            s.setCloudGpuLastStatus("STOPPED");
+            s.setCloudGpuStartedAt(null);
+            String stopReason = String.valueOf(safeBody.getOrDefault("stopReason", "Colab L4 unassigned (0 units used)")).trim();
+            s.setCloudGpuLastActionMsg(truncate("Colab Ultra L4 sleeping • " + stopReason, 250));
+            this.colabPendingCommand = "CONTINUE";
+            commandToReturn = "CONTINUE";
+        } else {
+            boolean isRendering = "RENDERING".equals(state) || activeLabel != null;
+            if (!"STOP_AFTER_CURRENT".equals(commandToReturn) && !"STOP_NOW".equals(commandToReturn)) {
+                s.setCloudGpuDesiredState("ON");
+            }
+            s.setCloudGpuLastStatus(isRendering ? "RENDERING" : "RUNNING");
+            if (s.getCloudGpuStartedAt() == null) {
+                s.setCloudGpuStartedAt(now);
+            }
+            if (isRendering || queueDepth > 0) {
+                s.setCloudGpuLastActivityAt(now);
+            }
+            String vramLabel = vramMb > 0 ? " (" + (vramMb / 1024) + "GB VRAM)" : "";
+            String jobPart = activeLabel != null ? " • Active: " + activeLabel : " • Idle";
+            s.setCloudGpuLastActionMsg(truncate(
+                    this.colabGpuName + vramLabel + jobPart + " • Queue: " + queueDepth + " • Done: " + completed,
+                    250
+            ));
+        }
+
+        s.setUpdatedAt(now);
+        settingsRepository.save(s);
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("ok", true);
+        resp.put("command", commandToReturn);
+        resp.put("serverTime", now.toString());
+        return resp;
+    }
+
+    private static int parseIntSafe(Object val, int fallback) {
+        if (val == null) return fallback;
+        if (val instanceof Number n) return n.intValue();
+        try {
+            return Integer.parseInt(String.valueOf(val).trim());
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
     private boolean isConfigured(StudioSettings s) {
         String p = s.getCloudGpuProvider();
+        if ("COLAB_ULTRA_L4".equals(p)) {
+            return s.getCloudGpuStartWebhookUrl() != null && !s.getCloudGpuStartWebhookUrl().isBlank()
+                    && s.getCloudGpuApiKeyEnc() != null && !s.getCloudGpuApiKeyEnc().isBlank();
+        }
         if ("RUNPOD".equals(p) || "VASTAI".equals(p)) {
             return s.getCloudGpuInstanceId() != null && !s.getCloudGpuInstanceId().isBlank()
                     && s.getCloudGpuApiKeyEnc() != null && !s.getCloudGpuApiKeyEnc().isBlank();
@@ -365,6 +467,16 @@ public class CloudGpuService {
     private String invokeProviderPower(StudioSettings s, boolean turnOn) throws Exception {
         String provider = s.getCloudGpuProvider();
         String apiKey = decryptKeyOrNull(s);
+
+        if ("COLAB_ULTRA_L4".equals(provider)) {
+            if (turnOn) {
+                this.colabPendingCommand = "CONTINUE";
+                return "Colab Ultra L4 armed — click Runtime -> Run all in Colab notebook (connects live via heartbeat)";
+            } else {
+                this.colabPendingCommand = "STOP_AFTER_CURRENT";
+                return "Sent STOP_AFTER_CURRENT to Colab Ultra L4 (finishes active render & calls runtime.unassign())";
+            }
+        }
 
         if ("RUNPOD".equals(provider)) {
             String podId = s.getCloudGpuInstanceId();
@@ -443,6 +555,23 @@ public class CloudGpuService {
         try {
             String provider = s.getCloudGpuProvider();
             String apiKey = decryptKeyOrNull(s);
+            if ("COLAB_ULTRA_L4".equals(provider)) {
+                Instant now = Instant.now();
+                boolean fresh = this.colabLastHeartbeatAt != null
+                        && Duration.between(this.colabLastHeartbeatAt, now).getSeconds() <= COLAB_HEARTBEAT_STALE_SECONDS
+                        && !"STOPPED".equalsIgnoreCase(s.getCloudGpuLastStatus());
+                if (!fresh) {
+                    if (s.getCloudGpuStartedAt() != null) {
+                        long elapsedSec = Math.max(0L, Duration.between(s.getCloudGpuStartedAt(), now).getSeconds());
+                        s.setCloudGpuTotalSecondsUsed(s.getCloudGpuTotalSecondsUsed() + elapsedSec);
+                    }
+                    s.setCloudGpuDesiredState("OFF");
+                    s.setCloudGpuLastStatus("STOPPED");
+                    s.setCloudGpuStartedAt(null);
+                    s.setCloudGpuLastActionMsg("Colab Ultra L4 sleeping (0 Ultra Compute Units used)");
+                }
+                return;
+            }
             if ("RUNPOD".equals(provider) && apiKey != null) {
                 String body = objectMapper.writeValueAsString(Map.of(
                         "query", "query($id: String!) { pod(input: { podId: $id }) { id desiredStatus runtime { uptimeInSeconds } } }",
@@ -502,8 +631,20 @@ public class CloudGpuService {
 
     private Map<String, Object> buildStatusPayload(StudioSettings s, boolean livePolled) {
         boolean configured = isConfigured(s);
-        boolean isOn = "ON".equalsIgnoreCase(s.getCloudGpuDesiredState()) && configured;
         Instant now = Instant.now();
+        boolean isColab = "COLAB_ULTRA_L4".equals(s.getCloudGpuProvider());
+        Long colabHeartbeatAgeSec = (isColab && this.colabLastHeartbeatAt != null)
+                ? Math.max(0L, Duration.between(this.colabLastHeartbeatAt, now).getSeconds())
+                : null;
+        boolean colabLive = isColab
+                && colabHeartbeatAgeSec != null
+                && colabHeartbeatAgeSec <= COLAB_HEARTBEAT_STALE_SECONDS
+                && ("RUNNING".equalsIgnoreCase(s.getCloudGpuLastStatus())
+                    || "RENDERING".equalsIgnoreCase(s.getCloudGpuLastStatus()));
+        boolean isOn = configured && (isColab ? colabLive : "ON".equalsIgnoreCase(s.getCloudGpuDesiredState()));
+        String effectiveStatus = !configured
+                ? "UNCONFIGURED"
+                : (isColab && !colabLive ? "STOPPED" : s.getCloudGpuLastStatus());
         long currentSessionSec = (isOn && s.getCloudGpuStartedAt() != null)
                 ? Math.max(0L, Duration.between(s.getCloudGpuStartedAt(), now).getSeconds())
                 : 0L;
@@ -535,8 +676,16 @@ public class CloudGpuService {
         out.put("stopWebhookUrl", s.getCloudGpuStopWebhookUrl());
         out.put("hourlyRateInr", rate);
         out.put("autoStopMinutes", s.getCloudGpuAutoStopMinutes());
-        out.put("desiredState", configured ? s.getCloudGpuDesiredState() : "OFF");
-        out.put("status", configured ? s.getCloudGpuLastStatus() : "UNCONFIGURED");
+        out.put("desiredState", isOn ? "ON" : "OFF");
+        out.put("status", effectiveStatus);
+        out.put("colabLive", colabLive);
+        out.put("colabHeartbeatAgeSec", colabHeartbeatAgeSec);
+        out.put("colabGpuName", this.colabGpuName);
+        out.put("colabVramTotalMb", this.colabVramTotalMb);
+        out.put("colabQueueDepth", this.colabQueueDepth);
+        out.put("colabCompletedJobs", this.colabCompletedJobs);
+        out.put("colabActiveJobLabel", this.colabActiveJobLabel);
+        out.put("colabPendingCommand", this.colabPendingCommand);
         out.put("startedAt", s.getCloudGpuStartedAt() != null ? s.getCloudGpuStartedAt().toString() : null);
         out.put("currentSessionSeconds", currentSessionSec);
         out.put("totalSecondsUsed", totalSec);

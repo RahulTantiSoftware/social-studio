@@ -17,10 +17,15 @@ services:
       - AGY_CLI_BRAIN_DIR=/home/studio/.gemini/antigravity-cli/brain
       - SOCIAL_STUDIO_REMOTION_ROOT=/opt/remotion-studio
       - MAX_CONCURRENT_TURNS=${MAX_CONCURRENT_TURNS:-3}
+      - MAX_CONCURRENT_FAST_TURNS=${MAX_CONCURRENT_FAST_TURNS:-8}
+      - MAX_CONCURRENT_FLOW_TURNS=${MAX_CONCURRENT_FLOW_TURNS:-3}
+      - MAX_CONCURRENT_VIDEO_TURNS=${MAX_CONCURRENT_VIDEO_TURNS:-2}
+      - MAX_TOTAL_CONCURRENT_TURNS=${MAX_TOTAL_CONCURRENT_TURNS:-12}
       - FLOW_BROWSER_CDP_URL=${FLOW_BROWSER_CDP_URL:-http://flow-browser:9222}
       - FLOW_STAGING_DIR=/flow-staging
       - SOCIAL_STUDIO_GPU_ENCODER=libx264
       - SOCIAL_STUDIO_GPU_INDEX=-1
+      - COLAB_GPU_QUEUE_DIR=/workspace/studio-gpu-bridge/queue
     volumes:
       # Isolated studio workspaces folder
       - ${HOST_WORKSPACES_DIR:-./workspaces}:/workspace

@@ -21,6 +21,7 @@ import {
 } from "./flowProxy.js";
 
 const activeTurns = new Map();
+const activeTurnLanes = new Map();
 const pendingQueue = [];
 /** Per-conversation follow-up prompts added while a turn is already running (Antigravity-style queue) */
 const perConvFollowUpQueue = new Map();
@@ -94,6 +95,7 @@ export function stopAgyTurn(linkedConversationId) {
   if (child) {
     child._stoppedByUser = true;
     activeTurns.delete(convId);
+    activeTurnLanes.delete(convId);
     console.log(`[agy] User requested STOP for ${convId} (pid=${child.pid}, clearedQueue=${clearedQueue})`);
     killProcessTree(child.pid);
     return { stopped: true, clearedQueue };
@@ -104,7 +106,54 @@ export function stopAgyTurn(linkedConversationId) {
 }
 const SESSION_MAP_PATH = path.resolve(process.cwd(), ".cli-sessions.json");
 const MAX_CONCURRENT_TURNS = Math.max(1, Number.parseInt(process.env.MAX_CONCURRENT_TURNS || "4", 10) || 4);
+const MAX_CONCURRENT_FAST_TURNS = Math.max(2, Number.parseInt(process.env.MAX_CONCURRENT_FAST_TURNS || "8", 10) || 8);
+const MAX_CONCURRENT_FLOW_TURNS = Math.max(1, Number.parseInt(process.env.MAX_CONCURRENT_FLOW_TURNS || "3", 10) || 3);
+const MAX_CONCURRENT_VIDEO_TURNS = Math.max(
+  1,
+  Number.parseInt(process.env.MAX_CONCURRENT_VIDEO_TURNS || String(MAX_CONCURRENT_TURNS), 10) || MAX_CONCURRENT_TURNS
+);
+const MAX_TOTAL_CONCURRENT_TURNS = Math.max(
+  MAX_CONCURRENT_FAST_TURNS,
+  Number.parseInt(process.env.MAX_TOTAL_CONCURRENT_TURNS || "12", 10) || 12
+);
 const LOW_PRIORITY_BUSY_DELAY_MS = Math.max(0, Number.parseInt(process.env.LOW_PRIORITY_BUSY_DELAY_MS || "25000", 10) || 25000);
+
+export function classifyTurnLane({ isVideoExecutionTurn = true, effectiveFlowMode = false } = {}) {
+  if (!isVideoExecutionTurn) return "FAST";
+  if (effectiveFlowMode) return "FLOW";
+  return "VIDEO";
+}
+
+export function getLaneLimit(lane) {
+  if (lane === "FAST") return MAX_CONCURRENT_FAST_TURNS;
+  if (lane === "FLOW") return MAX_CONCURRENT_FLOW_TURNS;
+  return MAX_CONCURRENT_VIDEO_TURNS;
+}
+
+function countActiveInLane(lane) {
+  let count = 0;
+  for (const l of activeTurnLanes.values()) {
+    if (l === lane) count++;
+  }
+  return count;
+}
+
+function canAdmitLane(lane) {
+  if (activeTurns.size >= MAX_TOTAL_CONCURRENT_TURNS) return false;
+  return countActiveInLane(lane) < getLaneLimit(lane);
+}
+
+function buildEncoderEnforcementNote(isFlow = false) {
+  const gpuEncoder = String(process.env.SOCIAL_STUDIO_GPU_ENCODER || "h264_nvenc").trim().toLowerCase();
+  if (gpuEncoder === "libx264") {
+    return isFlow
+      ? "3. MULTI-TRACK V2 WORD-SYNCED CUTAWAYS, COLOR UNITY, DYNAMIC BGM/SFX & CLOUD ENCODING: Keep Track V1+A1 unbroken (15ms audio crossfades) and layer Track V2 cutaways ABOVE V1 via `studio-multitrack-edit render --edl build/edit_timeline.json` (or `studio-edit` V6) with unified `color_grade` + subtle `film_grain` using fast `libx264 -preset medium -crf 21` (or offload heavy batch/3D renders to **Google Colab Ultra NVIDIA L4 GPU** via `/workspace/studio-gpu-bridge/colab_gpu_client.py` when online), dynamic per-scene BGM/SFX (`studio-audio-fetch`), and single-line cut-to-cut Roman Hinglish `.srt` (`studio-srt-gen`)."
+      : "3. CLOUD ENCODING (`libx264` / COLAB ULTRA L4 GPU): Use `studio-edit` V6 (`-c:v libx264 -preset medium -crf 21 -pix_fmt yuv420p -movflags +faststart`) for fast Shorts/Reels on this Cloud VM, and offload heavy Pure-3D Blender (`studio-3d-engine`) or large multi-track GPU jobs to **Google Colab Ultra NVIDIA L4 GPU** via `/workspace/studio-gpu-bridge/colab_gpu_client.py` when Colab L4 is online (zero local GPU waste).";
+  }
+  return isFlow
+    ? "3. MULTI-TRACK V2 WORD-SYNCED CUTAWAYS, COLOR UNITY, DYNAMIC BGM/SFX & NVIDIA GPU 0: Keep Track V1+A1 unbroken (15ms audio crossfades) and layer Track V2 cutaways ABOVE V1 via `studio-multitrack-edit render --edl build/edit_timeline.json` with unified `color_grade` + subtle `film_grain` on **GPU 0 (`h264_nvenc -gpu 0`)**, dynamic per-scene BGM/SFX (`studio-audio-fetch`), and single-line cut-to-cut Roman Hinglish `.srt` (`studio-srt-gen`)."
+    : "3. NVIDIA GPU 0 HARDWARE ENCODING (`h264_nvenc`): ALWAYS encode FFmpeg video edits/masters on **GPU 0** using `-c:v h264_nvenc -gpu 0 -preset p5 -rc vbr -cq 21 -b:v 0 -pix_fmt yuv420p -movflags +faststart` (fall back to `libx264 -crf 21` ONLY if NVENC fails).";
+}
 
 // Anti-drift context-rot protection for VIDEO and ANALYZE CLI sessions
 // Note: A single VIDEO turn with visual QA screenshots embeds ~15-30 MB in SQLite, so keep DB caps realistic (45MB/90MB)
@@ -347,16 +396,23 @@ function dispatchQueuedFollowUps(linkedConversationId) {
 }
 
 function drainQueue() {
-  while (activeTurns.size < MAX_CONCURRENT_TURNS && pendingQueue.length > 0) {
-    const next = pendingQueue.shift();
+  let startedAny = true;
+  while (startedAny && pendingQueue.length > 0 && activeTurns.size < MAX_TOTAL_CONCURRENT_TURNS) {
+    startedAny = false;
+    const idx = pendingQueue.findIndex((item) => canAdmitLane(item.lane || "VIDEO"));
+    if (idx === -1) break;
+    const [next] = pendingQueue.splice(idx, 1);
     if (!next) break;
+    startedAny = true;
+    const lane = next.lane || "VIDEO";
     console.log(
-      `[queue] Starting queued turn ${next.requestId} for ${next.linkedConversationId} (active=${activeTurns.size + 1}/${MAX_CONCURRENT_TURNS}, remaining=${pendingQueue.length})`
+      `[queue] Starting queued [${lane}] turn ${next.requestId} for ${next.linkedConversationId} (lane=${countActiveInLane(lane) + 1}/${getLaneLimit(lane)}, total=${activeTurns.size + 1}/${MAX_TOTAL_CONCURRENT_TURNS}, remaining=${pendingQueue.length})`
     );
-    // Notify remaining queued jobs of their updated position
-    pendingQueue.forEach((item, idx) => {
+    // Notify remaining queued jobs in the same lane of their updated position
+    const sameLanePending = pendingQueue.filter((item) => (item.lane || "VIDEO") === lane);
+    sameLanePending.forEach((item, pos) => {
       if (typeof item.onStatus === "function") {
-        item.onStatus(`Queued (position #${idx + 1}) — waiting for studio slot...`);
+        item.onStatus(`Queued (${lane} position #${pos + 1}) — waiting for studio slot...`);
       }
     });
     next.start();
@@ -1574,7 +1630,12 @@ export function getQueueStats() {
   return {
     active: activeTurns.size,
     queued: pendingQueue.length,
-    maxConcurrent: MAX_CONCURRENT_TURNS,
+    maxConcurrent: MAX_TOTAL_CONCURRENT_TURNS,
+    lanes: {
+      FAST: { active: countActiveInLane("FAST"), max: MAX_CONCURRENT_FAST_TURNS },
+      FLOW: { active: countActiveInLane("FLOW"), max: MAX_CONCURRENT_FLOW_TURNS },
+      VIDEO: { active: countActiveInLane("VIDEO"), max: MAX_CONCURRENT_VIDEO_TURNS },
+    },
   };
 }
 
@@ -1729,6 +1790,7 @@ async function spawnAgyProcess({
   flowMode = false,
   flowConfig = null,
   vidiqConfig = null,
+  lane = "VIDEO",
   requestId,
   allowFallback,
   modelFallbackStage = 0,
@@ -1759,9 +1821,9 @@ async function spawnAgyProcess({
   const turnTimeoutArg = `${flowMode ? flowTurnTimeoutSec : defaultTurnTimeoutSec}s`;
   const effectivePrompt =
     !flowMode && /\[SOCIAL_STUDIO_VIDEO_DIRECTOR_MODE\]/.test(String(prompt || ""))
-      ? `${prompt}\n\n[LIVE WORKER QUALITY ENFORCEMENT — MANDATORY ON EVERY TURN]\n1. ZERO-DEAD-PAUSE AUDIO & DYNAMIC BGM/SFX: ALWAYS run \`studio-pause-cut audio <raw_clip> <tight.wav> --remap-json <remap.json>\` (pre-installed in PATH — adaptive p85-17.5dB breath-reject + 0ms overlap-add crossfade!) on EVERY ElevenLabs clip BEFORE rendering (and remap word timings with \`remap.json\` or \`studio-pause-cut timings\`), keeping inter-scene gaps strictly \`0.02s-0.05s\` (NEVER copy legacy \`trim_silence()\` or \`0.20s\` gaps!). Source fresh per-video/per-scene mood BGM & bespoke SFX via \`studio-audio-fetch\` (NEVER repeat one constant track across videos!).\n2. @polityinmotion EVERY-SECOND MOTION GRAPHICS & MASTER CONTINUITY v4: Trigger a fresh word-synced kinetic visual beat every \`0.6s-1.2s\` (\`>= 0.85\` visual events/sec = 40-55+ animations per 50s Short, ZERO \`>1.5s\` static holds!). For recurring characters/rooms lock 2-tier \`CH00\`/\`CH01..N\` + \`LOC01..N\` sheets, verify framing with \`studio-qc-grid check\`, and save cut-to-cut single-line Roman Hinglish \`.srt\` in \`subtitles/\` via \`studio-srt-gen\`.\n3. NVIDIA GPU 0 HARDWARE ENCODING (\`h264_nvenc\`): ALWAYS encode FFmpeg video edits/masters on **GPU 0 (RTX 3050)** using \`-c:v h264_nvenc -gpu 0 -preset p5 -rc vbr -cq 21 -b:v 0 -pix_fmt yuv420p -movflags +faststart\` (fall back to \`libx264 -crf 21\` ONLY if NVENC fails).`
+      ? `${prompt}\n\n[LIVE WORKER QUALITY ENFORCEMENT — MANDATORY ON EVERY TURN]\n1. ZERO-DEAD-PAUSE AUDIO & DYNAMIC BGM/SFX: ALWAYS run \`studio-pause-cut audio <raw_clip> <tight.wav> --remap-json <remap.json>\` (pre-installed in PATH — adaptive p85-17.5dB breath-reject + 0ms overlap-add crossfade!) on EVERY ElevenLabs clip BEFORE rendering (and remap word timings with \`remap.json\` or \`studio-pause-cut timings\`), keeping inter-scene gaps strictly \`0.02s-0.05s\` (NEVER copy legacy \`trim_silence()\` or \`0.20s\` gaps!). Source fresh per-video/per-scene mood BGM & bespoke SFX via \`studio-audio-fetch\` (NEVER repeat one constant track across videos!).\n2. @polityinmotion EVERY-SECOND MOTION GRAPHICS & MASTER CONTINUITY v4: Trigger a fresh word-synced kinetic visual beat every \`0.6s-1.2s\` (\`>= 0.85\` visual events/sec = 40-55+ animations per 50s Short, ZERO \`>1.5s\` static holds!). For recurring characters/rooms lock 2-tier \`CH00\`/\`CH01..N\` + \`LOC01..N\` sheets, verify framing with \`studio-qc-grid check\`, and save cut-to-cut single-line Roman Hinglish \`.srt\` in \`subtitles/\` via \`studio-srt-gen\`.\n${buildEncoderEnforcementNote(false)}`
       : flowMode && /\[SOCIAL_STUDIO_FLOW_VIDEO_DIRECTOR_MODE\]|FLOW_VIDEO|Stage 2|Stage 4/i.test(String(prompt || ""))
-      ? `${prompt}\n\n[LIVE FLOW WORKER MASTER CONTINUITY v4 ENFORCEMENT — MANDATORY]\n1. 2-TIER CAST & EMPTY LOCATION LOCK: Lock \`CH01..N\` full-body portraits -> \`CH00\` 100-180cm height-scale lineup + \`CH01..N\` 5-angle turnarounds + \`LOC01..N\` empty rooms (reuse from \`_shared_assets/\` on Episode 2+!) + per-scene \`sXX_master_ref01.png\` anchor + \`_AR\`/\`_BR\`/\`_MG\` 1:1 PNG<->MP4 pairing + 180-degree \`eyeline\`/camera blocking in manifest + \`studio-qc-grid check\` Safe Area QC (quarantine rejects in \`qa/rejected/\`).\n2. 5-PART ZERO-GLITCH 8s FLOW PROMPT, VOICE TIMBRE & SURGICAL RETAKES: For narrator videos run Audio-First (\`studio-pause-cut\` + \`timings.json\` BEFORE video batches). Always animate verified Start Frames (Start+End Frames for bigger pose shifts; cut on angle changes; max 1 last-frame hop), max 1 primary motion per 8s clip, explicit Speaker Lip-Sync Isolation + verbatim \`voice_timbre_lock\` from \`bible.json\`, and audit clips with \`studio-multitrack-edit qa clips/\`. When fixing 1 shot, do a SURGICAL single-shot retake (\`preflight-batch {count: 1}\`, 0 wasted credits on other clips/audio!).\n3. MULTI-TRACK V2 WORD-SYNCED CUTAWAYS, COLOR UNITY, DYNAMIC BGM/SFX & NVIDIA GPU 0: Keep Track V1+A1 unbroken (15ms audio crossfades) and layer Track V2 cutaways ABOVE V1 via \`studio-multitrack-edit render --edl build/edit_timeline.json\` with unified \`color_grade\` + subtle \`film_grain\` on **GPU 0 (\`h264_nvenc -gpu 0\`)**, dynamic per-scene BGM/SFX (\`studio-audio-fetch\`), and single-line cut-to-cut Roman Hinglish \`.srt\` (\`studio-srt-gen\`).`
+      ? `${prompt}\n\n[LIVE FLOW WORKER MASTER CONTINUITY v4 ENFORCEMENT — MANDATORY]\n1. 2-TIER CAST & EMPTY LOCATION LOCK: Lock \`CH01..N\` full-body portraits -> \`CH00\` 100-180cm height-scale lineup + \`CH01..N\` 5-angle turnarounds + \`LOC01..N\` empty rooms (reuse from \`_shared_assets/\` on Episode 2+!) + per-scene \`sXX_master_ref01.png\` anchor + \`_AR\`/\`_BR\`/\`_MG\` 1:1 PNG<->MP4 pairing + 180-degree \`eyeline\`/camera blocking in manifest + \`studio-qc-grid check\` Safe Area QC (quarantine rejects in \`qa/rejected/\`).\n2. 5-PART ZERO-GLITCH 8s FLOW PROMPT, VOICE TIMBRE & SURGICAL RETAKES: For narrator videos run Audio-First (\`studio-pause-cut\` + \`timings.json\` BEFORE video batches). Always animate verified Start Frames (Start+End Frames for bigger pose shifts; cut on angle changes; max 1 last-frame hop), max 1 primary motion per 8s clip, explicit Speaker Lip-Sync Isolation + verbatim \`voice_timbre_lock\` from \`bible.json\`, and audit clips with \`studio-multitrack-edit qa clips/\`. When fixing 1 shot, do a SURGICAL single-shot retake (\`preflight-batch {count: 1}\`, 0 wasted credits on other clips/audio!).\n${buildEncoderEnforcementNote(true)}`
       : prompt;
   args.push(
     "--dangerously-skip-permissions",
@@ -1840,6 +1902,7 @@ async function spawnAgyProcess({
   });
 
   activeTurns.set(linkedConversationId, child);
+  activeTurnLanes.set(linkedConversationId, lane);
 
   let stdoutBuf = "";
   let accumulated = "";
@@ -1882,6 +1945,7 @@ async function spawnAgyProcess({
 
   child.on("error", (err) => {
     activeTurns.delete(linkedConversationId);
+    activeTurnLanes.delete(linkedConversationId);
     const ttsStatus = getTtsTurnStatus(ttsSessionToken);
     clearTtsTurnBudget(ttsSessionToken);
     clearFlowTurnBudget(flowSessionToken);
@@ -1892,6 +1956,7 @@ async function spawnAgyProcess({
 
   child.on("close", (code) => {
     activeTurns.delete(linkedConversationId);
+    activeTurnLanes.delete(linkedConversationId);
     const ttsStatus = getTtsTurnStatus(ttsSessionToken);
     const flowStatus = getFlowTurnStatus(flowSessionToken);
     clearTtsTurnBudget(ttsSessionToken);
@@ -2501,6 +2566,8 @@ export async function runAgyTurn({
     effectivePrompt = `${effectivePrompt}${studioEditReminder}`;
   }
 
+  const turnLane = classifyTurnLane({ isVideoExecutionTurn, effectiveFlowMode });
+
   const startTurn = () => {
     if (cancelledTurns.has(conversationId)) {
       cancelledTurns.delete(conversationId);
@@ -2525,6 +2592,7 @@ export async function runAgyTurn({
       flowMode: effectiveFlowMode,
       flowConfig: effectiveFlowConfig,
       vidiqConfig: hasVidiqLinked ? vidiqConfig : null,
+      lane: turnLane,
       requestId,
       allowFallback: true,
       onStatus,
@@ -2536,10 +2604,11 @@ export async function runAgyTurn({
 
   const isLowPriority = String(priority || "NORMAL").toUpperCase() === "LOW";
 
-  if (activeTurns.size >= MAX_CONCURRENT_TURNS) {
+  if (!canAdmitLane(turnLane)) {
     const queueItem = {
       linkedConversationId: conversationId,
       requestId,
+      lane: turnLane,
       priority: isLowPriority ? "LOW" : "NORMAL",
       onStatus,
       start: startTurn,
@@ -2555,34 +2624,35 @@ export async function runAgyTurn({
     } else {
       pendingQueue.push(queueItem);
     }
-    const position = pendingQueue.indexOf(queueItem) + 1;
+    const position = pendingQueue.filter((item) => (item.lane || "VIDEO") === turnLane).indexOf(queueItem) + 1;
     console.log(
-      `[queue] Queued ${queueItem.priority} turn ${requestId} for ${conversationId} at position #${position} (active=${activeTurns.size}/${MAX_CONCURRENT_TURNS})`
+      `[queue] Queued ${queueItem.priority} [${turnLane}] turn ${requestId} for ${conversationId} at position #${position} (lane=${countActiveInLane(turnLane)}/${getLaneLimit(turnLane)}, total=${activeTurns.size}/${MAX_TOTAL_CONCURRENT_TURNS})`
     );
     if (typeof onStatus === "function") {
       onStatus(
         isLowPriority
-          ? `Standard queue (position #${position}) — processing as soon as studio is free...`
-          : `Queued (position #${position}) — waiting for studio slot...`
+          ? `Standard queue (${turnLane} #${position}) — processing as soon as studio is free...`
+          : `Queued (${turnLane} #${position}) — waiting for studio slot...`
       );
     }
     return;
   }
 
-  // Fair-use soft pacing: if user is beyond daily priority videos AND another user is active,
-  // yield briefly so priority turns stay fast; if system is completely free, start immediately!
-  if (isLowPriority && activeTurns.size > 0 && LOW_PRIORITY_BUSY_DELAY_MS > 0) {
+  // Fair-use soft pacing: if user is beyond daily priority videos AND another user is active in this lane,
+  // yield briefly so priority turns stay fast; if lane is completely free, start immediately!
+  if (isLowPriority && countActiveInLane(turnLane) > 0 && LOW_PRIORITY_BUSY_DELAY_MS > 0) {
     console.log(
-      `[queue] Soft fair-use pacing (${LOW_PRIORITY_BUSY_DELAY_MS}ms) for LOW turn ${requestId} (${conversationId}, active=${activeTurns.size})`
+      `[queue] Soft fair-use pacing (${LOW_PRIORITY_BUSY_DELAY_MS}ms) for LOW [${turnLane}] turn ${requestId} (${conversationId}, laneActive=${countActiveInLane(turnLane)})`
     );
     if (typeof onStatus === "function") {
       onStatus("Standard queue — processing as soon as studio is free...");
     }
     await new Promise((resolve) => setTimeout(resolve, LOW_PRIORITY_BUSY_DELAY_MS));
-    if (activeTurns.size >= MAX_CONCURRENT_TURNS) {
+    if (!canAdmitLane(turnLane)) {
       pendingQueue.push({
         linkedConversationId: conversationId,
         requestId,
+        lane: turnLane,
         priority: "LOW",
         onStatus,
         start: startTurn,

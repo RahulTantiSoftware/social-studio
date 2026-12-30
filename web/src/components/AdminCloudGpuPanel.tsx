@@ -21,6 +21,7 @@ import {
   ChevronUp,
   Wifi,
   WifiOff,
+  ExternalLink,
 } from "lucide-react";
 
 function fmtDuration(sec: number): string {
@@ -44,23 +45,23 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
   const [notice, setNotice] = useState<string | null>(null);
 
   // Form fields
-  const [provider, setProvider] = useState<CloudGpuProvider>("VASTAI");
-  const [label, setLabel] = useState("Cloud GPU Render Node");
+  const [provider, setProvider] = useState<CloudGpuProvider>("COLAB_ULTRA_L4");
+  const [label, setLabel] = useState("Google Colab Ultra L4 (24GB)");
   const [instanceId, setInstanceId] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [startWebhookUrl, setStartWebhookUrl] = useState("");
   const [stopWebhookUrl, setStopWebhookUrl] = useState("");
-  const [hourlyRateInr, setHourlyRateInr] = useState("12");
-  const [autoStopMinutes, setAutoStopMinutes] = useState("20");
+  const [hourlyRateInr, setHourlyRateInr] = useState("0");
+  const [autoStopMinutes, setAutoStopMinutes] = useState("15");
 
   function syncForm(d: AdminCloudGpuStatusDto) {
-    setProvider(d.provider === "NONE" ? "VASTAI" : d.provider);
-    setLabel(d.label || "Cloud GPU Render Node");
+    setProvider(d.provider === "NONE" ? "COLAB_ULTRA_L4" : d.provider);
+    setLabel(d.label || "Google Colab Ultra L4 (24GB)");
     setInstanceId(d.instanceId || "");
     setStartWebhookUrl(d.startWebhookUrl || "");
     setStopWebhookUrl(d.stopWebhookUrl || "");
-    setHourlyRateInr(String(d.hourlyRateInr ?? 12));
-    setAutoStopMinutes(String(d.autoStopMinutes ?? 20));
+    setHourlyRateInr(String(d.hourlyRateInr ?? (d.provider === "COLAB_ULTRA_L4" ? 0 : 12)));
+    setAutoStopMinutes(String(d.autoStopMinutes ?? 15));
   }
 
   async function loadStatus(live = false) {
@@ -99,12 +100,20 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
     setNotice(null);
     setForceStopPrompt(null);
     try {
+      const isColabLaunch = target === "ON" && data?.provider === "COLAB_ULTRA_L4";
+      if (isColabLaunch && data?.startWebhookUrl) {
+        window.open(data.startWebhookUrl, "_blank", "noopener,noreferrer");
+      }
       const res = await adminCloudGpuApi.setPower(target, force);
       setData(res);
       setNotice(
-        target === "ON"
-          ? `Cloud GPU turned ON (${res.label}). Worker will connect within ~30–60s.`
-          : `Cloud GPU turned OFF — zero billing while stopped.`
+        isColabLaunch
+          ? "Opened Colab Ultra L4 notebook — click Runtime -> Run all (auto-connects & auto-sleeps when idle)."
+          : target === "ON"
+            ? `Cloud GPU turned ON (${res.label}). Worker will connect within ~30–60s.`
+            : data?.provider === "COLAB_ULTRA_L4"
+              ? "Sent remote STOP signal to Colab Ultra L4 — will finish active render and call runtime.unassign() (0 units used)."
+              : `Cloud GPU turned OFF — zero billing while stopped.`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Power toggle failed";
@@ -129,9 +138,12 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
         label: label.trim(),
         instanceId: instanceId.trim(),
         apiKey: apiKey.trim() || undefined,
-        startWebhookUrl: provider === "WEBHOOK" ? startWebhookUrl.trim() : undefined,
+        startWebhookUrl:
+          provider === "WEBHOOK" || provider === "COLAB_ULTRA_L4"
+            ? startWebhookUrl.trim()
+            : undefined,
         stopWebhookUrl: provider === "WEBHOOK" ? stopWebhookUrl.trim() : undefined,
-        hourlyRateInr: Number(hourlyRateInr) || 0,
+        hourlyRateInr: provider === "COLAB_ULTRA_L4" ? 0 : Number(hourlyRateInr) || 0,
         autoStopMinutes: Number(autoStopMinutes) || 0,
       });
       setData(res);
@@ -182,13 +194,17 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
     );
   }
 
+  const isColab = data?.provider === "COLAB_ULTRA_L4";
   const isOn = data?.desiredState === "ON" && Boolean(data?.configured);
   const isConfigured = Boolean(data?.configured);
   const statusBadge = !isConfigured
     ? { label: "NOT SETUP", cls: "border-amber-500/30 bg-amber-500/10 text-amber-300" }
     : isOn
-      ? { label: "GPU ON", cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" }
-      : { label: "GPU OFF", cls: "border-zinc-700 bg-zinc-800/80 text-zinc-300" };
+      ? {
+          label: data?.status === "RENDERING" ? "L4 RENDERING" : isColab ? "L4 ONLINE" : "GPU ON",
+          cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
+        }
+      : { label: isColab ? "L4 SLEEPING" : "GPU OFF", cls: "border-zinc-700 bg-zinc-800/80 text-zinc-300" };
 
   return (
     <section className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-4 space-y-3">
@@ -218,8 +234,10 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
             </div>
             <p className="truncate text-[11px] text-zinc-400">
               {isConfigured
-                ? `${data?.provider} • ${data?.instanceId || "Webhook"} • ₹${data?.hourlyRateInr ?? 12}/hr`
-                : "Turn Cloud GPU ON only when rendering — zero waste when idle"}
+                ? isColab
+                  ? `Colab Ultra L4 • ${data?.colabGpuName || "NVIDIA L4 24GB"} • ₹0/hr (2,000 Units/mo Included)`
+                  : `${data?.provider} • ${data?.instanceId || "Webhook"} • ₹${data?.hourlyRateInr ?? 12}/hr`
+                : "Connect Google Colab Ultra L4 (₹0/hr) or Cloud GPU — zero waste when idle"}
             </p>
           </div>
         </div>
@@ -238,10 +256,12 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
             >
               {busyPower ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : isColab && !isOn ? (
+                <ExternalLink className="h-3.5 w-3.5" />
               ) : (
                 <Power className="h-3.5 w-3.5" />
               )}
-              {isOn ? "Turn OFF" : "Turn ON"}
+              {isOn ? (isColab ? "Stop L4" : "Turn OFF") : isColab ? "Launch L4" : "Turn ON"}
             </button>
           ) : (
             <button
@@ -302,13 +322,26 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
             )}
           </div>
           <div className="mt-1 truncate text-xs font-bold text-white">
-            ₹{(data?.estimatedSessionCostInr ?? 0).toFixed(2)}
-            <span className="ml-1 text-[10px] font-normal text-zinc-400">
-              ({fmtDuration(data?.currentSessionSeconds ?? 0)})
-            </span>
+            {isColab ? (
+              <>
+                ₹0
+                <span className="ml-1 text-[10px] font-normal text-emerald-400">
+                  (Ultra Plan)
+                </span>
+              </>
+            ) : (
+              <>
+                ₹{(data?.estimatedSessionCostInr ?? 0).toFixed(2)}
+                <span className="ml-1 text-[10px] font-normal text-zinc-400">
+                  ({fmtDuration(data?.currentSessionSeconds ?? 0)})
+                </span>
+              </>
+            )}
           </div>
           <div className="truncate text-[10px] text-zinc-500">
-            Total: ₹{(data?.estimatedTotalCostInr ?? 0).toFixed(2)} ({fmtDuration(data?.totalSecondsUsed ?? 0)})
+            {isColab
+              ? `Done: ${data?.colabCompletedJobs ?? 0} • Queue: ${data?.colabQueueDepth ?? 0}`
+              : `Total: ₹${(data?.estimatedTotalCostInr ?? 0).toFixed(2)} (${fmtDuration(data?.totalSecondsUsed ?? 0)})`}
           </div>
         </div>
 
@@ -429,13 +462,23 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
               <span>Cloud Provider</span>
               <select
                 value={provider}
-                onChange={(e) => setProvider(e.target.value as CloudGpuProvider)}
+                onChange={(e) => {
+                  const next = e.target.value as CloudGpuProvider;
+                  setProvider(next);
+                  if (next === "COLAB_ULTRA_L4") {
+                    setHourlyRateInr("0");
+                    if (!label || label.includes("Vast") || label === "Cloud GPU Render Node") {
+                      setLabel("Google Colab Ultra L4 (24GB)");
+                    }
+                  }
+                }}
                 className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
               >
-                <option value="VASTAI">Vast.ai (Lowest Cost • ~₹10–14/hr)</option>
+                <option value="COLAB_ULTRA_L4">Google Colab Ultra (NVIDIA L4 24GB • ₹0/hr Included!)</option>
+                <option value="VASTAI">Vast.ai (Lowest Paid Cost • ~₹10–14/hr)</option>
                 <option value="RUNPOD">RunPod (Instant Pod Resume/Stop)</option>
                 <option value="WEBHOOK">Custom HTTPS Webhook (GCP / Kaggle / n8n)</option>
-                <option value="NONE">Disabled (Local PC Only)</option>
+                <option value="NONE">Disabled (CPU Cloud VM Only)</option>
               </select>
             </label>
 
@@ -453,6 +496,34 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
 
           {provider !== "NONE" && (
             <>
+              {provider === "COLAB_ULTRA_L4" ? (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Colab Ultra L4 Notebook URL (https://)</span>
+                    <input
+                      type="url"
+                      value={startWebhookUrl}
+                      onChange={(e) => setStartWebhookUrl(e.target.value)}
+                      placeholder="https://colab.research.google.com/drive/..."
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Colab Heartbeat Secret Token (AES-256 encrypted)</span>
+                    <input
+                      type="password"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder={
+                        data?.apiKeySet
+                          ? `Saved (${data.apiKeyHint}) — paste to replace`
+                          : "Paste secret token used in Colab Cell 2..."
+                      }
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </label>
+                </div>
+              ) : (
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <label className="space-y-1 text-[11px] text-zinc-400">
                   <span>
@@ -490,6 +561,7 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
                   />
                 </label>
               </div>
+              )}
 
               {provider === "WEBHOOK" && (
                 <div className="grid gap-2.5 sm:grid-cols-2">

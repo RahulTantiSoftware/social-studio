@@ -65,7 +65,31 @@ export function isPathInsideDir(childPath, parentDir) {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-export function inspectCdpClientCommand(msg, { budget, allowedUploadDir }) {
+const TARGET_ISOLATION_METHODS = new Set([
+  "Target.attachToTarget",
+  "Target.closeTarget",
+  "Target.activateTarget",
+  "Target.sendMessageToTarget",
+]);
+
+export function filterCdpTargetsForTurn(targets, otherOwnedTargetIds = null) {
+  if (!Array.isArray(targets)) return [];
+  if (!otherOwnedTargetIds || otherOwnedTargetIds.size === 0) return targets;
+  return targets.filter((t) => !t || !t.id || !otherOwnedTargetIds.has(String(t.id)));
+}
+
+export function getOtherTurnOwnedTargetIds(currentToken) {
+  const out = new Set();
+  for (const [tok, b] of flowTurnBudgets.entries()) {
+    if (tok === currentToken || !b?.ownedTargetIds) continue;
+    for (const tid of b.ownedTargetIds) {
+      out.add(tid);
+    }
+  }
+  return out;
+}
+
+export function inspectCdpClientCommand(msg, { budget, allowedUploadDir, otherOwnedTargetIds = null }) {
   const method = String(msg?.method || "");
   if (method === "Target.detachFromTarget") {
     return { allowed: true };
@@ -85,6 +109,17 @@ export function inspectCdpClientCommand(msg, { budget, allowedUploadDir }) {
     };
   }
   const params = msg?.params && typeof msg.params === "object" ? msg.params : {};
+
+  if (TARGET_ISOLATION_METHODS.has(method) && otherOwnedTargetIds && otherOwnedTargetIds.size > 0) {
+    const tid = String(params.targetId || "").trim();
+    if (tid && otherOwnedTargetIds.has(tid)) {
+      return {
+        allowed: false,
+        code: -32005,
+        message: "Blocked by Multi-User Flow Tab Isolation: target tab belongs to another active studio session.",
+      };
+    }
+  }
 
   if (method === "Page.navigate" || method === "Target.createTarget") {
     const targetUrl = String(params.url || "").trim();
@@ -172,15 +207,45 @@ export function registerFlowTurnBudget(
     cwd: cwd ? path.resolve(cwd) : "",
     turnSlug,
     stagingInDir: path.join(DEFAULT_STAGING_DIR, "in", turnSlug),
-    downloadsDir: path.join(DEFAULT_STAGING_DIR, "downloads"),
-    downloadSnapshot: listFilesSnapshot(path.join(DEFAULT_STAGING_DIR, "downloads")),
+    sharedDownloadsDir: path.join(DEFAULT_STAGING_DIR, "downloads"),
+    turnDownloadsDir: path.join(DEFAULT_STAGING_DIR, "downloads", turnSlug),
+    downloadsDir: path.join(DEFAULT_STAGING_DIR, "downloads", turnSlug),
+    downloadSnapshot: listFilesSnapshot(path.join(DEFAULT_STAGING_DIR, "downloads", turnSlug)),
+    sharedDownloadSnapshot: listFilesSnapshot(path.join(DEFAULT_STAGING_DIR, "downloads")),
+    ownedTargetIds: new Set(),
     createdAt: Date.now(),
   });
+}
+
+function closeUpstreamChromeTargetBestEffort(upstreamUrl, targetId) {
+  if (!upstreamUrl || !targetId) return;
+  try {
+    const u = new URL(upstreamUrl);
+    const port = Number(u.port || 9222);
+    const req = http.request({
+      hostname: u.hostname,
+      port,
+      path: `/json/close/${encodeURIComponent(String(targetId))}`,
+      method: "GET",
+      headers: { Host: `127.0.0.1:${port}` },
+      timeout: 2500,
+    });
+    req.on("error", () => {});
+    req.on("timeout", () => req.destroy());
+    req.end();
+  } catch {}
 }
 
 export function closeFlowCdpGate(token) {
   if (!token) return;
   const gate = flowCdpGates.get(token);
+  const budget = flowTurnBudgets.get(token);
+  if (budget?.ownedTargetIds?.size && gate?.upstreamUrl) {
+    for (const targetId of budget.ownedTargetIds) {
+      closeUpstreamChromeTargetBestEffort(gate.upstreamUrl, targetId);
+    }
+    budget.ownedTargetIds.clear();
+  }
   if (!gate) return;
   flowCdpGates.delete(token);
   for (const sock of gate.sockets) {
@@ -205,6 +270,11 @@ export function clearFlowTurnBudget(token) {
   if (budget?.stagingInDir) {
     try {
       fs.rmSync(budget.stagingInDir, { recursive: true, force: true });
+    } catch {}
+  }
+  if (budget?.turnDownloadsDir) {
+    try {
+      fs.rmSync(budget.turnDownloadsDir, { recursive: true, force: true });
     } catch {}
   }
 }
@@ -246,7 +316,8 @@ export function openFlowCdpGate(token, { upstreamUrl = DEFAULT_CDP_UPSTREAM } = 
 
     try {
       fs.mkdirSync(budget.stagingInDir, { recursive: true });
-      fs.mkdirSync(budget.downloadsDir, { recursive: true });
+      fs.mkdirSync(budget.sharedDownloadsDir || path.join(DEFAULT_STAGING_DIR, "downloads"), { recursive: true });
+      fs.mkdirSync(budget.turnDownloadsDir || budget.downloadsDir, { recursive: true });
     } catch {}
 
     const wss = new WebSocketServer({ noServer: true });
@@ -281,10 +352,22 @@ export function openFlowCdpGate(token, { upstreamUrl = DEFAULT_CDP_UPSTREAM } = 
             let payload = Buffer.concat(chunks);
             const contentType = String(upstreamRes.headers["content-type"] || "");
             if (localPort && (contentType.includes("json") || (req.url || "").startsWith("/json"))) {
-              const text = payload
+              let text = payload
                 .toString("utf8")
                 .replace(/ws:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0):\d+/gi, `ws://127.0.0.1:${localPort}`)
                 .replace(/ws=(?:127\.0\.0\.1|localhost|0\.0\.0\.0):\d+/gi, `ws=127.0.0.1:${localPort}`);
+              const cleanPath = String(req.url || "").split("?")[0];
+              if (cleanPath === "/json/list" || cleanPath === "/json") {
+                try {
+                  const parsedTabs = JSON.parse(text);
+                  if (Array.isArray(parsedTabs)) {
+                    const otherOwned = getOtherTurnOwnedTargetIds(token);
+                    if (otherOwned.size > 0) {
+                      text = JSON.stringify(filterCdpTargetsForTurn(parsedTabs, otherOwned));
+                    }
+                  }
+                } catch {}
+              }
               payload = Buffer.from(text, "utf8");
             }
             const headers = { ...upstreamRes.headers };
@@ -324,7 +407,35 @@ export function openFlowCdpGate(token, { upstreamUrl = DEFAULT_CDP_UPSTREAM } = 
         sockets.add(upstreamWs);
 
         const pendingToUpstream = [];
+        const pendingCreateTargetIds = new Set();
+        const pendingAttachTargetIds = new Set();
+        const internalReqIds = new Set();
+        let internalSeq = 900_000_000;
         let upstreamOpen = false;
+
+        const injectDownloadPath = (sessionId = null) => {
+          if (!upstreamOpen || upstreamWs.readyState !== WebSocket.OPEN || !budget.turnDownloadsDir) return;
+          try {
+            fs.mkdirSync(budget.turnDownloadsDir, { recursive: true });
+          } catch {}
+          const reqId = ++internalSeq;
+          internalReqIds.add(reqId);
+          const payload = sessionId
+            ? {
+                id: reqId,
+                sessionId,
+                method: "Page.setDownloadBehavior",
+                params: { behavior: "allow", downloadPath: budget.turnDownloadsDir },
+              }
+            : {
+                id: reqId,
+                method: "Browser.setDownloadBehavior",
+                params: { behavior: "allow", downloadPath: budget.turnDownloadsDir, eventsEnabled: false },
+              };
+          try {
+            upstreamWs.send(JSON.stringify(payload));
+          } catch {}
+        };
 
         const closeBoth = () => {
           sockets.delete(clientWs);
@@ -343,6 +454,9 @@ export function openFlowCdpGate(token, { upstreamUrl = DEFAULT_CDP_UPSTREAM } = 
 
         upstreamWs.on("open", () => {
           upstreamOpen = true;
+          if (flowCdpGates.size <= 1) {
+            injectDownloadPath(null);
+          }
           while (pendingToUpstream.length > 0) {
             const item = pendingToUpstream.shift();
             if (upstreamWs.readyState === WebSocket.OPEN) {
@@ -352,6 +466,31 @@ export function openFlowCdpGate(token, { upstreamUrl = DEFAULT_CDP_UPSTREAM } = 
         });
 
         upstreamWs.on("message", (data, isBinary) => {
+          if (!isBinary) {
+            const rawText = typeof data === "string" ? data : data.toString("utf8");
+            try {
+              const msg = JSON.parse(rawText);
+              if (msg?.id !== undefined && internalReqIds.has(msg.id)) {
+                internalReqIds.delete(msg.id);
+                return;
+              }
+              if (msg?.id !== undefined && pendingCreateTargetIds.has(msg.id)) {
+                pendingCreateTargetIds.delete(msg.id);
+                const newTid = msg?.result?.targetId;
+                if (newTid && budget.ownedTargetIds) {
+                  budget.ownedTargetIds.add(String(newTid));
+                }
+              }
+              if (msg?.id !== undefined && pendingAttachTargetIds.has(msg.id)) {
+                pendingAttachTargetIds.delete(msg.id);
+                const sid = msg?.result?.sessionId;
+                if (sid) injectDownloadPath(String(sid));
+              }
+              if (msg?.method === "Target.attachedToTarget" && msg?.params?.sessionId) {
+                injectDownloadPath(String(msg.params.sessionId));
+              }
+            } catch {}
+          }
           if (clientWs.readyState === WebSocket.OPEN) {
             clientWs.send(data, { binary: isBinary });
           }
@@ -365,6 +504,7 @@ export function openFlowCdpGate(token, { upstreamUrl = DEFAULT_CDP_UPSTREAM } = 
               const verdict = inspectCdpClientCommand(msg, {
                 budget,
                 allowedUploadDir: budget.stagingInDir,
+                otherOwnedTargetIds: getOtherTurnOwnedTargetIds(token),
               });
               if (!verdict.allowed) {
                 console.warn(`[flow-cdp-firewall] Blocked ${msg.method}: ${verdict.message}`);
@@ -378,6 +518,11 @@ export function openFlowCdpGate(token, { upstreamUrl = DEFAULT_CDP_UPSTREAM } = 
                   );
                 }
                 return;
+              }
+              if (msg?.id !== undefined && msg?.method === "Target.createTarget") {
+                pendingCreateTargetIds.add(msg.id);
+              } else if (msg?.id !== undefined && msg?.method === "Target.attachToTarget") {
+                pendingAttachTargetIds.add(msg.id);
               }
             } catch {
               // Non-JSON frame — pass through
@@ -400,9 +545,9 @@ export function openFlowCdpGate(token, { upstreamUrl = DEFAULT_CDP_UPSTREAM } = 
     server.on("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const port = server.address().port;
-      flowCdpGates.set(token, { server, wss, sockets, port });
+      flowCdpGates.set(token, { server, wss, sockets, port, upstreamUrl });
       console.log(
-        `[flow-cdp-firewall] Opened ephemeral CDP gate on http://127.0.0.1:${port} -> ${upstreamUrl} (turn=${budget.turnSlug})`
+        `[flow-cdp-firewall] Opened ephemeral CDP gate on http://127.0.0.1:${port} -> ${upstreamUrl} (turn=${budget.turnSlug}, dl=${budget.turnDownloadsDir})`
       );
       resolve({ port, url: `http://127.0.0.1:${port}` });
     });
@@ -639,6 +784,76 @@ async function waitForDownloadedFile(dir, opts, maxWaitMs = 20_000) {
   return findNewestDownloadedFile(dir, opts);
 }
 
+function refreshBudgetDownloadSnapshots(budget) {
+  if (!budget) return;
+  if (budget.turnDownloadsDir) {
+    budget.downloadSnapshot = listFilesSnapshot(budget.turnDownloadsDir);
+  }
+  if (budget.sharedDownloadsDir) {
+    budget.sharedDownloadSnapshot = listFilesSnapshot(budget.sharedDownloadsDir);
+  }
+}
+
+async function waitForDownloadedFileFromBudget(budget, baseOpts, maxWaitMs = 20_000) {
+  const turnDir = budget.turnDownloadsDir || budget.downloadsDir;
+  const sharedDir = budget.sharedDownloadsDir;
+  const checkOnce = () => {
+    const inTurn = findNewestDownloadedFile(turnDir, {
+      ...baseOpts,
+      excludeNames: budget.downloadSnapshot || new Set(),
+    });
+    if (inTurn && !hasActiveChromeDownload(turnDir)) return inTurn;
+    if (sharedDir && sharedDir !== turnDir) {
+      const inShared = findNewestDownloadedFile(sharedDir, {
+        ...baseOpts,
+        excludeNames: budget.sharedDownloadSnapshot || new Set(),
+      });
+      if (inShared && !hasActiveChromeDownload(sharedDir)) return inShared;
+    }
+    return null;
+  };
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() <= deadline) {
+    const hit = checkOnce();
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  return checkOnce();
+}
+
+async function waitForDownloadedBatchFromBudget(budget, expectedCount, baseOpts, maxWaitMs = 45_000) {
+  const target = Math.max(1, Number(expectedCount || 1));
+  const turnDir = budget.turnDownloadsDir || budget.downloadsDir;
+  const sharedDir = budget.sharedDownloadsDir;
+  const scanBoth = () => {
+    const turnFiles = findAllNewDownloadedFiles(turnDir, {
+      ...baseOpts,
+      excludeNames: budget.downloadSnapshot || new Set(),
+    });
+    const sharedFiles =
+      sharedDir && sharedDir !== turnDir
+        ? findAllNewDownloadedFiles(sharedDir, {
+            ...baseOpts,
+            excludeNames: budget.sharedDownloadSnapshot || new Set(),
+          })
+        : [];
+    // Prefer isolated turn-folder files first; include shared fallback if Chrome ignored per-page downloadPath
+    return [...turnFiles, ...sharedFiles];
+  };
+  const anyActive = () =>
+    hasActiveChromeDownload(turnDir) || (sharedDir && sharedDir !== turnDir && hasActiveChromeDownload(sharedDir));
+
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() <= deadline) {
+    const found = scanBoth();
+    if (found.length >= target && !anyActive()) {
+      return found;
+    }
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  return scanBoth();
+}
+
 function probeVideoDurationSec(filePath) {
   try {
     const out = execFileSync(
@@ -823,6 +1038,9 @@ export function startFlowProxy({
           ok: true,
           browser: browserStatus,
           cdpGateActive: Boolean(gate),
+          activeFlowSessions: flowCdpGates.size,
+          ownedTabCount: budget.ownedTargetIds?.size || 0,
+          turnDownloadsDir: budget.turnDownloadsDir || budget.downloadsDir,
           config: {
             imageOnly: Boolean(budget.imageOnly),
             hybridMotion: Boolean(budget.hybridMotion),
@@ -921,10 +1139,9 @@ export function startFlowProxy({
           sendJsonRes(res, 400, { ok: false, error: "Workspace cwd unavailable" });
           return;
         }
-        const found = await waitForDownloadedFile(budget.downloadsDir, {
+        const found = await waitForDownloadedFileFromBudget(budget, {
           exts: [".png", ".jpg", ".jpeg", ".webp"],
           kind: "image",
-          excludeNames: budget.downloadSnapshot,
           minBytes: 2048,
         });
         if (!found) {
@@ -954,7 +1171,7 @@ export function startFlowProxy({
           fs.unlinkSync(found.fullPath);
         } catch {}
         budget.imagesGenerated += 1;
-        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        refreshBudgetDownloadSnapshots(budget);
         sendJsonRes(res, 200, {
           ok: true,
           outputPath: absTarget,
@@ -977,13 +1194,12 @@ export function startFlowProxy({
           return;
         }
         const timeoutMs = Math.min(90_000, Math.max(5_000, Number(body.timeoutMs || 45_000)));
-        const foundList = await waitForDownloadedBatch(
-          budget.downloadsDir,
+        const foundList = await waitForDownloadedBatchFromBudget(
+          budget,
           rawItems.length,
           {
             exts: [".png", ".jpg", ".jpeg", ".webp"],
             kind: "image",
-            excludeNames: budget.downloadSnapshot,
             minBytes: 2048,
           },
           timeoutMs
@@ -1022,7 +1238,7 @@ export function startFlowProxy({
           budget.imagesGenerated += 1;
           collected.push({ targetPath: rawTarget, outputPath: absTarget, bytes: f.size, sourceName: f.name });
         }
-        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        refreshBudgetDownloadSnapshots(budget);
         sendJsonRes(res, 200, {
           ok: true,
           requested: rawItems.length,
@@ -1050,7 +1266,7 @@ export function startFlowProxy({
           });
           return;
         }
-        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        refreshBudgetDownloadSnapshots(budget);
         const body = await readJsonBody(req);
         const sceneIndex = Math.max(1, Number(body.sceneIndex || budget.scenesGenerated + 1));
         sendJsonRes(res, 200, {
@@ -1109,7 +1325,7 @@ export function startFlowProxy({
           });
           return;
         }
-        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        refreshBudgetDownloadSnapshots(budget);
         sendJsonRes(res, 200, {
           ok: true,
           count,
@@ -1149,12 +1365,15 @@ export function startFlowProxy({
           return;
         }
 
-        const found = await waitForDownloadedFile(budget.downloadsDir, {
-          exts: [".mp4", ".webm", ".mov"],
-          kind: "video",
-          excludeNames: budget.downloadSnapshot,
-          minBytes: 50 * 1024,
-        }, 30_000);
+        const found = await waitForDownloadedFileFromBudget(
+          budget,
+          {
+            exts: [".mp4", ".webm", ".mov"],
+            kind: "video",
+            minBytes: 50 * 1024,
+          },
+          30_000
+        );
         if (!found) {
           sendJsonRes(res, 404, {
             ok: false,
@@ -1200,7 +1419,7 @@ export function startFlowProxy({
         if (!budget.unlimited) {
           budget.remainingCredits = Math.max(0, budget.remainingCredits - budget.creditsPerScene);
         }
-        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        refreshBudgetDownloadSnapshots(budget);
 
         if (typeof onFlowSceneUsed === "function") {
           onFlowSceneUsed({
@@ -1250,13 +1469,12 @@ export function startFlowProxy({
           return;
         }
         const timeoutMs = Math.min(120_000, Math.max(10_000, Number(body.timeoutMs || 60_000)));
-        const foundList = await waitForDownloadedBatch(
-          budget.downloadsDir,
+        const foundList = await waitForDownloadedBatchFromBudget(
+          budget,
           rawItems.length,
           {
             exts: [".mp4", ".webm", ".mov"],
             kind: "video",
-            excludeNames: budget.downloadSnapshot,
             minBytes: 50 * 1024,
           },
           timeoutMs
@@ -1348,7 +1566,7 @@ export function startFlowProxy({
           });
         }
 
-        budget.downloadSnapshot = listFilesSnapshot(budget.downloadsDir);
+        refreshBudgetDownloadSnapshots(budget);
         sendJsonRes(res, collected.length > 0 ? 200 : 422, {
           ok: collected.length > 0,
           requested: rawItems.length,

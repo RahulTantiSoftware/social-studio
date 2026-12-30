@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""
+Social Studio — Universal Google Colab Ultra (NVIDIA L4 24GB) GPU Queue Worker.
+
+Runs inside Google Colab Pro+ / Ultra (Background Execution enabled!) using your
+monthly 2,000 Compute Units + 20 TB Google Drive (`MyDrive/StudioGPU_Queue/`):
+  - Processes multi-user GPU render jobs in priority order (`HIGH` -> `NORMAL` -> `LOW`):
+      1. `STUDIO_EDIT`   — Centralized SOLID `studio-edit` V6 on NVIDIA L4 (`h264_nvenc -gpu 0`)
+      2. `STUDIO_3D`     — Pure-3D Blender 4.5 `CYCLES OPTIX` + NVENC grading (`studio-3d-engine`)
+      3. `FFMPEG_NVENC`  — Hardware-accelerated multi-track transcode / upscale / color grade
+  - Reports live heartbeat every 15s both to Google Drive (`status/heartbeat.json`) AND
+    optionally to Social Studio Admin Panel (`POST /api/cloud-gpu/colab/heartbeat`).
+  - Zero-Waste Auto-Shutdown: honors remote `STOP_AFTER_CURRENT` / `STOP_NOW` commands from
+    Admin Panel AND automatically calls `google.colab.runtime.unassign()` after `idle_stop_minutes`
+    with an empty inbox so ZERO Ultra Compute Units are wasted!
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+import urllib.request
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+PRIORITY_RANK = {"HIGH": 0, "URGENT": 0, "NORMAL": 1, "LOW": 2}
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def detect_gpu_info() -> dict[str, Any]:
+    try:
+        out = subprocess.check_output(
+            [
+                "nvidia-smi",
+                "--query-gpu=name,memory.total,memory.used,utilization.gpu,driver_version",
+                "--format=csv,noheader,nounits",
+            ],
+            text=True,
+            timeout=8,
+        ).strip()
+        if out:
+            parts = [p.strip() for p in out.splitlines()[0].split(",")]
+            if len(parts) >= 5:
+                return {
+                    "available": True,
+                    "gpuName": parts[0],
+                    "vramTotalMb": int(float(parts[1])),
+                    "vramUsedMb": int(float(parts[2])),
+                    "utilizationPct": int(float(parts[3])),
+                    "driverVersion": parts[4],
+                }
+    except Exception:
+        pass
+    return {
+        "available": False,
+        "gpuName": "CPU-Fallback",
+        "vramTotalMb": 0,
+        "vramUsedMb": 0,
+        "utilizationPct": 0,
+        "driverVersion": "none",
+    }
+
+
+class ColabGpuQueueWorker:
+    def __init__(
+        self,
+        queue_root: str | Path = "/content/drive/MyDrive/StudioGPU_Queue",
+        work_root: str | Path = "/content/studio_gpu_work",
+        server_base_url: str = "",
+        colab_token: str = "",
+        idle_stop_minutes: int = 15,
+        poll_interval_sec: int = 8,
+    ) -> None:
+        self.queue_root = Path(queue_root)
+        self.inbox_dir = self.queue_root / "inbox"
+        self.processing_dir = self.queue_root / "processing"
+        self.outbox_dir = self.queue_root / "outbox"
+        self.status_dir = self.queue_root / "status"
+        self.bundles_dir = self.queue_root / "bundles"
+        self.work_root = Path(work_root)
+
+        self.server_base_url = server_base_url.strip().rstrip("/")
+        self.colab_token = colab_token.strip()
+        self.idle_stop_minutes = max(3, int(idle_stop_minutes))
+        self.poll_interval_sec = max(3, int(poll_interval_sec))
+
+        self.started_at = time.time()
+        self.last_job_finished_at = time.time()
+        self.completed_jobs = 0
+        self.failed_jobs = 0
+        self.active_job_id: str | None = None
+        self.active_job_label: str | None = None
+        self.stop_requested_reason: str | None = None
+
+        for d in (self.inbox_dir, self.processing_dir, self.outbox_dir, self.status_dir, self.bundles_dir, self.work_root):
+            d.mkdir(parents=True, exist_ok=True)
+
+    def _list_inbox_jobs(self) -> list[tuple[int, float, Path, dict[str, Any]]]:
+        jobs: list[tuple[int, float, Path, dict[str, Any]]] = []
+        if not self.inbox_dir.exists():
+            return jobs
+        for entry in self.inbox_dir.iterdir():
+            if not entry.is_dir():
+                continue
+            meta_file = entry / "job.json"
+            ready_flag = entry / ".ready"
+            if not meta_file.exists():
+                continue
+            # If producer uses .ready marker, wait until upload finishes; allow legacy jobs without .uploading
+            if (entry / ".uploading").exists() and not ready_flag.exists():
+                continue
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            prio = PRIORITY_RANK.get(str(meta.get("priority", "NORMAL")).upper(), 1)
+            created_ts = float(meta.get("createdAtEpoch", meta_file.stat().st_mtime))
+            jobs.append((prio, created_ts, entry, meta))
+        jobs.sort(key=lambda x: (x[0], x[1]))
+        return jobs
+
+    def _read_drive_control_command(self) -> str:
+        ctrl_path = self.status_dir / "control.json"
+        if not ctrl_path.exists():
+            return "CONTINUE"
+        try:
+            data = json.loads(ctrl_path.read_text(encoding="utf-8"))
+            cmd = str(data.get("command", "CONTINUE")).upper()
+            ts = float(data.get("requestedAtEpoch", 0))
+            if ts > self.started_at - 5 and cmd in ("STOP_AFTER_CURRENT", "STOP_NOW"):
+                return cmd
+        except Exception:
+            pass
+        return "CONTINUE"
+
+    def publish_heartbeat(self, state: str = "IDLE", extra: dict[str, Any] | None = None) -> str:
+        gpu = detect_gpu_info()
+        queue_depth = len(self._list_inbox_jobs())
+        idle_sec = 0 if self.active_job_id else int(max(0, time.time() - self.last_job_finished_at))
+        payload: dict[str, Any] = {
+            "provider": "COLAB_ULTRA_L4",
+            "state": state,
+            "gpuName": gpu["gpuName"],
+            "vramTotalMb": gpu["vramTotalMb"],
+            "vramUsedMb": gpu["vramUsedMb"],
+            "utilizationPct": gpu["utilizationPct"],
+            "driverVersion": gpu["driverVersion"],
+            "queueDepth": queue_depth,
+            "activeJobId": self.active_job_id,
+            "activeJobLabel": self.active_job_label,
+            "completedJobs": self.completed_jobs,
+            "failedJobs": self.failed_jobs,
+            "uptimeSec": int(time.time() - self.started_at),
+            "idleSec": idle_sec,
+            "idleStopMinutes": self.idle_stop_minutes,
+            "updatedAt": utc_now_iso(),
+            "updatedAtEpoch": time.time(),
+        }
+        if extra:
+            payload.update(extra)
+
+        # 1. Always persist atomically to Drive status/heartbeat.json
+        hb_path = self.status_dir / "heartbeat.json"
+        tmp_path = self.status_dir / ".heartbeat.tmp"
+        try:
+            tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            tmp_path.replace(hb_path)
+        except Exception as e:
+            print(f"[colab-gpu] Heartbeat file write warning: {e}")
+
+        # 2. Push live heartbeat to Social Studio Server (and pull remote Admin command!)
+        server_cmd = "CONTINUE"
+        if self.server_base_url and self.colab_token:
+            try:
+                req = urllib.request.Request(
+                    f"{self.server_base_url}/api/cloud-gpu/colab/heartbeat",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Colab-Token": self.colab_token,
+                    },
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    resp_data = json.loads(resp.read().decode("utf-8"))
+                    server_cmd = str(resp_data.get("command", "CONTINUE")).upper()
+            except Exception as e:
+                print(f"[colab-gpu] Server heartbeat sync notice: {e}")
+
+        drive_cmd = self._read_drive_control_command()
+        if server_cmd in ("STOP_NOW", "STOP_AFTER_CURRENT"):
+            return server_cmd
+        return drive_cmd
+
+    def _run_cmd(self, cmd: list[str], cwd: Path, log_file: Path, env: dict[str, str] | None = None) -> None:
+        merged_env = os.environ.copy()
+        merged_env["SOCIAL_STUDIO_GPU_ENCODER"] = "h264_nvenc"
+        merged_env["SOCIAL_STUDIO_GPU_INDEX"] = "0"
+        if env:
+            merged_env.update(env)
+        print(f"[colab-gpu] Exec ({cwd}): {' '.join(cmd)}")
+        with log_file.open("a", encoding="utf-8") as lf:
+            lf.write(f"\n=== CMD: {' '.join(cmd)} ===\n")
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(cwd),
+                env=merged_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            last_hb = time.time()
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lf.write(line)
+                if len(line.strip()) > 0:
+                    print(f"  | {line.rstrip()[:220]}")
+                if time.time() - last_hb >= 15:
+                    self.publish_heartbeat(state="RENDERING")
+                    last_hb = time.time()
+            rc = proc.wait()
+            if rc != 0:
+                raise RuntimeError(f"Command failed (exit={rc}): {' '.join(cmd[:4])}")
+
+    def _execute_studio_edit(self, job_work: Path, meta: dict[str, Any], log_file: Path) -> list[Path]:
+        project_dir = job_work / "project"
+        bp_rel = str(meta.get("blueprintPath") or "edit_blueprint.json")
+        bp_path = project_dir / bp_rel
+        if not bp_path.exists():
+            found = list(project_dir.rglob("edit_blueprint.json"))
+            if not found:
+                raise FileNotFoundError(f"edit_blueprint.json not found in {project_dir}")
+            bp_path = found[0]
+            project_dir = bp_path.parent
+
+        engine_dir = Path("/content/studio-edit-engine")
+        if not engine_dir.exists():
+            bundle = self.bundles_dir / "studio_edit_engine.zip"
+            if not bundle.exists():
+                raise FileNotFoundError(f"Missing {bundle} — upload studio_edit_engine.zip to StudioGPU_Queue/bundles/")
+            with zipfile.ZipFile(bundle, "r") as zf:
+                zf.extractall(engine_dir)
+
+        env = {"PYTHONPATH": str(engine_dir)}
+        self._run_cmd(
+            [sys.executable, "-m", "studio_edit_engine.cli", "run-now", "--blueprint", str(bp_path)],
+            cwd=project_dir,
+            log_file=log_file,
+            env=env,
+        )
+
+        outputs: list[Path] = []
+        for pattern in ("final/*.mp4", "output/*.mp4", "*.mp4", "qa/qa_master*.jpg", "qa/*.jpg"):
+            for p in sorted(project_dir.glob(pattern)):
+                if p.is_file() and p not in outputs:
+                    outputs.append(p)
+        return outputs
+
+    def _execute_studio_3d(self, job_work: Path, meta: dict[str, Any], log_file: Path) -> list[Path]:
+        project_dir = job_work / "project"
+        engine_dir = Path("/content/studio-3d-engine")
+        if not engine_dir.exists():
+            candidates = [
+                self.bundles_dir / "studio3d_cloud_bundle.zip",
+                Path("/content/drive/MyDrive/Studio3D/studio3d_cloud_bundle.zip"),
+            ]
+            bundle = next((c for c in candidates if c.exists()), None)
+            if not bundle:
+                raise FileNotFoundError("studio3d_cloud_bundle.zip not found in Drive!")
+            with zipfile.ZipFile(bundle, "r") as zf:
+                zf.extractall(engine_dir)
+
+        mode = str(meta.get("mode") or "qa").lower()
+        bp_rel = str(meta.get("blueprintPath") or "blueprint.json")
+        bp_path = project_dir / bp_rel
+        if not bp_path.exists():
+            found = list(project_dir.rglob("blueprint*.json"))
+            if not found:
+                raise FileNotFoundError(f"blueprint.json not found in {project_dir}")
+            bp_path = found[0]
+            project_dir = bp_path.parent
+
+        blender_bin = str(meta.get("blenderBin") or "/content/blender-4.5.10-linux-x64/blender")
+        cmd = [
+            sys.executable,
+            str(engine_dir / "cli.py"),
+            mode,
+            "--blueprint",
+            str(bp_path),
+            "--blender",
+            blender_bin,
+        ]
+        if meta.get("extraArgs"):
+            cmd.extend(str(a) for a in meta["extraArgs"])
+
+        self._run_cmd(cmd, cwd=engine_dir, log_file=log_file)
+
+        outputs: list[Path] = []
+        for pattern in ("final/*.mp4", "output/*.mp4", "qa/*.jpg", "qa/*.png"):
+            for p in sorted(project_dir.rglob(pattern)):
+                if p.is_file() and p not in outputs:
+                    outputs.append(p)
+        return outputs
+
+    def _execute_ffmpeg_nvenc(self, job_work: Path, meta: dict[str, Any], log_file: Path) -> list[Path]:
+        project_dir = job_work / "project"
+        ffmpeg_args = meta.get("ffmpegArgs")
+        if not isinstance(ffmpeg_args, list) or not ffmpeg_args:
+            raise ValueError("FFMPEG_NVENC job requires non-empty ffmpegArgs[]")
+        out_name = str(meta.get("outputFile") or "final_master.mp4")
+        out_path = project_dir / out_name
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        resolved = [str(a).replace("{PROJECT}", str(project_dir)).replace("{OUTPUT}", str(out_path)) for a in ffmpeg_args]
+        self._run_cmd(["ffmpeg", "-y", "-hide_banner", *resolved], cwd=project_dir, log_file=log_file)
+        return [out_path] if out_path.exists() else []
+
+    def process_one_job(self, job_dir: Path, meta: dict[str, Any]) -> None:
+        job_id = str(meta.get("jobId") or job_dir.name)
+        job_type = str(meta.get("type") or "STUDIO_EDIT").upper()
+        user_label = str(meta.get("user") or meta.get("channel") or "studio")
+        self.active_job_id = job_id
+        self.active_job_label = f"{job_type} ({user_label})"
+        print(f"\n[colab-gpu] >>> Claiming job {job_id} [{job_type}] for {user_label}")
+
+        claimed_dir = self.processing_dir / job_id
+        if claimed_dir.exists():
+            shutil.rmtree(claimed_dir, ignore_errors=True)
+        shutil.move(str(job_dir), str(claimed_dir))
+
+        job_work = self.work_root / job_id
+        if job_work.exists():
+            shutil.rmtree(job_work, ignore_errors=True)
+        (job_work / "project").mkdir(parents=True, exist_ok=True)
+        log_file = job_work / "render.log"
+        t0 = time.time()
+        self.publish_heartbeat(state="RENDERING")
+
+        result: dict[str, Any] = {
+            "jobId": job_id,
+            "type": job_type,
+            "user": user_label,
+            "status": "FAILED",
+            "gpuName": detect_gpu_info()["gpuName"],
+            "startedAt": utc_now_iso(),
+            "outputs": [],
+            "error": None,
+        }
+        out_job_dir = self.outbox_dir / job_id
+        out_job_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            payload_zip = claimed_dir / "payload.zip"
+            if payload_zip.exists():
+                with zipfile.ZipFile(payload_zip, "r") as zf:
+                    zf.extractall(job_work / "project")
+            else:
+                for item in claimed_dir.iterdir():
+                    if item.name in ("job.json", ".ready"):
+                        continue
+                    dest = job_work / "project" / item.name
+                    if item.is_dir():
+                        shutil.copytree(item, dest, dirs_exist_ok=True)
+                    else:
+                        shutil.copy2(item, dest)
+
+            if job_type == "STUDIO_EDIT":
+                outputs = self._execute_studio_edit(job_work, meta, log_file)
+            elif job_type == "STUDIO_3D":
+                outputs = self._execute_studio_3d(job_work, meta, log_file)
+            elif job_type == "FFMPEG_NVENC":
+                outputs = self._execute_ffmpeg_nvenc(job_work, meta, log_file)
+            else:
+                raise ValueError(f"Unsupported Colab GPU job type: {job_type}")
+
+            copied_names: list[str] = []
+            for p in outputs:
+                dest = out_job_dir / p.name
+                shutil.copy2(p, dest)
+                copied_names.append(p.name)
+
+            result["status"] = "COMPLETED"
+            result["outputs"] = copied_names
+            self.completed_jobs += 1
+            print(f"[colab-gpu] <<< COMPLETED {job_id} in {time.time() - t0:.1f}s -> {copied_names}")
+        except Exception as err:
+            result["status"] = "FAILED"
+            result["error"] = f"{err}\n{traceback.format_exc()[-1200:]}"
+            self.failed_jobs += 1
+            print(f"[colab-gpu] !!! FAILED {job_id}: {err}")
+        finally:
+            result["finishedAt"] = utc_now_iso()
+            result["durationSec"] = round(time.time() - t0, 2)
+            if log_file.exists():
+                shutil.copy2(log_file, out_job_dir / "render.log")
+            (out_job_dir / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+            (out_job_dir / ".done").write_text("ok\n", encoding="utf-8")
+            shutil.rmtree(claimed_dir, ignore_errors=True)
+            shutil.rmtree(job_work, ignore_errors=True)
+            self.active_job_id = None
+            self.active_job_label = None
+            self.last_job_finished_at = time.time()
+            self.publish_heartbeat(state="IDLE")
+
+    def run_forever(self, auto_unassign_colab: bool = True) -> None:
+        gpu = detect_gpu_info()
+        print(
+            f"[colab-gpu] Social Studio Universal GPU Worker ONLINE | GPU={gpu['gpuName']} ({gpu['vramTotalMb']} MiB) | "
+            f"Queue={self.queue_root} | Auto-Stop Idle={self.idle_stop_minutes}m"
+        )
+        self.publish_heartbeat(state="IDLE")
+
+        while True:
+            cmd = self.publish_heartbeat(state="IDLE")
+            if cmd in ("STOP_NOW", "STOP_AFTER_CURRENT"):
+                self.stop_requested_reason = f"Remote Admin command: {cmd}"
+                break
+
+            jobs = self._list_inbox_jobs()
+            if jobs:
+                _, _, job_dir, meta = jobs[0]
+                self.process_one_job(job_dir, meta)
+                continue
+
+            idle_sec = time.time() - self.last_job_finished_at
+            if idle_sec >= self.idle_stop_minutes * 60:
+                self.stop_requested_reason = f"Idle for {self.idle_stop_minutes} minutes — zero-waste auto-shutdown"
+                break
+
+            time.sleep(self.poll_interval_sec)
+
+        print(f"[colab-gpu] Shutting down cleanly ({self.stop_requested_reason})...")
+        self.publish_heartbeat(state="SLEEPING", extra={"stopReason": self.stop_requested_reason})
+
+        if auto_unassign_colab:
+            try:
+                from google.colab import runtime  # type: ignore
+
+                print("[colab-gpu] Calling google.colab.runtime.unassign() — 0 Compute Units used from now!")
+                time.sleep(2)
+                runtime.unassign()
+            except ImportError:
+                print("[colab-gpu] Not running inside Colab runtime — exiting process cleanly.")
+
+
+if __name__ == "__main__":
+    worker = ColabGpuQueueWorker(
+        queue_root=os.environ.get("STUDIO_GPU_QUEUE_ROOT", "/content/drive/MyDrive/StudioGPU_Queue"),
+        server_base_url=os.environ.get("SOCIAL_STUDIO_SERVER_URL", "https://studio.rivaanshprep.com"),
+        colab_token=os.environ.get("SOCIAL_STUDIO_COLAB_TOKEN", ""),
+        idle_stop_minutes=int(os.environ.get("COLAB_IDLE_STOP_MINUTES", "15")),
+    )
+    worker.run_forever(auto_unassign_colab=os.environ.get("COLAB_AUTO_UNASSIGN", "1") == "1")

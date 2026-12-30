@@ -1654,7 +1654,7 @@ export const adminCreditsApi = {
     }),
 };
 
-export type CloudGpuProvider = "NONE" | "RUNPOD" | "VASTAI" | "WEBHOOK";
+export type CloudGpuProvider = "NONE" | "COLAB_ULTRA_L4" | "RUNPOD" | "VASTAI" | "WEBHOOK";
 
 export interface AdminCloudGpuStatusDto {
   configured: boolean;
@@ -1668,7 +1668,7 @@ export interface AdminCloudGpuStatusDto {
   hourlyRateInr: number;
   autoStopMinutes: number;
   desiredState: "ON" | "OFF";
-  status: "RUNNING" | "STARTING" | "STOPPING" | "STOPPED" | "ERROR" | "UNCONFIGURED";
+  status: "RUNNING" | "RENDERING" | "STARTING" | "STOPPING" | "STOPPED" | "ERROR" | "UNCONFIGURED";
   startedAt: string | null;
   currentSessionSeconds: number;
   totalSecondsUsed: number;
@@ -1680,6 +1680,14 @@ export interface AdminCloudGpuStatusDto {
   workerPcName: string | null;
   lastActionMsg: string | null;
   livePolled: boolean;
+  colabLive?: boolean;
+  colabHeartbeatAgeSec?: number | null;
+  colabGpuName?: string | null;
+  colabVramTotalMb?: number;
+  colabQueueDepth?: number;
+  colabCompletedJobs?: number;
+  colabActiveJobLabel?: string | null;
+  colabPendingCommand?: string | null;
 }
 
 export interface UpdateAdminCloudGpuConfigPayload {
