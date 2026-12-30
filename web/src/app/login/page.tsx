@@ -12,6 +12,7 @@ import {
   type OrganicAttributionContext,
 } from "@/lib/api";
 import { initMetaPixel, trackMetaEvent } from "@/lib/metaPixel";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import {
   Lock,
   User as UserIcon,
@@ -438,6 +439,7 @@ export default function LoginPage() {
             >
               FAQ
             </a>
+            <ThemeToggle compact />
             <GoogleButton compact label="Sign In" />
           </div>
         </div>

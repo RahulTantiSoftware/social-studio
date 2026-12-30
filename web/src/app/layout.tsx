@@ -28,8 +28,13 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
-  themeColor: "#06070d",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f6f7fb" },
+    { media: "(prefers-color-scheme: dark)", color: "#06070d" },
+  ],
 };
+
+const THEME_INIT_SCRIPT = `(function(){try{var k='social-studio-theme';var s=localStorage.getItem(k);var t=(s==='light'||s==='dark')?s:(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');var r=document.documentElement;r.classList.remove('light','dark');r.classList.add(t);r.dataset.theme=t;r.style.colorScheme=t;}catch(e){document.documentElement.classList.add('dark');}})();`;
 
 export default function RootLayout({
   children,
@@ -37,8 +42,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`dark ${plusJakarta.variable}`}>
-      <body className="studio-ambient-bg min-h-dvh text-zinc-100 antialiased selection:bg-amber-400/30 selection:text-amber-100">
+    <html lang="en" suppressHydrationWarning className={plusJakarta.variable}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
+      <body className="studio-ambient-bg min-h-dvh text-zinc-100 antialiased selection:bg-amber-400/30 selection:text-amber-100 transition-colors duration-200">
         {children}
       </body>
     </html>

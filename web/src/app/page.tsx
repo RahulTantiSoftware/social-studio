@@ -23,6 +23,7 @@ import { SocialPanel } from "@/components/SocialPanel";
 import { ProfileModal } from "@/components/ProfileModal";
 import { OnboardingModal } from "@/components/OnboardingModal";
 import { BuyCreditsModal } from "@/components/BuyCreditsModal";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { initMetaPixel } from "@/lib/metaPixel";
 import {
   Sparkles,
@@ -533,6 +534,7 @@ export default function HomePage() {
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
           )}
+          <ThemeToggle compact />
           <button
             onClick={handleLogout}
             title="Sign out"
@@ -922,14 +924,14 @@ function TabButton({
   return (
     <button
       onClick={onClick}
-      className={`relative flex min-w-[68px] flex-col items-center justify-center gap-0.5 rounded-2xl px-4 py-1.5 text-[10px] font-semibold tracking-wide transition ${
+      className={`relative flex min-w-[68px] flex-col items-center justify-center gap-0.5 rounded-2xl px-4 py-1.5 text-[10px] font-semibold tracking-wide transition active:scale-95 ${
         active
-          ? "bg-gradient-to-b from-amber-300/15 to-violet-500/10 text-amber-200"
-          : "text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-200"
+          ? "bg-gradient-to-b from-amber-400/18 to-violet-500/12 text-amber-200 shadow-xs"
+          : "text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-200"
       }`}
     >
       {active && (
-        <span className="absolute -top-[1px] left-1/2 h-[2px] w-7 -translate-x-1/2 rounded-full bg-gradient-to-r from-amber-300 via-amber-200 to-violet-400" />
+        <span className="absolute -top-[1px] left-1/2 h-[2.5px] w-8 -translate-x-1/2 rounded-full bg-gradient-to-r from-amber-400 via-amber-300 to-violet-500" />
       )}
       {icon}
       <span>{label}</span>

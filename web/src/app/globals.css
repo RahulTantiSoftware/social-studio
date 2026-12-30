@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
-:root {
+:root,
+html.dark {
   color-scheme: dark;
   --studio-bg: #06070d;
   --studio-surface: #0d101b;
@@ -8,44 +9,82 @@
   --studio-gold: #f5c76b;
   --studio-violet: #8b5cf6;
   --studio-border: rgba(255, 255, 255, 0.08);
+  --studio-fg: #f4f4f8;
+}
+
+html.light {
+  color-scheme: light;
+  --studio-bg: #f4f6fb;
+  --studio-surface: #ffffff;
+  --studio-elevated: #f8fafc;
+  --studio-gold: #b45309;
+  --studio-violet: #6d28d9;
+  --studio-border: rgba(15, 23, 42, 0.1);
+  --studio-fg: #0f172a;
 }
 
 html,
 body {
   background-color: var(--studio-bg);
-  color: #f4f4f8;
+  color: var(--studio-fg);
   font-family: var(--font-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent;
   overflow-x: hidden;
   max-width: 100vw;
 }
 
-/* Luxury velvet obsidian ambient cinema backdrop */
+/* Luxury velvet obsidian ambient cinema backdrop (Dark Mode) */
 .studio-ambient-bg {
   background-color: #06070d;
   background-image:
-    radial-gradient(ellipse 80% 38% at 50% -6%, rgba(139, 92, 246, 0.16), transparent 65%),
-    radial-gradient(ellipse 55% 30% at 88% 8%, rgba(245, 199, 107, 0.08), transparent 60%);
+    radial-gradient(ellipse 80% 38% at 50% -6%, rgba(139, 92, 246, 0.18), transparent 65%),
+    radial-gradient(ellipse 55% 30% at 88% 8%, rgba(245, 199, 107, 0.09), transparent 60%);
+}
+
+/* Crisp airy editorial daylight backdrop (Light Mode) */
+html.light .studio-ambient-bg {
+  background-color: #f4f6fb;
+  background-image:
+    radial-gradient(ellipse 85% 42% at 50% -8%, rgba(99, 102, 241, 0.11), transparent 66%),
+    radial-gradient(ellipse 55% 32% at 88% 6%, rgba(245, 158, 11, 0.09), transparent 62%);
 }
 
 /* Frosted obsidian glass surfaces */
 .studio-glass {
-  background: rgba(13, 16, 27, 0.82);
+  background: rgba(13, 16, 27, 0.84);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+html.light .studio-glass {
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 8px 24px -12px rgba(15, 23, 42, 0.1);
 }
 
 .studio-card {
-  background: linear-gradient(180deg, rgba(16, 20, 34, 0.92) 0%, rgba(10, 13, 22, 0.95) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(180deg, rgba(17, 21, 36, 0.94) 0%, rgba(10, 13, 23, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
+html.light .studio-card {
+  background: linear-gradient(180deg, #ffffff 0%, #fafbfe 100%);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow: 0 10px 28px -14px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
 .studio-modal {
-  background: linear-gradient(180deg, #0d101c 0%, #080a12 100%);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: linear-gradient(180deg, #0e1220 0%, #080a13 100%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.88), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+html.light .studio-modal {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 24px 60px -16px rgba(15, 23, 42, 0.22), 0 2px 6px rgba(15, 23, 42, 0.06);
 }
 
 .studio-gold-glow {
@@ -54,6 +93,336 @@ body {
 
 .studio-violet-glow {
   box-shadow: 0 10px 28px -8px rgba(124, 58, 237, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+/* ============================================================================
+   POLISHED LIGHT MODE DESIGN SYSTEM (html.light)
+   Automatically adapts all dark obsidian Tailwind surfaces, text, borders,
+   inputs, and accent tints to crisp WCAG-AA daylight while preserving solid
+   colored CTA buttons and video/image player overlays.
+   ============================================================================ */
+
+/* 1. Layered Light Surfaces (replaces dark zinc & obsidian hex containers) */
+html.light :is(
+  [class*="bg-[#06070"],
+  [class*="bg-[#07091"],
+  [class*="bg-[#080a1"],
+  [class*="bg-[#080A1"],
+  [class*="bg-[#080b1"],
+  [class*="bg-[#080B1"],
+  [class*="bg-[#090c1"],
+  [class*="bg-[#090C1"],
+  [class*="bg-[#0a0d1"],
+  [class*="bg-[#0A0D1"],
+  [class*="bg-[#0b0e1"],
+  [class*="bg-[#0B0E1"]
+) {
+  background-color: rgba(255, 255, 255, 0.9);
+}
+
+html.light :is(
+  [class*="bg-[#0d101"],
+  [class*="bg-[#0D101"],
+  [class*="bg-[#0e111"],
+  [class*="bg-[#0E111"],
+  [class*="bg-[#0f122"],
+  [class*="bg-[#0F122"],
+  [class*="bg-[#11142"],
+  [class*="bg-[#14192"]
+) {
+  background-color: #ffffff;
+}
+
+html.light [class*="bg-zinc-950"],
+html.light [class*="bg-slate-950"] {
+  background-color: #eef2f7;
+}
+
+html.light [class*="bg-zinc-900"],
+html.light [class*="bg-slate-900"] {
+  background-color: #ffffff;
+}
+
+html.light [class*="bg-zinc-800"],
+html.light [class*="bg-slate-800"] {
+  background-color: #f1f5f9;
+}
+
+html.light [class*="bg-zinc-700"] {
+  background-color: #e2e8f0;
+}
+
+/* Dark banner gradients cleanly adapt to airy daylight gradients in Light Mode */
+html.light :is(
+  [class*="from-indigo-950"],
+  [class*="from-violet-950"],
+  [class*="from-zinc-950"],
+  [class*="from-zinc-900"],
+  [class*="from-[#141728]"],
+  [class*="from-[#111"],
+  [class*="from-[#0"]
+) {
+  background-image: linear-gradient(135deg, #ffffff 0%, #f5f7ff 55%, #fefce8 100%);
+  box-shadow: 0 10px 26px -14px rgba(15, 23, 42, 0.14);
+}
+
+html.light [class*="to-zinc-900"],
+html.light [class*="to-zinc-950"] {
+  --tw-gradient-to: #f8fafc;
+}
+
+html.light [class*="via-zinc-900"],
+html.light [class*="via-zinc-950"] {
+  --tw-gradient-via: #ffffff;
+}
+
+html.light [class*="bg-white/[0.0"],
+html.light [class*="bg-white/5"],
+html.light [class*="bg-white/10"] {
+  background-color: rgba(15, 23, 42, 0.045);
+}
+
+html.light [class*="hover:bg-zinc-800"]:hover,
+html.light [class*="hover:bg-zinc-900"]:hover,
+html.light [class*="hover:bg-white/[0.0"]:hover {
+  background-color: #e2e8f0;
+}
+
+/* Preserve ThemeToggle crisp colors in both modes */
+html.light .studio-theme-toggle {
+  background-color: #ffffff;
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #4338ca;
+}
+html.light .studio-theme-toggle:hover {
+  background-color: #eef2ff;
+  border-color: rgba(99, 102, 241, 0.45);
+}
+
+/* Soft frosted Light modal scrim */
+html.light .fixed.inset-0[class*="bg-black/7"],
+html.light .fixed.inset-0[class*="bg-black/8"] {
+  background-color: rgba(15, 23, 42, 0.42);
+}
+
+/* Header & bottom navigation shadow polish in Light mode */
+html.light header {
+  background-color: rgba(255, 255, 255, 0.88);
+  border-color: rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 10px -4px rgba(15, 23, 42, 0.08);
+}
+
+html.light nav.fixed.bottom-0 {
+  background-color: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.09);
+  box-shadow: 0 -6px 24px -10px rgba(15, 23, 42, 0.12);
+}
+
+/* 2. Crisp Light Borders & Rings */
+html.light [class*="border-zinc-900"],
+html.light [class*="border-zinc-800"],
+html.light [class*="border-slate-800"],
+html.light [class*="border-white/"] {
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+html.light [class*="border-zinc-700"],
+html.light [class*="border-slate-700"] {
+  border-color: rgba(15, 23, 42, 0.15);
+}
+
+html.light [class*="ring-[#070911]"] {
+  --tw-ring-color: #ffffff;
+}
+
+/* 3. High-Contrast Ink Typography in Light Mode */
+html.light .text-white {
+  color: #0f172a;
+}
+
+html.light .text-zinc-100,
+html.light .text-slate-100 {
+  color: #0f172a;
+}
+
+html.light .text-zinc-200,
+html.light .text-slate-200 {
+  color: #1e293b;
+}
+
+html.light .text-zinc-300,
+html.light .text-slate-300 {
+  color: #334155;
+}
+
+html.light .text-zinc-400,
+html.light .text-slate-400 {
+  color: #475569;
+}
+
+html.light .text-zinc-500,
+html.light .text-slate-500 {
+  color: #64748b;
+}
+
+html.light [class*="hover:text-white"]:hover,
+html.light [class*="hover:text-zinc-100"]:hover,
+html.light [class*="hover:text-zinc-200"]:hover {
+  color: #0f172a;
+}
+
+/* 4. Readable Rich Accent Tints on Light Backgrounds */
+html.light .text-amber-100,
+html.light .text-amber-200,
+html.light .text-amber-300 {
+  color: #92400e;
+}
+
+html.light .text-emerald-100,
+html.light .text-emerald-200,
+html.light .text-emerald-300,
+html.light .text-emerald-400 {
+  color: #047857;
+}
+
+html.light .text-indigo-100,
+html.light .text-indigo-200,
+html.light .text-indigo-300 {
+  color: #4338ca;
+}
+
+html.light .text-violet-100,
+html.light .text-violet-200,
+html.light .text-violet-300 {
+  color: #6d28d9;
+}
+
+html.light .text-fuchsia-100,
+html.light .text-fuchsia-200,
+html.light .text-fuchsia-300 {
+  color: #a21caf;
+}
+
+html.light .text-cyan-100,
+html.light .text-cyan-200,
+html.light .text-cyan-300,
+html.light .text-cyan-400 {
+  color: #0e7490;
+}
+
+html.light .text-blue-100,
+html.light .text-blue-200,
+html.light .text-blue-300 {
+  color: #1d4ed8;
+}
+
+html.light .text-pink-100,
+html.light .text-pink-200,
+html.light .text-pink-300 {
+  color: #be185d;
+}
+
+html.light .text-rose-100,
+html.light .text-rose-200,
+html.light .text-rose-300,
+html.light .text-red-200,
+html.light .text-red-300 {
+  color: #be123c;
+}
+
+/* Rich gradient display text stays vibrant on Light backgrounds */
+html.light .bg-clip-text.text-transparent {
+  background-image: linear-gradient(90deg, #b45309 0%, #c2410c 48%, #6d28d9 100%);
+}
+
+/* 5. Contrast Guard: Solid Filled Buttons, User Bubbles & Dark Media Overlays KEEP Crisp White Text! */
+html.light :is(
+  .bg-indigo-600,
+  .bg-indigo-500,
+  .bg-violet-600,
+  .bg-violet-500,
+  .bg-purple-600,
+  .bg-fuchsia-600,
+  .bg-emerald-600,
+  .bg-emerald-500,
+  .bg-green-600,
+  .bg-red-600,
+  .bg-red-500,
+  .bg-rose-600,
+  .bg-amber-600,
+  .bg-blue-600,
+  .bg-cyan-600,
+  .bg-sky-600,
+  .bg-zinc-900.studio-keep-dark,
+  .bg-black,
+  [class*="bg-indigo-600/9"],
+  [class*="bg-violet-600/9"],
+  [class*="bg-emerald-600/9"],
+  [class*="bg-amber-600/9"],
+  [class*="bg-red-600/9"],
+  [class*="bg-black/6"],
+  [class*="bg-black/7"]:not(.fixed),
+  [class*="bg-black/8"]:not(.fixed),
+  [class*="bg-black/9"]:not(.fixed),
+  [class*="from-indigo-6"],
+  [class*="from-violet-6"],
+  [class*="from-fuchsia-6"],
+  [class*="from-emerald-6"],
+  [class*="from-rose-6"],
+  [class*="from-red-6"]
+),
+html.light :is(
+  .bg-indigo-600,
+  .bg-indigo-500,
+  .bg-violet-600,
+  .bg-violet-500,
+  .bg-purple-600,
+  .bg-fuchsia-600,
+  .bg-emerald-600,
+  .bg-emerald-500,
+  .bg-green-600,
+  .bg-red-600,
+  .bg-red-500,
+  .bg-rose-600,
+  .bg-amber-600,
+  .bg-blue-600,
+  .bg-cyan-600,
+  .bg-sky-600,
+  .bg-black,
+  [class*="bg-indigo-600/9"],
+  [class*="bg-violet-600/9"],
+  [class*="bg-emerald-600/9"],
+  [class*="bg-amber-600/9"],
+  [class*="bg-red-600/9"],
+  [class*="bg-black/6"],
+  [class*="bg-black/7"]:not(.fixed),
+  [class*="bg-black/8"]:not(.fixed),
+  [class*="bg-black/9"]:not(.fixed),
+  [class*="from-indigo-6"],
+  [class*="from-violet-6"],
+  [class*="from-fuchsia-6"],
+  [class*="from-emerald-6"],
+  [class*="from-rose-6"],
+  [class*="from-red-6"]
+) :is(.text-white, .text-zinc-100, .text-zinc-200, .text-amber-200, .text-fuchsia-200, .text-indigo-200, .text-emerald-200) {
+  color: #ffffff;
+}
+
+/* Form controls feel clean & tactile in Light Mode */
+html.light :is(input, textarea, select) {
+  background-color: #ffffff;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.16);
+}
+
+html.light :is(input, textarea, select)::placeholder {
+  color: #94a3b8;
+}
+
+/* Subtle selection polish */
+html.light ::selection {
+  background: rgba(99, 102, 241, 0.18);
+  color: #1e1b4b;
 }
 
 /* Hide scrollbars cleanly on horizontal mobile strips */
@@ -65,7 +434,7 @@ body {
   display: none;
 }
 
-/* Subtle custom dark scrollbar */
+/* Subtle custom scrollbar (Dark & Light aware) */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
@@ -74,9 +443,15 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(245, 199, 107, 0.35);
+  background: rgba(245, 199, 107, 0.4);
+}
+html.light ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.18);
+}
+html.light ::-webkit-scrollbar-thumb:hover {
+  background: rgba(99, 102, 241, 0.42);
 }
