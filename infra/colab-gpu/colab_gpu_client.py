@@ -268,14 +268,17 @@ def zip_project_dir(
     count = 0
     skip_dirs = {
         ".git", "node_modules", "__pycache__", ".remotion_cache",
-        "partial_movie_files", "rejected",
+        "partial_movie_files", "rejected", "manim_media", "ear_audit",
     }
     norm_prefixes = tuple(p.strip("/").replace("\\", "/").lower() for p in skip_rel_prefixes if p)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         for root, dirs, files in os.walk(project_dir):
             dirs[:] = [
                 d for d in dirs
-                if d not in skip_dirs and not d.startswith("_engine_")
+                if d not in skip_dirs
+                and not d.startswith("_engine_")
+                and not d.startswith("qa_tmp")
+                and not d.lower().endswith(("_bak", ".bak", "_backup", "_old", "_tmp"))
             ]
             for fn in files:
                 fp = Path(root) / fn
@@ -864,7 +867,12 @@ def main() -> int:
     p_sub.add_argument("--user", default="studio")
     p_sub.add_argument("--no-wait", action="store_true")
     p_sub.add_argument("--no-fallback-cpu", action="store_true")
-    p_sub.add_argument("--timeout", type=int, default=1800)
+    p_sub.add_argument("--timeout", type=int, default=3600)
+
+    p_rescue = sub.add_parser("rescue", help="Download a completed Colab outbox job into project output/final/qa")
+    p_rescue.add_argument("--job-id", required=True)
+    p_rescue.add_argument("--project", required=True)
+    p_rescue.add_argument("--out-target", default="")
 
     p_stop = sub.add_parser("stop", help="Ask Colab Ultra L4 worker to stop & unassign after current job")
     p_stop.add_argument("--now", action="store_true")
@@ -876,6 +884,43 @@ def main() -> int:
     if args.cmd == "stop":
         print(json.dumps(send_remote_stop("STOP_NOW" if args.now else "STOP_AFTER_CURRENT"), indent=2))
         return 0
+    if args.cmd == "rescue":
+        proj = Path(args.project).resolve()
+        out_dir = DEFAULT_QUEUE_DIR / "outbox" / args.job_id
+        if DEFAULT_RCLONE_REMOTE:
+            _rclone_sync_down(f"outbox/{args.job_id}", out_dir, timeout_sec=600)
+        res_file = out_dir / "result.json"
+        if not res_file.exists():
+            print(json.dumps({"ok": False, "error": f"No result.json in outbox/{args.job_id} yet"}))
+            return 1
+        res = json.loads(res_file.read_text(encoding="utf-8"))
+        if res.get("status") == "COMPLETED":
+            _ensure_outbox_outputs_synced(
+                args.job_id,
+                out_dir,
+                list(res.get("outputs") or []),
+                res.get("outputSizes") if isinstance(res.get("outputSizes"), dict) else None,
+            )
+        is_motion_dir = "motion_studio" in str(proj).replace("\\", "/").lower()
+        dest_mp4_dir = proj / ("output" if is_motion_dir else "final")
+        dest_qa = proj / "qa"
+        dest_mp4_dir.mkdir(parents=True, exist_ok=True)
+        dest_qa.mkdir(parents=True, exist_ok=True)
+        copied: list[str] = []
+        out_target = Path(args.out_target).resolve() if args.out_target else None
+        for name in res.get("outputs", []):
+            src = out_dir / name
+            if not src.exists():
+                continue
+            if out_target is not None and name.lower().endswith(".mp4"):
+                out_target.parent.mkdir(parents=True, exist_ok=True)
+                target = out_target
+            else:
+                target = (dest_qa if name.lower().endswith((".jpg", ".png")) else dest_mp4_dir) / name
+            shutil.copy2(src, target)
+            copied.append(str(target))
+        print(json.dumps({"ok": res.get("status") == "COMPLETED", "jobId": args.job_id, "downloadedFiles": copied, "result": res}, indent=2))
+        return 0 if res.get("status") == "COMPLETED" else 1
     if args.cmd == "submit":
         ff_args = json.loads(args.ffmpeg_args_json) if args.ffmpeg_args_json else None
         props_obj = json.loads(Path(args.props_file).read_text(encoding="utf-8")) if args.props_file else None

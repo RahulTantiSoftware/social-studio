@@ -475,26 +475,27 @@ class ColabGpuQueueWorker:
             if profile == "QUALITY":
                 render_engine = "CYCLES_GPU" if is_high_vram else "T4_TURBO"
                 default_workers = 2 if is_high_vram else 2
-                default_samples = 24 if is_high_vram else 16
+                default_samples = 20 if is_high_vram else 14
             elif profile == "TURBO":
                 render_engine = "L4_TURBO" if is_high_vram else "T4_TURBO"
-                default_workers = 3 if is_high_vram else 2
-                default_samples = 10 if is_high_vram else 8
+                default_workers = 4 if is_high_vram else 2
+                default_samples = 8 if is_high_vram else 8
             elif is_high_vram:
                 render_engine = "L4_TURBO"
                 default_workers = 3
-                default_samples = 14
+                default_samples = 10
             else:
                 render_engine = "T4_TURBO"
                 default_workers = 2
-                default_samples = 10
+                default_samples = 8
         else:
             render_engine = req_engine
             default_workers = 3 if is_high_vram else 2
-            default_samples = 14 if render_engine == "L4_TURBO" else 10
+            default_samples = 10 if render_engine == "L4_TURBO" else 8
 
         workers = max(1, min(4, int(meta.get("workers") or default_workers)))
         samples = max(6, min(64, int(meta.get("samples") or default_samples)))
+        res_pct = "70" if profile == "TURBO" else ("100" if profile == "QUALITY" else ("75" if is_high_vram else "68"))
 
         studio3d_env = {
             "STUDIO3D_ENGINE_ROOT": str(engine_dir),
@@ -502,6 +503,8 @@ class ColabGpuQueueWorker:
             "STUDIO3D_PROJECT_ROOT": str(project_dir),
             "STUDIO3D_BLENDER_BIN": blender_bin,
             "STUDIO3D_RENDER_ENGINE": render_engine,
+            "STUDIO3D_CYCLES_SAMPLES": str(samples),
+            "STUDIO3D_CYCLES_RES_PCT": res_pct,
             "STUDIO3D_STATIC_OCEAN": "1" if render_engine in ("T4_TURBO", "L4_TURBO") else "0",
             "PYTHONPATH": str(engine_dir),
         }
