@@ -8,7 +8,7 @@ services:
       dockerfile: infra/worker/Dockerfile
     container_name: social-studio-worker
     init: true
-    restart: unless-stopped
+    restart: always
     shm_size: "2gb"
     env_file:
       - path: ${WORKER_ENV_FILE:-.env}
@@ -51,7 +51,7 @@ services:
       context: ../..
       dockerfile: infra/flow-browser/Dockerfile
     container_name: social-studio-flow-browser
-    restart: unless-stopped
+    restart: always
     shm_size: "2gb"
     environment:
       - FLOW_START_MODE=${FLOW_START_MODE:-login}

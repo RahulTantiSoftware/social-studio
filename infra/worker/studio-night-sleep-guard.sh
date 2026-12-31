@@ -85,8 +85,10 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-echo "[$IST_NOW] IDLE during 12AM-6:15AM IST window — gracefully stopping Docker & powering off VM!" >> "$LOG"
-cd /opt/social-studio-src || true
-docker compose --env-file /opt/social-studio-docker/.env -f infra/worker/docker-compose.linux-cpu.yml stop -t 20 >> "$LOG" 2>&1 || true
+echo "[$IST_NOW] IDLE during 12AM-6:15AM IST window — gracefully stopping Docker daemon & powering off VM!" >> "$LOG"
+# Signal watchdog not to revive containers while shutting down
+touch /run/studio-night-sleeping
+# Stop docker.service (NOT `docker compose stop`!) so containers are NOT marked ManuallyStopped and auto-boot cleanly at 7 AM IST!
+systemctl stop docker.service >> "$LOG" 2>&1 || true
 sync
 /sbin/poweroff
