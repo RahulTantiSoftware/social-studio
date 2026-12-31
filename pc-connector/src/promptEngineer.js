@@ -96,6 +96,7 @@ function shouldBypassEnhancer(rawPrompt) {
 export function isAlreadyDetailedPrompt(rawPrompt) {
   const text = String(rawPrompt || "").trim();
   if (!text) return false;
+  if (/\[STUDIO_TEMPLATE_CONTRACT\b/i.test(text)) return true;
   if (text.length >= 600) return true;
   const hasNumberedSpec =
     /(?:^|\n)\s*1\.\s+[\s\S]+(?:^|\n)\s*2\.\s+/m.test(text) && text.length >= 240;
@@ -186,6 +187,11 @@ export function buildDynamicFlowOverrideHint(cwd) {
 export function heuristicRouteForPrompt(rawPrompt) {
   const text = String(rawPrompt || "").trim();
   if (!text) return "VIDEO";
+  // Deterministic compiled Template Contract route lock — zero accidental credit spend!
+  const contractRouteMatch = text.match(/\[STUDIO_TEMPLATE_CONTRACT\b[^\]]*\broute\s*=\s*"(ANALYZE|VIDEO)"/i);
+  if (contractRouteMatch) {
+    return contractRouteMatch[1].toUpperCase();
+  }
   if (/UPLOAD VIDEO TASK:/i.test(text)) return "VIDEO";
   if (/approved script/i.test(text)) return "VIDEO";
 

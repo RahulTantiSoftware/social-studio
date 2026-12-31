@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildProductionFlowAgentsMd, seedMasterContinuityKit } from "../src/agyRunner.js";
 import { isIgnoredVideoName } from "../src/mediaWatcher.js";
+import { isAlreadyDetailedPrompt, heuristicRouteForPrompt } from "../src/promptEngineer.js";
 
 test("buildProductionFlowAgentsMd produces style-agnostic, brand-locked universal Flow constitution", () => {
   const md = buildProductionFlowAgentsMd({
@@ -35,11 +36,13 @@ test("buildProductionFlowAgentsMd produces style-agnostic, brand-locked universa
   assert.match(md, /Zone 3.*Linked `9:16` Discovery Shorts Funnel/i);
   assert.match(md, /Closing End-Card/i);
 
-  // 4-Stage Pipeline, Nano Banana 3 (Stage 2), Nano Banana Pro (Thumbnails ONLY), Dual-Tab 1080p Batching, SFX_FOLEY_V2, sXX_pYY renaming, QA & LUFS broadcast specs
+  // 4-Stage Pipeline, Nano Banana 3 (Stage 2), Nano Banana Pro (Thumbnails ONLY), Dual-Tab 720p/1080p Batching, SFX_FOLEY_V2, sXX_pYY renaming, QA & LUFS broadcast specs
   assert.match(md, /Nano Banana 3/);
   assert.match(md, /Nano Banana Pro/);
   assert.match(md, /YouTube Thumbnails ONLY/i);
-  assert.match(md, /ALWAYS download `1080p` HD/i);
+  assert.match(md, /SOCIAL_STUDIO_FLOW_DOWNLOAD_QUALITY/);
+  assert.match(md, /720p Original size/i);
+  assert.match(md, /1080p` HD/i);
   assert.match(md, /SFX_FOLEY_V2/);
   assert.match(md, /7-Point Character, Word-by-Word & Rich World Density Checklist/);
   assert.match(md, /Dual-Tab Parallel Google Flow Agent Side-Panel Video Batching/);
@@ -72,4 +75,21 @@ test("seedMasterContinuityKit creates Day-1 studio folder scaffold and ignores r
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("promptEngineer preserves [STUDIO_TEMPLATE_CONTRACT] zero-loss and honors explicit route locks", () => {
+  const analyzeContract = [
+    '[STUDIO_TEMPLATE_CONTRACT id="flow-16x9-story" studio="FLOW" v=1 route="ANALYZE" downloadQuality="720P"]',
+    "Write a 12-minute 16:9 Hindi documentary script on Haunted Howrah Station (0 credits).",
+  ].join("\n");
+
+  const videoContract = [
+    '[STUDIO_TEMPLATE_CONTRACT id="motion-viral-short" studio="MOTION" v=1 route="VIDEO"]',
+    "Create a 45s 9:16 high-retention Hindi Short explaining how Indian Railways tracks handle summer heat.",
+  ].join("\n");
+
+  assert.equal(isAlreadyDetailedPrompt(analyzeContract), true);
+  assert.equal(isAlreadyDetailedPrompt(videoContract), true);
+  assert.equal(heuristicRouteForPrompt(analyzeContract), "ANALYZE");
+  assert.equal(heuristicRouteForPrompt(videoContract), "VIDEO");
 });

@@ -161,6 +161,18 @@ public class User {
     @Column(length = 32)
     private String flowGenerationMode = "IMAGE_TO_VIDEO";
 
+    /** Selected Google Flow clip download quality: 720P (fast original default) or 1080P (HD upscaled, takes extra time). */
+    @Column(length = 16)
+    private String flowDownloadQuality = "720P";
+
+    /** Per-user pinned default Motion Studio template slug (null = smart niche-matched built-in default). */
+    @Column(length = 80)
+    private String defaultMotionTemplateSlug;
+
+    /** Per-user pinned default Google Flow template slug (null = smart niche-matched built-in default). */
+    @Column(length = 80)
+    private String defaultFlowTemplateSlug;
+
     /** Per-user Motion Studio hybrid Google Flow B-roll gate (1-5 clips blended into Motion Studio videos). */
     @Column
     private Boolean motionFlowEnabled;
@@ -472,6 +484,25 @@ public class User {
         } else {
             this.flowGenerationMode = "IMAGE_TO_VIDEO";
         }
+    }
+
+    public String getFlowDownloadQuality() {
+        return "1080P".equalsIgnoreCase(flowDownloadQuality) ? "1080P" : "720P";
+    }
+    public void setFlowDownloadQuality(String flowDownloadQuality) {
+        this.flowDownloadQuality = "1080P".equalsIgnoreCase(flowDownloadQuality) ? "1080P" : "720P";
+    }
+
+    public String getDefaultMotionTemplateSlug() { return defaultMotionTemplateSlug; }
+    public void setDefaultMotionTemplateSlug(String defaultMotionTemplateSlug) {
+        this.defaultMotionTemplateSlug = (defaultMotionTemplateSlug != null && !defaultMotionTemplateSlug.isBlank())
+                ? defaultMotionTemplateSlug.trim() : null;
+    }
+
+    public String getDefaultFlowTemplateSlug() { return defaultFlowTemplateSlug; }
+    public void setDefaultFlowTemplateSlug(String defaultFlowTemplateSlug) {
+        this.defaultFlowTemplateSlug = (defaultFlowTemplateSlug != null && !defaultFlowTemplateSlug.isBlank())
+                ? defaultFlowTemplateSlug.trim() : null;
     }
 
     public Boolean getMotionFlowEnabledRaw() {

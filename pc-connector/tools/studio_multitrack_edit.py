@@ -146,9 +146,15 @@ def video_enc_args(use_gpu: bool, cq: int = 21):
     ]
 
 
-def audit_single_clip(clip_path: Path, scene_thresh: float = 0.35, freeze_dur: float = 0.8):
+def resolve_min_resolution(min_res_arg: str | None = None) -> str:
+    raw = (min_res_arg or os.environ.get("SOCIAL_STUDIO_FLOW_DOWNLOAD_QUALITY") or "720P").strip().upper()
+    return "1080P" if "1080" in raw else "720P"
+
+
+def audit_single_clip(clip_path: Path, scene_thresh: float = 0.35, freeze_dur: float = 0.8, min_res: str | None = None):
     meta = probe_media(clip_path)
     dur = meta["duration"]
+    target_res = resolve_min_resolution(min_res)
 
     # 1. Decode error check + mid-clip jump-cut check + freeze detection in ONE pass
     vf = f"select='gt(scene,{scene_thresh})',showinfo;freezedetect=n=0.003:d={freeze_dur}"
@@ -194,7 +200,9 @@ def audit_single_clip(clip_path: Path, scene_thresh: float = 0.35, freeze_dur: f
     if cur_start is not None and dur - cur_start >= freeze_dur:
         freezes.append({"start": round(cur_start, 3), "end": round(dur, 3), "duration": round(dur - cur_start, 3)})
 
-    is_hd = max(meta["width"], meta["height"]) >= 1920 and min(meta["width"], meta["height"]) >= 1080
+    is_1080p = max(meta["width"], meta["height"]) >= 1920 and min(meta["width"], meta["height"]) >= 1080
+    is_720p = max(meta["width"], meta["height"]) >= 1280 and min(meta["width"], meta["height"]) >= 720
+    meets_min_res = is_1080p if target_res == "1080P" else is_720p
     rec_trim_start = 0.0
     rec_trim_end = round(dur, 3)
     for fr in freezes:
@@ -205,8 +213,8 @@ def audit_single_clip(clip_path: Path, scene_thresh: float = 0.35, freeze_dur: f
 
     mid_freezes = [f for f in freezes if f["start"] > 0.35 and f["end"] < dur - 0.35 and f["duration"] >= 1.2]
     issues = []
-    if not is_hd:
-        issues.append(f"NOT_1080P ({meta['width']}x{meta['height']})")
+    if not meets_min_res:
+        issues.append(f"NOT_{target_res} ({meta['width']}x{meta['height']})")
     if mid_spikes:
         issues.append(f"MID_CLIP_JUMPCUT_SPIKES at {mid_spikes}s")
     if mid_freezes:
@@ -215,9 +223,11 @@ def audit_single_clip(clip_path: Path, scene_thresh: float = 0.35, freeze_dur: f
     return {
         "file": clip_path.name,
         "resolution": f"{meta['width']}x{meta['height']}",
+        "target_resolution": target_res,
         "duration": round(dur, 3),
         "has_audio": meta["has_audio"],
-        "is_1080p": is_hd,
+        "is_1080p": is_1080p,
+        "is_720p_or_higher": is_720p,
         "mid_clip_spikes": mid_spikes,
         "freezes": freezes,
         "recommended_trim": [rec_trim_start, rec_trim_end],
@@ -233,10 +243,11 @@ def cmd_qa(args):
         print(f"[studio-multitrack-edit] No .mp4 files found at {p}", file=sys.stderr)
         sys.exit(1)
 
+    target_res = resolve_min_resolution(getattr(args, "min_res", None))
     reports = []
     failed = 0
     for f in files:
-        rep = audit_single_clip(f, scene_thresh=args.scene_thresh, freeze_dur=args.freeze_dur)
+        rep = audit_single_clip(f, scene_thresh=args.scene_thresh, freeze_dur=args.freeze_dur, min_res=target_res)
         reports.append(rep)
         status = "PASS" if rep["qa_passed"] else f"FAIL ({'; '.join(rep['issues'])})"
         print(f"[qa] {rep['file']}: {rep['resolution']} {rep['duration']:.2f}s -> {status}")
@@ -548,10 +559,11 @@ def main():
     p = argparse.ArgumentParser(prog="studio-multitrack-edit", description="Automated Clip QA & Multi-Track V1+V2 GPU 0 Editor")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    p_qa = sub.add_parser("qa", help="Audit 8s clips for 1080p, mid-clip jump-cuts, and frozen frames")
+    p_qa = sub.add_parser("qa", help="Audit 8s clips for target resolution (720p/1080p), mid-clip jump-cuts, and frozen frames")
     p_qa.add_argument("input", help="Single .mp4 file or clips/ directory")
     p_qa.add_argument("--scene-thresh", type=float, default=0.35)
     p_qa.add_argument("--freeze-dur", type=float, default=0.8)
+    p_qa.add_argument("--min-res", default="", help="Override minimum resolution: 720p or 1080p (default: SOCIAL_STUDIO_FLOW_DOWNLOAD_QUALITY env)")
     p_qa.add_argument("--json-out", default="")
     p_qa.add_argument("--strict", action="store_true", help="Exit non-zero if any clip fails QA")
     p_qa.set_defaults(func=cmd_qa)

@@ -21,6 +21,7 @@ import {
 } from "@/lib/api";
 import { BuyCreditsModal } from "./BuyCreditsModal";
 import { FlowConfigModal } from "./FlowConfigModal";
+import { TemplateGallerySheet } from "./TemplateGallerySheet";
 import { VidiqConfigModal } from "./VidiqConfigModal";
 import {
   FlowProgressPanel,
@@ -66,6 +67,7 @@ import {
   Monitor,
   Smartphone,
   Unlink,
+  Clock,
 } from "lucide-react";
 
 export interface StreamState {
@@ -82,108 +84,6 @@ interface PendingAttachment {
   file: File;
   previewUrl: string | null;
 }
-
-const QUICK_PROMPTS = [
-  {
-    label: "16:9 Remotion Long",
-    icon: Monitor,
-    template: buildMotionRemotionLongPrompt({ scriptFirst: true }),
-  },
-  {
-    label: "Standalone 9:16 Short",
-    icon: Smartphone,
-    template: buildStandaloneShortPrompt({ studioMode: "MOTION", scriptFirst: false }),
-  },
-  {
-    label: "Linked 9:16 Shorts",
-    icon: Link2,
-    template: buildLinkedShortsPrompt({ studioMode: "MOTION", shortCount: 3, scriptFirst: true }),
-  },
-  {
-    label: "Analyze URL (Free)",
-    icon: Globe,
-    template: "Analyze this Instagram Reel / YouTube Short URL (0-3s hook, pacing, visuals) and write a 100% original better Hindi/Hinglish script only (do not render video yet):\n",
-  },
-  {
-    label: "Edit Visuals (Free)",
-    icon: Wand2,
-    template: "Improve the latest video visuals with sharper animations and cleaner text while reusing the same voiceover (0 credits).",
-  },
-];
-
-const ANALYZER_QUICK_PROMPTS = [
-  {
-    label: "16:9 Remotion Long Script",
-    icon: Monitor,
-    template: buildMotionRemotionLongPrompt({ scriptFirst: true }),
-  },
-  {
-    label: "Standalone Short Script",
-    icon: Smartphone,
-    template: buildStandaloneShortPrompt({ studioMode: "MOTION", scriptFirst: true }),
-  },
-  {
-    label: "Linked Shorts Scripts",
-    icon: Link2,
-    template: buildLinkedShortsPrompt({ studioMode: "MOTION", shortCount: 3, scriptFirst: true }),
-  },
-  {
-    label: "Analyze Reel URL",
-    icon: Globe,
-    template: "Analyze this Instagram Reel / YouTube Short URL (hook, pacing, visual beats, retention) and write a 100% original better Hindi/Hinglish script for our channel:\n",
-  },
-];
-
-const FLOW_QUICK_PROMPTS = [
-  {
-    label: "New 16:9 Story Script",
-    icon: Monitor,
-    template: "Write a high-retention 10–15 minute 16:9 viral documentary/story script (Instant 0:00 Hook + Scene 01..15 x 8s Parts, script only — 0 credits) on the topic: ",
-  },
-  {
-    label: "Linked 9:16 Shorts (4 Clips)",
-    icon: Link2,
-    template: buildLinkedShortsPrompt({ studioMode: "FLOW", shortCount: 4, scriptFirst: true }),
-  },
-  {
-    label: "Standalone 9:16 Short",
-    icon: Unlink,
-    template: buildStandaloneShortPrompt({ studioMode: "FLOW", scriptFirst: true }),
-  },
-  {
-    label: "Thumbnail (Nano Banana Pro)",
-    icon: ImagePlus,
-    template: buildNanoBananaProThumbnailPrompt({ studioMode: "FLOW", variantCount: 1, includeText: true }),
-  },
-  {
-    label: "Generate Stage 2 Sheets (Free)",
-    icon: Film,
-    template: "Generate Stage 1 (script.md, bible.json, production_manifest.json) and Stage 2 FREE Nano Banana 3 character sheets, environment plates, and scene start-frame images with permanent qa/ contact sheets — then PAUSE at Stage 3 for my review before any paid video credits.",
-  },
-];
-
-const FLOW_ANALYZER_QUICK_PROMPTS = [
-  {
-    label: "New 16:9 Story Script",
-    icon: Monitor,
-    template: "Write a 10–15 minute 16:9 viral documentary/story script (Instant 0:00 Hook + 3 Viral Angle Options + Scene 01..15 sequential 8s parts, Pure Devanagari Hindi, 0 credits) on the topic: ",
-  },
-  {
-    label: "4 Linked 9:16 Shorts Scripts",
-    icon: Link2,
-    template: buildLinkedShortsPrompt({ studioMode: "FLOW", shortCount: 4, scriptFirst: true }),
-  },
-  {
-    label: "Standalone 9:16 Short Script",
-    icon: Unlink,
-    template: buildStandaloneShortPrompt({ studioMode: "FLOW", scriptFirst: true }),
-  },
-  {
-    label: "Thumbnail Hooks & Titles",
-    icon: ImagePlus,
-    template: "Suggest 5 high-CTR YouTube titles and 3–4 word bold Hindi thumbnail hook texts for our current 16:9 story (0 credits):\n",
-  },
-];
 
 function formatTime(iso: string) {
   try {
@@ -1297,6 +1197,7 @@ export function ChatsPanel({
   const [flowModalOpen, setFlowModalOpen] = useState(false);
   const [flowUpgradeModalOpen, setFlowUpgradeModalOpen] = useState(false);
   const [flowConfig, setFlowConfig] = useState<UserFlowConfigDto | null>(null);
+  const [savingFlowQuality, setSavingFlowQuality] = useState(false);
   const [vidiqModalOpen, setVidiqModalOpen] = useState(false);
   const [vidiqConfig, setVidiqConfig] = useState<UserVidiqConfigDto | null>(null);
   const [fetchedFlowProgress, setFetchedFlowProgress] =
@@ -2331,6 +2232,32 @@ export function ChatsPanel({
     textareaRef.current?.focus();
   }
 
+  async function handleChangeFlowDownloadQuality(next: "720P" | "1080P") {
+    if (savingFlowQuality) return;
+    const current = flowConfig?.downloadQuality === "1080P" ? "1080P" : "720P";
+    if (current === next) return;
+    setSavingFlowQuality(true);
+    try {
+      const updated = await authApi.updateFlowConfig(
+        { downloadQuality: next },
+        voiceTargetUserId
+      );
+      setFlowConfig(updated);
+      setHandoffNotice(
+        next === "1080P"
+          ? "Flow clip download set to 1080p HD Upscaled (takes +30–60s extra per clip)."
+          : "Flow clip download set to 720p Original (instant download; final master still 1080p)."
+      );
+      setTimeout(() => setHandoffNotice(null), 4500);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update Flow clip download quality"
+      );
+    } finally {
+      setSavingFlowQuality(false);
+    }
+  }
+
   async function copyText(id: string, content: string) {
     try {
       await navigator.clipboard.writeText(content);
@@ -2710,13 +2637,6 @@ export function ChatsPanel({
       selected.chatType === "ANALYZE" || selected.chatType === "FLOW_ANALYZE";
     const isPromptEngTab =
       selected.chatType === "PROMPT_ENGINEER" || selected.chatType === "FLOW_PROMPT";
-    const activeQuickPrompts = isFlowMode
-      ? isAnalyzeTab
-        ? FLOW_ANALYZER_QUICK_PROMPTS
-        : FLOW_QUICK_PROMPTS
-      : isAnalyzeTab
-      ? ANALYZER_QUICK_PROMPTS
-      : QUICK_PROMPTS;
     const activeChannelUser =
       adminUsers.find((u) => u.id === (selected.userId || viewingUserId || user?.id)) || user;
     const isViewingOtherChannel = Boolean(
@@ -4120,30 +4040,6 @@ export function ChatsPanel({
             );
           })()}
 
-          {/* Collapsible Quick-Prompt Chips (only shown when toggled via Templates icon) */}
-          {showQuickPrompts && (
-            <div className="mb-1.5 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {activeQuickPrompts.map((qp) => {
-                const Icon = qp.icon;
-                return (
-                  <button
-                    key={qp.label}
-                    type="button"
-                    disabled={!pcOnline || isStreamingHere}
-                    onClick={() => {
-                      applyQuickPrompt(qp.template);
-                      setShowQuickPrompts(false);
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/[0.1] bg-[#111424] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 transition hover:border-amber-300/50 hover:bg-amber-400/10 hover:text-amber-100 disabled:opacity-40"
-                  >
-                    <Icon className="h-3 w-3 text-amber-300" />
-                    {qp.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {!isAdmin &&
             user &&
             (user.creditBalance ?? 0) < (isAnalyzeTab ? 100 : 800) && (
@@ -4303,16 +4199,58 @@ export function ChatsPanel({
                 <button
                   type="button"
                   onClick={() => setShowQuickPrompts((v) => !v)}
-                  title="Quick prompts & templates"
-                  className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2 text-[11px] font-medium transition ${
+                  title={
+                    isFlowMode
+                      ? "Google Flow Production Blueprints & Default Template"
+                      : "Motion Studio Production Blueprints & Default Template"
+                  }
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2 text-[11px] font-semibold transition ${
                     showQuickPrompts
-                      ? "border border-amber-300/40 bg-amber-400/15 text-amber-200"
-                      : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
+                      ? isFlowMode
+                        ? "border border-amber-300/45 bg-amber-400/15 text-amber-200"
+                        : "border border-violet-400/45 bg-violet-500/15 text-violet-200"
+                      : isFlowMode
+                      ? "border border-amber-300/20 bg-amber-400/[0.06] text-amber-200/90 hover:border-amber-300/45 hover:bg-amber-400/15"
+                      : "border border-violet-400/20 bg-violet-500/[0.08] text-violet-200/90 hover:border-violet-400/45 hover:bg-violet-500/15"
                   }`}
                 >
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Prompts</span>
+                  <span className="hidden sm:inline">Templates</span>
                 </button>
+                {isFlowMode && (
+                  <button
+                    type="button"
+                    disabled={savingFlowQuality}
+                    onClick={() =>
+                      void handleChangeFlowDownloadQuality(
+                        flowConfig?.downloadQuality === "1080P" ? "720P" : "1080P"
+                      )
+                    }
+                    title={
+                      flowConfig?.downloadQuality === "1080P"
+                        ? "Flow clip download: 1080p HD Upscaled (takes +30–60s extra per clip). Tap to switch to 720p Fast."
+                        : "Flow clip download: 720p Original (instant download; final master still 1080p). Tap to switch to 1080p HD (+30–60s/clip)."
+                    }
+                    className={`hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 text-[10px] font-bold transition disabled:opacity-50 sm:inline-flex ${
+                      flowConfig?.downloadQuality === "1080P"
+                        ? "border-amber-300/45 bg-amber-400/15 text-amber-200 hover:bg-amber-400/20"
+                        : "border-emerald-400/30 bg-emerald-500/10 text-emerald-200 hover:border-emerald-400/50 hover:bg-emerald-500/15"
+                    }`}
+                  >
+                    {savingFlowQuality ? (
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                    ) : flowConfig?.downloadQuality === "1080P" ? (
+                      <Clock className="h-3 w-3 shrink-0 text-amber-300" />
+                    ) : (
+                      <Zap className="h-3 w-3 shrink-0 text-emerald-300" />
+                    )}
+                    <span>
+                      {flowConfig?.downloadQuality === "1080P"
+                        ? "1080p HD ⏱"
+                        : "720p Fast"}
+                    </span>
+                  </button>
+                )}
                 {/* Single Unified Studio Tools Trigger (Model, Voice, vidIQ, Thumbnail Pro, Undo) */}
                 <button
                   type="button"
@@ -4429,33 +4367,86 @@ export function ChatsPanel({
 
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3.5 pb-[max(1rem,env(safe-area-inset-bottom))]">
                 {isFlowMode && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setToolsSheetOpen(false);
-                      setFlowModalOpen(true);
-                    }}
-                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-300/30 bg-amber-400/[0.07] px-3.5 py-3 text-left transition hover:border-amber-300/55 hover:bg-amber-400/[0.12]"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <Crown className="h-4 w-4 shrink-0 text-amber-300" />
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-bold text-white">
-                          Video Model &amp; Mode
-                        </div>
-                        <div className="truncate text-[11px] text-amber-200/85">
-                          {flowConfig?.modelLabel || "Veo 3.1-Lite"} •{" "}
-                          {(flowConfig?.creditsPerScene ?? 500).toLocaleString()} cr/scene •{" "}
-                          {flowConfig?.generationMode === "INGREDIENTS_TO_VIDEO"
-                            ? "Ingredients"
-                            : flowConfig?.generationMode === "TEXT_TO_VIDEO"
-                            ? "Text-to-Video"
-                            : "Image-to-Video"}
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsSheetOpen(false);
+                        setFlowModalOpen(true);
+                      }}
+                      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-300/30 bg-amber-400/[0.07] px-3.5 py-3 text-left transition hover:border-amber-300/55 hover:bg-amber-400/[0.12]"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <Crown className="h-4 w-4 shrink-0 text-amber-300" />
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-white">
+                            Video Model &amp; Mode
+                          </div>
+                          <div className="truncate text-[11px] text-amber-200/85">
+                            {flowConfig?.modelLabel || "Veo 3.1-Lite"} •{" "}
+                            {(flowConfig?.creditsPerScene ?? 500).toLocaleString()} cr/scene •{" "}
+                            {flowConfig?.generationMode === "INGREDIENTS_TO_VIDEO"
+                              ? "Ingredients"
+                              : flowConfig?.generationMode === "TEXT_TO_VIDEO"
+                              ? "Text-to-Video"
+                              : "Image-to-Video"}{" "}
+                            •{" "}
+                            {flowConfig?.downloadQuality === "1080P"
+                              ? "1080p HD"
+                              : "720p Fast"}
+                          </div>
                         </div>
                       </div>
+                      <ArrowRight className="h-4 w-4 shrink-0 text-amber-300" />
+                    </button>
+
+                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                            <Download className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                            <span className="truncate">Flow Clip Download Quality</span>
+                          </div>
+                          <p className="mt-0.5 text-[10px] leading-snug text-zinc-400">
+                            {flowConfig?.downloadQuality === "1080P"
+                              ? "1080p HD upscales each clip in Flow (+30–60s extra per clip)."
+                              : "720p Original downloads instantly; final export is still 1080p30."}
+                          </p>
+                        </div>
+                        {savingFlowQuality && (
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-300" />
+                        )}
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={savingFlowQuality}
+                          onClick={() => void handleChangeFlowDownloadQuality("720P")}
+                          className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-2 text-[11px] font-bold transition disabled:opacity-50 ${
+                            flowConfig?.downloadQuality !== "1080P"
+                              ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-100"
+                              : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          <Zap className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                          <span>720p Fast</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingFlowQuality}
+                          onClick={() => void handleChangeFlowDownloadQuality("1080P")}
+                          className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-2 text-[11px] font-bold transition disabled:opacity-50 ${
+                            flowConfig?.downloadQuality === "1080P"
+                              ? "border-amber-300/55 bg-amber-400/15 text-amber-100"
+                              : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          <Clock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                          <span>1080p HD ⏱</span>
+                        </button>
+                      </div>
                     </div>
-                    <ArrowRight className="h-4 w-4 shrink-0 text-amber-300" />
-                  </button>
+                  </>
                 )}
 
                 {(!isFlowMode || flowConfig?.audioMode !== "NATIVE_LIPSYNC") && (
@@ -4676,6 +4667,28 @@ export function ChatsPanel({
             onSaved={(updated) => setFlowConfig(updated)}
           />
         )}
+
+        <TemplateGallerySheet
+          open={showQuickPrompts}
+          studioScope={isFlowMode ? "FLOW" : "MOTION"}
+          isAnalyzeTab={isAnalyzeTab}
+          targetUserId={voiceTargetUserId}
+          activeStorySlug={activeFlowProgress?.storySlug || null}
+          flowDownloadQuality={
+            flowConfig?.downloadQuality === "1080P" ? "1080P" : "720P"
+          }
+          onChangeFlowDownloadQuality={handleChangeFlowDownloadQuality}
+          onInsertCompiled={(compiled) => {
+            setPromptInput(compiled.compiledPrompt);
+            setShowQuickPrompts(false);
+            setHandoffNotice(
+              `Loaded blueprint (${compiled.estimatedTimeNote || compiled.targetRoute}) — review or tap Send!`
+            );
+            setTimeout(() => setHandoffNotice(null), 5000);
+            setTimeout(() => textareaRef.current?.focus(), 60);
+          }}
+          onClose={() => setShowQuickPrompts(false)}
+        />
 
         {flowUpgradeModalOpen && (
           <div

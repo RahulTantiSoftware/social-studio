@@ -349,6 +349,7 @@ export interface UserFlowConfigDto {
   modelLabel: string;
   audioMode: "ELEVENLABS_VO" | "NATIVE_LIPSYNC" | string;
   generationMode: "IMAGE_TO_VIDEO" | "TEXT_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
+  downloadQuality?: "720P" | "1080P" | string;
   creditsPerScene: number;
   imageCredits: number;
   flowScenesGenerated: number;
@@ -361,6 +362,62 @@ export interface UpdateUserFlowConfigPayload {
   model?: "VEO_3_1_LITE" | "OMNI_1_2_FLASH" | "OMNI_1_1" | "OMNI_1_2" | string;
   audioMode?: "ELEVENLABS_VO" | "NATIVE_LIPSYNC" | string;
   generationMode?: "IMAGE_TO_VIDEO" | "TEXT_TO_VIDEO" | "INGREDIENTS_TO_VIDEO" | string;
+  downloadQuality?: "720P" | "1080P" | string;
+}
+
+export interface TemplateFieldSpecDto {
+  key: string;
+  label: string;
+  type: "text" | "textarea" | "select" | string;
+  placeholder?: string;
+  options?: string[];
+  required?: boolean;
+  defaultValue?: string;
+}
+
+export interface ProductionTemplateDto {
+  id: string;
+  slug: string;
+  studioScope: "MOTION" | "FLOW" | string;
+  category: string;
+  categoryLabel: string;
+  title: string;
+  subtitle: string;
+  iconName: string;
+  aspectRatio: string;
+  targetRoute: "ANALYZE" | "VIDEO" | string;
+  creditTier: string;
+  creditBadge: string;
+  estimatedTimeLabel: string;
+  badges: string[];
+  visualDna: Record<string, string>;
+  fields: TemplateFieldSpecDto[];
+  qaGates: string[];
+  version: number;
+  sortOrder: number;
+  builtIn: boolean;
+  active: boolean;
+  usageCount: number;
+  isDefault: boolean;
+}
+
+export interface TemplateCatalogDto {
+  studioScope: "MOTION" | "FLOW";
+  defaultTemplateSlug: string | null;
+  isCustomDefault: boolean;
+  flowDownloadQuality: "720P" | "1080P" | string;
+  templates: ProductionTemplateDto[];
+}
+
+export interface CompiledTemplateResultDto {
+  templateSlug: string;
+  templateVersion: number;
+  studioScope: "MOTION" | "FLOW" | string;
+  targetRoute: "ANALYZE" | "VIDEO" | string;
+  creditTier: string;
+  estimatedTimeNote: string;
+  compiledPrompt: string;
+  qaGates: string[];
 }
 
 export interface AdminFlowPricingResponseDto {
@@ -1753,5 +1810,31 @@ export const adminCloudGpuApi = {
     apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/auto-stop-pause", {
       method: "POST",
       body: JSON.stringify({ paused }),
+    }),
+};
+
+export const templatesApi = {
+  list: (scope: "MOTION" | "FLOW", userId?: string) => {
+    const qs = new URLSearchParams({ scope });
+    if (userId) qs.set("userId", userId);
+    return apiFetch<TemplateCatalogDto>(`/api/templates?${qs.toString()}`);
+  },
+  setDefault: (studioScope: "MOTION" | "FLOW", templateSlug: string | null, userId?: string) =>
+    apiFetch<TemplateCatalogDto>("/api/templates/default", {
+      method: "PUT",
+      body: JSON.stringify({ studioScope, templateSlug, userId }),
+    }),
+  compile: (
+    slug: string,
+    payload: {
+      inputs: Record<string, string>;
+      downloadQuality?: "720P" | "1080P" | string;
+      activeStorySlug?: string | null;
+      userId?: string;
+    }
+  ) =>
+    apiFetch<CompiledTemplateResultDto>(`/api/templates/${encodeURIComponent(slug)}/compile`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
 };

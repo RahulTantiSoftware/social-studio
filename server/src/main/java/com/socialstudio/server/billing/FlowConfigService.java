@@ -41,6 +41,9 @@ public class FlowConfigService {
     public static final String GEN_TEXT_TO_VIDEO = "TEXT_TO_VIDEO";
     public static final String GEN_INGREDIENTS_TO_VIDEO = "INGREDIENTS_TO_VIDEO";
 
+    public static final String DOWNLOAD_720P = "720P";
+    public static final String DOWNLOAD_1080P = "1080P";
+
     public static final long IMAGE_CREDITS_COST = 0L;
     /** Safety ceiling per turn — supports 20–30 min long-form stories (170–225 clips + QA retakes) while real credit balance still gates every clip. */
     public static final long MAX_SCENES_PER_TURN = 250L;
@@ -85,8 +88,13 @@ public class FlowConfigService {
     public record UpdateUserFlowConfigInput(
             String model,
             String audioMode,
-            String generationMode
-    ) {}
+            String generationMode,
+            String downloadQuality
+    ) {
+        public UpdateUserFlowConfigInput(String model, String audioMode, String generationMode) {
+            this(model, audioMode, generationMode, null);
+        }
+    }
 
     private final StudioSettingsRepository settingsRepository;
     private final UserRepository userRepository;
@@ -122,6 +130,15 @@ public class FlowConfigService {
         if (norm.contains("INGREDIENTS")) return GEN_INGREDIENTS_TO_VIDEO;
         if (norm.contains("TEXT")) return GEN_TEXT_TO_VIDEO;
         return GEN_IMAGE_TO_VIDEO;
+    }
+
+    public static String normalizeDownloadQuality(String raw) {
+        if (raw == null || raw.isBlank()) return DOWNLOAD_720P;
+        String norm = raw.trim().toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+        if (norm.contains("1080") || norm.equals("HD") || norm.equals("FULL_HD")) {
+            return DOWNLOAD_1080P;
+        }
+        return DOWNLOAD_720P;
     }
 
     public static String labelForModel(String model) {
@@ -247,6 +264,9 @@ public class FlowConfigService {
             if (req.generationMode() != null && !req.generationMode().isBlank()) {
                 user.setFlowGenerationMode(normalizeGenerationMode(req.generationMode()));
             }
+            if (req.downloadQuality() != null && !req.downloadQuality().isBlank()) {
+                user.setFlowDownloadQuality(normalizeDownloadQuality(req.downloadQuality()));
+            }
         }
         return userRepository.save(user);
     }
@@ -256,6 +276,7 @@ public class FlowConfigService {
         String model = normalizeModel(user != null ? user.getFlowModel() : MODEL_VEO_3_1_LITE);
         String audioMode = normalizeAudioMode(user != null ? user.getFlowAudioMode() : AUDIO_ELEVENLABS_VO);
         String generationMode = normalizeGenerationMode(user != null ? user.getFlowGenerationMode() : GEN_IMAGE_TO_VIDEO);
+        String downloadQuality = normalizeDownloadQuality(user != null ? user.getFlowDownloadQuality() : DOWNLOAD_720P);
         boolean enabled = user != null && user.isFlowStudioEnabled();
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -264,6 +285,7 @@ public class FlowConfigService {
         out.put("modelLabel", labelForModel(model));
         out.put("audioMode", audioMode);
         out.put("generationMode", generationMode);
+        out.put("downloadQuality", downloadQuality);
         out.put("creditsPerScene", pricing.creditsForModel(model));
         out.put("imageCredits", IMAGE_CREDITS_COST);
         out.put("flowScenesGenerated", user != null ? user.getFlowScenesGenerated() : 0L);
@@ -294,6 +316,7 @@ public class FlowConfigService {
         cfg.put("flowUiLabel", uiLabelForModel(model));
         cfg.put("audioMode", normalizeAudioMode(user != null ? user.getFlowAudioMode() : AUDIO_ELEVENLABS_VO));
         cfg.put("generationMode", normalizeGenerationMode(user != null ? user.getFlowGenerationMode() : GEN_IMAGE_TO_VIDEO));
+        cfg.put("downloadQuality", normalizeDownloadQuality(user != null ? user.getFlowDownloadQuality() : DOWNLOAD_720P));
         cfg.put("creditsPerScene", creditsPerScene);
         cfg.put("imageCredits", IMAGE_CREDITS_COST);
         cfg.put("remainingCredits", remainingCredits);
@@ -330,6 +353,7 @@ public class FlowConfigService {
         cfg.put("flowUiLabel", uiLabelForModel(model));
         cfg.put("audioMode", AUDIO_ELEVENLABS_VO);
         cfg.put("generationMode", generationMode);
+        cfg.put("downloadQuality", normalizeDownloadQuality(user.getFlowDownloadQuality()));
         cfg.put("creditsPerScene", imageOnlyFallback ? 0L : creditsPerScene);
         cfg.put("imageCredits", IMAGE_CREDITS_COST);
         cfg.put("remainingCredits", remainingCredits);

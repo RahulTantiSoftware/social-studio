@@ -13,6 +13,8 @@ import {
   AudioLines,
   Image as ImageIcon,
   Check,
+  Clock,
+  Download,
   Loader2,
   ShieldCheck,
   Zap,
@@ -76,6 +78,9 @@ export function FlowConfigModal({
   const [audioMode, setAudioMode] = useState<string>(
     config?.audioMode || "ELEVENLABS_VO"
   );
+  const [downloadQuality, setDownloadQuality] = useState<"720P" | "1080P">(
+    String(config?.downloadQuality || "720P").toUpperCase() === "1080P" ? "1080P" : "720P"
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -91,6 +96,7 @@ export function FlowConfigModal({
           model: selectedModel,
           generationMode,
           audioMode,
+          downloadQuality,
         },
         targetUserId
       );
@@ -275,6 +281,65 @@ export function FlowConfigModal({
                 </div>
                 <p className="mt-1 text-[10px] leading-snug text-zinc-400">
                   Multi-image character &amp; dress locks
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {/* Flow Video Download Quality (720p Fast vs 1080p HD Takes Extra Time) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-zinc-300">
+              <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                <Download className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span className="truncate">Flow Video Clip Download Quality</span>
+              </span>
+              <span className="shrink-0 whitespace-nowrap text-[10px] font-normal text-zinc-400">
+                {downloadQuality === "1080P" ? "⏱ Takes extra time" : "⚡ Fast download"}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setDownloadQuality("720P")}
+                className={`rounded-2xl border p-2.5 text-left transition ${
+                  downloadQuality === "720P"
+                    ? "border-emerald-400/65 bg-emerald-500/15"
+                    : "border-white/[0.08] bg-white/[0.03] hover:border-white/[0.15]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-bold text-white">
+                    <Zap className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <span className="truncate">720p Original</span>
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                    Fast
+                  </span>
+                </div>
+                <p className="mt-1 text-[10px] leading-snug text-zinc-400">
+                  Instant clip download (0 upscale wait). Final export still masters cleanly to 1080p30.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDownloadQuality("1080P")}
+                className={`rounded-2xl border p-2.5 text-left transition ${
+                  downloadQuality === "1080P"
+                    ? "border-amber-400/70 bg-amber-500/15"
+                    : "border-white/[0.08] bg-white/[0.03] hover:border-white/[0.15]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-bold text-white">
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <span className="truncate">1080p HD</span>
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                    +30–60s/clip
+                  </span>
+                </div>
+                <p className="mt-1 text-[10px] leading-snug text-zinc-400">
+                  Triggers Flow&apos;s HD upscaler before each download — sharper raw clips, takes extra time.
                 </p>
               </button>
             </div>
