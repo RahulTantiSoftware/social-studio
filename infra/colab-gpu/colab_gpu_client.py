@@ -102,7 +102,7 @@ def _upload_job_dir_atomic(local_job_dir: Path, job_id: str, *, payload_timeout:
         if p1.returncode != 0:
             return False
         # Give Google Drive FUSE on Colab time to index the large blob before exposing .ready
-        time.sleep(8 if size_mb >= 20.0 else (4 if size_mb >= 3.0 else 1.5))
+        time.sleep(15.0 if size_mb >= 100.0 else (10.0 if size_mb >= 20.0 else (4.0 if size_mb >= 3.0 else 1.5)))
 
     job_json = local_job_dir / "job.json"
     if job_json.exists():
