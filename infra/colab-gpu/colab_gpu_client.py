@@ -54,7 +54,7 @@ def _rclone_base_cmd() -> list[str] | None:
     return cmd
 
 
-def _rclone_sync_down(subpath: str, local_dir: Path) -> bool:
+def _rclone_sync_down(subpath: str, local_dir: Path, *, timeout_sec: int = 360) -> bool:
     base = _rclone_base_cmd()
     if not base:
         return False
@@ -64,9 +64,49 @@ def _rclone_sync_down(subpath: str, local_dir: Path) -> bool:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
-        timeout=120,
+        timeout=timeout_sec,
     )
     return proc.returncode == 0
+
+
+def _ensure_outbox_outputs_synced(
+    job_id: str,
+    out_dir: Path,
+    expected_names: list[str],
+    expected_sizes: dict[str, int] | None = None,
+    *,
+    max_wait_sec: int = 240,
+) -> bool:
+    """Guards against Google Drive FUSE outbox lag where small .done/result.json files appear
+    before a large 500MB-1.5GB rendered .mp4 finishes syncing out of Colab! Keeps polling rclone
+    until every expected output file exists locally and matches its reported byte size."""
+    names = [n for n in expected_names if n]
+    if not names:
+        return True
+    sizes = expected_sizes or {}
+    end_t = time.time() + max_wait_sec
+    while True:
+        all_ok = True
+        for name in names:
+            p = out_dir / name
+            exp_sz = int(sizes.get(name) or 0)
+            if not p.exists():
+                all_ok = False
+                break
+            actual_sz = p.stat().st_size
+            if exp_sz > 0 and actual_sz < exp_sz:
+                all_ok = False
+                break
+            if exp_sz == 0 and name.lower().endswith((".mp4", ".zip")) and actual_sz < 10_000:
+                all_ok = False
+                break
+        if all_ok:
+            return True
+        if time.time() >= end_t:
+            return False
+        time.sleep(5)
+        if DEFAULT_RCLONE_REMOTE:
+            _rclone_sync_down(f"outbox/{job_id}", out_dir, timeout_sec=600)
 
 
 def _rclone_sync_up(local_dir: Path, subpath: str) -> bool:
@@ -299,6 +339,12 @@ def submit_remotion_batch(
             res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
             if res.get("status") != "COMPLETED":
                 return {"ok": False, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "result": res, "error": res.get("error")}
+            _ensure_outbox_outputs_synced(
+                job_id,
+                out_dir,
+                list(res.get("outputs") or ["remotion_cache_out.zip"]),
+                res.get("outputSizes") if isinstance(res.get("outputSizes"), dict) else None,
+            )
             out_zip = out_dir / "remotion_cache_out.zip"
             if not out_zip.exists():
                 return {"ok": False, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "error": "Missing remotion_cache_out.zip"}
@@ -400,6 +446,12 @@ def submit_studio_edit_portable(
             res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
             if res.get("status") != "COMPLETED":
                 return {"ok": False, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "result": res, "error": res.get("error")}
+            _ensure_outbox_outputs_synced(
+                job_id,
+                out_dir,
+                list(res.get("outputs") or []),
+                res.get("outputSizes") if isinstance(res.get("outputSizes"), dict) else None,
+            )
             dest_final = project_dir / "final"
             dest_qa = project_dir / "qa"
             dest_final.mkdir(parents=True, exist_ok=True)
@@ -499,6 +551,13 @@ def submit_job(
         res_file = out_dir / "result.json"
         if done_flag.exists() and res_file.exists():
             res = json.loads(res_file.read_text(encoding="utf-8"))
+            if res.get("status") == "COMPLETED":
+                _ensure_outbox_outputs_synced(
+                    job_id,
+                    out_dir,
+                    list(res.get("outputs") or []),
+                    res.get("outputSizes") if isinstance(res.get("outputSizes"), dict) else None,
+                )
             copied: list[str] = []
             is_motion_dir = "motion_studio" in str(project_dir).replace("\\", "/").lower()
             dest_mp4_dir = project_dir / ("output" if is_motion_dir else "final")

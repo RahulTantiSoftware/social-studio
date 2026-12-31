@@ -856,15 +856,26 @@ try {
                 raise ValueError(f"Unsupported Colab GPU job type: {job_type}")
 
             copied_names: list[str] = []
+            output_sizes: dict[str, int] = {}
+            total_out_bytes = 0
             for p in outputs:
                 dest = out_job_dir / p.name
                 shutil.copy2(p, dest)
+                sz = p.stat().st_size
                 copied_names.append(p.name)
+                output_sizes[p.name] = sz
+                total_out_bytes += sz
 
             result["status"] = "COMPLETED"
             result["outputs"] = copied_names
+            result["outputSizes"] = output_sizes
             self.completed_jobs += 1
             print(f"[colab-gpu] <<< COMPLETED {job_id} in {time.time() - t0:.1f}s -> {copied_names}")
+            # Give Google Drive FUSE time to flush large rendered MP4s before writing .done!
+            if total_out_bytes >= 50 * 1024 * 1024:
+                time.sleep(10.0)
+            elif total_out_bytes >= 5 * 1024 * 1024:
+                time.sleep(4.0)
         except Exception as err:
             result["status"] = "FAILED"
             result["error"] = f"{err}\n{traceback.format_exc()[-1200:]}"
