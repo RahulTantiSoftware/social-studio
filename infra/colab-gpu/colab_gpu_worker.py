@@ -102,6 +102,7 @@ class ColabGpuQueueWorker:
         self.stop_requested_reason: str | None = None
         self.server_auto_stop_paused: bool = False
         self.server_auto_stop_paused_until_epoch: float = 0.0
+        self.server_render_profile: str = "AUTO"
 
         for d in (self.inbox_dir, self.processing_dir, self.outbox_dir, self.status_dir, self.bundles_dir, self.work_root):
             d.mkdir(parents=True, exist_ok=True)
@@ -212,6 +213,10 @@ class ColabGpuQueueWorker:
                         elif srv_m >= 3 and srv_m != self.idle_stop_minutes:
                             print(f"[colab-gpu] Synced idle auto-stop timer from server: {self.idle_stop_minutes}m -> {srv_m}m")
                             self.idle_stop_minutes = srv_m
+                    srv_profile = str(resp_data.get("renderProfile") or "").strip().upper()
+                    if srv_profile in ("AUTO", "TURBO", "QUALITY") and srv_profile != self.server_render_profile:
+                        print(f"[colab-gpu] Synced Admin render profile: {self.server_render_profile} -> {srv_profile}")
+                        self.server_render_profile = srv_profile
             except Exception as e:
                 print(f"[colab-gpu] Server heartbeat sync notice: {e}")
 
@@ -400,9 +405,19 @@ class ColabGpuQueueWorker:
         gpu = detect_gpu_info()
         vram_mb = int(gpu.get("vramTotalMb") or 0)
         gpu_name = str(gpu.get("gpuName") or "").upper()
+        is_high_vram = vram_mb >= 20000 or "L4" in gpu_name or "A100" in gpu_name or "4090" in gpu_name
         req_engine = str(meta.get("renderEngine") or "AUTO").strip().upper()
+        profile = self.server_render_profile
         if req_engine in ("", "AUTO"):
-            if vram_mb >= 20000 or "L4" in gpu_name or "A100" in gpu_name or "4090" in gpu_name:
+            if profile == "QUALITY":
+                render_engine = "CYCLES_GPU" if is_high_vram else "T4_TURBO"
+                default_workers = 2 if is_high_vram else 2
+                default_samples = 24 if is_high_vram else 16
+            elif profile == "TURBO":
+                render_engine = "L4_TURBO" if is_high_vram else "T4_TURBO"
+                default_workers = 3 if is_high_vram else 2
+                default_samples = 10 if is_high_vram else 8
+            elif is_high_vram:
                 render_engine = "L4_TURBO"
                 default_workers = 3
                 default_samples = 14
@@ -412,7 +427,7 @@ class ColabGpuQueueWorker:
                 default_samples = 10
         else:
             render_engine = req_engine
-            default_workers = 3 if vram_mb >= 20000 else 2
+            default_workers = 3 if is_high_vram else 2
             default_samples = 14 if render_engine == "L4_TURBO" else 10
 
         workers = max(1, min(4, int(meta.get("workers") or default_workers)))

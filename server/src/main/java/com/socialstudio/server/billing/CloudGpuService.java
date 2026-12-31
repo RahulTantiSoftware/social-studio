@@ -47,12 +47,15 @@ public class CloudGpuService {
 
     private static final Logger log = LoggerFactory.getLogger(CloudGpuService.class);
     private static final Set<String> VALID_PROVIDERS = Set.of("NONE", "COLAB_ULTRA_L4", "RUNPOD", "VASTAI", "WEBHOOK");
+    private static final Set<String> VALID_RENDER_PROFILES = Set.of("AUTO", "TURBO", "QUALITY");
     private static final Pattern SAFE_INSTANCE_ID = Pattern.compile("^[A-Za-z0-9._-]{1,120}$");
     private static final long COLAB_HEARTBEAT_STALE_SECONDS = 120L;
 
     private volatile Instant colabLastHeartbeatAt = null;
     private volatile String colabGpuName = null;
     private volatile int colabVramTotalMb = 0;
+    private volatile int colabVramUsedMb = 0;
+    private volatile int colabUtilizationPct = 0;
     private volatile int colabQueueDepth = 0;
     private volatile int colabCompletedJobs = 0;
     private volatile String colabActiveJobLabel = null;
@@ -66,6 +69,8 @@ public class CloudGpuService {
             Boolean clearApiKey,
             String startWebhookUrl,
             String stopWebhookUrl,
+            String colabT4NotebookUrl,
+            String renderProfile,
             Double hourlyRateInr,
             Integer autoStopMinutes
     ) {}
@@ -183,6 +188,16 @@ public class CloudGpuService {
         if (req.stopWebhookUrl() != null) {
             s.setCloudGpuStopWebhookUrl(validateHttpsWebhookUrl(req.stopWebhookUrl(), "Stop Webhook URL"));
         }
+        if (req.colabT4NotebookUrl() != null) {
+            s.setCloudGpuColabT4Url(validateHttpsWebhookUrl(req.colabT4NotebookUrl(), "Colab T4 Notebook URL"));
+        }
+        if (req.renderProfile() != null && !req.renderProfile().isBlank()) {
+            String rp = req.renderProfile().trim().toUpperCase(Locale.ROOT);
+            if (!VALID_RENDER_PROFILES.contains(rp)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Render profile must be AUTO, TURBO, or QUALITY");
+            }
+            s.setCloudGpuRenderProfile(rp);
+        }
         if (req.hourlyRateInr() != null) {
             if (req.hourlyRateInr() < 0.0 || req.hourlyRateInr() > 5000.0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hourly rate must be between ₹0 and ₹5,000");
@@ -298,6 +313,97 @@ public class CloudGpuService {
         s.setUpdatedAt(now);
         settingsRepository.save(s);
         return buildStatusPayload(s, false);
+    }
+
+    @Transactional
+    public Map<String, Object> setRenderProfile(String profileRaw) {
+        StudioSettings s = getOrCreateSettings();
+        String rp = profileRaw != null ? profileRaw.trim().toUpperCase(Locale.ROOT) : "";
+        if (!VALID_RENDER_PROFILES.contains(rp)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Render profile must be AUTO, TURBO, or QUALITY");
+        }
+        s.setCloudGpuRenderProfile(rp);
+        s.setCloudGpuLastActionMsg("Render profile switched to " + rp + " (syncs live to Colab on next heartbeat)");
+        s.setUpdatedAt(Instant.now());
+        settingsRepository.save(s);
+        return buildStatusPayload(s, false);
+    }
+
+    /**
+     * 1-Click T4 <-> L4 Colab GPU Tier Switcher:
+     *  - If Colab is currently online on a DIFFERENT tier, queues remote STOP (zero double units!)
+     *    and returns the target pre-configured notebook URL so Admin just clicks Run all.
+     *  - If Colab is sleeping or already on the target tier, arms CONTINUE and returns launchUrl.
+     */
+    @Transactional
+    public Map<String, Object> switchColabTier(String targetTierRaw, boolean force) {
+        StudioSettings s = getOrCreateSettings();
+        if (!"COLAB_ULTRA_L4".equals(s.getCloudGpuProvider())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tier switching is only available for Google Colab Ultra.");
+        }
+        String tier = targetTierRaw != null ? targetTierRaw.trim().toUpperCase(Locale.ROOT) : "";
+        if (!"T4".equals(tier) && !"L4".equals(tier)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "targetTier must be T4 or L4");
+        }
+
+        String launchUrl = "T4".equals(tier)
+                ? (s.getCloudGpuColabT4Url() != null && !s.getCloudGpuColabT4Url().isBlank()
+                    ? s.getCloudGpuColabT4Url()
+                    : s.getCloudGpuStartWebhookUrl())
+                : s.getCloudGpuStartWebhookUrl();
+        if (launchUrl == null || launchUrl.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Save your Colab " + tier + " Notebook URL in Setup first."
+            );
+        }
+
+        Instant now = Instant.now();
+        boolean colabLive = isColabLiveNow(s, now);
+        String currentTier = colabLive ? detectColabTier(this.colabGpuName, this.colabVramTotalMb) : null;
+        boolean switchingLiveTier = colabLive && currentTier != null && !currentTier.equalsIgnoreCase(tier);
+
+        if (switchingLiveTier) {
+            boolean busy = this.colabActiveJobLabel != null || this.colabQueueDepth > 0 || connectorHubService.getActiveTurnCount() > 0;
+            if (busy && !force) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Active render running on " + currentTier + ". Wait for finish or confirm Force Switch to " + tier + "."
+                );
+            }
+            this.colabPendingCommand = force ? "STOP_NOW" : "STOP_AFTER_CURRENT";
+            s.setCloudGpuLastActionMsg("Switching " + currentTier + " -> " + tier + ": sent remote STOP to old " + currentTier + " & opened " + tier + " notebook");
+        } else {
+            this.colabPendingCommand = "CONTINUE";
+            s.setCloudGpuLastActionMsg("Opened Colab " + tier + " notebook — click Runtime -> Run all");
+        }
+
+        s.setUpdatedAt(now);
+        settingsRepository.save(s);
+
+        Map<String, Object> payload = buildStatusPayload(s, false);
+        payload.put("targetTier", tier);
+        payload.put("launchUrl", launchUrl);
+        payload.put("switchedFromTier", switchingLiveTier ? currentTier : null);
+        return payload;
+    }
+
+    private boolean isColabLiveNow(StudioSettings s, Instant now) {
+        if (!"COLAB_ULTRA_L4".equals(s.getCloudGpuProvider()) || this.colabLastHeartbeatAt == null) {
+            return false;
+        }
+        long ageSec = Math.max(0L, Duration.between(this.colabLastHeartbeatAt, now).getSeconds());
+        return ageSec <= COLAB_HEARTBEAT_STALE_SECONDS
+                && ("RUNNING".equalsIgnoreCase(s.getCloudGpuLastStatus())
+                    || "RENDERING".equalsIgnoreCase(s.getCloudGpuLastStatus()));
+    }
+
+    private static String detectColabTier(String gpuName, int vramMb) {
+        String upper = gpuName != null ? gpuName.toUpperCase(Locale.ROOT) : "";
+        if (upper.contains("A100") || vramMb >= 38000) return "A100";
+        if (upper.contains("L4") || vramMb >= 20000) return "L4";
+        if (upper.contains("T4") || (vramMb >= 12000 && vramMb < 20000)) return "T4";
+        return "GPU";
     }
 
     @Transactional
@@ -467,6 +573,8 @@ public class CloudGpuService {
         String state = String.valueOf(safeBody.getOrDefault("state", "IDLE")).trim().toUpperCase(Locale.ROOT);
         String gpuName = String.valueOf(safeBody.getOrDefault("gpuName", "NVIDIA L4")).trim();
         int vramMb = parseIntSafe(safeBody.get("vramTotalMb"), 0);
+        int vramUsedMb = parseIntSafe(safeBody.get("vramUsedMb"), 0);
+        int utilPct = parseIntSafe(safeBody.get("utilizationPct"), 0);
         int queueDepth = parseIntSafe(safeBody.get("queueDepth"), 0);
         int completed = parseIntSafe(safeBody.get("completedJobs"), 0);
         String activeLabel = safeBody.get("activeJobLabel") != null ? String.valueOf(safeBody.get("activeJobLabel")).trim() : null;
@@ -476,11 +584,14 @@ public class CloudGpuService {
         this.colabLastHeartbeatAt = now;
         this.colabGpuName = gpuName.isBlank() ? "NVIDIA L4" : truncate(gpuName, 80);
         this.colabVramTotalMb = vramMb;
+        this.colabVramUsedMb = vramUsedMb;
+        this.colabUtilizationPct = utilPct;
         this.colabQueueDepth = queueDepth;
         this.colabCompletedJobs = completed;
         this.colabActiveJobLabel = activeLabel != null ? truncate(activeLabel, 96) : null;
 
         String commandToReturn = this.colabPendingCommand != null ? this.colabPendingCommand : "CONTINUE";
+        String tierLabel = detectColabTier(this.colabGpuName, vramMb);
 
         if ("SLEEPING".equals(state) || "STOPPED".equals(state)) {
             if (s.getCloudGpuStartedAt() != null) {
@@ -492,8 +603,8 @@ public class CloudGpuService {
             s.setCloudGpuStartedAt(null);
             s.setCloudGpuAutoStopPaused(false);
             s.setCloudGpuAutoStopPausedUntil(null);
-            String stopReason = String.valueOf(safeBody.getOrDefault("stopReason", "Colab L4 unassigned (0 units used)")).trim();
-            s.setCloudGpuLastActionMsg(truncate("Colab Ultra L4 sleeping • " + stopReason, 250));
+            String stopReason = String.valueOf(safeBody.getOrDefault("stopReason", "Colab " + tierLabel + " unassigned (0 units used)")).trim();
+            s.setCloudGpuLastActionMsg(truncate("Colab Ultra " + tierLabel + " sleeping • " + stopReason, 250));
             this.colabPendingCommand = "CONTINUE";
             commandToReturn = "CONTINUE";
         } else {
@@ -508,7 +619,7 @@ public class CloudGpuService {
             if (isRendering || queueDepth > 0) {
                 s.setCloudGpuLastActivityAt(now);
             }
-            String vramLabel = vramMb > 0 ? " (" + (vramMb / 1024) + "GB VRAM)" : "";
+            String vramLabel = vramMb > 0 ? " (" + Math.round(vramMb / 1024.0) + "GB VRAM)" : "";
             String jobPart = activeLabel != null ? " • Active: " + activeLabel : " • Idle";
             s.setCloudGpuLastActionMsg(truncate(
                     this.colabGpuName + vramLabel + jobPart + " • Queue: " + queueDepth + " • Done: " + completed,
@@ -528,6 +639,7 @@ public class CloudGpuService {
         resp.put("autoStopPaused", autoStopPaused);
         resp.put("autoStopPausedUntilEpoch", (autoStopPaused && pausedUntil != null) ? pausedUntil.getEpochSecond() : null);
         resp.put("autoStopMinutes", s.getCloudGpuAutoStopMinutes());
+        resp.put("renderProfile", s.getCloudGpuRenderProfile());
         resp.put("serverTime", now.toString());
         return resp;
     }
@@ -775,6 +887,19 @@ public class CloudGpuService {
             }
         }
 
+        String colabTier = colabLive ? detectColabTier(this.colabGpuName, this.colabVramTotalMb) : null;
+        String renderProfile = s.getCloudGpuRenderProfile();
+        String colabActiveMode = null;
+        String colabEstUnitsPerHr = null;
+        if (colabTier != null) {
+            if ("QUALITY".equals(renderProfile)) {
+                colabActiveMode = "L4".equals(colabTier) || "A100".equals(colabTier) ? "CYCLES_QUALITY" : "T4_QUALITY";
+            } else {
+                colabActiveMode = "L4".equals(colabTier) || "A100".equals(colabTier) ? "L4_TURBO" : "T4_TURBO";
+            }
+            colabEstUnitsPerHr = "T4".equals(colabTier) ? "~1.32 u/hr" : ("A100".equals(colabTier) ? "~11 u/hr" : "~2.0–4.8 u/hr");
+        }
+
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("configured", configured);
         out.put("provider", s.getCloudGpuProvider());
@@ -784,6 +909,8 @@ public class CloudGpuService {
         out.put("apiKeyHint", s.getCloudGpuApiKeyHint());
         out.put("startWebhookUrl", s.getCloudGpuStartWebhookUrl());
         out.put("stopWebhookUrl", s.getCloudGpuStopWebhookUrl());
+        out.put("colabT4NotebookUrl", s.getCloudGpuColabT4Url());
+        out.put("renderProfile", renderProfile);
         out.put("hourlyRateInr", rate);
         out.put("autoStopMinutes", s.getCloudGpuAutoStopMinutes());
         out.put("autoStopPaused", autoStopPaused);
@@ -794,7 +921,12 @@ public class CloudGpuService {
         out.put("colabLive", colabLive);
         out.put("colabHeartbeatAgeSec", colabHeartbeatAgeSec);
         out.put("colabGpuName", this.colabGpuName);
+        out.put("colabGpuTier", colabTier);
+        out.put("colabActiveMode", colabActiveMode);
+        out.put("colabEstUnitsPerHr", colabEstUnitsPerHr);
         out.put("colabVramTotalMb", this.colabVramTotalMb);
+        out.put("colabVramUsedMb", this.colabVramUsedMb);
+        out.put("colabUtilizationPct", this.colabUtilizationPct);
         out.put("colabQueueDepth", this.colabQueueDepth);
         out.put("colabCompletedJobs", this.colabCompletedJobs);
         out.put("colabActiveJobLabel", this.colabActiveJobLabel);

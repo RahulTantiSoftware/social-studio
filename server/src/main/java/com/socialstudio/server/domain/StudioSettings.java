@@ -86,6 +86,14 @@ public class StudioSettings {
     @Column(length = 512)
     private String cloudGpuStopWebhookUrl;
 
+    /** Dedicated pre-configured Colab Tesla T4 Budget notebook URL (while startWebhookUrl holds L4 Turbo URL). */
+    @Column(length = 512)
+    private String cloudGpuColabT4Url;
+
+    /** Live Colab render speed/quality profile pushed via heartbeat: AUTO | TURBO | QUALITY. */
+    @Column(length = 24)
+    private String cloudGpuRenderProfile = "AUTO";
+
     /** Estimated hourly cost in INR for live no-waste spend tracking (e.g. ₹12/hr Vast RTX 4060). */
     @Column
     private Double cloudGpuHourlyRateInr = 12.0;
@@ -210,6 +218,18 @@ public class StudioSettings {
 
     public String getCloudGpuStopWebhookUrl() { return cloudGpuStopWebhookUrl; }
     public void setCloudGpuStopWebhookUrl(String cloudGpuStopWebhookUrl) { this.cloudGpuStopWebhookUrl = cloudGpuStopWebhookUrl; }
+
+    public String getCloudGpuColabT4Url() { return cloudGpuColabT4Url; }
+    public void setCloudGpuColabT4Url(String cloudGpuColabT4Url) { this.cloudGpuColabT4Url = cloudGpuColabT4Url; }
+
+    public String getCloudGpuRenderProfile() {
+        return cloudGpuRenderProfile != null && !cloudGpuRenderProfile.isBlank() ? cloudGpuRenderProfile : "AUTO";
+    }
+    public void setCloudGpuRenderProfile(String cloudGpuRenderProfile) {
+        this.cloudGpuRenderProfile = (cloudGpuRenderProfile != null && !cloudGpuRenderProfile.isBlank())
+                ? cloudGpuRenderProfile.trim().toUpperCase()
+                : "AUTO";
+    }
 
     public double getCloudGpuHourlyRateInr() {
         return cloudGpuHourlyRateInr != null && cloudGpuHourlyRateInr >= 0.0 ? cloudGpuHourlyRateInr : 12.0;

@@ -1741,6 +1741,7 @@ export const adminCreditsApi = {
 };
 
 export type CloudGpuProvider = "NONE" | "COLAB_ULTRA_L4" | "RUNPOD" | "VASTAI" | "WEBHOOK";
+export type CloudGpuRenderProfile = "AUTO" | "TURBO" | "QUALITY";
 
 export interface AdminCloudGpuStatusDto {
   configured: boolean;
@@ -1751,6 +1752,8 @@ export interface AdminCloudGpuStatusDto {
   apiKeyHint: string | null;
   startWebhookUrl: string | null;
   stopWebhookUrl: string | null;
+  colabT4NotebookUrl?: string | null;
+  renderProfile?: CloudGpuRenderProfile;
   hourlyRateInr: number;
   autoStopMinutes: number;
   autoStopPaused?: boolean;
@@ -1772,11 +1775,19 @@ export interface AdminCloudGpuStatusDto {
   colabLive?: boolean;
   colabHeartbeatAgeSec?: number | null;
   colabGpuName?: string | null;
+  colabGpuTier?: "T4" | "L4" | "A100" | "GPU" | null;
+  colabActiveMode?: string | null;
+  colabEstUnitsPerHr?: string | null;
   colabVramTotalMb?: number;
+  colabVramUsedMb?: number;
+  colabUtilizationPct?: number;
   colabQueueDepth?: number;
   colabCompletedJobs?: number;
   colabActiveJobLabel?: string | null;
   colabPendingCommand?: string | null;
+  targetTier?: "T4" | "L4";
+  launchUrl?: string;
+  switchedFromTier?: string | null;
 }
 
 export interface UpdateAdminCloudGpuConfigPayload {
@@ -1787,6 +1798,8 @@ export interface UpdateAdminCloudGpuConfigPayload {
   clearApiKey?: boolean;
   startWebhookUrl?: string;
   stopWebhookUrl?: string;
+  colabT4NotebookUrl?: string;
+  renderProfile?: CloudGpuRenderProfile;
   hourlyRateInr?: number;
   autoStopMinutes?: number;
 }
@@ -1812,6 +1825,16 @@ export const adminCloudGpuApi = {
     apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/auto-stop-pause", {
       method: "POST",
       body: JSON.stringify({ paused }),
+    }),
+  switchTier: (targetTier: "T4" | "L4", force = false) =>
+    apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/switch-tier", {
+      method: "POST",
+      body: JSON.stringify({ targetTier, force }),
+    }),
+  setRenderProfile: (profile: CloudGpuRenderProfile) =>
+    apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/render-profile", {
+      method: "POST",
+      body: JSON.stringify({ profile }),
     }),
 };
 

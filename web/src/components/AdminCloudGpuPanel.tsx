@@ -5,6 +5,7 @@ import {
   adminCloudGpuApi,
   AdminCloudGpuStatusDto,
   CloudGpuProvider,
+  CloudGpuRenderProfile,
 } from "@/lib/api";
 import {
   Cpu,
@@ -22,6 +23,9 @@ import {
   Wifi,
   WifiOff,
   ExternalLink,
+  Zap,
+  Rocket,
+  Gauge,
 } from "lucide-react";
 
 function fmtDuration(sec: number): string {
@@ -39,27 +43,33 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
   const [busyPower, setBusyPower] = useState(false);
   const [busyRefresh, setBusyRefresh] = useState(false);
   const [busyAutoStop, setBusyAutoStop] = useState(false);
+  const [busyTier, setBusyTier] = useState<"T4" | "L4" | null>(null);
+  const [busyProfile, setBusyProfile] = useState(false);
   const [saving, setSaving] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [forceStopPrompt, setForceStopPrompt] = useState<string | null>(null);
+  const [forceSwitchTarget, setForceSwitchTarget] = useState<"T4" | "L4" | null>(null);
+  const [lastLaunchUrl, setLastLaunchUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Form fields
   const [provider, setProvider] = useState<CloudGpuProvider>("COLAB_ULTRA_L4");
-  const [label, setLabel] = useState("Google Colab Ultra L4 (24GB)");
+  const [label, setLabel] = useState("Google Colab Ultra GPU");
   const [instanceId, setInstanceId] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [startWebhookUrl, setStartWebhookUrl] = useState("");
+  const [colabT4NotebookUrl, setColabT4NotebookUrl] = useState("");
   const [stopWebhookUrl, setStopWebhookUrl] = useState("");
   const [hourlyRateInr, setHourlyRateInr] = useState("0");
   const [autoStopMinutes, setAutoStopMinutes] = useState("60");
 
   function syncForm(d: AdminCloudGpuStatusDto) {
     setProvider(d.provider === "NONE" ? "COLAB_ULTRA_L4" : d.provider);
-    setLabel(d.label || "Google Colab Ultra L4 (24GB)");
+    setLabel(d.label || "Google Colab Ultra GPU");
     setInstanceId(d.instanceId || "");
     setStartWebhookUrl(d.startWebhookUrl || "");
+    setColabT4NotebookUrl(d.colabT4NotebookUrl || "");
     setStopWebhookUrl(d.stopWebhookUrl || "");
     setHourlyRateInr(String(d.hourlyRateInr ?? (d.provider === "COLAB_ULTRA_L4" ? 0 : 12)));
     setAutoStopMinutes(String(d.autoStopMinutes ?? 60));
@@ -143,6 +153,8 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
           provider === "WEBHOOK" || provider === "COLAB_ULTRA_L4"
             ? startWebhookUrl.trim()
             : undefined,
+        colabT4NotebookUrl:
+          provider === "COLAB_ULTRA_L4" ? colabT4NotebookUrl.trim() : undefined,
         stopWebhookUrl: provider === "WEBHOOK" ? stopWebhookUrl.trim() : undefined,
         hourlyRateInr: provider === "COLAB_ULTRA_L4" ? 0 : Number(hourlyRateInr) || 0,
         autoStopMinutes: Number(autoStopMinutes) || 0,
@@ -205,6 +217,65 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
     }
   }
 
+  async function handleSwitchTier(targetTier: "T4" | "L4", force = false) {
+    if (!data?.configured) return;
+    setBusyTier(targetTier);
+    setError(null);
+    setNotice(null);
+    setForceStopPrompt(null);
+    setForceSwitchTarget(null);
+    setLastLaunchUrl(null);
+    // Open tab synchronously on user click so mobile/desktop browsers never block popup
+    const popup = window.open("about:blank", "_blank", "noopener,noreferrer");
+    try {
+      const res = await adminCloudGpuApi.switchTier(targetTier, force);
+      setData(res);
+      const url = res.launchUrl || (targetTier === "T4" ? res.colabT4NotebookUrl : res.startWebhookUrl) || null;
+      if (url) {
+        setLastLaunchUrl(url);
+        if (popup) {
+          popup.location.href = url;
+        } else {
+          window.open(url, "_blank", "noopener,noreferrer");
+        }
+      } else if (popup) {
+        popup.close();
+      }
+      setNotice(
+        res.switchedFromTier
+          ? `Sent remote STOP to old ${res.switchedFromTier} runtime (zero double units!) & opened Colab ${targetTier} notebook — click Runtime -> Run all.`
+          : `Opened Colab ${targetTier} notebook — click Runtime -> Run all (token loads automatically from Drive!).`
+      );
+    } catch (err) {
+      if (popup) popup.close();
+      const msg = err instanceof Error ? err.message : `Failed to switch to ${targetTier}`;
+      if (!force && /active render|force switch/i.test(msg)) {
+        setForceStopPrompt(msg);
+        setForceSwitchTarget(targetTier);
+      } else {
+        setError(msg);
+      }
+    } finally {
+      setBusyTier(null);
+    }
+  }
+
+  async function handleRenderProfile(profile: CloudGpuRenderProfile) {
+    if (!data?.configured || data.renderProfile === profile) return;
+    setBusyProfile(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminCloudGpuApi.setRenderProfile(profile);
+      setData(res);
+      setNotice(`Colab render profile set to ${profile} — syncs live on next heartbeat (no restart needed).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update render profile");
+    } finally {
+      setBusyProfile(false);
+    }
+  }
+
   if (loading && !data) {
     return (
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
@@ -219,14 +290,25 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
   const isColab = data?.provider === "COLAB_ULTRA_L4";
   const isOn = data?.desiredState === "ON" && Boolean(data?.configured);
   const isConfigured = Boolean(data?.configured);
+  const liveTier = isColab && isOn
+    ? (data?.colabGpuTier || (data?.colabGpuName?.toUpperCase().includes("T4") ? "T4" : data?.colabGpuName?.toUpperCase().includes("L4") ? "L4" : "GPU"))
+    : null;
+  const vramTotalGb = data?.colabVramTotalMb ? Math.round(data.colabVramTotalMb / 1024) : 0;
+  const vramUsedGb = data?.colabVramUsedMb ? (data.colabVramUsedMb / 1024).toFixed(1) : "0.0";
+  const activeProfile: CloudGpuRenderProfile = data?.renderProfile || "AUTO";
   const statusBadge = !isConfigured
     ? { label: "NOT SETUP", cls: "border-amber-500/30 bg-amber-500/10 text-amber-300" }
     : isOn
       ? {
-          label: data?.status === "RENDERING" ? "L4 RENDERING" : isColab ? "L4 ONLINE" : "GPU ON",
+          label:
+            data?.status === "RENDERING"
+              ? `${liveTier || "GPU"} RENDERING`
+              : isColab
+                ? `${liveTier || "GPU"} ONLINE`
+                : "GPU ON",
           cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
         }
-      : { label: isColab ? "L4 SLEEPING" : "GPU OFF", cls: "border-zinc-700 bg-zinc-800/80 text-zinc-300" };
+      : { label: isColab ? "COLAB SLEEPING" : "GPU OFF", cls: "border-zinc-700 bg-zinc-800/80 text-zinc-300" };
 
   return (
     <section className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-4 space-y-3">
@@ -257,9 +339,11 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
             <p className="truncate text-[11px] text-zinc-400">
               {isConfigured
                 ? isColab
-                  ? `Colab Ultra L4 • ${data?.colabGpuName || "NVIDIA L4 24GB"} • ₹0/hr (2,000 Units/mo Included)`
+                  ? isOn
+                    ? `${data?.colabGpuName || "Colab GPU"}${vramTotalGb ? ` (${vramTotalGb} GB)` : ""} • ${data?.colabActiveMode || `${liveTier}_TURBO`} • ${data?.colabEstUnitsPerHr || "~1.3–4.8 u/hr"} • ₹0 Ultra`
+                    : "Colab Ultra (T4 ~1.3 u/hr • L4 24GB Fast) • ₹0/hr (2,000 Units/mo Included)"
                   : `${data?.provider} • ${data?.instanceId || "Webhook"} • ₹${data?.hourlyRateInr ?? 12}/hr`
-                : "Connect Google Colab Ultra L4 (₹0/hr) or Cloud GPU — zero waste when idle"}
+                : "Connect Google Colab Ultra (₹0/hr) or Cloud GPU — zero waste when idle"}
             </p>
           </div>
         </div>
@@ -283,7 +367,7 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
               ) : (
                 <Power className="h-3.5 w-3.5" />
               )}
-              {isOn ? (isColab ? "Stop L4" : "Turn OFF") : isColab ? "Launch L4" : "Turn ON"}
+              {isOn ? (isColab ? `Stop ${liveTier || "GPU"}` : "Turn OFF") : isColab ? "Launch L4" : "Turn ON"}
             </button>
           ) : (
             <button
@@ -362,7 +446,9 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
           </div>
           <div className="truncate text-[10px] text-zinc-500">
             {isColab
-              ? `Done: ${data?.colabCompletedJobs ?? 0} • Queue: ${data?.colabQueueDepth ?? 0}`
+              ? isOn && vramTotalGb > 0
+                ? `VRAM ${vramUsedGb}/${vramTotalGb}GB • Done: ${data?.colabCompletedJobs ?? 0} • Q: ${data?.colabQueueDepth ?? 0}`
+                : `Done: ${data?.colabCompletedJobs ?? 0} • Queue: ${data?.colabQueueDepth ?? 0}`
               : `Total: ₹${(data?.estimatedTotalCostInr ?? 0).toFixed(2)} (${fmtDuration(data?.totalSecondsUsed ?? 0)})`}
           </div>
         </div>
@@ -462,6 +548,80 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
         </div>
       </div>
 
+      {/* Colab Ultra 1-Click GPU Switcher (T4 Budget <-> L4 Turbo) + Live Render Profile */}
+      {isColab && isConfigured && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/90 bg-zinc-950/75 px-3 py-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mr-1">
+              GPU Tier:
+            </span>
+            <button
+              type="button"
+              disabled={busyTier !== null}
+              onClick={() => handleSwitchTier("T4", false)}
+              title="Launch pre-configured Tesla T4 Budget notebook (~1.32 u/hr, ₹0 Ultra). Auto-stops L4 if running."
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                liveTier === "T4"
+                  ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
+                  : "border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-amber-500/60 hover:text-amber-200"
+              }`}
+            >
+              {busyTier === "T4" ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Zap className="h-3 w-3 text-amber-400" />
+              )}
+              <span>{liveTier === "T4" ? "T4 Active (~1.3 u/hr)" : "Switch to T4 (~1.3 u/hr)"}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyTier !== null}
+              onClick={() => handleSwitchTier("L4", false)}
+              title="Launch pre-configured NVIDIA L4 Turbo notebook (24GB VRAM, 12 vCPU, OptiX + NVENC, ₹0 Ultra). Auto-stops T4 if running."
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                liveTier === "L4"
+                  ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
+                  : "border-indigo-500/40 bg-indigo-500/15 text-indigo-200 hover:border-indigo-400 hover:bg-indigo-500/25"
+              }`}
+            >
+              {busyTier === "L4" ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Rocket className="h-3 w-3 text-indigo-400" />
+              )}
+              <span>{liveTier === "L4" ? "L4 Active (24GB)" : "Switch to L4 (24GB Fast)"}</span>
+            </button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <Gauge className="h-3.5 w-3.5 text-zinc-500 mr-0.5" />
+            {(["AUTO", "TURBO", "QUALITY"] as CloudGpuRenderProfile[]).map((p) => (
+              <button
+                key={p}
+                type="button"
+                disabled={busyProfile}
+                onClick={() => handleRenderProfile(p)}
+                title={
+                  p === "TURBO"
+                    ? "Fastest possible renders (lowest samples + max speed)"
+                    : p === "QUALITY"
+                      ? "Cinema quality (higher Cycles samples + OptiX)"
+                      : "Auto-tuned per detected GPU (T4_TURBO / L4_TURBO)"
+                }
+                className={`rounded-lg border px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition disabled:opacity-50 ${
+                  activeProfile === p
+                    ? "border-indigo-500/60 bg-indigo-500/20 text-indigo-200"
+                    : "border-zinc-800 bg-zinc-900/90 text-zinc-400 hover:text-white"
+                }`}
+              >
+                {p === "AUTO" ? "Auto" : p === "TURBO" ? "Turbo" : "Quality"}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Active Render Safety Prompt (prevents accidental mid-render shutdown) */}
       {forceStopPrompt && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
@@ -472,26 +632,44 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setForceStopPrompt(null)}
+              onClick={() => {
+                setForceStopPrompt(null);
+                setForceSwitchTarget(null);
+              }}
               className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={busyPower}
-              onClick={() => handlePower("OFF", true)}
+              disabled={busyPower || busyTier !== null}
+              onClick={() =>
+                forceSwitchTarget
+                  ? handleSwitchTier(forceSwitchTarget, true)
+                  : handlePower("OFF", true)
+              }
               className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500"
             >
-              Force Stop
+              {forceSwitchTarget ? `Force Switch to ${forceSwitchTarget}` : "Force Stop"}
             </button>
           </div>
         </div>
       )}
 
       {notice && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-          {notice}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+          <span className="min-w-0 flex-1">{notice}</span>
+          {lastLaunchUrl && (
+            <a
+              href={lastLaunchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30"
+            >
+              <ExternalLink className="h-3 w-3" />
+              Open Colab
+            </a>
+          )}
         </div>
       )}
 
@@ -569,18 +747,30 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
           {provider !== "NONE" && (
             <>
               {provider === "COLAB_ULTRA_L4" ? (
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  <label className="space-y-1 text-[11px] text-zinc-400">
-                    <span>Colab Ultra L4 Notebook URL (https://)</span>
-                    <input
-                      type="url"
-                      value={startWebhookUrl}
-                      onChange={(e) => setStartWebhookUrl(e.target.value)}
-                      placeholder="https://colab.research.google.com/drive/..."
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
-                    />
-                  </label>
-                  <label className="space-y-1 text-[11px] text-zinc-400">
+                <div className="space-y-2.5">
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <label className="space-y-1 text-[11px] text-zinc-400">
+                      <span>Colab L4 Turbo Notebook URL (24GB Fast)</span>
+                      <input
+                        type="url"
+                        value={startWebhookUrl}
+                        onChange={(e) => setStartWebhookUrl(e.target.value)}
+                        placeholder="https://colab.research.google.com/drive/..."
+                        className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </label>
+                    <label className="space-y-1 text-[11px] text-zinc-400">
+                      <span>Colab T4 Budget Notebook URL (15GB ~1.3 u/hr)</span>
+                      <input
+                        type="url"
+                        value={colabT4NotebookUrl}
+                        onChange={(e) => setColabT4NotebookUrl(e.target.value)}
+                        placeholder="https://colab.research.google.com/drive/..."
+                        className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                  <label className="block space-y-1 text-[11px] text-zinc-400">
                     <span>Colab Heartbeat Secret Token (AES-256 encrypted)</span>
                     <input
                       type="password"

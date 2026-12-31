@@ -15,6 +15,8 @@ public class AdminCloudGpuController {
 
     public record PowerToggleRequest(String action, Boolean force) {}
     public record AutoStopPauseRequest(Boolean paused, Integer durationMinutes) {}
+    public record SwitchTierRequest(String targetTier, Boolean force) {}
+    public record RenderProfileRequest(String profile) {}
 
     private final CloudGpuService cloudGpuService;
 
@@ -50,5 +52,18 @@ public class AdminCloudGpuController {
         boolean paused = request == null || !Boolean.FALSE.equals(request.paused());
         Integer durationMinutes = request != null ? request.durationMinutes() : null;
         return cloudGpuService.setAutoStopPause(paused, durationMinutes);
+    }
+
+    @PostMapping("/switch-tier")
+    public Map<String, Object> switchColabTier(@RequestBody SwitchTierRequest request) {
+        return cloudGpuService.switchColabTier(
+                request != null ? request.targetTier() : null,
+                request != null && Boolean.TRUE.equals(request.force())
+        );
+    }
+
+    @PostMapping("/render-profile")
+    public Map<String, Object> setRenderProfile(@RequestBody RenderProfileRequest request) {
+        return cloudGpuService.setRenderProfile(request != null ? request.profile() : null);
     }
 }

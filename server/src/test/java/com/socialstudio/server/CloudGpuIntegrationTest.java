@@ -392,6 +392,87 @@ class CloudGpuIntegrationTest {
                 .andExpect(jsonPath("$.command").value("CONTINUE"));
     }
 
+    @Test
+    void colabHeartbeatDetectsT4VsL4AndSupportsTierSwitchAndRenderProfile() throws Exception {
+        String adminToken = loginAsAdmin();
+        String colabSecret = "colab_tier_switch_secret_2027_abc";
+        String l4Url = "https://colab.research.google.com/drive/1TestL4TurboNotebook";
+        String t4Url = "https://colab.research.google.com/drive/1TestT4BudgetNotebook";
+
+        mockMvc.perform(patch("/api/admin/cloud-gpu/config")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "provider": "COLAB_ULTRA_L4",
+                                  "label": "Google Colab Ultra GPU",
+                                  "apiKey": "%s",
+                                  "startWebhookUrl": "%s",
+                                  "colabT4NotebookUrl": "%s",
+                                  "renderProfile": "AUTO",
+                                  "hourlyRateInr": 0,
+                                  "autoStopMinutes": 60
+                                }
+                                """.formatted(colabSecret, l4Url, t4Url)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.colabT4NotebookUrl").value(t4Url))
+                .andExpect(jsonPath("$.renderProfile").value("AUTO"));
+
+        // 1. T4 heartbeat -> Admin status accurately detects T4 / T4_TURBO / VRAM / ~1.32 u/hr!
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"IDLE\",\"gpuName\":\"Tesla T4\",\"vramTotalMb\":15360,\"vramUsedMb\":512,\"utilizationPct\":5,\"queueDepth\":0,\"completedJobs\":3}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.renderProfile").value("AUTO"));
+
+        mockMvc.perform(get("/api/admin/cloud-gpu/status")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.colabLive").value(true))
+                .andExpect(jsonPath("$.colabGpuTier").value("T4"))
+                .andExpect(jsonPath("$.colabActiveMode").value("T4_TURBO"))
+                .andExpect(jsonPath("$.colabEstUnitsPerHr").value("~1.32 u/hr"))
+                .andExpect(jsonPath("$.colabVramTotalMb").value(15360))
+                .andExpect(jsonPath("$.colabVramUsedMb").value(512))
+                .andExpect(jsonPath("$.colabCompletedJobs").value(3));
+
+        // 2. Admin changes Render Profile -> TURBO synced on next heartbeat!
+        mockMvc.perform(post("/api/admin/cloud-gpu/render-profile")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"profile\":\"TURBO\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.renderProfile").value("TURBO"));
+
+        // 3. Admin clicks Switch to L4 while T4 is live -> returns L4 URL and queues remote STOP on T4!
+        mockMvc.perform(post("/api/admin/cloud-gpu/switch-tier")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetTier\":\"L4\",\"force\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.targetTier").value("L4"))
+                .andExpect(jsonPath("$.launchUrl").value(l4Url))
+                .andExpect(jsonPath("$.switchedFromTier").value("T4"))
+                .andExpect(jsonPath("$.colabPendingCommand").value("STOP_AFTER_CURRENT"));
+
+        // Old T4 worker receives STOP_AFTER_CURRENT + TURBO profile on next heartbeat
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"IDLE\",\"gpuName\":\"Tesla T4\",\"vramTotalMb\":15360,\"queueDepth\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.command").value("STOP_AFTER_CURRENT"))
+                .andExpect(jsonPath("$.renderProfile").value("TURBO"));
+
+        // Clean up singleton state for sibling tests
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"SLEEPING\",\"stopReason\":\"Switched to L4\"}"))
+                .andExpect(status().isOk());
+    }
+
     private String loginAsAdmin() throws Exception {
         MvcResult res = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
