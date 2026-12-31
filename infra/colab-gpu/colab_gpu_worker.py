@@ -149,10 +149,10 @@ class ColabGpuQueueWorker:
                 continue
             try:
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                created_ts = float(meta["createdAtEpoch"]) if "createdAtEpoch" in meta else float(meta_file.stat().st_mtime)
             except Exception:
                 continue
             prio = PRIORITY_RANK.get(str(meta.get("priority", "NORMAL")).upper(), 2)
-            created_ts = float(meta.get("createdAtEpoch", meta_file.stat().st_mtime))
             jobs.append((prio, created_ts, entry, meta))
         jobs.sort(key=lambda x: (x[0], x[1]))
         return jobs
