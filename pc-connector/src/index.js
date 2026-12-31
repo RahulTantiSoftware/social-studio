@@ -906,13 +906,36 @@ function connect() {
     }
 
     if (msg.type === "chat.stop" && msg.conversationId) {
-      const stopRes = stopAgyTurn(msg.conversationId);
+      // Stop across ALL sibling tabs in the same studio group (e.g. prompt-eng-<base>, <base>, analyze-<base>
+      // OR flow-prompt-<base>, flow-video-<base>, flow-analyze-<base>) so clicking Stop from ANY tab kills the active turn!
+      const cid = String(msg.conversationId).trim();
+      const isFlowCid = /^flow-(?:prompt|analyze|video)-/.test(cid);
+      const rawBase = cid.replace(/^(?:flow-prompt-|flow-analyze-|flow-video-|prompt-eng-|analyze-)/, "");
+      const targets = new Set([cid]);
+      if (rawBase) {
+        if (isFlowCid) {
+          targets.add(`flow-prompt-${rawBase}`);
+          targets.add(`flow-video-${rawBase}`);
+          targets.add(`flow-analyze-${rawBase}`);
+        } else {
+          targets.add(`prompt-eng-${rawBase}`);
+          targets.add(rawBase);
+          targets.add(`analyze-${rawBase}`);
+        }
+      }
+      let anyStopped = false;
+      let totalCleared = 0;
+      for (const t of targets) {
+        const res = stopAgyTurn(t);
+        if (res.stopped) anyStopped = true;
+        totalCleared += Number(res.clearedQueue || 0);
+      }
       sendReliable({
         type: "chat.stopped",
         conversationId: msg.conversationId,
         requestId: msg.requestId || "",
-        stopped: Boolean(stopRes.stopped),
-        clearedQueue: Number(stopRes.clearedQueue || 0),
+        stopped: anyStopped,
+        clearedQueue: totalCleared,
       });
       return;
     }

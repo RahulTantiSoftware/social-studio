@@ -1251,22 +1251,47 @@ public class ConversationController {
     ) {
         UserConversation conv = requireAccess(currentUser, id);
         boolean dispatched = false;
+        String agyId = conv.getAgyConversationId() != null ? conv.getAgyConversationId() : "";
+        boolean isFlow = agyId.startsWith("flow-");
+        String rawBase = agyId.replaceFirst("^(?:flow-prompt-|flow-analyze-|flow-video-|prompt-eng-|analyze-)", "");
+        List<String> studioSiblingAgyIds = isFlow
+                ? List.of("flow-prompt-" + rawBase, "flow-video-" + rawBase, "flow-analyze-" + rawBase)
+                : List.of("prompt-eng-" + rawBase, rawBase, "analyze-" + rawBase);
+
         if (connectorHubService.getStatus().online()) {
             dispatched = connectorHubService.sendToConnector(Map.of(
                     "type", "chat.stop",
-                    "conversationId", conv.getAgyConversationId(),
+                    "conversationId", agyId,
                     "requestId", "user-stop-" + UUID.randomUUID()
             ));
         }
-        connectorHubService.markTurnStopped(conv.getAgyConversationId());
-        conv.setRunState(UserConversation.RunState.IDLE);
-        conversationRepository.save(conv);
-        sseHubService.sendToUserOrAdmin(conv.getUser().getId(), "chat.done", Map.of(
-                "conversationId", conv.getId(),
-                "agyConversationId", conv.getAgyConversationId(),
-                "requestId", "user-stop",
-                "stopped", true
-        ));
+
+        // Clear RUNNING state & emit chat.done across all sibling tabs in the same studio (Motion OR Flow)
+        java.util.Set<String> seenConvIds = new java.util.LinkedHashSet<>();
+        List<UserConversation> toStop = new ArrayList<>();
+        toStop.add(conv);
+        seenConvIds.add(conv.getId());
+        for (String sibAgyId : studioSiblingAgyIds) {
+            if (sibAgyId.isBlank()) continue;
+            conversationRepository.findByAgyConversationId(sibAgyId).ifPresent(sib -> {
+                if (seenConvIds.add(sib.getId())) {
+                    toStop.add(sib);
+                }
+            });
+        }
+        for (UserConversation target : toStop) {
+            connectorHubService.markTurnStopped(target.getAgyConversationId());
+            if (target.getRunState() == UserConversation.RunState.RUNNING || target.getId().equals(conv.getId())) {
+                target.setRunState(UserConversation.RunState.IDLE);
+                conversationRepository.save(target);
+            }
+            sseHubService.sendToUserOrAdmin(target.getUser().getId(), "chat.done", Map.of(
+                    "conversationId", target.getId(),
+                    "agyConversationId", target.getAgyConversationId(),
+                    "requestId", "user-stop",
+                    "stopped", true
+            ));
+        }
         return Map.of(
                 "ok", true,
                 "stopped", true,

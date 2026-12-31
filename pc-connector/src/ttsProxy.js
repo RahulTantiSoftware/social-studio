@@ -39,6 +39,8 @@ export function isV4ElevenLabsModel(modelId) {
 
 const RUNTIME_KEY_FILE = path.join(os.homedir(), ".social-studio-tts-key.json");
 let runtimeApiKeyOverride = null;
+/** Auto-enabled if active ElevenLabs key returns HTTP 403 for Creator-only mp3_44100_192 */
+let downgrade192To128 = false;
 
 function loadRuntimeApiKeyFromDisk() {
   try {
@@ -60,6 +62,7 @@ export function getActiveElevenLabsApiKey() {
 }
 
 export function setRuntimeElevenLabsApiKey(apiKey, clearCustom = false) {
+  downgrade192To128 = false;
   if (clearCustom) {
     runtimeApiKeyOverride = null;
     try {
@@ -1320,12 +1323,20 @@ export function startTtsProxy({
             }
           }
           if (activeCfg.outputFormat) {
-            u.searchParams.set("output_format", activeCfg.outputFormat);
+            const fmt =
+              downgrade192To128 && activeCfg.outputFormat === "mp3_44100_192"
+                ? "mp3_44100_128"
+                : activeCfg.outputFormat;
+            u.searchParams.set("output_format", fmt);
+          } else if (downgrade192To128 && u.searchParams.get("output_format") === "mp3_44100_192") {
+            u.searchParams.set("output_format", "mp3_44100_128");
           }
           effectiveUpstreamPath = `${u.pathname}${u.search}`;
         } catch {
           // keep original path on parse failure
         }
+      } else if (downgrade192To128 && effectiveUpstreamPath.includes("mp3_44100_192")) {
+        effectiveUpstreamPath = effectiveUpstreamPath.replace(/mp3_44100_192/g, "mp3_44100_128");
       }
 
       try {
@@ -1375,7 +1386,7 @@ export function startTtsProxy({
       }
 
       const upstreamUrl = `https://api.elevenlabs.io${effectiveUpstreamPath}`;
-      const upstream = await fetch(upstreamUrl, {
+      let upstream = await fetch(upstreamUrl, {
         method: "POST",
         headers: {
           "xi-api-key": apiKey,
@@ -1385,8 +1396,32 @@ export function startTtsProxy({
         body: forwardBody,
       });
 
-      const responseBuf = Buffer.from(await upstream.arrayBuffer());
-      const contentType = upstream.headers.get("content-type") || "audio/mpeg";
+      let responseBuf = Buffer.from(await upstream.arrayBuffer());
+      let contentType = upstream.headers.get("content-type") || "audio/mpeg";
+
+      // Automatic tier fallback: if ElevenLabs returns 403 for Creator-only mp3_44100_192,
+      // transparently downgrade to mp3_44100_128 and retry once so TTS NEVER fails on PayG/Starter keys!
+      if (upstream.status === 403 && effectiveUpstreamPath.includes("mp3_44100_192")) {
+        const errSnippet = responseBuf.toString("utf8").slice(0, 400);
+        if (/output_format|192|tier|creator|subscription|allowed/i.test(errSnippet)) {
+          downgrade192To128 = true;
+          effectiveUpstreamPath = effectiveUpstreamPath.replace(/mp3_44100_192/g, "mp3_44100_128");
+          console.warn(
+            `[tts-proxy] ElevenLabs 403 on mp3_44100_192 — auto-downgrading to mp3_44100_128 and retrying cleanly.`
+          );
+          upstream = await fetch(`https://api.elevenlabs.io${effectiveUpstreamPath}`, {
+            method: "POST",
+            headers: {
+              "xi-api-key": apiKey,
+              "Content-Type": req.headers["content-type"] || "application/json",
+              Accept: req.headers["accept"] || "audio/mpeg",
+            },
+            body: forwardBody,
+          });
+          responseBuf = Buffer.from(await upstream.arrayBuffer());
+          contentType = upstream.headers.get("content-type") || "audio/mpeg";
+        }
+      }
 
       if (upstream.ok) {
         const actualSec = measureReturnedAudioSeconds(responseBuf, contentType, effectiveUpstreamPath) || estSeconds;
