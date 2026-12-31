@@ -25,10 +25,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -53,6 +57,21 @@ public class CloudGpuService {
     private static final Pattern SAFE_INSTANCE_ID = Pattern.compile("^[A-Za-z0-9._-]{1,120}$");
     private static final long COLAB_HEARTBEAT_STALE_SECONDS = 120L;
 
+    private record ColabWorkerState(
+            String workerId,
+            String gpuName,
+            String tier,
+            int vramTotalMb,
+            int vramUsedMb,
+            int utilizationPct,
+            int queueDepth,
+            int completedJobs,
+            String state,
+            String activeJobLabel,
+            Instant lastHeartbeatAt
+    ) {}
+
+    private final ConcurrentHashMap<String, ColabWorkerState> colabWorkers = new ConcurrentHashMap<>();
     private volatile Instant colabLastHeartbeatAt = null;
     private volatile String colabGpuName = null;
     private volatile int colabVramTotalMb = 0;
@@ -371,25 +390,52 @@ public class CloudGpuService {
         String activeMode = "CPU_FAST";
         double speedMultiplier = 1.0;
         String state = "CPU_ONLY";
+        int activeWorkers = 0;
 
         if (gpuOnline) {
             if (isColab) {
-                gpuTier = detectColabTier(this.colabGpuName, this.colabVramTotalMb);
-                gpuName = this.colabGpuName != null && !this.colabGpuName.isBlank() ? this.colabGpuName : ("T4".equals(gpuTier) ? "Tesla T4" : "NVIDIA L4");
-                vramTotalGb = this.colabVramTotalMb > 0 ? (int) Math.round(this.colabVramTotalMb / 1024.0) : ("T4".equals(gpuTier) ? 15 : 24);
-                state = ("RENDERING".equalsIgnoreCase(s.getCloudGpuLastStatus()) || this.colabActiveJobLabel != null) ? "RENDERING" : "IDLE";
+                List<ColabWorkerState> liveWorkers = getLiveColabWorkers(now);
+                activeWorkers = Math.max(1, liveWorkers.size());
+                ColabWorkerState primary = liveWorkers.isEmpty() ? null : liveWorkers.get(0);
+                gpuTier = primary != null ? primary.tier() : detectColabTier(this.colabGpuName, this.colabVramTotalMb);
+                if (liveWorkers.size() >= 2) {
+                    String tiers = liveWorkers.stream().map(ColabWorkerState::tier).reduce((a, b) -> a + " + " + b).orElse(gpuTier);
+                    gpuName = liveWorkers.size() + "× Colab GPUs (" + tiers + ")";
+                    int sumVramMb = liveWorkers.stream().mapToInt(ColabWorkerState::vramTotalMb).sum();
+                    vramTotalGb = sumVramMb > 0 ? (int) Math.round(sumVramMb / 1024.0) : liveWorkers.size() * 16;
+                    boolean anyRendering = liveWorkers.stream().anyMatch(w -> "RENDERING".equalsIgnoreCase(w.state()) || w.activeJobLabel() != null);
+                    state = anyRendering ? "RENDERING" : "IDLE";
+                } else {
+                    String rawName = primary != null ? primary.gpuName() : this.colabGpuName;
+                    int rawVram = primary != null ? primary.vramTotalMb() : this.colabVramTotalMb;
+                    gpuName = rawName != null && !rawName.isBlank() ? rawName : ("T4".equals(gpuTier) ? "Tesla T4" : "NVIDIA L4");
+                    vramTotalGb = rawVram > 0 ? (int) Math.round(rawVram / 1024.0) : ("T4".equals(gpuTier) ? 15 : 24);
+                    state = ("RENDERING".equalsIgnoreCase(s.getCloudGpuLastStatus()) || this.colabActiveJobLabel != null) ? "RENDERING" : "IDLE";
+                }
+                if ("QUALITY".equals(renderProfile)) {
+                    activeMode = ("L4".equals(gpuTier) || "A100".equals(gpuTier)) ? "CYCLES_QUALITY" : "T4_QUALITY";
+                } else {
+                    activeMode = "T4".equals(gpuTier) ? "T4_TURBO" : ("A100".equals(gpuTier) ? "A100_TURBO" : "L4_TURBO");
+                }
+                if (liveWorkers.size() >= 2) {
+                    double combined = 0.0;
+                    for (int i = 0; i < liveWorkers.size(); i++) {
+                        double m = computeSpeedMultiplier(liveWorkers.get(i).tier(), renderProfile);
+                        combined += (i == 0 ? m : m * 0.85);
+                    }
+                    speedMultiplier = Math.round(combined * 10.0) / 10.0;
+                } else {
+                    speedMultiplier = computeSpeedMultiplier(gpuTier, renderProfile);
+                }
             } else {
+                activeWorkers = 1;
                 gpuTier = "GPU";
                 gpuName = s.getCloudGpuLabel();
                 vramTotalGb = 24;
                 state = "RUNNING".equalsIgnoreCase(s.getCloudGpuLastStatus()) ? "IDLE" : "RENDERING";
+                activeMode = "QUALITY".equals(renderProfile) ? "CYCLES_QUALITY" : "L4_TURBO";
+                speedMultiplier = computeSpeedMultiplier(gpuTier, renderProfile);
             }
-            if ("QUALITY".equals(renderProfile)) {
-                activeMode = ("L4".equals(gpuTier) || "A100".equals(gpuTier)) ? "CYCLES_QUALITY" : "T4_QUALITY";
-            } else {
-                activeMode = "T4".equals(gpuTier) ? "T4_TURBO" : ("A100".equals(gpuTier) ? "A100_TURBO" : "L4_TURBO");
-            }
-            speedMultiplier = computeSpeedMultiplier(gpuTier, renderProfile);
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -397,6 +443,7 @@ public class CloudGpuService {
         out.put("gpuTier", gpuTier);
         out.put("gpuName", gpuName);
         out.put("vramTotalGb", vramTotalGb);
+        out.put("activeWorkers", activeWorkers);
         out.put("renderProfile", renderProfile);
         out.put("activeMode", activeMode);
         out.put("speedMultiplier", speedMultiplier);
@@ -438,8 +485,8 @@ public class CloudGpuService {
         if (sseHubService == null) return;
         try {
             Map<String, Object> snap = buildPublicRuntimeSnapshot(s);
-            String key = snap.get("gpuOnline") + "|" + snap.get("gpuTier") + "|" + snap.get("renderProfile")
-                    + "|" + snap.get("state") + "|" + snap.get("queueDepth");
+            String key = snap.get("gpuOnline") + "|" + snap.get("gpuTier") + "|" + snap.get("activeWorkers")
+                    + "|" + snap.get("renderProfile") + "|" + snap.get("state") + "|" + snap.get("queueDepth");
             if (force || !key.equals(this.lastBroadcastRuntimeKey)) {
                 this.lastBroadcastRuntimeKey = key;
                 sseHubService.broadcastAll("gpu.runtime", snap);
@@ -529,13 +576,48 @@ public class CloudGpuService {
     }
 
     private boolean isColabLiveNow(StudioSettings s, Instant now) {
-        if (!"COLAB_ULTRA_L4".equals(s.getCloudGpuProvider()) || this.colabLastHeartbeatAt == null) {
+        if (!"COLAB_ULTRA_L4".equals(s.getCloudGpuProvider())) {
+            return false;
+        }
+        if (!getLiveColabWorkers(now).isEmpty()) {
+            return true;
+        }
+        if (this.colabLastHeartbeatAt == null) {
             return false;
         }
         long ageSec = Math.max(0L, Duration.between(this.colabLastHeartbeatAt, now).getSeconds());
         return ageSec <= COLAB_HEARTBEAT_STALE_SECONDS
                 && ("RUNNING".equalsIgnoreCase(s.getCloudGpuLastStatus())
                     || "RENDERING".equalsIgnoreCase(s.getCloudGpuLastStatus()));
+    }
+
+    private static int tierPriority(String tier) {
+        if ("A100".equalsIgnoreCase(tier)) return 0;
+        if ("L4".equalsIgnoreCase(tier)) return 1;
+        if ("T4".equalsIgnoreCase(tier)) return 2;
+        return 3;
+    }
+
+    private List<ColabWorkerState> getLiveColabWorkers(Instant now) {
+        List<ColabWorkerState> live = new ArrayList<>();
+        for (Map.Entry<String, ColabWorkerState> e : this.colabWorkers.entrySet()) {
+            ColabWorkerState w = e.getValue();
+            if (w == null || w.lastHeartbeatAt() == null) {
+                this.colabWorkers.remove(e.getKey());
+                continue;
+            }
+            long ageSec = Math.max(0L, Duration.between(w.lastHeartbeatAt(), now).getSeconds());
+            if (ageSec > COLAB_HEARTBEAT_STALE_SECONDS
+                    || "SLEEPING".equalsIgnoreCase(w.state())
+                    || "STOPPED".equalsIgnoreCase(w.state())) {
+                this.colabWorkers.remove(e.getKey());
+            } else {
+                live.add(w);
+            }
+        }
+        live.sort(Comparator.comparingInt((ColabWorkerState w) -> tierPriority(w.tier()))
+                .thenComparing(ColabWorkerState::workerId));
+        return live;
     }
 
     private static String detectColabTier(String gpuName, int vramMb) {
@@ -712,8 +794,11 @@ public class CloudGpuService {
         }
 
         Map<String, Object> safeBody = body != null ? body : Map.of();
+        String workerIdRaw = safeBody.get("workerId") != null ? String.valueOf(safeBody.get("workerId")).trim() : "";
+        String workerId = workerIdRaw.isBlank() ? "default" : truncate(workerIdRaw, 64);
         String state = String.valueOf(safeBody.getOrDefault("state", "IDLE")).trim().toUpperCase(Locale.ROOT);
-        String gpuName = String.valueOf(safeBody.getOrDefault("gpuName", "NVIDIA L4")).trim();
+        String gpuNameRaw = String.valueOf(safeBody.getOrDefault("gpuName", "NVIDIA L4")).trim();
+        String gpuName = gpuNameRaw.isBlank() ? "NVIDIA L4" : truncate(gpuNameRaw, 80);
         int vramMb = parseIntSafe(safeBody.get("vramTotalMb"), 0);
         int vramUsedMb = parseIntSafe(safeBody.get("vramUsedMb"), 0);
         int utilPct = parseIntSafe(safeBody.get("utilizationPct"), 0);
@@ -721,59 +806,102 @@ public class CloudGpuService {
         int completed = parseIntSafe(safeBody.get("completedJobs"), 0);
         String activeLabel = safeBody.get("activeJobLabel") != null ? String.valueOf(safeBody.get("activeJobLabel")).trim() : null;
         if (activeLabel != null && activeLabel.isBlank()) activeLabel = null;
+        if (activeLabel != null) activeLabel = truncate(activeLabel, 96);
 
         Instant now = Instant.now();
-        this.colabLastHeartbeatAt = now;
-        this.colabGpuName = gpuName.isBlank() ? "NVIDIA L4" : truncate(gpuName, 80);
-        this.colabVramTotalMb = vramMb;
-        this.colabVramUsedMb = vramUsedMb;
-        this.colabUtilizationPct = utilPct;
-        this.colabQueueDepth = queueDepth;
-        this.colabCompletedJobs = completed;
-        this.colabActiveJobLabel = activeLabel != null ? truncate(activeLabel, 96) : null;
-
-        String commandToReturn = this.colabPendingCommand != null ? this.colabPendingCommand : "CONTINUE";
-        String tierLabel = detectColabTier(this.colabGpuName, vramMb);
+        String tierLabel = detectColabTier(gpuName, vramMb);
         int uptimeSec = parseIntSafe(safeBody.get("uptimeSec"), -1);
         boolean freshBoot = Boolean.TRUE.equals(safeBody.get("freshBoot")) || (uptimeSec >= 0 && uptimeSec < 20);
 
-        // Stale-STOP protection: NEVER kill a newly launched GPU session or a different target tier
-        // with an old STOP command that was meant for a previous dead/disconnected runtime!
-        if (!"SLEEPING".equals(state) && !"STOPPED".equals(state)
-                && ("STOP_AFTER_CURRENT".equals(commandToReturn) || "STOP_NOW".equals(commandToReturn))) {
-            boolean wrongTier = this.colabStopTargetTier != null
-                    && !this.colabStopTargetTier.equalsIgnoreCase(tierLabel);
-            boolean bootedAfterStop = freshBoot
-                    && this.colabStopRequestedAt != null
-                    && Duration.between(this.colabStopRequestedAt, now).getSeconds() >= 15;
-            if (wrongTier || bootedAfterStop) {
-                log.info("[cloud-gpu] Clearing stale {} meant for {} — new {} runtime is live (uptime={}s)",
-                        commandToReturn, this.colabStopTargetTier, tierLabel, uptimeSec);
+        String commandToReturn = this.colabPendingCommand != null ? this.colabPendingCommand : "CONTINUE";
+
+        if ("SLEEPING".equals(state) || "STOPPED".equals(state)) {
+            this.colabWorkers.remove(workerId);
+            List<ColabWorkerState> remaining = getLiveColabWorkers(now);
+            if (remaining.isEmpty()) {
+                this.colabLastHeartbeatAt = now;
+                this.colabActiveJobLabel = null;
+                this.colabQueueDepth = queueDepth;
+                if (s.getCloudGpuStartedAt() != null) {
+                    long elapsedSec = Math.max(0L, Duration.between(s.getCloudGpuStartedAt(), now).getSeconds());
+                    s.setCloudGpuTotalSecondsUsed(s.getCloudGpuTotalSecondsUsed() + elapsedSec);
+                }
+                s.setCloudGpuDesiredState("OFF");
+                s.setCloudGpuLastStatus("STOPPED");
+                s.setCloudGpuStartedAt(null);
+                s.setCloudGpuAutoStopPaused(false);
+                s.setCloudGpuAutoStopPausedUntil(null);
+                String stopReason = String.valueOf(safeBody.getOrDefault("stopReason", "Colab " + tierLabel + " unassigned (0 units used)")).trim();
+                s.setCloudGpuLastActionMsg(truncate("Colab Ultra " + tierLabel + " sleeping • " + stopReason, 250));
                 this.colabPendingCommand = "CONTINUE";
                 this.colabStopTargetTier = null;
                 this.colabStopRequestedAt = null;
-                commandToReturn = "CONTINUE";
+            } else {
+                // Another parallel GPU worker is STILL alive — keep the pool ONLINE!
+                syncAggregatedColabTelemetry(remaining, now);
+                if (this.colabStopTargetTier != null
+                        && remaining.stream().noneMatch(w -> this.colabStopTargetTier.equalsIgnoreCase(w.tier()))) {
+                    this.colabPendingCommand = "CONTINUE";
+                    this.colabStopTargetTier = null;
+                    this.colabStopRequestedAt = null;
+                }
+                boolean anyRendering = remaining.stream().anyMatch(w -> "RENDERING".equalsIgnoreCase(w.state()) || w.activeJobLabel() != null);
+                s.setCloudGpuLastStatus(anyRendering ? "RENDERING" : "RUNNING");
+                s.setCloudGpuLastActionMsg(truncate(
+                        "Worker " + workerId + " slept • " + remaining.size() + " GPU(s) still online (" + this.colabGpuName + ")",
+                        250
+                ));
             }
-        }
-
-        if ("SLEEPING".equals(state) || "STOPPED".equals(state)) {
-            if (s.getCloudGpuStartedAt() != null) {
-                long elapsedSec = Math.max(0L, Duration.between(s.getCloudGpuStartedAt(), now).getSeconds());
-                s.setCloudGpuTotalSecondsUsed(s.getCloudGpuTotalSecondsUsed() + elapsedSec);
-            }
-            s.setCloudGpuDesiredState("OFF");
-            s.setCloudGpuLastStatus("STOPPED");
-            s.setCloudGpuStartedAt(null);
-            s.setCloudGpuAutoStopPaused(false);
-            s.setCloudGpuAutoStopPausedUntil(null);
-            String stopReason = String.valueOf(safeBody.getOrDefault("stopReason", "Colab " + tierLabel + " unassigned (0 units used)")).trim();
-            s.setCloudGpuLastActionMsg(truncate("Colab Ultra " + tierLabel + " sleeping • " + stopReason, 250));
-            this.colabPendingCommand = "CONTINUE";
-            this.colabStopTargetTier = null;
-            this.colabStopRequestedAt = null;
             commandToReturn = "CONTINUE";
         } else {
-            boolean isRendering = "RENDERING".equals(state) || activeLabel != null;
+            this.colabWorkers.put(workerId, new ColabWorkerState(
+                    workerId,
+                    gpuName,
+                    tierLabel,
+                    vramMb,
+                    vramUsedMb,
+                    utilPct,
+                    queueDepth,
+                    completed,
+                    state,
+                    activeLabel,
+                    now
+            ));
+            List<ColabWorkerState> liveWorkers = getLiveColabWorkers(now);
+            syncAggregatedColabTelemetry(liveWorkers, now);
+
+            // Stale-STOP & tier-targeted STOP protection:
+            //  - If STOP is targeted at a specific tier (e.g. switch T4 -> L4), ONLY return STOP to workers of that tier.
+            //  - Never kill a brand-new runtime with an old STOP command from a previous dead/disconnected session.
+            if ("STOP_AFTER_CURRENT".equals(commandToReturn) || "STOP_NOW".equals(commandToReturn)) {
+                boolean wrongTier = this.colabStopTargetTier != null
+                        && !this.colabStopTargetTier.equalsIgnoreCase(tierLabel);
+                boolean bootedAfterStop = freshBoot
+                        && this.colabStopRequestedAt != null
+                        && Duration.between(this.colabStopRequestedAt, now).getSeconds() >= 15;
+                if (wrongTier) {
+                    boolean targetStillOnline = liveWorkers.stream()
+                            .anyMatch(w -> this.colabStopTargetTier.equalsIgnoreCase(w.tier()));
+                    if (!targetStillOnline) {
+                        log.info("[cloud-gpu] Clearing stale {} meant for {} — new {} runtime is live (uptime={}s)",
+                                commandToReturn, this.colabStopTargetTier, tierLabel, uptimeSec);
+                        this.colabPendingCommand = "CONTINUE";
+                        this.colabStopTargetTier = null;
+                        this.colabStopRequestedAt = null;
+                    }
+                    commandToReturn = "CONTINUE";
+                } else if (bootedAfterStop) {
+                    log.info("[cloud-gpu] Clearing stale {} after fresh {} boot (uptime={}s)",
+                            commandToReturn, tierLabel, uptimeSec);
+                    this.colabPendingCommand = "CONTINUE";
+                    this.colabStopTargetTier = null;
+                    this.colabStopRequestedAt = null;
+                    commandToReturn = "CONTINUE";
+                }
+            }
+
+            boolean isRendering = liveWorkers.stream()
+                    .anyMatch(w -> "RENDERING".equalsIgnoreCase(w.state()) || w.activeJobLabel() != null);
             if (!"STOP_AFTER_CURRENT".equals(commandToReturn) && !"STOP_NOW".equals(commandToReturn)) {
                 s.setCloudGpuDesiredState("ON");
             }
@@ -781,15 +909,26 @@ public class CloudGpuService {
             if (s.getCloudGpuStartedAt() == null) {
                 s.setCloudGpuStartedAt(now);
             }
-            if (isRendering || queueDepth > 0) {
+            if (isRendering || this.colabQueueDepth > 0) {
                 s.setCloudGpuLastActivityAt(now);
             }
-            String vramLabel = vramMb > 0 ? " (" + Math.round(vramMb / 1024.0) + "GB VRAM)" : "";
-            String jobPart = activeLabel != null ? " • Active: " + activeLabel : " • Idle";
-            s.setCloudGpuLastActionMsg(truncate(
-                    this.colabGpuName + vramLabel + jobPart + " • Queue: " + queueDepth + " • Done: " + completed,
-                    250
-            ));
+            if (liveWorkers.size() >= 2) {
+                String tiers = liveWorkers.stream().map(ColabWorkerState::tier).reduce((a, b) -> a + " + " + b).orElse(tierLabel);
+                int totalGb = (int) Math.round(this.colabVramTotalMb / 1024.0);
+                String jobPart = this.colabActiveJobLabel != null ? " • Active: " + this.colabActiveJobLabel : " • Idle";
+                s.setCloudGpuLastActionMsg(truncate(
+                        liveWorkers.size() + "× GPUs LIVE (" + tiers + ", " + totalGb + "GB)" + jobPart
+                                + " • Queue: " + this.colabQueueDepth + " • Done: " + this.colabCompletedJobs,
+                        250
+                ));
+            } else {
+                String vramLabel = vramMb > 0 ? " (" + Math.round(vramMb / 1024.0) + "GB VRAM)" : "";
+                String jobPart = activeLabel != null ? " • Active: " + activeLabel : " • Idle";
+                s.setCloudGpuLastActionMsg(truncate(
+                        this.colabGpuName + vramLabel + jobPart + " • Queue: " + this.colabQueueDepth + " • Done: " + this.colabCompletedJobs,
+                        250
+                ));
+            }
         }
 
         s.setUpdatedAt(now);
@@ -808,6 +947,25 @@ public class CloudGpuService {
         resp.put("renderProfile", s.getCloudGpuRenderProfile());
         resp.put("serverTime", now.toString());
         return resp;
+    }
+
+    private void syncAggregatedColabTelemetry(List<ColabWorkerState> liveWorkers, Instant now) {
+        if (liveWorkers.isEmpty()) return;
+        ColabWorkerState primary = liveWorkers.get(0);
+        this.colabLastHeartbeatAt = now;
+        this.colabGpuName = primary.gpuName();
+        this.colabVramTotalMb = liveWorkers.stream().mapToInt(ColabWorkerState::vramTotalMb).sum();
+        this.colabVramUsedMb = liveWorkers.stream().mapToInt(ColabWorkerState::vramUsedMb).sum();
+        this.colabUtilizationPct = (int) Math.round(
+                liveWorkers.stream().mapToInt(ColabWorkerState::utilizationPct).average().orElse(0.0)
+        );
+        this.colabQueueDepth = liveWorkers.stream().mapToInt(ColabWorkerState::queueDepth).max().orElse(0);
+        this.colabCompletedJobs = liveWorkers.stream().mapToInt(ColabWorkerState::completedJobs).sum();
+        this.colabActiveJobLabel = liveWorkers.stream()
+                .map(ColabWorkerState::activeJobLabel)
+                .filter(lbl -> lbl != null && !lbl.isBlank())
+                .findFirst()
+                .orElse(null);
     }
 
     private static int parseIntSafe(Object val, int fallback) {
@@ -939,9 +1097,7 @@ public class CloudGpuService {
             String apiKey = decryptKeyOrNull(s);
             if ("COLAB_ULTRA_L4".equals(provider)) {
                 Instant now = Instant.now();
-                boolean fresh = this.colabLastHeartbeatAt != null
-                        && Duration.between(this.colabLastHeartbeatAt, now).getSeconds() <= COLAB_HEARTBEAT_STALE_SECONDS
-                        && !"STOPPED".equalsIgnoreCase(s.getCloudGpuLastStatus());
+                boolean fresh = isColabLiveNow(s, now);
                 if (!fresh) {
                     if (s.getCloudGpuStartedAt() != null) {
                         long elapsedSec = Math.max(0L, Duration.between(s.getCloudGpuStartedAt(), now).getSeconds());
@@ -1015,14 +1171,30 @@ public class CloudGpuService {
         boolean configured = isConfigured(s);
         Instant now = Instant.now();
         boolean isColab = "COLAB_ULTRA_L4".equals(s.getCloudGpuProvider());
+        List<ColabWorkerState> liveColabWorkers = isColab ? getLiveColabWorkers(now) : List.of();
         Long colabHeartbeatAgeSec = (isColab && this.colabLastHeartbeatAt != null)
                 ? Math.max(0L, Duration.between(this.colabLastHeartbeatAt, now).getSeconds())
                 : null;
-        boolean colabLive = isColab
-                && colabHeartbeatAgeSec != null
-                && colabHeartbeatAgeSec <= COLAB_HEARTBEAT_STALE_SECONDS
-                && ("RUNNING".equalsIgnoreCase(s.getCloudGpuLastStatus())
-                    || "RENDERING".equalsIgnoreCase(s.getCloudGpuLastStatus()));
+        boolean colabLive = isColab && isColabLiveNow(s, now);
+        List<Map<String, Object>> colabWorkerDtos = new ArrayList<>();
+        for (ColabWorkerState w : liveColabWorkers) {
+            Map<String, Object> wm = new LinkedHashMap<>();
+            wm.put("workerId", w.workerId());
+            wm.put("gpuName", w.gpuName());
+            wm.put("gpuTier", w.tier());
+            wm.put("vramTotalMb", w.vramTotalMb());
+            wm.put("vramUsedMb", w.vramUsedMb());
+            wm.put("utilizationPct", w.utilizationPct());
+            wm.put("state", w.state());
+            wm.put("activeJobLabel", w.activeJobLabel());
+            wm.put("completedJobs", w.completedJobs());
+            wm.put("heartbeatAgeSec", Math.max(0L, Duration.between(w.lastHeartbeatAt(), now).getSeconds()));
+            colabWorkerDtos.add(wm);
+        }
+        int colabActiveWorkers = colabLive ? Math.max(1, liveColabWorkers.size()) : 0;
+        int colabTotalVramMb = liveColabWorkers.isEmpty()
+                ? this.colabVramTotalMb
+                : liveColabWorkers.stream().mapToInt(ColabWorkerState::vramTotalMb).sum();
         boolean isOn = configured && (isColab ? colabLive : "ON".equalsIgnoreCase(s.getCloudGpuDesiredState()));
         String effectiveStatus = !configured
                 ? "UNCONFIGURED"
@@ -1057,7 +1229,9 @@ public class CloudGpuService {
             }
         }
 
-        String colabTier = colabLive ? detectColabTier(this.colabGpuName, this.colabVramTotalMb) : null;
+        String colabTier = colabLive
+                ? (!liveColabWorkers.isEmpty() ? liveColabWorkers.get(0).tier() : detectColabTier(this.colabGpuName, this.colabVramTotalMb))
+                : null;
         String renderProfile = s.getCloudGpuRenderProfile();
         String colabActiveMode = null;
         String colabEstUnitsPerHr = null;
@@ -1067,7 +1241,14 @@ public class CloudGpuService {
             } else {
                 colabActiveMode = "L4".equals(colabTier) || "A100".equals(colabTier) ? "L4_TURBO" : "T4_TURBO";
             }
-            colabEstUnitsPerHr = "T4".equals(colabTier) ? "~1.32 u/hr" : ("A100".equals(colabTier) ? "~11 u/hr" : "~2.0–4.8 u/hr");
+            if (liveColabWorkers.size() >= 2) {
+                double estSum = liveColabWorkers.stream()
+                        .mapToDouble(w -> "T4".equals(w.tier()) ? 1.32 : ("A100".equals(w.tier()) ? 11.0 : 2.73))
+                        .sum();
+                colabEstUnitsPerHr = String.format(Locale.ROOT, "~%.1f u/hr (%d× GPUs)", estSum, liveColabWorkers.size());
+            } else {
+                colabEstUnitsPerHr = "T4".equals(colabTier) ? "~1.32 u/hr" : ("A100".equals(colabTier) ? "~11 u/hr" : "~2.0–4.8 u/hr");
+            }
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -1089,6 +1270,9 @@ public class CloudGpuService {
         out.put("desiredState", isOn ? "ON" : "OFF");
         out.put("status", effectiveStatus);
         out.put("colabLive", colabLive);
+        out.put("colabActiveWorkers", colabActiveWorkers);
+        out.put("colabTotalVramMb", colabTotalVramMb);
+        out.put("colabWorkers", colabWorkerDtos);
         out.put("colabHeartbeatAgeSec", colabHeartbeatAgeSec);
         out.put("colabGpuName", this.colabGpuName);
         out.put("colabGpuTier", colabTier);

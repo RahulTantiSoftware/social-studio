@@ -564,6 +564,115 @@ class CloudGpuIntegrationTest {
                 .andExpect(jsonPath("$.speedMultiplier").value(1.0));
     }
 
+    @Test
+    void multiWorkerColabPoolAggregatesVramSpeedAndKeepsPoolAliveWhenOneWorkerSleeps() throws Exception {
+        String adminToken = loginAsAdmin();
+        String creatorToken = registerCreator("pooluser_" + UUID.randomUUID().toString().substring(0, 6));
+        String colabSecret = "colab_multi_pool_secret_2027_xyz";
+
+        mockMvc.perform(patch("/api/admin/cloud-gpu/config")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "provider": "COLAB_ULTRA_L4",
+                                  "label": "Google Colab Ultra Multi-GPU Pool",
+                                  "apiKey": "%s",
+                                  "startWebhookUrl": "https://colab.research.google.com/drive/1PoolL4",
+                                  "colabT4NotebookUrl": "https://colab.research.google.com/drive/1PoolT4",
+                                  "renderProfile": "AUTO",
+                                  "hourlyRateInr": 0,
+                                  "autoStopMinutes": 60
+                                }
+                                """.formatted(colabSecret)))
+                .andExpect(status().isOk());
+
+        // 1. Worker 1 (NVIDIA L4) + Worker 2 (Tesla T4) both register simultaneously
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "workerId": "l4_node01",
+                                  "state": "RENDERING",
+                                  "gpuName": "NVIDIA L4",
+                                  "vramTotalMb": 23034,
+                                  "vramUsedMb": 4096,
+                                  "queueDepth": 3,
+                                  "completedJobs": 7,
+                                  "activeJobLabel": "REMOTION_BATCH (Brainora chunk 1/5)"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.command").value("CONTINUE"));
+
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "workerId": "t4_node02",
+                                  "state": "IDLE",
+                                  "gpuName": "Tesla T4",
+                                  "vramTotalMb": 15360,
+                                  "vramUsedMb": 256,
+                                  "queueDepth": 2,
+                                  "completedJobs": 4
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.command").value("CONTINUE"));
+
+        // 2. Admin status aggregates BOTH workers (2x GPUs, 38394 MB total VRAM, 11 completed jobs)
+        mockMvc.perform(get("/api/admin/cloud-gpu/status")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.colabLive").value(true))
+                .andExpect(jsonPath("$.colabActiveWorkers").value(2))
+                .andExpect(jsonPath("$.colabTotalVramMb").value(38394))
+                .andExpect(jsonPath("$.colabCompletedJobs").value(11))
+                .andExpect(jsonPath("$.colabWorkers.length()").value(2))
+                .andExpect(jsonPath("$.colabWorkers[0].gpuTier").value("L4"))
+                .andExpect(jsonPath("$.colabWorkers[1].gpuTier").value("T4"));
+
+        // 3. Creator render-runtime reflects 2x GPU combined speed boost (L4 4.2 + 0.85 * T4 2.6 = 6.4x!)
+        mockMvc.perform(get("/api/connector/render-runtime")
+                        .header("Authorization", "Bearer " + creatorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gpuOnline").value(true))
+                .andExpect(jsonPath("$.activeWorkers").value(2))
+                .andExpect(jsonPath("$.speedMultiplier").value(6.4));
+
+        // 4. ONLY T4 worker sleeps -> pool MUST STAY ONLINE with L4 still running!
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"workerId\":\"t4_node02\",\"state\":\"SLEEPING\",\"stopReason\":\"Idle\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/admin/cloud-gpu/status")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.colabLive").value(true))
+                .andExpect(jsonPath("$.colabActiveWorkers").value(1))
+                .andExpect(jsonPath("$.colabWorkers.length()").value(1))
+                .andExpect(jsonPath("$.colabWorkers[0].workerId").value("l4_node01"));
+
+        // 5. Last worker (L4) sleeps -> pool transitions cleanly to STOPPED!
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"workerId\":\"l4_node01\",\"state\":\"SLEEPING\",\"stopReason\":\"Done\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/admin/cloud-gpu/status")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.colabLive").value(false))
+                .andExpect(jsonPath("$.colabActiveWorkers").value(0))
+                .andExpect(jsonPath("$.status").value("STOPPED"));
+    }
+
     private String loginAsAdmin() throws Exception {
         MvcResult res = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

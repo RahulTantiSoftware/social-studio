@@ -25,12 +25,13 @@ import threading
 import time
 import traceback
 import urllib.request
+import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-PRIORITY_RANK = {"HIGH": 0, "URGENT": 0, "NORMAL": 1, "LOW": 2}
+PRIORITY_RANK = {"URGENT": 0, "HIGH": 1, "NORMAL": 2, "LOW": 3}
 
 
 def utc_now_iso() -> str:
@@ -80,14 +81,28 @@ class ColabGpuQueueWorker:
         colab_token: str = "",
         idle_stop_minutes: int = 15,
         poll_interval_sec: int = 8,
+        worker_id: str | None = None,
     ) -> None:
         self.queue_root = Path(queue_root)
         self.inbox_dir = self.queue_root / "inbox"
         self.processing_dir = self.queue_root / "processing"
         self.outbox_dir = self.queue_root / "outbox"
         self.status_dir = self.queue_root / "status"
+        self.workers_status_dir = self.status_dir / "workers"
         self.bundles_dir = self.queue_root / "bundles"
+        self.shared_bundles_dir = self.queue_root / "shared_bundles"
         self.work_root = Path(work_root)
+        self.local_shared_bundles_root = Path("/content/shared_bundles") if Path("/content").exists() else (self.work_root / "_shared_bundles")
+
+        if worker_id and worker_id.strip():
+            self.worker_id = worker_id.strip()
+        elif os.environ.get("STUDIO_GPU_WORKER_ID", "").strip():
+            self.worker_id = os.environ.get("STUDIO_GPU_WORKER_ID", "").strip()
+        else:
+            gpu0 = detect_gpu_info()
+            gname = str(gpu0.get("gpuName") or "gpu").upper()
+            tier_tag = "l4" if ("L4" in gname or int(gpu0.get("vramTotalMb") or 0) >= 20000) else ("t4" if "T4" in gname else "gpu")
+            self.worker_id = f"{tier_tag}_{uuid.uuid4().hex[:6]}"
 
         self.server_base_url = server_base_url.strip().rstrip("/")
         self.colab_token = colab_token.strip()
@@ -105,7 +120,17 @@ class ColabGpuQueueWorker:
         self.server_auto_stop_paused_until_epoch: float = 0.0
         self.server_render_profile: str = "AUTO"
 
-        for d in (self.inbox_dir, self.processing_dir, self.outbox_dir, self.status_dir, self.bundles_dir, self.work_root):
+        for d in (
+            self.inbox_dir,
+            self.processing_dir,
+            self.outbox_dir,
+            self.status_dir,
+            self.workers_status_dir,
+            self.bundles_dir,
+            self.shared_bundles_dir,
+            self.work_root,
+            self.local_shared_bundles_root,
+        ):
             d.mkdir(parents=True, exist_ok=True)
 
     def _list_inbox_jobs(self) -> list[tuple[int, float, Path, dict[str, Any]]]:
@@ -126,7 +151,7 @@ class ColabGpuQueueWorker:
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
             except Exception:
                 continue
-            prio = PRIORITY_RANK.get(str(meta.get("priority", "NORMAL")).upper(), 1)
+            prio = PRIORITY_RANK.get(str(meta.get("priority", "NORMAL")).upper(), 2)
             created_ts = float(meta.get("createdAtEpoch", meta_file.stat().st_mtime))
             jobs.append((prio, created_ts, entry, meta))
         jobs.sort(key=lambda x: (x[0], x[1]))
@@ -152,6 +177,8 @@ class ColabGpuQueueWorker:
         idle_sec = 0 if self.active_job_id else int(max(0, time.time() - self.last_job_finished_at))
         payload: dict[str, Any] = {
             "provider": "COLAB_ULTRA_L4",
+            "workerId": self.worker_id,
+            "capabilities": ["shared_bundle", "multi_worker", "urgent_priority"],
             "state": state,
             "gpuName": gpu["gpuName"],
             "vramTotalMb": gpu["vramTotalMb"],
@@ -173,12 +200,35 @@ class ColabGpuQueueWorker:
         if extra:
             payload.update(extra)
 
-        # 1. Always persist atomically to Drive status/heartbeat.json
+        # 1. Always persist atomically to per-worker heartbeat + aggregate status/heartbeat.json
+        self.workers_status_dir.mkdir(parents=True, exist_ok=True)
+        w_hb_path = self.workers_status_dir / f"{self.worker_id}.json"
+        w_tmp_path = self.workers_status_dir / f".{self.worker_id}.tmp"
         hb_path = self.status_dir / "heartbeat.json"
-        tmp_path = self.status_dir / ".heartbeat.tmp"
+        tmp_path = self.status_dir / f".heartbeat_{self.worker_id}.tmp"
         try:
-            tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-            tmp_path.replace(hb_path)
+            raw_json = json.dumps(payload, indent=2)
+            w_tmp_path.write_text(raw_json, encoding="utf-8")
+            w_tmp_path.replace(w_hb_path)
+            # Only overwrite legacy status/heartbeat.json with SLEEPING if no sibling worker is still live
+            should_write_legacy = state.upper() not in ("SLEEPING", "STOPPED")
+            if not should_write_legacy:
+                now_ts = time.time()
+                any_sibling_live = False
+                for wf in self.workers_status_dir.glob("*.json"):
+                    if wf.name == f"{self.worker_id}.json":
+                        continue
+                    try:
+                        sib = json.loads(wf.read_text(encoding="utf-8"))
+                        if str(sib.get("state", "")).upper() in ("IDLE", "RENDERING", "RUNNING") and (now_ts - float(sib.get("updatedAtEpoch", 0))) <= 120:
+                            any_sibling_live = True
+                            break
+                    except Exception:
+                        continue
+                should_write_legacy = not any_sibling_live
+            if should_write_legacy:
+                tmp_path.write_text(raw_json, encoding="utf-8")
+                tmp_path.replace(hb_path)
         except Exception as e:
             print(f"[colab-gpu] Heartbeat file write warning: {e}")
 
@@ -705,11 +755,51 @@ try {
         )
         return runner_dir
 
+    def _resolve_shared_bundle(self, shared_id: str, expected_bytes: int = 0) -> Path:
+        """Extracts a shared Remotion bundle.zip ONCE onto fast local /content SSD and reuses it
+        in 0.00s across all chunks of a multi-chunk 92-scene batch (zero repeat unzip/download!)."""
+        safe_id = "".join(c for c in str(shared_id) if c.isalnum() or c in ("_", "-"))
+        if not safe_id:
+            raise ValueError("Invalid sharedBundleId")
+        local_dir = self.local_shared_bundles_root / safe_id
+        marker = local_dir / ".unpacked"
+        if marker.exists():
+            return local_dir
+        remote_zip = self.shared_bundles_dir / safe_id / "bundle.zip"
+        deadline = time.time() + 30.0
+        while time.time() < deadline:
+            try:
+                if remote_zip.exists():
+                    sz = remote_zip.stat().st_size
+                    if (expected_bytes > 0 and sz >= expected_bytes) or (expected_bytes == 0 and sz > 100):
+                        break
+            except OSError:
+                pass
+            time.sleep(1.5)
+        if not remote_zip.exists():
+            raise FileNotFoundError(f"Shared bundle not found on Drive: {remote_zip}")
+        tmp_unpack = self.local_shared_bundles_root / f".tmp_{safe_id}_{uuid.uuid4().hex[:6]}"
+        tmp_unpack.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(remote_zip, "r") as zf:
+            zf.extractall(tmp_unpack)
+        (tmp_unpack / ".unpacked").write_text(utc_now_iso(), encoding="utf-8")
+        if local_dir.exists():
+            shutil.rmtree(local_dir, ignore_errors=True)
+        shutil.move(str(tmp_unpack), str(local_dir))
+        return local_dir
+
     def _execute_remotion_batch(self, job_work: Path, meta: dict[str, Any], log_file: Path) -> list[Path]:
         project_dir = job_work / "project"
-        bundle_dir = project_dir / "bundle"
-        if not bundle_dir.exists():
-            bundle_dir = project_dir
+        shared_bundle_id = str(meta.get("sharedBundleId") or "").strip()
+        if shared_bundle_id:
+            bundle_dir = self._resolve_shared_bundle(
+                shared_bundle_id,
+                expected_bytes=int(meta.get("sharedBundleBytes") or 0),
+            )
+        else:
+            bundle_dir = project_dir / "bundle"
+            if not bundle_dir.exists():
+                bundle_dir = project_dir
         items_path = project_dir / "items.json"
         if not items_path.exists():
             raise FileNotFoundError(f"items.json not found in {project_dir}")
@@ -775,13 +865,10 @@ try {
         )
         return [out_path] if out_path.exists() else []
 
-    def process_one_job(self, job_dir: Path, meta: dict[str, Any]) -> None:
+    def process_one_job(self, job_dir: Path, meta: dict[str, Any]) -> bool:
         job_id = str(meta.get("jobId") or job_dir.name)
         job_type = str(meta.get("type") or "STUDIO_EDIT").upper()
         user_label = str(meta.get("user") or meta.get("channel") or "studio")
-        self.active_job_id = job_id
-        self.active_job_label = f"{job_type} ({user_label})"
-        print(f"\n[colab-gpu] >>> Claiming job {job_id} [{job_type}] for {user_label}")
 
         # Guard against Google Drive FUSE propagation lag for large payload.zip blobs!
         expected_zip_bytes = int(meta.get("payloadZipBytes") or 0)
@@ -789,6 +876,8 @@ try {
         if expect_zip:
             wait_deadline = time.time() + 30.0
             while time.time() < wait_deadline:
+                if not job_dir.exists():
+                    return False  # Claimed by a sibling parallel Colab GPU worker!
                 pz = job_dir / "payload.zip"
                 try:
                     if pz.exists():
@@ -800,9 +889,27 @@ try {
                 time.sleep(1.5)
 
         claimed_dir = self.processing_dir / job_id
-        if claimed_dir.exists():
-            shutil.rmtree(claimed_dir, ignore_errors=True)
-        shutil.move(str(job_dir), str(claimed_dir))
+        # Multi-Worker Atomic Claim: if another parallel Colab GPU already moved/claimed this job, skip cleanly!
+        if claimed_dir.exists() or not job_dir.exists():
+            print(f"[colab-gpu:{self.worker_id}] Job {job_id} already claimed by sibling worker — skipping.")
+            return False
+        try:
+            os.rename(str(job_dir), str(claimed_dir))
+            claim_file = claimed_dir / ".claimed_by"
+            if not claim_file.exists():
+                claim_file.write_text(self.worker_id, encoding="utf-8")
+            time.sleep(0.25)
+            owner = claim_file.read_text(encoding="utf-8").strip() if claim_file.exists() else self.worker_id
+            if owner != self.worker_id:
+                print(f"[colab-gpu:{self.worker_id}] Claim race resolved cleanly -> owned by {owner}; skipping {job_id}.")
+                return False
+        except (FileNotFoundError, FileExistsError, OSError) as claim_err:
+            print(f"[colab-gpu:{self.worker_id}] Sibling worker claimed {job_id} ({claim_err}) — continuing.")
+            return False
+
+        self.active_job_id = job_id
+        self.active_job_label = f"{job_type} ({user_label})"
+        print(f"\n[colab-gpu:{self.worker_id}] >>> Claimed job {job_id} [{job_type}] prio={meta.get('priority','NORMAL')} for {user_label}")
 
         job_work = self.work_root / job_id
         if job_work.exists():
@@ -894,12 +1001,13 @@ try {
             self.active_job_label = None
             self.last_job_finished_at = time.time()
             self.publish_heartbeat(state="IDLE")
+        return True
 
     def run_forever(self, auto_unassign_colab: bool = True) -> None:
         gpu = detect_gpu_info()
         print(
-            f"[colab-gpu] Social Studio Universal GPU Worker ONLINE | GPU={gpu['gpuName']} ({gpu['vramTotalMb']} MiB) | "
-            f"Queue={self.queue_root} | Auto-Stop Idle={self.idle_stop_minutes}m"
+            f"[colab-gpu:{self.worker_id}] Social Studio Universal GPU Worker ONLINE | GPU={gpu['gpuName']} ({gpu['vramTotalMb']} MiB) | "
+            f"Queue={self.queue_root} | Auto-Stop Idle={self.idle_stop_minutes}m | Multi-Worker Pool + Shared Bundle Ready!"
         )
         self.publish_heartbeat(state="IDLE")
 
@@ -910,9 +1018,12 @@ try {
                 break
 
             jobs = self._list_inbox_jobs()
-            if jobs:
-                _, _, job_dir, meta = jobs[0]
-                self.process_one_job(job_dir, meta)
+            claimed_any = False
+            for _, _, job_dir, meta in jobs:
+                if self.process_one_job(job_dir, meta):
+                    claimed_any = True
+                    break
+            if claimed_any:
                 continue
 
             # Honor Admin's 1-hour Auto-Stop Pause hold (server will send STOP_AFTER_CURRENT when the 1h hold expires!)

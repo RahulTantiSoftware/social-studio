@@ -798,6 +798,7 @@ export interface RenderRuntimeDto {
   gpuTier: "L4" | "T4" | "A100" | "GPU" | "CPU";
   gpuName: string;
   vramTotalGb: number;
+  activeWorkers?: number;
   renderProfile: "AUTO" | "TURBO" | "QUALITY";
   activeMode: string;
   speedMultiplier: number;
@@ -1763,6 +1764,19 @@ export const adminCreditsApi = {
 export type CloudGpuProvider = "NONE" | "COLAB_ULTRA_L4" | "RUNPOD" | "VASTAI" | "WEBHOOK";
 export type CloudGpuRenderProfile = "AUTO" | "TURBO" | "QUALITY";
 
+export interface ColabWorkerNodeDto {
+  workerId: string;
+  gpuName: string;
+  gpuTier: "T4" | "L4" | "A100" | "GPU" | string;
+  vramTotalMb: number;
+  vramUsedMb: number;
+  utilizationPct: number;
+  state: string;
+  activeJobLabel?: string | null;
+  completedJobs: number;
+  heartbeatAgeSec: number;
+}
+
 export interface AdminCloudGpuStatusDto {
   configured: boolean;
   provider: CloudGpuProvider;
@@ -1793,6 +1807,9 @@ export interface AdminCloudGpuStatusDto {
   lastActionMsg: string | null;
   livePolled: boolean;
   colabLive?: boolean;
+  colabActiveWorkers?: number;
+  colabTotalVramMb?: number;
+  colabWorkers?: ColabWorkerNodeDto[];
   colabHeartbeatAgeSec?: number | null;
   colabGpuName?: string | null;
   colabGpuTier?: "T4" | "L4" | "A100" | "GPU" | null;

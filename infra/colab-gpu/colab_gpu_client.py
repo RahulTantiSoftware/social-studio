@@ -9,6 +9,7 @@ and cleanly fall back to Cloud VM CPU (`libx264`) if Colab is sleeping (zero use
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import shutil
@@ -169,27 +170,86 @@ def _upload_job_dir_atomic(local_job_dir: Path, job_id: str, *, payload_timeout:
 def read_colab_status(queue_dir: Path = DEFAULT_QUEUE_DIR) -> dict[str, Any]:
     status_dir = queue_dir / "status"
     _rclone_sync_down("status", status_dir)
+    now = time.time()
+    live_workers: list[dict[str, Any]] = []
+    workers_dir = status_dir / "workers"
+    if workers_dir.exists():
+        for wf in sorted(workers_dir.glob("*.json")):
+            try:
+                whb = json.loads(wf.read_text(encoding="utf-8"))
+                wage = max(0.0, now - float(whb.get("updatedAtEpoch", 0)))
+                wstate = str(whb.get("state", "SLEEPING")).upper()
+                if wstate in ("IDLE", "RENDERING", "RUNNING") and wage <= DEFAULT_HEARTBEAT_TTL_SEC:
+                    live_workers.append(
+                        {
+                            "workerId": str(whb.get("workerId") or wf.stem),
+                            "state": wstate,
+                            "ageSec": round(wage, 1),
+                            "gpuName": whb.get("gpuName", "NVIDIA L4"),
+                            "vramTotalMb": int(whb.get("vramTotalMb") or 0),
+                            "queueDepth": int(whb.get("queueDepth") or 0),
+                            "activeJobId": whb.get("activeJobId"),
+                            "completedJobs": int(whb.get("completedJobs") or 0),
+                            "capabilities": list(whb.get("capabilities") or []),
+                            "updatedAt": whb.get("updatedAt"),
+                        }
+                    )
+            except Exception:
+                continue
+
+    if live_workers:
+        live_workers.sort(key=lambda w: (-w["vramTotalMb"], w["ageSec"]))
+        primary = live_workers[0]
+        any_idle = any(w["state"] == "IDLE" for w in live_workers)
+        total_vram = sum(w["vramTotalMb"] for w in live_workers)
+        total_done = sum(w["completedJobs"] for w in live_workers)
+        supports_shared = all("shared_bundle" in w["capabilities"] for w in live_workers)
+        return {
+            "online": True,
+            "state": "IDLE" if any_idle else "RENDERING",
+            "ageSec": min(w["ageSec"] for w in live_workers),
+            "gpuName": (
+                primary["gpuName"]
+                if len(live_workers) == 1
+                else f"{len(live_workers)}x GPUs ({' + '.join(w['gpuName'].replace('NVIDIA ', '').replace('Tesla ', '') for w in live_workers)})"
+            ),
+            "vramTotalMb": primary["vramTotalMb"],
+            "totalVramMb": total_vram,
+            "activeWorkers": len(live_workers),
+            "workers": live_workers,
+            "supportsSharedBundle": supports_shared,
+            "queueDepth": max(w["queueDepth"] for w in live_workers),
+            "activeJobId": next((w["activeJobId"] for w in live_workers if w["activeJobId"]), None),
+            "completedJobs": total_done,
+            "updatedAt": primary["updatedAt"],
+        }
+
     hb_path = status_dir / "heartbeat.json"
     if not hb_path.exists():
-        return {"online": False, "state": "SLEEPING", "reason": "No heartbeat found yet"}
+        return {"online": False, "state": "SLEEPING", "activeWorkers": 0, "workers": [], "reason": "No heartbeat found yet"}
     try:
         hb = json.loads(hb_path.read_text(encoding="utf-8"))
-        age = max(0.0, time.time() - float(hb.get("updatedAtEpoch", 0)))
+        age = max(0.0, now - float(hb.get("updatedAtEpoch", 0)))
         state = str(hb.get("state", "SLEEPING")).upper()
         online = state in ("IDLE", "RENDERING", "RUNNING") and age <= DEFAULT_HEARTBEAT_TTL_SEC
+        caps = list(hb.get("capabilities") or [])
         return {
             "online": online,
             "state": state if online else "SLEEPING",
             "ageSec": round(age, 1),
             "gpuName": hb.get("gpuName", "NVIDIA L4"),
-            "vramTotalMb": hb.get("vramTotalMb", 0),
-            "queueDepth": hb.get("queueDepth", 0),
+            "vramTotalMb": int(hb.get("vramTotalMb") or 0),
+            "totalVramMb": int(hb.get("vramTotalMb") or 0),
+            "activeWorkers": 1 if online else 0,
+            "workers": [hb] if online else [],
+            "supportsSharedBundle": "shared_bundle" in caps,
+            "queueDepth": int(hb.get("queueDepth") or 0),
             "activeJobId": hb.get("activeJobId"),
-            "completedJobs": hb.get("completedJobs", 0),
+            "completedJobs": int(hb.get("completedJobs") or 0),
             "updatedAt": hb.get("updatedAt"),
         }
     except Exception as e:
-        return {"online": False, "state": "SLEEPING", "reason": str(e)}
+        return {"online": False, "state": "SLEEPING", "activeWorkers": 0, "workers": [], "reason": str(e)}
 
 
 PRECOMPRESSED_EXTS = {
@@ -268,28 +328,68 @@ def _collect_portable_external_files(
     return bp_obj
 
 
-def submit_remotion_batch(
+def _upload_shared_bundle(bundle_dir: Path, queue_dir: Path) -> tuple[str, int] | None:
+    """Packs & uploads a Remotion bundle ONCE to shared_bundles/<bundleId>/bundle.zip so all chunks
+    and parallel Colab GPU workers share a single upload (zero redundant 100 MB transfers!)."""
+    bundle_id = f"rb_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    local_dir = queue_dir / "shared_bundles" / bundle_id
+    local_dir.mkdir(parents=True, exist_ok=True)
+    zip_path = local_dir / "bundle.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+        for root, _, files in os.walk(bundle_dir):
+            for fn in files:
+                fp = Path(root) / fn
+                rel = fp.relative_to(bundle_dir).as_posix()
+                comp = zipfile.ZIP_STORED if fp.suffix.lower() in PRECOMPRESSED_EXTS else zipfile.ZIP_DEFLATED
+                zf.write(fp, rel, compress_type=comp)
+    sz = zip_path.stat().st_size
+    if DEFAULT_RCLONE_REMOTE:
+        base = _rclone_base_cmd()
+        if not base:
+            return None
+        p = subprocess.run(
+            [*base, "copyto", str(zip_path), f"{DEFAULT_RCLONE_REMOTE}/shared_bundles/{bundle_id}/bundle.zip", "--drive-chunk-size", "32M", "--quiet"],
+            check=False,
+            timeout=420,
+        )
+        if p.returncode != 0:
+            return None
+        size_mb = sz / (1024 * 1024)
+        time.sleep(12.0 if size_mb >= 80.0 else (7.0 if size_mb >= 15.0 else 2.5))
+    return bundle_id, sz
+
+
+def _cleanup_shared_bundle(bundle_id: str, queue_dir: Path) -> None:
+    shutil.rmtree(queue_dir / "shared_bundles" / bundle_id, ignore_errors=True)
+    if DEFAULT_RCLONE_REMOTE:
+        base = _rclone_base_cmd()
+        if base:
+            subprocess.run(
+                [*base, "purge", f"{DEFAULT_RCLONE_REMOTE}/shared_bundles/{bundle_id}", "--quiet"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=60,
+            )
+
+
+def _submit_single_remotion_chunk(
     *,
-    bundle_dir: Path,
+    bundle_dir: Path | None,
+    shared_bundle_id: str | None,
+    shared_bundle_bytes: int,
     items: list[dict[str, Any]],
     cache_dir: Path,
-    crf: int = 20,
-    jpeg_quality: int = 92,
-    x264_preset: str = "veryfast",
-    concurrency: int = 0,
-    priority: str = "HIGH",
-    user: str = "studio",
-    timeout_sec: int = 1200,
-    queue_dir: Path = DEFAULT_QUEUE_DIR,
+    crf: int,
+    jpeg_quality: int,
+    x264_preset: str,
+    concurrency: int,
+    priority: str,
+    user: str,
+    timeout_sec: int,
+    queue_dir: Path,
+    chunk_label: str = "",
 ) -> dict[str, Any]:
-    """Submits a pre-bundled Remotion 4 batch (`bundle/` + `items.json`) to Colab GPU and
-    extracts returned `<item_id>.mp4` clips directly into `cache_dir`."""
-    st = read_colab_status(queue_dir)
-    if not st["online"]:
-        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": f"Colab is {st['state']}", "colabStatus": st}
-    if int(st.get("queueDepth") or 0) > 4:
-        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": "Colab queue busy", "colabStatus": st}
-
     job_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
     local_job_dir = queue_dir / "inbox" / job_id
     local_job_dir.mkdir(parents=True, exist_ok=True)
@@ -299,21 +399,22 @@ def submit_remotion_batch(
     zip_path = local_job_dir / "payload.zip"
     file_count = 0
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-        for root, _, files in os.walk(bundle_dir):
-            for fn in files:
-                fp = Path(root) / fn
-                rel = fp.relative_to(bundle_dir).as_posix()
-                comp = zipfile.ZIP_STORED if fp.suffix.lower() in PRECOMPRESSED_EXTS else zipfile.ZIP_DEFLATED
-                zf.write(fp, f"bundle/{rel}", compress_type=comp)
-                file_count += 1
+        if not shared_bundle_id and bundle_dir is not None:
+            for root, _, files in os.walk(bundle_dir):
+                for fn in files:
+                    fp = Path(root) / fn
+                    rel = fp.relative_to(bundle_dir).as_posix()
+                    comp = zipfile.ZIP_STORED if fp.suffix.lower() in PRECOMPRESSED_EXTS else zipfile.ZIP_DEFLATED
+                    zf.write(fp, f"bundle/{rel}", compress_type=comp)
+                    file_count += 1
         zf.writestr("items.json", json.dumps(items, indent=2), compress_type=zipfile.ZIP_DEFLATED)
         file_count += 1
 
-    meta = {
+    meta: dict[str, Any] = {
         "jobId": job_id,
         "type": "REMOTION_BATCH",
         "priority": priority.upper(),
-        "user": user,
+        "user": f"{user} {chunk_label}".strip() if chunk_label else user,
         "crf": crf,
         "jpegQuality": jpeg_quality,
         "x264Preset": x264_preset,
@@ -323,6 +424,9 @@ def submit_remotion_batch(
         "payloadZipBytes": zip_path.stat().st_size,
         "createdAtEpoch": time.time(),
     }
+    if shared_bundle_id:
+        meta["sharedBundleId"] = shared_bundle_id
+        meta["sharedBundleBytes"] = shared_bundle_bytes
     (local_job_dir / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     uploading_flag.unlink(missing_ok=True)
     (local_job_dir / ".ready").write_text("ok\n", encoding="utf-8")
@@ -354,12 +458,146 @@ def submit_remotion_batch(
                 for member in zf.namelist():
                     if member.lower().endswith(".mp4"):
                         target = cache_dir / Path(member).name
-                        with zf.open(member) as src_f, target.open("wb") as dst_f:
+                        tmp_t = cache_dir / f".{Path(member).name}.{uuid.uuid4().hex[:6]}.tmp"
+                        with zf.open(member) as src_f, tmp_t.open("wb") as dst_f:
                             shutil.copyfileobj(src_f, dst_f)
+                        os.replace(tmp_t, target)
                         extracted.append(str(target))
             return {"ok": True, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "result": res, "extractedFiles": extracted}
         time.sleep(5)
     return {"ok": False, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "error": f"Timed out after {timeout_sec}s"}
+
+
+def submit_remotion_batch(
+    *,
+    bundle_dir: Path,
+    items: list[dict[str, Any]],
+    cache_dir: Path,
+    crf: int = 20,
+    jpeg_quality: int = 92,
+    x264_preset: str = "veryfast",
+    concurrency: int = 0,
+    priority: str = "HIGH",
+    user: str = "studio",
+    timeout_sec: int = 1200,
+    chunk_size: int = 0,
+    queue_dir: Path = DEFAULT_QUEUE_DIR,
+) -> dict[str, Any]:
+    """Submits a pre-bundled Remotion 4 batch to Colab GPU(s) using automatic chunked micro-batches
+    (default 18 scenes/chunk -> ~2.5m each, zero 20m timeouts, URGENT QA/Shorts preempt cleanly between
+    chunks, and 2+ Colab GPUs automatically fan out chunks in parallel with a single shared bundle!)."""
+    st = read_colab_status(queue_dir)
+    if not st["online"]:
+        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": f"Colab is {st['state']}", "colabStatus": st}
+    active_workers = max(1, int(st.get("activeWorkers") or 1))
+    if int(st.get("queueDepth") or 0) > max(8, active_workers * 6):
+        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": "Colab queue busy", "colabStatus": st}
+
+    eff_chunk = chunk_size or int(os.environ.get("STUDIO_GPU_REMOTION_CHUNK_SIZE", "18"))
+    eff_chunk = max(6, min(40, eff_chunk))
+
+    # Small Shorts / single chunk -> Fast Lane (URGENT for <= 12 scenes, HIGH otherwise)
+    if len(items) <= eff_chunk:
+        fast_prio = "URGENT" if len(items) <= 12 else priority.upper()
+        return _submit_single_remotion_chunk(
+            bundle_dir=bundle_dir,
+            shared_bundle_id=None,
+            shared_bundle_bytes=0,
+            items=items,
+            cache_dir=cache_dir,
+            crf=crf,
+            jpeg_quality=jpeg_quality,
+            x264_preset=x264_preset,
+            concurrency=concurrency,
+            priority=fast_prio,
+            user=user,
+            timeout_sec=max(900, timeout_sec),
+            queue_dir=queue_dir,
+        )
+
+    # Large Long-Form batch (e.g. 92 scenes) -> Split into micro-chunks (~2-3 min each) with NORMAL priority
+    # so fast URGENT QA previews & Shorts preempt cleanly between chunks, AND 2+ GPUs run chunks in parallel!
+    chunks = [items[i : i + eff_chunk] for i in range(0, len(items), eff_chunk)]
+    shared_id: str | None = None
+    shared_bytes = 0
+    if st.get("supportsSharedBundle"):
+        uploaded = _upload_shared_bundle(bundle_dir, queue_dir)
+        if uploaded:
+            shared_id, shared_bytes = uploaded
+            print(
+                f"[colab-gpu] Shared Remotion bundle {shared_id} ({shared_bytes / (1024 * 1024):.1f} MB) uploaded ONCE "
+                f"for {len(chunks)} chunks ({len(items)} scenes, workers={active_workers})!",
+                flush=True,
+            )
+
+    chunk_timeout = max(900, min(timeout_sec, 1200))
+    all_extracted: list[str] = []
+    chunk_results: list[dict[str, Any]] = []
+    chunk_errors: list[str] = []
+
+    def _run_chunk(idx: int, chunk_items: list[dict[str, Any]]) -> dict[str, Any]:
+        lbl = f"chunk {idx + 1}/{len(chunks)}"
+        print(
+            f"[colab-gpu] Dispatching Remotion {lbl} ({len(chunk_items)} scenes, prio=NORMAL, shared={bool(shared_id)})...",
+            flush=True,
+        )
+        res = _submit_single_remotion_chunk(
+            bundle_dir=None if shared_id else bundle_dir,
+            shared_bundle_id=shared_id,
+            shared_bundle_bytes=shared_bytes,
+            items=chunk_items,
+            cache_dir=cache_dir,
+            crf=crf,
+            jpeg_quality=jpeg_quality,
+            x264_preset=x264_preset,
+            concurrency=concurrency,
+            priority="NORMAL",
+            user=user,
+            timeout_sec=chunk_timeout,
+            queue_dir=queue_dir,
+            chunk_label=lbl,
+        )
+        if res.get("ok"):
+            print(
+                f"[colab-gpu] Completed Remotion {lbl}: {len(res.get('extractedFiles') or [])} scenes cached!",
+                flush=True,
+            )
+        return res
+
+    try:
+        fan_out = min(active_workers, len(chunks))
+        if fan_out >= 2:
+            with ThreadPoolExecutor(max_workers=fan_out) as pool:
+                futs = [pool.submit(_run_chunk, idx, ch) for idx, ch in enumerate(chunks)]
+                for fut in as_completed(futs):
+                    r = fut.result()
+                    chunk_results.append(r)
+                    if r.get("ok"):
+                        all_extracted.extend(r.get("extractedFiles") or [])
+                    else:
+                        chunk_errors.append(str(r.get("error") or r.get("reason") or "chunk failed"))
+        else:
+            for idx, ch in enumerate(chunks):
+                r = _run_chunk(idx, ch)
+                chunk_results.append(r)
+                if r.get("ok"):
+                    all_extracted.extend(r.get("extractedFiles") or [])
+                else:
+                    chunk_errors.append(str(r.get("error") or r.get("reason") or "chunk failed"))
+    finally:
+        if shared_id:
+            _cleanup_shared_bundle(shared_id, queue_dir)
+
+    return {
+        "ok": len(chunk_errors) == 0 and len(all_extracted) > 0,
+        "routed": "COLAB_ULTRA_L4",
+        "chunksTotal": len(chunks),
+        "chunksSucceeded": sum(1 for r in chunk_results if r.get("ok")),
+        "activeWorkers": active_workers,
+        "sharedBundleUsed": bool(shared_id),
+        "extractedFiles": all_extracted,
+        "error": "; ".join(chunk_errors) if chunk_errors else None,
+    }
 
 
 def submit_studio_edit_portable(
@@ -378,7 +616,8 @@ def submit_studio_edit_portable(
     st = read_colab_status(queue_dir)
     if not st["online"]:
         return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": f"Colab is {st['state']}", "colabStatus": st}
-    if int(st.get("queueDepth") or 0) > 4:
+    active_workers = max(1, int(st.get("activeWorkers") or 1))
+    if int(st.get("queueDepth") or 0) > max(8, active_workers * 6):
         return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": "Colab queue busy", "colabStatus": st}
 
     bp_raw = json.loads(blueprint_path.read_text(encoding="utf-8"))
@@ -621,7 +860,7 @@ def main() -> int:
     p_sub.add_argument("--ffmpeg-args-json", default="", help="JSON list of ffmpeg args for FFMPEG_NVENC")
     p_sub.add_argument("--output-file", default="final_master.mp4", help="Output filename")
     p_sub.add_argument("--out-target", default="", help="Exact local destination path for returned .mp4")
-    p_sub.add_argument("--priority", choices=["HIGH", "NORMAL", "LOW"], default="NORMAL")
+    p_sub.add_argument("--priority", choices=["URGENT", "HIGH", "NORMAL", "LOW"], default="NORMAL")
     p_sub.add_argument("--user", default="studio")
     p_sub.add_argument("--no-wait", action="store_true")
     p_sub.add_argument("--no-fallback-cpu", action="store_true")
@@ -640,10 +879,13 @@ def main() -> int:
     if args.cmd == "submit":
         ff_args = json.loads(args.ffmpeg_args_json) if args.ffmpeg_args_json else None
         props_obj = json.loads(Path(args.props_file).read_text(encoding="utf-8")) if args.props_file else None
+        eff_prio = args.priority.upper()
+        if args.type == "STUDIO_3D" and str(args.mode).lower() == "qa" and eff_prio in ("NORMAL", "HIGH"):
+            eff_prio = "URGENT"
         res = submit_job(
             job_type=args.type,
             project_dir=Path(args.project).resolve(),
-            priority=args.priority,
+            priority=eff_prio,
             user=args.user,
             blueprint_path=args.blueprint,
             mode=args.mode,

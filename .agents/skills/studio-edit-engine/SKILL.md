@@ -8,7 +8,8 @@ description: Use this skill for ALL Social Studio video editing across every cha
 **MANDATORY GPU-FIRST LAW (UNBREAKABLE):**
 - **ALWAYS USE GOOGLE COLAB NVIDIA L4 / T4 GPU FIRST** whenever `studio-gpu status` shows ONLINE!
 - **NEVER hand-write custom local CPU render scripts** (`render_*.mjs`, `render_vox*.mjs`, `npx remotion render`, or ad-hoc CPU `ffmpeg` stitching/overlay/audio-mix/color-grade scripts).
-- Prepare **ONLY separated `raw/` assets + `edit_blueprint.json`** (using `kind: "remotion_scene"` for Remotion scenes) and execute via **`studio-edit run-now`** or **`studio-edit submit`** — `studio-edit` AUTOMATICALLY offloads BOTH `REMOTION_BATCH` rendering AND `STUDIO_EDIT` `h264_nvenc` mastering to Colab NVIDIA L4 GPU!
+- Prepare **ONLY separated `raw/` assets + `edit_blueprint.json`** (using `kind: "remotion_scene"` for Remotion scenes) and execute via **`studio-edit run-now`** or **`studio-edit submit`** — `studio-edit` AUTOMATICALLY chunks large `REMOTION_BATCH` jobs into 18-scene shared-bundle micro-batches (allowing `URGENT` QA/Short preemption and 2× parallel multi-GPU fan-out!) AND offloads `STUDIO_EDIT` `h264_nvenc` mastering to Colab NVIDIA L4/T4 GPU!
+- **SURGICAL REMOTION CACHE RULE (ZERO WASTED RE-RENDERS):** During v2/v3/v4 revisions, **NEVER rename, move, or wipe the entire `build/remotion_cache/` directory!** Delete ONLY the exact modified `<scene_id>.mp4` file(s) inside `build/remotion_cache/` so unchanged scenes reuse cached MP4s in `0s`.
 - For Pure-3D videos (`motion-pure-3d-explainer`), NEVER fall back to 2D Nano Banana images — build a `studio-3d-engine` blueprint and run `studio-gpu submit --type STUDIO_3D`.
 
 ## 1. Mandatory Separated `raw/` Folder Contract (Never Leave Empty!)

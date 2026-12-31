@@ -26,6 +26,7 @@ import {
   Zap,
   Rocket,
   Gauge,
+  Plus,
 } from "lucide-react";
 
 function fmtDuration(sec: number): string {
@@ -290,22 +291,47 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
   const isColab = data?.provider === "COLAB_ULTRA_L4";
   const isOn = data?.desiredState === "ON" && Boolean(data?.configured);
   const isConfigured = Boolean(data?.configured);
+  const colabWorkers = data?.colabWorkers ?? [];
+  const activeWorkersCount = isColab && isOn ? Math.max(1, data?.colabActiveWorkers ?? colabWorkers.length ?? 1) : 0;
   const liveTier = isColab && isOn
     ? (data?.colabGpuTier || (data?.colabGpuName?.toUpperCase().includes("T4") ? "T4" : data?.colabGpuName?.toUpperCase().includes("L4") ? "L4" : "GPU"))
     : null;
-  const vramTotalGb = data?.colabVramTotalMb ? Math.round(data.colabVramTotalMb / 1024) : 0;
+  const vramTotalGb = (data?.colabTotalVramMb || data?.colabVramTotalMb)
+    ? Math.round((data?.colabTotalVramMb || data?.colabVramTotalMb || 0) / 1024)
+    : 0;
   const vramUsedGb = data?.colabVramUsedMb ? (data.colabVramUsedMb / 1024).toFixed(1) : "0.0";
   const activeProfile: CloudGpuRenderProfile = data?.renderProfile || "AUTO";
+  const secondGpuTier: "T4" | "L4" = liveTier === "T4" ? "L4" : "T4";
+  const secondGpuUrl =
+    secondGpuTier === "T4"
+      ? data?.colabT4NotebookUrl || data?.startWebhookUrl || null
+      : data?.startWebhookUrl || data?.colabT4NotebookUrl || null;
+
+  function handleLaunchParallelSecondGpu() {
+    if (!secondGpuUrl) {
+      setError(`Save your Colab ${secondGpuTier} Notebook URL in Setup first.`);
+      return;
+    }
+    setError(null);
+    setLastLaunchUrl(secondGpuUrl);
+    window.open(secondGpuUrl, "_blank", "noopener,noreferrer");
+    setNotice(
+      `Opened 2nd parallel Colab ${secondGpuTier} tab (1st GPU stays ON!) — click Runtime -> Run all to run 2× GPUs in parallel (chunked batches + 0-wait QA fast lane!).`
+    );
+  }
+
   const statusBadge = !isConfigured
     ? { label: "NOT SETUP", cls: "border-amber-500/30 bg-amber-500/10 text-amber-300" }
     : isOn
       ? {
           label:
-            data?.status === "RENDERING"
-              ? `${liveTier || "GPU"} RENDERING`
-              : isColab
-                ? `${liveTier || "GPU"} ONLINE`
-                : "GPU ON",
+            activeWorkersCount >= 2
+              ? `${activeWorkersCount}× GPUs LIVE`
+              : data?.status === "RENDERING"
+                ? `${liveTier || "GPU"} RENDERING`
+                : isColab
+                  ? `${liveTier || "GPU"} ONLINE`
+                  : "GPU ON",
           cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
         }
       : { label: isColab ? "COLAB SLEEPING" : "GPU OFF", cls: "border-zinc-700 bg-zinc-800/80 text-zinc-300" };
@@ -592,6 +618,18 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
               )}
               <span>{liveTier === "L4" ? "L4 Active (24GB)" : "Switch to L4 (24GB Fast)"}</span>
             </button>
+
+            {isOn && secondGpuUrl && (
+              <button
+                type="button"
+                onClick={handleLaunchParallelSecondGpu}
+                title={`Launch a 2nd parallel Colab ${secondGpuTier} worker alongside your running ${liveTier || "GPU"} — splits 18-scene Remotion chunks in parallel & gives 0-wait QA preemption!`}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:border-emerald-400 hover:bg-emerald-500/20 transition"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Add 2nd GPU ({secondGpuTier === "T4" ? "T4 ~1.3 u/hr" : "L4 24GB"})</span>
+              </button>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
@@ -619,6 +657,44 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Multi-GPU Live Worker Pool Strip (shows every parallel Colab worker + active job) */}
+      {isColab && isOn && colabWorkers.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+          <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            Pool ({colabWorkers.length}):
+          </span>
+          {colabWorkers.map((w) => {
+            const busy = w.state === "RENDERING" || Boolean(w.activeJobLabel);
+            const gb = w.vramTotalMb > 0 ? Math.round(w.vramTotalMb / 1024) : 0;
+            return (
+              <span
+                key={w.workerId}
+                className={`inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] font-medium ${
+                  busy
+                    ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
+                    : "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    busy ? "animate-pulse bg-indigo-400" : "bg-emerald-400"
+                  }`}
+                />
+                <span className="shrink-0 whitespace-nowrap font-bold">
+                  {w.gpuTier}{gb ? ` ${gb}GB` : ""}
+                </span>
+                <span className="truncate text-zinc-300">
+                  {busy ? (w.activeJobLabel || "Rendering") : "Idle"}
+                </span>
+                <span className="shrink-0 whitespace-nowrap text-[9.5px] text-zinc-400">
+                  • {w.completedJobs} done
+                </span>
+              </span>
+            );
+          })}
         </div>
       )}
 
