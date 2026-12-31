@@ -791,6 +791,19 @@ export interface ConnectorStatusDto {
   availableConversations: DiscoveredConversation[];
 }
 
+export interface RenderRuntimeDto {
+  gpuOnline: boolean;
+  gpuTier: "L4" | "T4" | "A100" | "GPU" | "CPU";
+  gpuName: string;
+  vramTotalGb: number;
+  renderProfile: "AUTO" | "TURBO" | "QUALITY";
+  activeMode: string;
+  speedMultiplier: number;
+  queueDepth: number;
+  state: "IDLE" | "RENDERING" | "CPU_ONLY";
+  updatedAtEpochMs: number;
+}
+
 export interface ConversationDto {
   id: string;
   userId: string;
@@ -896,6 +909,7 @@ export const adminUsersApi = {
 
 export const connectorApi = {
   status: () => apiFetch<ConnectorStatusDto>("/api/connector/status"),
+  renderRuntime: () => apiFetch<RenderRuntimeDto>("/api/connector/render-runtime"),
 };
 
 export type StudioScope = "MOTION" | "FLOW";

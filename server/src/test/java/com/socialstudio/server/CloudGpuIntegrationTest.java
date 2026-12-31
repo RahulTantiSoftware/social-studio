@@ -473,6 +473,88 @@ class CloudGpuIntegrationTest {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    void creatorRenderRuntimeEndpointDynamicallyReflectsCpuT4AndL4Speeds() throws Exception {
+        String adminToken = loginAsAdmin();
+        String creatorToken = registerCreator("timeruser_" + UUID.randomUUID().toString().substring(0, 6));
+        String colabSecret = "colab_runtime_timer_secret_2027_def";
+
+        mockMvc.perform(patch("/api/admin/cloud-gpu/config")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "provider": "COLAB_ULTRA_L4",
+                                  "label": "Colab Ultra GPU",
+                                  "apiKey": "%s",
+                                  "startWebhookUrl": "https://colab.research.google.com/drive/1RuntimeL4Test",
+                                  "renderProfile": "AUTO",
+                                  "hourlyRateInr": 0,
+                                  "autoStopMinutes": 60
+                                }
+                                """.formatted(colabSecret)))
+                .andExpect(status().isOk());
+
+        // 1. Offline / No GPU -> creator gets CPU mode (1.0x) with zero secret leaks
+        MvcResult cpuRes = mockMvc.perform(get("/api/connector/render-runtime")
+                        .header("Authorization", "Bearer " + creatorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gpuOnline").value(false))
+                .andExpect(jsonPath("$.gpuTier").value("CPU"))
+                .andExpect(jsonPath("$.speedMultiplier").value(1.0))
+                .andReturn();
+        assertThat(cpuRes.getResponse().getContentAsString()).doesNotContain(colabSecret);
+
+        // 2. T4 comes online -> creator sees T4 (2.6x)
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"IDLE\",\"gpuName\":\"Tesla T4\",\"vramTotalMb\":15360,\"queueDepth\":0}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/connector/render-runtime")
+                        .header("Authorization", "Bearer " + creatorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gpuOnline").value(true))
+                .andExpect(jsonPath("$.gpuTier").value("T4"))
+                .andExpect(jsonPath("$.speedMultiplier").value(2.6));
+
+        // 3. L4 comes online + TURBO -> creator sees L4 (4.8x)
+        mockMvc.perform(post("/api/admin/cloud-gpu/render-profile")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"profile\":\"TURBO\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"RENDERING\",\"gpuName\":\"NVIDIA L4\",\"vramTotalMb\":23034,\"queueDepth\":1}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/connector/render-runtime")
+                        .header("Authorization", "Bearer " + creatorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gpuOnline").value(true))
+                .andExpect(jsonPath("$.gpuTier").value("L4"))
+                .andExpect(jsonPath("$.speedMultiplier").value(4.8))
+                .andExpect(jsonPath("$.state").value("RENDERING"));
+
+        // 4. GPU sleeps -> creator immediately sees CPU mode (1.0x) again!
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"SLEEPING\",\"stopReason\":\"Idle\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/connector/render-runtime")
+                        .header("Authorization", "Bearer " + creatorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gpuOnline").value(false))
+                .andExpect(jsonPath("$.gpuTier").value("CPU"))
+                .andExpect(jsonPath("$.speedMultiplier").value(1.0));
+    }
+
     private String loginAsAdmin() throws Exception {
         MvcResult res = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

@@ -11,6 +11,7 @@ import {
   connectorApi,
   ConnectorStatusDto,
   type FlowProgressSnapshotDto,
+  type RenderRuntimeDto,
   getToken,
   saveAuth,
   type StudioScope,
@@ -51,6 +52,7 @@ export default function HomePage() {
   const [tab, setTab] = useState<Tab>("chats");
   const [connectorStatus, setConnectorStatus] =
     useState<ConnectorStatusDto | null>(null);
+  const [gpuRuntime, setGpuRuntime] = useState<RenderRuntimeDto | null>(null);
   const [lastSseMessage, setLastSseMessage] = useState<{
     conversationId: string;
     message: ChatMessageDto;
@@ -159,20 +161,43 @@ export default function HomePage() {
         ) {
           setViewingUserId(targetOAuthUserId);
         }
-        return connectorApi.status().then(setConnectorStatus).catch(() => {});
+        return Promise.all([
+          connectorApi.status().then(setConnectorStatus).catch(() => {}),
+          connectorApi.renderRuntime().then(setGpuRuntime).catch(() => {}),
+        ]);
       })
       .catch(() => router.replace("/login"))
       .finally(() => setLoading(false));
+
+    // Refresh live GPU speed when user returns to browser tab / switches back to app
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        connectorApi.renderRuntime().then(setGpuRuntime).catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     // Subscribe to live SSE events from Spring Boot
     const es = new EventSource(
       `${API_BASE}/api/events?access_token=${encodeURIComponent(token)}`
     );
-    es.onopen = () => setSseConnected(true);
+    es.onopen = () => {
+      setSseConnected(true);
+      connectorApi.renderRuntime().then(setGpuRuntime).catch(() => {});
+    };
     es.onerror = () => setSseConnected(false);
     es.addEventListener("connected", () => setSseConnected(true));
     es.addEventListener("pc.status", () => {
       connectorApi.status().then(setConnectorStatus).catch(() => {});
+    });
+    es.addEventListener("gpu.runtime", (ev) => {
+      try {
+        const data = JSON.parse(ev.data) as RenderRuntimeDto;
+        setGpuRuntime(data);
+        setAdminRefresh((n) => n + 1);
+      } catch {
+        // ignore
+      }
     });
     es.addEventListener("chat.message", (ev) => {
       try {
@@ -368,7 +393,10 @@ export default function HomePage() {
       }
     });
 
-    return () => es.close();
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      es.close();
+    };
   }, [router]);
 
   function handleLogout() {
@@ -609,6 +637,7 @@ export default function HomePage() {
             onNavigateTab={(nextTab) => setTab(nextTab)}
             trainingProgress={trainingProgress}
             connectorStatus={connectorStatus}
+            gpuRuntime={gpuRuntime}
             lastSseMessage={lastSseMessage}
             streamsByConv={streamsByConv}
             flowProgressByBaseId={flowProgressByBaseId}

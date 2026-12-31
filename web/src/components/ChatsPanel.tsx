@@ -7,12 +7,14 @@ import {
   authApi,
   ChatAttachmentRef,
   ChatMessageDto,
+  connectorApi,
   ConnectorStatusDto,
   ConversationDto,
   conversationsApi,
   ElevenLabsVoiceConfigDto,
   ElevenLabsVoiceDto,
   type FlowProgressSnapshotDto,
+  type RenderRuntimeDto,
   getToken,
   type StudioScope,
   UserDto,
@@ -31,6 +33,7 @@ import {
   buildStandaloneShortPrompt,
 } from "./FlowProgressPanel";
 import { getShortModelLabel, VoiceConfigModal } from "./VoiceConfigModal";
+import { LiveRenderTimer } from "./LiveRenderTimer";
 import {
   MessageSquare,
   RefreshCw,
@@ -1109,6 +1112,7 @@ export function ChatsPanel({
   onNavigateTab,
   trainingProgress,
   connectorStatus,
+  gpuRuntime = null,
   lastSseMessage,
   streamsByConv = {},
   flowProgressByBaseId = {},
@@ -1134,6 +1138,7 @@ export function ChatsPanel({
     message?: string;
   } | null;
   connectorStatus: ConnectorStatusDto | null;
+  gpuRuntime?: RenderRuntimeDto | null;
   lastSseMessage: { conversationId: string; message: ChatMessageDto } | null;
   streamsByConv?: Record<string, StreamState>;
   flowProgressByBaseId?: Record<string, FlowProgressSnapshotDto>;
@@ -1179,7 +1184,6 @@ export function ChatsPanel({
   const [hydratedStatus, setHydratedStatus] = useState<string | null>(null);
   const [hydratedText, setHydratedText] = useState<string>("");
   const [waitStartedAt, setWaitStartedAt] = useState<number | null>(null);
-  const [elapsedSec, setElapsedSec] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [fullViewMessage, setFullViewMessage] = useState<ChatMessageDto | null>(null);
   const [lightboxImage, setLightboxImage] = useState<ExtractedMediaItem | null>(null);
@@ -1202,6 +1206,8 @@ export function ChatsPanel({
   const [vidiqConfig, setVidiqConfig] = useState<UserVidiqConfigDto | null>(null);
   const [fetchedFlowProgress, setFetchedFlowProgress] =
     useState<FlowProgressSnapshotDto | null>(null);
+  const [polledGpuRuntime, setPolledGpuRuntime] =
+    useState<RenderRuntimeDto | null>(null);
   const [selectedProjectRelDir, setSelectedProjectRelDir] = useState<string | null>(null);
   const [switchingVideo, setSwitchingVideo] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1672,18 +1678,6 @@ export function ChatsPanel({
 
   const isStreamingHere = Boolean(selected) && awaitingReply;
 
-  useEffect(() => {
-    if (!isStreamingHere) {
-      setElapsedSec(0);
-      return;
-    }
-    const base = waitStartedAt || Date.now();
-    const timer = setInterval(() => {
-      setElapsedSec(Math.max(0, Math.floor((Date.now() - base) / 1000)));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [isStreamingHere, waitStartedAt]);
-
   const [refreshingChat, setRefreshingChat] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [undoing, setUndoing] = useState(false);
@@ -1822,6 +1816,26 @@ export function ChatsPanel({
     }, 4000);
     return () => clearInterval(poll);
   }, [isStreamingHere, selected?.id, isAdmin, viewingUserId, user?.id]);
+
+  // Keep live GPU speed fresh while a video is running (backup in case SSE reconnects or user returns to chat)
+  useEffect(() => {
+    if (!isStreamingHere && !conversations.some((c) => c.runState === "RUNNING")) return;
+    let cancelled = false;
+    const syncRuntime = () => {
+      connectorApi
+        .renderRuntime()
+        .then((rt) => {
+          if (!cancelled) setPolledGpuRuntime(rt);
+        })
+        .catch(() => {});
+    };
+    syncRuntime();
+    const id = setInterval(syncRuntime, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [isStreamingHere, selected?.id, conversations]);
 
   // If a Google Flow or active Motion Studio chat is open while live workspace progress is still warming up
   // (e.g. immediately after a server restart), retry on-demand pull until synced.
@@ -2613,9 +2627,6 @@ export function ChatsPanel({
       (selectedStream?.running && selectedStream.text) ||
       hydratedText ||
       "";
-    const elapsedFormatted = `${Math.floor(elapsedSec / 60)}:${String(
-      elapsedSec % 60
-    ).padStart(2, "0")}`;
     const isFlowMode = Boolean(selected.chatType?.startsWith("FLOW_"));
     const motionPromptConv = conversations.find((c) => c.chatType === "PROMPT_ENGINEER") || null;
     const motionVideoConv = conversations.find((c) => (c.chatType || "VIDEO") === "VIDEO") || null;
@@ -2745,6 +2756,37 @@ export function ChatsPanel({
         isStreamingHere ||
         (videoConv && isConversationRunning(videoConv))
     );
+
+    // Choose freshest GPU runtime snapshot (SSE push vs fallback poll)
+    const effectiveGpuRuntime: RenderRuntimeDto | null =
+      gpuRuntime && polledGpuRuntime
+        ? (gpuRuntime.updatedAtEpochMs || 0) >= (polledGpuRuntime.updatedAtEpochMs || 0)
+          ? gpuRuntime
+          : polledGpuRuntime
+        : gpuRuntime || polledGpuRuntime;
+
+    // Show pinned dynamic timer whenever THIS chat OR its sibling Video tab in the active studio is running!
+    const siblingVideoRunning = Boolean(
+      !isStreamingHere && videoConv && isConversationRunning(videoConv)
+    );
+    const activeTimerConv = isStreamingHere
+      ? selected
+      : siblingVideoRunning
+        ? videoConv
+        : null;
+    const activeTimerStream = activeTimerConv
+      ? streamsByConv[activeTimerConv.id]
+      : undefined;
+    const activeTimerStartedAt =
+      (isStreamingHere ? selectedStream?.startedAt || waitStartedAt : null) ||
+      activeTimerStream?.startedAt ||
+      activeTimerConv?.liveStartedAt ||
+      null;
+    const activeTimerStatusText = isStreamingHere
+      ? liveStatusText
+      : activeTimerStream?.status ||
+        activeTimerConv?.liveStatus ||
+        (isFlowMode ? "Google Flow rendering..." : "Motion Studio rendering...");
 
     return (
       <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
@@ -3278,6 +3320,24 @@ export function ChatsPanel({
           </div>
         )}
 
+        {/* Live Dynamic Video Render Timer (Pinned in BOTH Motion Studio & Google Flow — auto-adapts to L4/T4/CPU!) */}
+        {activeTimerConv && (
+          <div className="shrink-0 pr-12">
+            <LiveRenderTimer
+              runKey={`${activeTimerConv.id}:${activeTimerStartedAt || "live"}`}
+              startedAtMs={activeTimerStartedAt || Date.now()}
+              isFlowMode={isFlowMode}
+              chatType={activeTimerConv.chatType}
+              liveStatusText={activeTimerStatusText}
+              progress={activeFlowProgress}
+              gpuRuntime={effectiveGpuRuntime}
+              onStop={handleStopChat}
+              stopping={stopping}
+              variant="bar"
+            />
+          </div>
+        )}
+
         {/* Independent Full-Width Full-Height Scrollable Messages Feed */}
         <div
           ref={messagesContainerRef}
@@ -3755,10 +3815,17 @@ export function ChatsPanel({
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
                     <span className="truncate">{liveStatusText}</span>
                   </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <span className="whitespace-nowrap rounded-full bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] text-indigo-200">
-                      {elapsedFormatted}
-                    </span>
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                    <LiveRenderTimer
+                      runKey={`${selected.id}:${activeTimerStartedAt || "live"}`}
+                      startedAtMs={activeTimerStartedAt || Date.now()}
+                      isFlowMode={isFlowMode}
+                      chatType={selected.chatType}
+                      liveStatusText={liveStatusText}
+                      progress={activeFlowProgress}
+                      gpuRuntime={effectiveGpuRuntime}
+                      variant="inline"
+                    />
                     <button
                       type="button"
                       disabled={stopping}

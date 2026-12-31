@@ -2,10 +2,12 @@ package com.socialstudio.server.billing;
 
 import com.socialstudio.server.connector.ConnectorHubService;
 import com.socialstudio.server.domain.StudioSettings;
+import com.socialstudio.server.realtime.SseHubService;
 import com.socialstudio.server.repository.StudioSettingsRepository;
 import com.socialstudio.server.security.TokenCryptoService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -79,7 +81,9 @@ public class CloudGpuService {
     private final TokenCryptoService tokenCryptoService;
     private final ConnectorHubService connectorHubService;
     private final ObjectMapper objectMapper;
+    private final SseHubService sseHubService;
     private final HttpClient httpClient;
+    private volatile String lastBroadcastRuntimeKey = "";
 
     public CloudGpuService(
             StudioSettingsRepository settingsRepository,
@@ -87,10 +91,22 @@ public class CloudGpuService {
             ConnectorHubService connectorHubService,
             ObjectMapper objectMapper
     ) {
+        this(settingsRepository, tokenCryptoService, connectorHubService, objectMapper, null);
+    }
+
+    @Autowired
+    public CloudGpuService(
+            StudioSettingsRepository settingsRepository,
+            TokenCryptoService tokenCryptoService,
+            ConnectorHubService connectorHubService,
+            ObjectMapper objectMapper,
+            SseHubService sseHubService
+    ) {
         this.settingsRepository = settingsRepository;
         this.tokenCryptoService = tokenCryptoService;
         this.connectorHubService = connectorHubService;
         this.objectMapper = objectMapper;
+        this.sseHubService = sseHubService;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -326,7 +342,125 @@ public class CloudGpuService {
         s.setCloudGpuLastActionMsg("Render profile switched to " + rp + " (syncs live to Colab on next heartbeat)");
         s.setUpdatedAt(Instant.now());
         settingsRepository.save(s);
+        broadcastRuntimeIfChanged(s, true);
         return buildStatusPayload(s, false);
+    }
+
+    /**
+     * Safe read-only live render speed snapshot for ALL authenticated users (Motion & Flow chat timers).
+     * Never exposes API keys, webhook URLs, or billing details.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getPublicRuntimeSnapshot() {
+        StudioSettings s = settingsRepository.findById(StudioSettings.SINGLETON_ID).orElse(null);
+        return buildPublicRuntimeSnapshot(s);
+    }
+
+    public Map<String, Object> buildPublicRuntimeSnapshot(StudioSettings s) {
+        Instant now = Instant.now();
+        boolean configured = s != null && isConfigured(s);
+        boolean isColab = s != null && "COLAB_ULTRA_L4".equals(s.getCloudGpuProvider());
+        boolean gpuOnline = configured && (isColab ? isColabLiveNow(s, now) : "ON".equalsIgnoreCase(s.getCloudGpuDesiredState()));
+        String renderProfile = s != null ? s.getCloudGpuRenderProfile() : "AUTO";
+
+        String gpuTier = "CPU";
+        String gpuName = "Cloud VM CPU";
+        int vramTotalGb = 0;
+        String activeMode = "CPU_FAST";
+        double speedMultiplier = 1.0;
+        String state = "CPU_ONLY";
+
+        if (gpuOnline) {
+            if (isColab) {
+                gpuTier = detectColabTier(this.colabGpuName, this.colabVramTotalMb);
+                gpuName = this.colabGpuName != null && !this.colabGpuName.isBlank() ? this.colabGpuName : ("T4".equals(gpuTier) ? "Tesla T4" : "NVIDIA L4");
+                vramTotalGb = this.colabVramTotalMb > 0 ? (int) Math.round(this.colabVramTotalMb / 1024.0) : ("T4".equals(gpuTier) ? 15 : 24);
+                state = ("RENDERING".equalsIgnoreCase(s.getCloudGpuLastStatus()) || this.colabActiveJobLabel != null) ? "RENDERING" : "IDLE";
+            } else {
+                gpuTier = "GPU";
+                gpuName = s.getCloudGpuLabel();
+                vramTotalGb = 24;
+                state = "RUNNING".equalsIgnoreCase(s.getCloudGpuLastStatus()) ? "IDLE" : "RENDERING";
+            }
+            if ("QUALITY".equals(renderProfile)) {
+                activeMode = ("L4".equals(gpuTier) || "A100".equals(gpuTier)) ? "CYCLES_QUALITY" : "T4_QUALITY";
+            } else {
+                activeMode = "T4".equals(gpuTier) ? "T4_TURBO" : ("A100".equals(gpuTier) ? "A100_TURBO" : "L4_TURBO");
+            }
+            speedMultiplier = computeSpeedMultiplier(gpuTier, renderProfile);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("gpuOnline", gpuOnline);
+        out.put("gpuTier", gpuTier);
+        out.put("gpuName", gpuName);
+        out.put("vramTotalGb", vramTotalGb);
+        out.put("renderProfile", renderProfile);
+        out.put("activeMode", activeMode);
+        out.put("speedMultiplier", speedMultiplier);
+        out.put("queueDepth", gpuOnline && isColab ? this.colabQueueDepth : 0);
+        out.put("state", state);
+        out.put("updatedAtEpochMs", now.toEpochMilli());
+        return out;
+    }
+
+    private static double computeSpeedMultiplier(String gpuTier, String renderProfile) {
+        String tier = gpuTier != null ? gpuTier.toUpperCase(Locale.ROOT) : "CPU";
+        String profile = renderProfile != null ? renderProfile.toUpperCase(Locale.ROOT) : "AUTO";
+        return switch (tier) {
+            case "A100" -> switch (profile) {
+                case "TURBO" -> 6.0;
+                case "QUALITY" -> 3.8;
+                default -> 5.2;
+            };
+            case "L4" -> switch (profile) {
+                case "TURBO" -> 4.8;
+                case "QUALITY" -> 3.0;
+                default -> 4.2;
+            };
+            case "T4" -> switch (profile) {
+                case "TURBO" -> 3.1;
+                case "QUALITY" -> 1.9;
+                default -> 2.6;
+            };
+            case "GPU" -> switch (profile) {
+                case "TURBO" -> 4.0;
+                case "QUALITY" -> 2.5;
+                default -> 3.5;
+            };
+            default -> 1.0;
+        };
+    }
+
+    private void broadcastRuntimeIfChanged(StudioSettings s, boolean force) {
+        if (sseHubService == null) return;
+        try {
+            Map<String, Object> snap = buildPublicRuntimeSnapshot(s);
+            String key = snap.get("gpuOnline") + "|" + snap.get("gpuTier") + "|" + snap.get("renderProfile")
+                    + "|" + snap.get("state") + "|" + snap.get("queueDepth");
+            if (force || !key.equals(this.lastBroadcastRuntimeKey)) {
+                this.lastBroadcastRuntimeKey = key;
+                sseHubService.broadcastAll("gpu.runtime", snap);
+            }
+        } catch (Exception e) {
+            log.debug("[cloud-gpu] Runtime SSE broadcast skipped: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Fast 20s heartbeat-staleness detector so if Colab GPU disconnects silently mid-render,
+     * all open Motion Studio & Google Flow chat timers automatically switch to CPU Mode ETA!
+     */
+    @Scheduled(fixedDelay = 20_000L, initialDelay = 25_000L)
+    public void monitorRuntimeTransitions() {
+        try {
+            StudioSettings s = settingsRepository.findById(StudioSettings.SINGLETON_ID).orElse(null);
+            if (s != null) {
+                broadcastRuntimeIfChanged(s, false);
+            }
+        } catch (Exception ignored) {
+            // non-fatal
+        }
     }
 
     /**
@@ -427,6 +561,7 @@ public class CloudGpuService {
             s.setCloudGpuLastActionMsg(truncate(reason + " • " + providerMsg, 250));
             s.setUpdatedAt(now);
             settingsRepository.save(s);
+            broadcastRuntimeIfChanged(s, true);
             log.info("[cloud-gpu] ON ({}) -> {}", s.getCloudGpuProvider(), providerMsg);
             return buildStatusPayload(s, false);
         } catch (ResponseStatusException rse) {
@@ -468,6 +603,7 @@ public class CloudGpuService {
             s.setCloudGpuLastActionMsg(truncate(reason + " • " + providerMsg, 250));
             s.setUpdatedAt(now);
             settingsRepository.save(s);
+            broadcastRuntimeIfChanged(s, true);
             log.info("[cloud-gpu] OFF ({}) -> {}", s.getCloudGpuProvider(), providerMsg);
             return buildStatusPayload(s, false);
         } catch (ResponseStatusException rse) {
@@ -629,6 +765,7 @@ public class CloudGpuService {
 
         s.setUpdatedAt(now);
         settingsRepository.save(s);
+        broadcastRuntimeIfChanged(s, false);
 
         Instant pausedUntil = s.getCloudGpuAutoStopPausedUntil();
         boolean autoStopPaused = isAutoStopPausedNow(s, now);

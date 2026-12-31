@@ -1,5 +1,6 @@
 package com.socialstudio.server.api;
 
+import com.socialstudio.server.billing.CloudGpuService;
 import com.socialstudio.server.billing.CreditCheckoutService;
 import com.socialstudio.server.billing.CreditService;
 import com.socialstudio.server.billing.ElevenLabsConfigService;
@@ -127,6 +128,7 @@ public class ConversationController {
     private final ElevenLabsConfigService elevenLabsConfigService;
     private final FlowConfigService flowConfigService;
     private final VidiqConfigService vidiqConfigService;
+    private final CloudGpuService cloudGpuService;
 
     public ConversationController(
             UserConversationRepository conversationRepository,
@@ -141,7 +143,8 @@ public class ConversationController {
             CreditCheckoutService creditCheckoutService,
             ElevenLabsConfigService elevenLabsConfigService,
             FlowConfigService flowConfigService,
-            VidiqConfigService vidiqConfigService
+            VidiqConfigService vidiqConfigService,
+            CloudGpuService cloudGpuService
     ) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
@@ -156,11 +159,17 @@ public class ConversationController {
         this.elevenLabsConfigService = elevenLabsConfigService;
         this.flowConfigService = flowConfigService;
         this.vidiqConfigService = vidiqConfigService;
+        this.cloudGpuService = cloudGpuService;
     }
 
     @GetMapping("/connector/status")
     public ConnectorHubService.ConnectorStatusDto connectorStatus() {
         return connectorHubService.getStatus();
+    }
+
+    @GetMapping("/connector/render-runtime")
+    public Map<String, Object> renderRuntime() {
+        return cloudGpuService.getPublicRuntimeSnapshot();
     }
 
     public record ExecutionModeRequest(@NotBlank String executionMode) {}
