@@ -287,17 +287,50 @@ class ColabGpuQueueWorker:
 
     def _execute_studio_3d(self, job_work: Path, meta: dict[str, Any], log_file: Path) -> list[Path]:
         project_dir = job_work / "project"
-        engine_dir = Path("/content/studio-3d-engine")
-        if not engine_dir.exists():
+        engine_base = Path("/content/studio-3d-engine")
+        if not (engine_base / "cli.py").exists() and not (engine_base / "studio-3d-engine" / "cli.py").exists():
             candidates = [
+                self.bundles_dir / "studio_3d_engine.zip",
                 self.bundles_dir / "studio3d_cloud_bundle.zip",
                 Path("/content/drive/MyDrive/Studio3D/studio3d_cloud_bundle.zip"),
             ]
             bundle = next((c for c in candidates if c.exists()), None)
             if not bundle:
-                raise FileNotFoundError("studio3d_cloud_bundle.zip not found in Drive!")
+                raise FileNotFoundError(
+                    "studio_3d_engine.zip / studio3d_cloud_bundle.zip not found in StudioGPU_Queue/bundles/!"
+                )
+            engine_base.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(bundle, "r") as zf:
-                zf.extractall(engine_dir)
+                zf.extractall(engine_base)
+
+        engine_dir = (
+            engine_base
+            if (engine_base / "cli.py").exists()
+            else (engine_base / "studio-3d-engine" if (engine_base / "studio-3d-engine" / "cli.py").exists() else engine_base)
+        )
+        if not (engine_dir / "cli.py").exists():
+            raise FileNotFoundError(f"cli.py not found under extracted {engine_base}")
+
+        # Persistent fast SSD cache across all Colab jobs (HDRIs, LUTs, 1K PBRs, mint_catalog.json, .blend prefabs)
+        cache_dir = Path("/content/studio3d_cache")
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_marker = cache_dir / ".core_unpacked_v9"
+        if not cache_marker.exists():
+            cache_zip = self.bundles_dir / "studio3d_cache_core.zip"
+            if cache_zip.exists():
+                with zipfile.ZipFile(cache_zip, "r") as zf:
+                    zf.extractall(cache_dir)
+                cache_marker.write_text(utc_now_iso(), encoding="utf-8")
+            elif (engine_dir / "_cache").exists():
+                # Seed fast cache from bundle's _cache (e.g. mint_catalog.json + hdris)
+                for item in (engine_dir / "_cache").iterdir():
+                    dst = cache_dir / item.name
+                    if not dst.exists():
+                        if item.is_dir():
+                            shutil.copytree(item, dst, dirs_exist_ok=True)
+                        else:
+                            shutil.copy2(item, dst)
+                cache_marker.write_text(utc_now_iso(), encoding="utf-8")
 
         mode = str(meta.get("mode") or "qa").lower()
         bp_rel = str(meta.get("blueprintPath") or "blueprint.json")
@@ -309,6 +342,7 @@ class ColabGpuQueueWorker:
             bp_path = found[0]
             project_dir = bp_path.parent
 
+        # Ensure Blender 4.5.10 Linux binary is installed on fast /content SSD (and cache tar.xz in Drive once!)
         blender_bin = str(meta.get("blenderBin") or "/content/blender-4.5.10-linux-x64/blender")
         if not Path(blender_bin).exists():
             cached_tar = self.bundles_dir / "blender-4.5.10-linux-x64.tar.xz"
@@ -316,7 +350,7 @@ class ColabGpuQueueWorker:
                 [
                     "bash",
                     "-c",
-                    "apt-get -qq update && apt-get -qq install -y libegl1 libgl1 libxrender1 libxi6 libxkbcommon0 libsm6 fontconfig",
+                    "apt-get -qq update && apt-get -qq install -y libegl1 libgl1 libxrender1 libxi6 libxkbcommon0 libsm6 fontconfig fonts-dejavu-core",
                 ],
                 cwd=job_work,
                 log_file=log_file,
@@ -328,24 +362,81 @@ class ColabGpuQueueWorker:
                     [
                         "bash",
                         "-c",
-                        "wget -qO /tmp/blender.tar.xz https://download.blender.org/release/Blender4.5/blender-4.5.10-linux-x64.tar.xz && tar -xf /tmp/blender.tar.xz -C /content && rm -f /tmp/blender.tar.xz",
+                        "wget -qO /tmp/blender.tar.xz https://download.blender.org/release/Blender4.5/blender-4.5.10-linux-x64.tar.xz && tar -xf /tmp/blender.tar.xz -C /content",
                     ],
                     cwd=job_work,
                     log_file=log_file,
                 )
+                try:
+                    if Path("/tmp/blender.tar.xz").exists():
+                        shutil.copy2("/tmp/blender.tar.xz", str(cached_tar))
+                except Exception:
+                    pass
+                Path("/tmp/blender.tar.xz").unlink(missing_ok=True)
+
+        # Auto-select optimal Turbo engine & parallel GPU workers for detected Colab GPU (T4 15GB vs L4 24GB / A100)
+        gpu = detect_gpu_info()
+        vram_mb = int(gpu.get("vramTotalMb") or 0)
+        gpu_name = str(gpu.get("gpuName") or "").upper()
+        req_engine = str(meta.get("renderEngine") or "AUTO").strip().upper()
+        if req_engine in ("", "AUTO"):
+            if vram_mb >= 20000 or "L4" in gpu_name or "A100" in gpu_name or "4090" in gpu_name:
+                render_engine = "L4_TURBO"
+                default_workers = 3
+                default_samples = 14
+            else:
+                render_engine = "T4_TURBO"
+                default_workers = 2
+                default_samples = 10
+        else:
+            render_engine = req_engine
+            default_workers = 3 if vram_mb >= 20000 else 2
+            default_samples = 14 if render_engine == "L4_TURBO" else 10
+
+        workers = max(1, min(4, int(meta.get("workers") or default_workers)))
+        samples = max(6, min(64, int(meta.get("samples") or default_samples)))
+
+        studio3d_env = {
+            "STUDIO3D_ENGINE_ROOT": str(engine_dir),
+            "STUDIO3D_CACHE_DIR": str(cache_dir),
+            "STUDIO3D_PROJECT_ROOT": str(project_dir),
+            "STUDIO3D_BLENDER_BIN": blender_bin,
+            "STUDIO3D_RENDER_ENGINE": render_engine,
+            "STUDIO3D_STATIC_OCEAN": "1" if render_engine in ("T4_TURBO", "L4_TURBO") else "0",
+            "PYTHONPATH": str(engine_dir),
+        }
+        print(
+            f"[colab-gpu] STUDIO_3D turbo config: gpu={gpu.get('gpuName')} ({vram_mb}MB) "
+            f"| engine={render_engine} | workers={workers} | samples={samples} | mode={mode}",
+            flush=True,
+        )
+
+        # Stage 1: Ensure PBR textures, 2K Sky HDRIs & 6 Filmic LUTs (instant once cached!)
+        self._run_cmd([sys.executable, str(engine_dir / "cli.py"), "prep-cache"], cwd=engine_dir, log_file=log_file, env=studio3d_env)
+        # Stage 2: Pre-download any topic CC0 .glb models + ESRI/SRTM 3D GIS tiles referenced by this blueprint
+        self._run_cmd(
+            [sys.executable, str(engine_dir / "cli.py"), "prep-assets", "--blueprint", str(bp_path)],
+            cwd=engine_dir,
+            log_file=log_file,
+            env=studio3d_env,
+        )
+
+        # Stage 3: Execute fast QA or full render+grade+composite on Colab GPU!
         cmd = [
             sys.executable,
             str(engine_dir / "cli.py"),
             mode,
             "--blueprint",
             str(bp_path),
-            "--blender",
-            blender_bin,
+            "--workers",
+            str(workers),
+            "--samples",
+            str(samples),
         ]
         if meta.get("extraArgs"):
             cmd.extend(str(a) for a in meta["extraArgs"])
 
-        self._run_cmd(cmd, cwd=engine_dir, log_file=log_file)
+        self._run_cmd(cmd, cwd=engine_dir, log_file=log_file, env=studio3d_env)
 
         outputs: list[Path] = []
         for pattern in ("final/*.mp4", "output/*.mp4", "qa/*.jpg", "qa/*.png"):

@@ -127,6 +127,9 @@ def submit_job(
     user: str = "studio",
     blueprint_path: str = "",
     mode: str = "qa",
+    render_engine: str = "AUTO",
+    workers: int = 0,
+    samples: int = 0,
     composition_id: str = "MainVideo",
     input_props: dict[str, Any] | None = None,
     crf: int = 19,
@@ -162,6 +165,9 @@ def submit_job(
         "user": user,
         "blueprintPath": blueprint_path,
         "mode": mode,
+        "renderEngine": render_engine,
+        "workers": workers,
+        "samples": samples,
         "compositionId": composition_id,
         "crf": crf,
         "outputFile": output_file,
@@ -204,9 +210,10 @@ def submit_job(
         if done_flag.exists() and res_file.exists():
             res = json.loads(res_file.read_text(encoding="utf-8"))
             copied: list[str] = []
-            dest_final = project_dir / "final"
+            is_motion_dir = "motion_studio" in str(project_dir).replace("\\", "/").lower()
+            dest_mp4_dir = project_dir / ("output" if is_motion_dir else "final")
             dest_qa = project_dir / "qa"
-            dest_final.mkdir(parents=True, exist_ok=True)
+            dest_mp4_dir.mkdir(parents=True, exist_ok=True)
             dest_qa.mkdir(parents=True, exist_ok=True)
             for name in res.get("outputs", []):
                 src = out_dir / name
@@ -216,7 +223,7 @@ def submit_job(
                     out_target_path.parent.mkdir(parents=True, exist_ok=True)
                     target = out_target_path
                 else:
-                    target = (dest_qa if name.lower().endswith((".jpg", ".png")) else dest_final) / name
+                    target = (dest_qa if name.lower().endswith((".jpg", ".png")) else dest_mp4_dir) / name
                 shutil.copy2(src, target)
                 copied.append(str(target))
             return {
@@ -256,6 +263,9 @@ def main() -> int:
     p_sub.add_argument("--project", required=True, help="Project or bundle folder path")
     p_sub.add_argument("--blueprint", default="", help="Relative blueprint path inside project")
     p_sub.add_argument("--mode", default="qa", help="For STUDIO_3D: qa | render")
+    p_sub.add_argument("--render-engine", default="AUTO", help="For STUDIO_3D: AUTO | T4_TURBO | L4_TURBO | CYCLES_GPU")
+    p_sub.add_argument("--workers", type=int, default=0, help="For STUDIO_3D: parallel GPU workers (0 = auto 2 on T4 / 3 on L4)")
+    p_sub.add_argument("--samples", type=int, default=0, help="For STUDIO_3D: Cycles samples (0 = auto 10 on T4 / 14 on L4)")
     p_sub.add_argument("--composition-id", default="MainVideo", help="For REMOTION_RENDER")
     p_sub.add_argument("--props-file", default="", help="JSON file of inputProps for REMOTION_RENDER")
     p_sub.add_argument("--crf", type=int, default=19)
@@ -288,6 +298,9 @@ def main() -> int:
             user=args.user,
             blueprint_path=args.blueprint,
             mode=args.mode,
+            render_engine=args.render_engine,
+            workers=args.workers,
+            samples=args.samples,
             composition_id=args.composition_id,
             input_props=props_obj,
             crf=args.crf,

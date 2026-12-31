@@ -5,6 +5,8 @@ description: Logic-Lab style 100% deterministic Procedural 3D Explainer Engine (
 
 # Procedural 3D Explainer Engine (Logic-Lab Grade)
 
+> **Companion Skill (Blender Cinema Photorealism V7)**: When rendering with Blender (`studio-3d-engine`), ALSO load and apply `.agents/skills/blender-cinema-photorealism/SKILL.md` (real CC0/CC-BY `.glb`/`.gltf` locomotives/coaches/boats/vehicles, Cycles OptiX GPU ray-traced water, C++ Tessendorf FFT `OCEAN` modifier, 2K OpenGL Normal Maps, vivid sunlit azure skies, and Dream-Loop 1:1 visual target diffing).
+
 Use this skill whenever building high-retention 3D geographic, engineering, train/route, infrastructure, science, or documentary explainer videos (9:16 Shorts or 16:9 Long Videos) inside Social Studio (`social-studio-worker`) where **zero glitch, razor-sharp text, real terrain geography, and real-time data HUDs** matter.
 
 ---
@@ -64,7 +66,10 @@ When building broadcast-grade 100% Pure-3D explainers (`9:16` Shorts or `16:9` L
 - **Flyweight Prefab Repository (`studio3d/assets/prefab_cache.py`)**: Pre-built `.blend` prefabs loaded in `0.2s` (decimated Poly Haven trees, 15-frond feathered coconut palms, posed MPFB2 Indian humans — Chaiwala, Loco Pilot, Assistant Loco Pilot).
 - **Reusable 3D Builders (`studio3d/assets/rail_builders.py`, `environment_builders.py`)**: Hero Chamfered WAP-7 `30512` locomotive, LHB coaches, full 3D WAP-7 Cab interior + master controller console, 3-aspect Indian Railways color-light signal gantry, ballast/OHE tracks, Taj Mahal, Jhansi Fort, steel truss bridges, stone viaducts, Fresnel Gerstner oceans/rivers, and ESRI+SRTM 3D India relief map.
 - **Open/Closed Scene Plugins (`studio3d/scenes/registry.py`, `*_scenes.py`)**: Auto-discovered `@SceneRegistry.register("scene_type")` plugins (`himsagar_scenes.py`, `loco_pilot_scenes.py`, etc.) — add any new topic without editing core engine code!
-- **Crystal-Clear Atmosphere & 3D LUTs (`studio3d/lighting/atmosphere.py`, `studio3d/grading/color_grader.py`)**: 6 atmosphere strategies (far-horizon Mist `start=85..110m`, tight true-emitter `FOG_GLOW` Bloom, fixed hemisphere `Generated.Z` `0.50..0.80` sunset sky with ZERO zenith seam) + 6 crystal-clear `33×33×33` `.cube` 3D LUTs (`cinema_v3_*.cube`) with black-pin S-curve, vibrance, and `unsharp=5:5:0.68`.
+- **Naturalistic Photographic HDRI Atmosphere & Soft Filmic Grading (`studio3d/lighting/atmosphere.py`, `studio3d/grading/color_grader.py`)**:
+  - Auto-fetch & cache real 2K Poly Haven CC0 photographic cloud `.hdr` skies during `prep-cache` (`kloofendal_48d_partly_cloudy_puresky_2k.hdr` daylight, `industrial_sunset_02_puresky_2k.hdr` / `kloppenheim_06_puresky_2k.hdr` golden cloud sunrise/sunset, `evening_road_01_puresky_2k.hdr` rose-mauve dusk, `qwantani_moon_noon_puresky_2k.hdr` silver-cloud moonlit night) — NEVER fall back to neon-orange synthetic `ColorRamp` skies!
+  - Use **Blender `AgX` Base Contrast** (`Look = "None"`) + **Soft Aerial Perspective Mist** (`mist_start=25..42m`, `mist_depth=160..220m`, `mist_strength=0.36..0.50` tinted to pastel horizon champagne/rose/slate) so distant mountains, piers, and palms recede physically like Logic Lab.
+  - Keep `.cube` LUTs strictly **subtle filmic split-tones** (`s_curve <= 0.08`, soft shadow lift `0.018`, `vibrance <= 0.08`, pastel highlight rolloff — ZERO crushed blacks, ZERO neon Fanta-orange saturation!).
 - **Camera Director (`studio3d/camera/director.py`)**: Cubic S-curve/orbital keyframes (`ease_in_out_cubic`, `ease_out_cubic`, `orbit_point`, `ArcLengthSpline`), auto-focus Bokeh DOF, hardware Motion Blur, handheld micro-breathing, and per-frame 3D→2D screen-pin projection.
 - **Pro Spring-Physics Broadcast HUD (`studio3d/hud/compositor.py`)**: 6-core `multiprocessing.Pool` pluggable HUD profiles (`himsagar`, `loco_pilot_telemetry`, `editorial_3d`) supporting overshoot/settle title slams, 2× supersampled anti-aliased gauges, staggered charts, live braking curves, signal aspect meters, unmodified official channel logos, and optional kinetic pop subtitles.
 
@@ -76,11 +81,35 @@ When building broadcast-grade 100% Pure-3D explainers (`9:16` Shorts or `16:9` L
    - Stage 3B (WSL2 Docker GPU 0): Parallel 3D LUT grading (`grade-all`) staged via `/tmp`
    - Stage 4 (WSL2 Docker 6-core CPU + GPU 0): Pro Spring HUD composite piped to `h264_nvenc` via `/tmp` + `shutil.copyfile()` back to `/workspace` (avoids 9P mount `Input/output error`!)
 2. **NVIDIA Driver 581.x + Blender 4.5 Rules:** Always run `mf.sanitize_scene()` (strips `NORMAL_MAP`/`BUMP`/`DISPLACEMENT`, sets `AO samples=2`, `use_raytracing=False`, `MAKESKIN` on MPFB2).
-3. **Standard CLI Commands (Windows Host):**
+3. **Standard CLI Commands (Windows Host — Auto-Self-Healing With or Without Docker Worker!):**
    ```powershell
-   $Py = "C:\Program Files\Blender Foundation\Blender 4.5\4.5\python\bin\python.exe"
+   $Py = "py"
    & $Py "D:\Social Studio\studio-3d-engine\cli.py" prep-cache
    & $Py "D:\Social Studio\studio-3d-engine\cli.py" qa --blueprint "<path_to_blueprint.json>" --workers 2
    & $Py "D:\Social Studio\studio-3d-engine\cli.py" render --blueprint "<path_to_blueprint.json>" --workers 2
    ```
+
+---
+
+## 6. V4 Logic-Lab Ultra Upgrades (22-Coach Curved Corridors, Masked GIS Borders & Uniscribe Indic Boards)
+Whenever matching or surpassing top documentary 3D channels (such as Logic Lab's *Vivek Express* / *Himsagar Express* Shorts), ALWAYS use the V4 Ultra upgrades in `studio-3d-engine`:
+1. **20+ Coach Articulated Curved S-Track Corridors (`rail_builders.py` + `vivek_builders.py`)**:
+   - Never use short straight 5-coach rakes when illustrating train scale (*"20+ dibbe — ek photo mein na aaye!"*)!
+   - Use `build_curved_rail_corridor(mf, spline, double_track=True)` (twist-free horizontal `bmesh` ballast & steel rail extrusion + shared-mesh sleepers) + `build_articulated_train_consist(mf, plate, coach_count=22)` (Flyweight Collection Instancing spawns 22 museum-grade LHB coaches in `0.02s` at 1/20th VRAM) animated via `animate_articulated_train()`.
+2. **Masked & Luminous-Border Official Survey-of-India 3D GIS Relief Maps (`build_india_logiclab_gis_map`)**:
+   - Never render unmasked raw satellite tiles where neighboring countries blend into India!
+   - Bake `india_logiclab_sat.jpg` using official Survey-of-India full composite borders (complete J&K, Ladakh, Siliguri Chicken's Neck, Arunachal, islands) — darken & cool-desaturate neighbor land to ~36%, boost Sentinel-emerald contrast inside India, render a 2x-supersampled luminous golden border halo, and draw subtle neighbor borders (`Nepal`, `Bangladesh`) for regional corridor zooms (*Siliguri Chicken's Neck 20–22 km*).
+3. **Windows DirectWrite / Uniscribe Shaped Trilingual Indic Boards (Zero Broken `ि` Matras!)**:
+   - Never render Devanagari (`विवेक`, `डिब्रूगढ़`) or Tamil/Assamese/Odia/Telugu/Malayalam via raw FreeType without HarfBuzz shaping!
+   - Always pre-bake `coach_plate_*.png`, trilingual yellow station boards (`board_*.png`), and regional script overlays (`chai_*.png`) using native Windows WPF `System.Windows.Media.FormattedText` (`Nirmala UI Bold`, UTF-8 BOM `.ps1` script) for 100% authentic Indic conjunct & vowel-matra shaping.
+4. **Regional Hero Engineering & Cultural Set-Pieces (`studio3d/assets/vivek_builders.py`)**:
+   - Reusable builders for **Double-Decker Rail-cum-Road Steel Truss Bridges** (*Naranarayan Setu*: trucks/buses on upper highway deck, train inside lower truss!), **Parabolic Bowstring Tied-Arch Bridges** (*Godavari Sunset*), **Multi-Pier Illuminated Night Barrages** (*Farakka Ganga*), **Assam Terraced Tea Estates**, **Chilika Lagoon Fishing Boats**, **Multi-Canopy Blue-Roofed Daytime Junctions**, **Interior Train Window Chai Kettle & Kulhad Vignettes** with scrolling exterior countryside, and **Kerala Kettuvallam Thatched Houseboats**.
+
+---
+
+## 7. Authentic RDSO Indian Railways WAP-7 (`20.56m`) 3D CAD Modeling Contract
+Never use flat 2D livery sticker planes (`WAPFrontFace`) or stumpy `12m` boxes! Every procedural or `.glb` WAP-7 must include:
+1. **True `20.2m × 3.12m × 4.15m` (`6.5:1`) Shell**: Rounded grey roof shoulders, weathered off-white steel body with subtle vertical panel/grime streaks, **straight continuous crimson-red wraparound waist band** (no fake V-chevron), and dark charcoal skirt.
+2. **26° Raked Twin Windshields + 3D Black Iron Stone-Guard Cages**: Recessed trapezoidal dark glass panes, central white pillar, dual pantograph wipers, and 3D horizontal/vertical black steel protective mesh cages over both windshields.
+3. **Authentic Nose & Roof Hardware**: Top-center roof projector headlight box + twin black air-horns; lower recessed twin auxiliary headlights; vertical black-bezel dual cheek marker lamps; crisp `WAP-7` & `30512` stencils; wire-mesh cattle guard + round crash buffers + red/grey CBC coupler; **yellow single-arm Stone India AM-92 Z-pantograph** + **7 ribbed brown-red porcelain HV roof insulators**; recessed barred engine-room windows & recessed cab doors with full-height stainless handrails.
 

@@ -25,7 +25,7 @@ import java.util.Optional;
 public class TemplateSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(TemplateSeeder.class);
-    private static final int CURRENT_BUILT_IN_VERSION = 3;
+    private static final int CURRENT_BUILT_IN_VERSION = 4;
 
     private final ProductionTemplateRepository repository;
 
@@ -168,39 +168,40 @@ public class TemplateSeeder implements ApplicationRunner {
 
         list.add(tpl(
                 "motion-pure-3d-explainer", "MOTION", "CREATE", "Create",
-                "Pure-3D Explainer (Zero Veo Credits)",
-                "Deterministic Blender 4.5 / Three.js 3D cutaway, satellite relief map & persistent journey HUD — zero AI morphing.",
-                "Layers", "9:16 / 16:9", "ANALYZE", "FREE_0_CR", "0 Veo cr • Pure 3D", "Zero Veo spend • L4 OptiX ready", 30,
-                "[\"Pure 3D Engine\",\"0 Veo Credits\",\"Zero AI Morph\",\"Satellite/CAD\"]",
+                "Pure-3D Cinema Explainer (Any Topic • Colab GPU)",
+                "V9 Logic-Lab AAA Blender 4.5 Cycles 3D + 8,529 CC0 .glb models (planes, airports, trains, ships, rockets, GIS maps) + Colab T4/L4 GPU Turbo (0 Veo cr).",
+                "Layers", "9:16 / 16:9", "ANALYZE", "FREE_0_CR", "0 Veo cr • V9 3D", "3–6m on Colab T4/L4 GPU", 30,
+                "[\"V9 Any-Topic 3D\",\"8,529 CC0 .glb\",\"Colab T4/L4 Turbo\",\"0 Veo Credits\"]",
                 """
                 {
-                  "Engine": "Use centralized studio-3d-engine / Three.js + real ESRI Satellite & NASA SRTM 3D relief + PBR textures + persistent HUD",
-                  "PhotorealismLock": "Naturalistic AgX / HDRI sunlit lookdev, real-world meter scale, zero primitive boxy geometry, zero heavy black-crushing LUTs",
-                  "QAFirst": "Always render & visually inspect fast QA grid frames BEFORE full animation render"
+                  "EngineV9": "Centralized studio-3d-engine V9 (/workspace/studio-3d-engine/cli.py): search 8,529 offline CC0 19k-tri PBR .glb models (`cli.py search-assets` + `prep-assets`) and compose 6 universal cinema scenes (`universal_airport_runway`, `universal_aerial_flight`, `universal_water_crossing`, `universal_hero_showcase`, `universal_world_gis_map`, `universal_studio_outro`) + `hudProfile: universal_doc`",
+                  "PhotorealismLock": "Read blender-cinema-photorealism/SKILL.md + procedural-3d-explainer/SKILL.md: NEVER box-model vehicles/planes/ships/trains; use real CC0 .glb meshes normalized to real-world meters, V8.1 dual-crossing wavelet water + contact wake foam, vivid AgX sunlit sky HDRIs (zero grey smog), and 2K OpenGL normal maps",
+                  "ColabTurboOffload": "ALWAYS offload heavy 3D QA & full renders to Google Colab Ultra GPU via `studio-gpu submit --type STUDIO_3D --project <dir> --blueprint blueprint.json --mode qa` (visual QA first!) then `--mode render --render-engine AUTO` (auto-runs T4_TURBO 2-worker or L4_TURBO 3-worker + STATIC_OCEAN=1 = 4x-6x faster than local!)",
+                  "AudioAndOutput": "1.0x ElevenLabs Pure Devanagari Hindi VO + studio-pause-cut + SFX_FOLEY_V2 + save final MP4 cleanly inside ./motion_studio/<slug>/output/ for instant Google Drive upload"
                 }
                 """,
                 """
                 [
-                  {"key":"topic","label":"3D Explainer Subject","type":"textarea","placeholder":"e.g. How Howrah Bridge stands without a single pillar in the river","required":true,"defaultValue":""},
+                  {"key":"topic","label":"3D Explainer Topic (Any Subject)","type":"textarea","placeholder":"e.g. How an Airbus A380 takes off at Delhi IGI Airport, Vivek Express 4,200km route, Howrah Bridge, Starship Rocket...","required":true,"defaultValue":""},
                   {"key":"aspectRatio","label":"Format","type":"select","options":["9:16 Vertical Short","16:9 Widescreen Long Video"],"required":false,"defaultValue":"9:16 Vertical Short"},
-                  {"key":"sceneType","label":"3D Scene Focus","type":"select","options":["Engineering Cutaway & Physics","Real 3D Map & Terrain Relief","Vehicle / Machine Scale Breakdown"],"required":false,"defaultValue":"Engineering Cutaway & Physics"},
-                  {"key":"stageMode","label":"Start Mode","type":"select","options":["Script & 3D Shot Plan First (0 Credits)","Build 3D QA Preview Frames Now"],"required":false,"defaultValue":"Script & 3D Shot Plan First (0 Credits)"}
+                  {"key":"sceneType","label":"Primary 3D World / Domain","type":"select","options":["Airplanes & International Airports","Railways, Bridges & Trains","World GIS Satellite 3D Route Map","Ships, Ports & Ocean Crossings","Space Rockets & Megastructures","Engineering Cutaway & Physics"],"required":false,"defaultValue":"Airplanes & International Airports"},
+                  {"key":"stageMode","label":"Start Mode","type":"select","options":["Script & 3D Blueprint First (0 Credits)","Build Blueprint & Run Fast Colab GPU QA Grid Now"],"required":false,"defaultValue":"Script & 3D Blueprint First (0 Credits)"}
                 ]
                 """,
                 """
                 [
-                  "100% deterministic 3D geometry & camera splines (ZERO Veo credits, ZERO AI morphing)",
-                  "Readable mobile HUD labels (>= 28px) + smooth motion curves (no static sliding)",
-                  "Fast QA contact sheet inspected before committing to full render"
+                  "100% real CC0 .glb 3D meshes from 8,529-model catalog (ZERO primitive box vehicles, ZERO Veo credits, ZERO AI morphing)",
+                  "V8.1 dual-crossing wavelet water + AgX sunlit lookdev + readable >= 28px universal_doc HUD",
+                  "Fast Colab T4_TURBO / L4_TURBO GPU QA contact sheet inspected BEFORE full render"
                 ]
                 """,
                 """
-                Design a **100% Deterministic Pure-3D Explainer Video** using our studio 3D pipeline (ZERO Veo credits, ZERO AI morphing).
+                Design a **V9 Universal AAA Pure-3D Cinema Photorealism Video** using `/workspace/studio-3d-engine` + Google Colab Ultra GPU Turbo (`T4_TURBO`/`L4_TURBO` — ZERO Veo credits, ZERO AI morphing, 4x–6x faster than local!).
                 - Topic: {{topic}}
                 - Format: {{aspectRatio}}
-                - 3D Scene Focus: {{sceneType}}
+                - 3D Domain: {{sceneType}}
                 - Start Mode: {{stageMode}}
-                - Follow procedural-3d-explainer / blender-cinema-photorealism rules with real-world proportions, persistent HUD, and clean studio-edit V6 mastering.
+                - Workflow: Read `/workspace/_shared_skills/blender-cinema-photorealism/SKILL.md` and `procedural-3d-explainer/SKILL.md`. Search matching real CC0 `.glb` models via `python3 /workspace/studio-3d-engine/cli.py search-assets --query "..."` (or `--presets`), design `blueprint.json` using V9 universal scenes (`universal_airport_runway`, `universal_aerial_flight`, `universal_water_crossing`, `universal_hero_showcase`, `universal_world_gis_map`, `universal_studio_outro`) + `hudProfile: "universal_doc"`, check `studio-gpu status` and submit `--mode qa` first (`studio-gpu submit --type STUDIO_3D --project <dir> --blueprint blueprint.json --mode qa --render-engine AUTO`), inspect the cinema QA grid via `read_file`, then render final MP4 via `--mode render` into `./motion_studio/<slug>/output/`.
                 """
         ));
 
