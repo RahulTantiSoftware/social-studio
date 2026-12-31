@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   adminUsersApi,
   API_BASE,
@@ -1259,6 +1259,9 @@ export function ChatsPanel({
   }, [selected?.id, selected?.chatType, onStudioScopeChange]);
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
+  const [hasMoreOlder, setHasMoreOlder] = useState(false);
+  const [loadingOlderMsgs, setLoadingOlderMsgs] = useState(false);
+  const [totalMsgCount, setTotalMsgCount] = useState(0);
   const [promptEngMessages, setPromptEngMessages] = useState<ChatMessageDto[]>([]);
   const [analyzeTraceMessages, setAnalyzeTraceMessages] = useState<ChatMessageDto[]>([]);
   const [videoTraceMessages, setVideoTraceMessages] = useState<ChatMessageDto[]>([]);
@@ -1332,13 +1335,23 @@ export function ChatsPanel({
       .catch(() => {});
   }, [user?.id, voiceTargetUserId]);
 
+  const INITIAL_CHAT_PAGE_SIZE = 16;
+  const OLDER_CHAT_PAGE_SIZE = 20;
+  const TRACE_CHAT_LIMIT = 30;
+
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeConvIdRef = useRef<string | null>(null);
   const viewingUserIdRef = useRef<string>(initialUid);
   const selectedProjectScopeRef = useRef<string>("");
   const selectedProjectRelDirRef = useRef<string | null>(null);
+  const olderCursorRef = useRef<{ beforeCreatedAt: string; beforeId: string } | null>(null);
+  const loadingOlderRef = useRef<boolean>(false);
+  const pendingScrollRestoreRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
+  const lastBottomMsgIdRef = useRef<string | null>(null);
+  const forceInstantBottomRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!isAdmin || !controlledViewingUserId) return;
@@ -1419,6 +1432,9 @@ export function ChatsPanel({
         activeConvIdRef.current = null;
         setSelected(null);
         setMessages([]);
+        setHasMoreOlder(false);
+        setTotalMsgCount(0);
+        olderCursorRef.current = null;
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load chat");
@@ -1492,6 +1508,14 @@ export function ChatsPanel({
       setWaitStartedAt(null);
     }
     setLoadingMsgs(true);
+    setHasMoreOlder(false);
+    setLoadingOlderMsgs(false);
+    setTotalMsgCount(0);
+    olderCursorRef.current = null;
+    loadingOlderRef.current = false;
+    pendingScrollRestoreRef.current = null;
+    lastBottomMsgIdRef.current = null;
+    forceInstantBottomRef.current = true;
     try {
       const listPromise = skipListRefresh
         ? Promise.resolve(null)
@@ -1535,27 +1559,27 @@ export function ChatsPanel({
           : null;
 
       const pePromise = knownPeConv
-        ? conversationsApi.messages(knownPeConv.id).catch(() => null)
+        ? conversationsApi.messages(knownPeConv.id, TRACE_CHAT_LIMIT).catch(() => null)
         : Promise.resolve(null);
       const analyzeTracePromise = knownAnalyzeConv
-        ? conversationsApi.messages(knownAnalyzeConv.id).catch(() => null)
+        ? conversationsApi.messages(knownAnalyzeConv.id, TRACE_CHAT_LIMIT).catch(() => null)
         : Promise.resolve(null);
       const videoTracePromise = knownVideoConv
-        ? conversationsApi.messages(knownVideoConv.id).catch(() => null)
+        ? conversationsApi.messages(knownVideoConv.id, TRACE_CHAT_LIMIT).catch(() => null)
         : Promise.resolve(null);
       const flowProgressPromise = conversationsApi
         .flowProgress(conv.id, activeRelToFetch)
         .catch(() => null);
 
       const [
-        fetched,
+        fetchedPage,
         freshList,
         peFetched,
         analyzeTraceFetched,
         videoTraceFetched,
         flowProgressRes,
       ] = await Promise.all([
-        conversationsApi.messages(conv.id),
+        conversationsApi.messagesPage(conv.id, { limit: INITIAL_CHAT_PAGE_SIZE }),
         listPromise.catch(() => null),
         pePromise,
         analyzeTracePromise,
@@ -1566,7 +1590,18 @@ export function ChatsPanel({
       const sameChannel =
         !viewingUserIdRef.current || !ownerUid || viewingUserIdRef.current === ownerUid;
       if (activeConvIdRef.current === conv.id && sameChannel) {
-        setMessages(fetched);
+        const initialMsgs = Array.isArray(fetchedPage?.messages) ? fetchedPage.messages : [];
+        setMessages(initialMsgs);
+        const more = Boolean(fetchedPage?.hasMore);
+        setHasMoreOlder(more);
+        setTotalMsgCount(Number(fetchedPage?.totalCount ?? initialMsgs.length));
+        olderCursorRef.current =
+          more && fetchedPage?.nextBeforeCreatedAt && fetchedPage?.nextBeforeId
+            ? {
+                beforeCreatedAt: fetchedPage.nextBeforeCreatedAt,
+                beforeId: fetchedPage.nextBeforeId,
+              }
+            : null;
         if (selectedProjectRelDirRef.current === activeRelToFetch) {
           setFetchedFlowProgress(
             flowProgressRes?.available ? flowProgressRes.progress : null
@@ -1580,7 +1615,7 @@ export function ChatsPanel({
           );
           if (freshPe) {
             conversationsApi
-              .messages(freshPe.id)
+              .messages(freshPe.id, TRACE_CHAT_LIMIT)
               .then((msgs) => {
                 if (activeConvIdRef.current === conv.id) setPromptEngMessages(msgs);
               })
@@ -1829,9 +1864,9 @@ export function ChatsPanel({
             ? conversationsApi.listForUserAdmin(ownerUid)
             : conversationsApi.list();
         const pinnedRelAtStart = selectedProjectRelDirRef.current;
-        const [list, latest, fpRes] = await Promise.all([
+        const [list, latestPage, fpRes] = await Promise.all([
           listPromise,
-          conversationsApi.messages(convId),
+          conversationsApi.messagesPage(convId, { limit: INITIAL_CHAT_PAGE_SIZE }),
           conversationsApi.flowProgress(convId, pinnedRelAtStart).catch(() => null),
         ]);
         if (activeConvIdRef.current !== convId) return;
@@ -1854,16 +1889,31 @@ export function ChatsPanel({
             setWaitStartedAt(null);
           }
         }
+        const latest = Array.isArray(latestPage?.messages) ? latestPage.messages : [];
+        if (typeof latestPage?.totalCount === "number") {
+          setTotalMsgCount(latestPage.totalCount);
+        }
         setMessages((prev) => {
-          if (latest.length > prev.length) {
-            const lastMsg = latest[latest.length - 1];
-            if (lastMsg?.role === "ASSISTANT") {
-              setAwaitingReply(false);
-              setWaitStartedAt(null);
+          if (latest.length === 0) return prev;
+          const byId = new Map(prev.map((m) => [m.id, m]));
+          let added = false;
+          for (const item of latest) {
+            if (!byId.has(item.id)) {
+              added = true;
             }
-            return latest;
+            byId.set(item.id, item);
           }
-          return prev;
+          if (!added) return prev;
+          const merged = Array.from(byId.values()).sort((a, b) => {
+            const cmp = String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
+            return cmp !== 0 ? cmp : String(a.id || "").localeCompare(String(b.id || ""));
+          });
+          const lastMsg = merged[merged.length - 1];
+          if (lastMsg?.role === "ASSISTANT") {
+            setAwaitingReply(false);
+            setWaitStartedAt(null);
+          }
+          return merged;
         });
       } catch {
         // ignore transient errors
@@ -1931,9 +1981,98 @@ export function ChatsPanel({
     el.style.height = `${Math.min(Math.max(el.scrollHeight, 56), 200)}px`;
   }, [promptInput]);
 
+  async function loadOlderMessages() {
+    const convId = activeConvIdRef.current;
+    const cursor = olderCursorRef.current;
+    if (!convId || !cursor || loadingOlderRef.current || !hasMoreOlder) return;
+    loadingOlderRef.current = true;
+    setLoadingOlderMsgs(true);
+    try {
+      const page = await conversationsApi.messagesPage(convId, {
+        limit: OLDER_CHAT_PAGE_SIZE,
+        beforeCreatedAt: cursor.beforeCreatedAt,
+        beforeId: cursor.beforeId,
+      });
+      if (activeConvIdRef.current !== convId) return;
+      const olderChunk = Array.isArray(page?.messages) ? page.messages : [];
+      const el = messagesContainerRef.current;
+      if (el && olderChunk.length > 0) {
+        pendingScrollRestoreRef.current = {
+          prevScrollHeight: el.scrollHeight,
+          prevScrollTop: el.scrollTop,
+        };
+      }
+      if (olderChunk.length > 0) {
+        setMessages((prev) => {
+          const existingIds = new Set(prev.map((m) => m.id));
+          const uniqueOlder = olderChunk.filter((m) => !existingIds.has(m.id));
+          if (uniqueOlder.length === 0) return prev;
+          return [...uniqueOlder, ...prev];
+        });
+      }
+      const more = Boolean(page?.hasMore) && olderChunk.length > 0;
+      setHasMoreOlder(more);
+      if (typeof page?.totalCount === "number") {
+        setTotalMsgCount(page.totalCount);
+      }
+      olderCursorRef.current =
+        more && page?.nextBeforeCreatedAt && page?.nextBeforeId
+          ? {
+              beforeCreatedAt: page.nextBeforeCreatedAt,
+              beforeId: page.nextBeforeId,
+            }
+          : null;
+    } catch {
+      // Non-fatal: user can scroll up or tap "Load older messages" again
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlderMsgs(false);
+    }
+  }
+
+  function handleMessagesScroll() {
+    const el = messagesContainerRef.current;
+    if (!el || loadingMsgs || loadingOlderRef.current || !hasMoreOlder) return;
+    if (el.scrollTop <= 140) {
+      loadOlderMessages();
+    }
+  }
+
+  // Strictly lock scroll position when older messages prepend at the top (zero jump!)
+  useLayoutEffect(() => {
+    const pending = pendingScrollRestoreRef.current;
+    const el = messagesContainerRef.current;
+    if (pending && el) {
+      const delta = el.scrollHeight - pending.prevScrollHeight;
+      el.scrollTop = pending.prevScrollTop + delta;
+      pendingScrollRestoreRef.current = null;
+    }
+  }, [messages]);
+
+  // Smart bottom scroll: instant on initial open, smooth on new bottom message or streaming near bottom,
+  // and NEVER fights the user when they scroll up to load older chunks!
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, selectedStream?.text, isStreamingHere]);
+    const newestId = messages.length > 0 ? messages[messages.length - 1].id : null;
+    if (forceInstantBottomRef.current && !loadingMsgs) {
+      forceInstantBottomRef.current = false;
+      lastBottomMsgIdRef.current = newestId;
+      bottomRef.current?.scrollIntoView({ behavior: "auto" });
+      return;
+    }
+    if (newestId && newestId !== lastBottomMsgIdRef.current) {
+      lastBottomMsgIdRef.current = newestId;
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    if (isStreamingHere || selectedStream?.text) {
+      const el = messagesContainerRef.current;
+      const nearBottom =
+        !el || el.scrollHeight - el.scrollTop - el.clientHeight < 260;
+      if (nearBottom) {
+        bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+      }
+    }
+  }, [messages, loadingMsgs, selectedStream?.text, isStreamingHere]);
 
   useEffect(() => {
     if (!topPopupOpen && !toolsSheetOpen) return;
@@ -3220,7 +3359,39 @@ export function ChatsPanel({
         )}
 
         {/* Independent Full-Width Full-Height Scrollable Messages Feed */}
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-2 pt-1">
+        <div
+          ref={messagesContainerRef}
+          onScroll={handleMessagesScroll}
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-2 pt-1"
+        >
+          {!loadingMsgs && visibleMessages.length > 0 && (
+            <div className="flex justify-center pb-0.5 pt-1">
+              {loadingOlderMsgs ? (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#111424]/90 px-3 py-1 text-[11px] font-medium text-zinc-300">
+                  <Loader2 className="h-3 w-3 animate-spin text-amber-300" />
+                  <span>Loading older messages...</span>
+                </div>
+              ) : hasMoreOlder ? (
+                <button
+                  type="button"
+                  onClick={() => loadOlderMessages()}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#111424]/90 px-3 py-1 text-[11px] font-semibold text-zinc-300 transition hover:border-amber-300/45 hover:bg-amber-400/10 hover:text-amber-100"
+                >
+                  <RefreshCw className="h-3 w-3 text-amber-300" />
+                  <span>
+                    Load older messages
+                    {totalMsgCount > messages.length
+                      ? ` (${Math.max(1, totalMsgCount - messages.length)} older)`
+                      : ""}
+                  </span>
+                </button>
+              ) : totalMsgCount > INITIAL_CHAT_PAGE_SIZE ? (
+                <span className="rounded-full border border-white/[0.06] bg-white/[0.02] px-2.5 py-0.5 text-[10px] text-zinc-500">
+                  Beginning of conversation
+                </span>
+              ) : null}
+            </div>
+          )}
           {loadingMsgs ? (
             <div className="studio-card rounded-2xl p-6 text-center text-xs text-zinc-400">
               Loading synced studio...

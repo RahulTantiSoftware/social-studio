@@ -758,6 +758,14 @@ export interface ChatMessageDto {
   createdAt: string;
 }
 
+export interface ChatMessagePageDto {
+  messages: ChatMessageDto[];
+  hasMore: boolean;
+  nextBeforeCreatedAt: string | null;
+  nextBeforeId: string | null;
+  totalCount: number;
+}
+
 export const adminUsersApi = {
   list: () => apiFetch<UserDto[]>("/api/admin/users"),
   create: (payload: {
@@ -1182,8 +1190,27 @@ export const conversationsApi = {
       method: "PATCH",
       body: JSON.stringify({ model }),
     }),
-  messages: (id: string) =>
-    apiFetch<ChatMessageDto[]>(`/api/conversations/${id}/messages`),
+  messages: (id: string, limit?: number) => {
+    const qs = limit && limit > 0 ? `?limit=${Math.floor(limit)}` : "";
+    return apiFetch<ChatMessageDto[]>(`/api/conversations/${id}/messages${qs}`);
+  },
+  messagesPage: (
+    id: string,
+    opts?: {
+      limit?: number;
+      beforeCreatedAt?: string | null;
+      beforeId?: string | null;
+    }
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.limit && opts.limit > 0) qs.set("limit", String(Math.floor(opts.limit)));
+    if (opts?.beforeCreatedAt) qs.set("beforeCreatedAt", opts.beforeCreatedAt);
+    if (opts?.beforeId) qs.set("beforeId", opts.beforeId);
+    const query = qs.toString();
+    return apiFetch<ChatMessagePageDto>(
+      `/api/conversations/${id}/messages/page${query ? `?${query}` : ""}`
+    );
+  },
   flowProgress: (id: string, projectRelDir?: string | null) => {
     const qs =
       projectRelDir && projectRelDir.trim()

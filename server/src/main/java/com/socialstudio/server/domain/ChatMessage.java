@@ -5,7 +5,12 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "chat_messages")
+@Table(
+        name = "chat_messages",
+        indexes = {
+                @Index(name = "idx_chat_msg_conv_created", columnList = "conversation_id, created_at, id")
+        }
+)
 public class ChatMessage {
 
     public enum Role {

@@ -18,6 +18,7 @@ import com.socialstudio.server.repository.UserRepository;
 import com.socialstudio.server.security.PromptSafetyService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -29,6 +30,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -627,13 +629,89 @@ public class ConversationController {
         conversationRepository.delete(conv);
     }
 
+    public record ChatMessagePageDto(
+            List<ChatMessageDto> messages,
+            boolean hasMore,
+            Instant nextBeforeCreatedAt,
+            String nextBeforeId,
+            long totalCount
+    ) {}
+
     @GetMapping("/conversations/{id}/messages")
-    public List<ChatMessageDto> getMessages(@AuthenticationPrincipal User currentUser, @PathVariable String id) {
+    public List<ChatMessageDto> getMessages(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id,
+            @RequestParam(value = "limit", required = false) Integer limit
+    ) {
         UserConversation conv = requireAccess(currentUser, id);
+        if (limit != null && limit > 0) {
+            int safeLimit = Math.min(limit, 200);
+            List<ChatMessage> desc = new ArrayList<>(
+                    chatMessageRepository.findLatestPage(conv.getId(), PageRequest.of(0, safeLimit))
+            );
+            Collections.reverse(desc);
+            return desc.stream().map(ChatMessageDto::from).toList();
+        }
         return chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(conv.getId())
                 .stream()
                 .map(ChatMessageDto::from)
                 .toList();
+    }
+
+    /**
+     * Cursor-paginated messages endpoint:
+     *  - Initial chat open (no cursor): loads ONLY the latest `limit` messages (default 16) in chronological ASC order.
+     *  - Scroll up (with `beforeCreatedAt` + `beforeId`): loads the previous chunk strictly older than the cursor.
+     */
+    @GetMapping("/conversations/{id}/messages/page")
+    public ChatMessagePageDto getMessagesPage(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable String id,
+            @RequestParam(value = "limit", required = false) Integer limit,
+            @RequestParam(value = "beforeCreatedAt", required = false) String beforeCreatedAtRaw,
+            @RequestParam(value = "beforeId", required = false) String beforeId
+    ) {
+        UserConversation conv = requireAccess(currentUser, id);
+        int safeLimit = (limit == null || limit <= 0) ? 16 : Math.min(limit, 100);
+        PageRequest pageReq = PageRequest.of(0, safeLimit + 1);
+
+        List<ChatMessage> fetchedDesc;
+        if (beforeCreatedAtRaw != null && !beforeCreatedAtRaw.isBlank()) {
+            Instant beforeTs;
+            try {
+                beforeTs = Instant.parse(beforeCreatedAtRaw.trim());
+            } catch (Exception e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid beforeCreatedAt timestamp");
+            }
+            if (beforeId != null && !beforeId.isBlank()) {
+                fetchedDesc = new ArrayList<>(
+                        chatMessageRepository.findOlderPage(conv.getId(), beforeTs, beforeId.trim(), pageReq)
+                );
+            } else {
+                fetchedDesc = new ArrayList<>(
+                        chatMessageRepository.findOlderBeforeTime(conv.getId(), beforeTs, pageReq)
+                );
+            }
+        } else {
+            fetchedDesc = new ArrayList<>(chatMessageRepository.findLatestPage(conv.getId(), pageReq));
+        }
+
+        boolean hasMore = fetchedDesc.size() > safeLimit;
+        if (hasMore) {
+            fetchedDesc = new ArrayList<>(fetchedDesc.subList(0, safeLimit));
+        }
+        Collections.reverse(fetchedDesc);
+
+        List<ChatMessageDto> dtos = fetchedDesc.stream().map(ChatMessageDto::from).toList();
+        ChatMessage oldest = fetchedDesc.isEmpty() ? null : fetchedDesc.get(0);
+        long totalCount = chatMessageRepository.countByConversationId(conv.getId());
+        return new ChatMessagePageDto(
+                dtos,
+                hasMore,
+                (hasMore && oldest != null) ? oldest.getCreatedAt() : null,
+                (hasMore && oldest != null) ? oldest.getId() : null,
+                totalCount
+        );
     }
 
     @GetMapping("/conversations/{id}/flow-progress")
