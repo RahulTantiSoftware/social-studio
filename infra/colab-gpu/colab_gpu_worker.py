@@ -163,6 +163,7 @@ class ColabGpuQueueWorker:
             "completedJobs": self.completed_jobs,
             "failedJobs": self.failed_jobs,
             "uptimeSec": int(time.time() - self.started_at),
+            "freshBoot": (time.time() - self.started_at) < 20,
             "idleSec": idle_sec,
             "idleStopMinutes": self.idle_stop_minutes,
             "updatedAt": utc_now_iso(),

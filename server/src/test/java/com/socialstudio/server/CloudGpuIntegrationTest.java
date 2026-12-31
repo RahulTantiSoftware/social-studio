@@ -460,10 +460,19 @@ class CloudGpuIntegrationTest {
         mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
                         .header("X-Colab-Token", colabSecret)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"state\":\"IDLE\",\"gpuName\":\"Tesla T4\",\"vramTotalMb\":15360,\"queueDepth\":0}"))
+                        .content("{\"state\":\"IDLE\",\"gpuName\":\"Tesla T4\",\"vramTotalMb\":15360,\"queueDepth\":0,\"uptimeSec\":600}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.command").value("STOP_AFTER_CURRENT"))
                 .andExpect(jsonPath("$.renderProfile").value("TURBO"));
+
+        // Stale-STOP protection: if old T4 died before replying SLEEPING and NEW L4 boots right away,
+        // the server MUST clear the T4-targeted STOP and return CONTINUE so new L4 is NEVER killed!
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"IDLE\",\"gpuName\":\"NVIDIA L4\",\"vramTotalMb\":23034,\"queueDepth\":0,\"uptimeSec\":2,\"freshBoot\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.command").value("CONTINUE"));
 
         // Clean up singleton state for sibling tests
         mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")

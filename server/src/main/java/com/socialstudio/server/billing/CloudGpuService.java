@@ -62,6 +62,8 @@ public class CloudGpuService {
     private volatile int colabCompletedJobs = 0;
     private volatile String colabActiveJobLabel = null;
     private volatile String colabPendingCommand = "CONTINUE";
+    private volatile String colabStopTargetTier = null;
+    private volatile Instant colabStopRequestedAt = null;
 
     public record UpdateCloudGpuConfigRequest(
             String provider,
@@ -506,9 +508,13 @@ public class CloudGpuService {
                 );
             }
             this.colabPendingCommand = force ? "STOP_NOW" : "STOP_AFTER_CURRENT";
+            this.colabStopTargetTier = currentTier;
+            this.colabStopRequestedAt = now;
             s.setCloudGpuLastActionMsg("Switching " + currentTier + " -> " + tier + ": sent remote STOP to old " + currentTier + " & opened " + tier + " notebook");
         } else {
             this.colabPendingCommand = "CONTINUE";
+            this.colabStopTargetTier = null;
+            this.colabStopRequestedAt = null;
             s.setCloudGpuLastActionMsg("Opened Colab " + tier + " notebook — click Runtime -> Run all");
         }
 
@@ -728,6 +734,27 @@ public class CloudGpuService {
 
         String commandToReturn = this.colabPendingCommand != null ? this.colabPendingCommand : "CONTINUE";
         String tierLabel = detectColabTier(this.colabGpuName, vramMb);
+        int uptimeSec = parseIntSafe(safeBody.get("uptimeSec"), -1);
+        boolean freshBoot = Boolean.TRUE.equals(safeBody.get("freshBoot")) || (uptimeSec >= 0 && uptimeSec < 20);
+
+        // Stale-STOP protection: NEVER kill a newly launched GPU session or a different target tier
+        // with an old STOP command that was meant for a previous dead/disconnected runtime!
+        if (!"SLEEPING".equals(state) && !"STOPPED".equals(state)
+                && ("STOP_AFTER_CURRENT".equals(commandToReturn) || "STOP_NOW".equals(commandToReturn))) {
+            boolean wrongTier = this.colabStopTargetTier != null
+                    && !this.colabStopTargetTier.equalsIgnoreCase(tierLabel);
+            boolean bootedAfterStop = freshBoot
+                    && this.colabStopRequestedAt != null
+                    && Duration.between(this.colabStopRequestedAt, now).getSeconds() >= 15;
+            if (wrongTier || bootedAfterStop) {
+                log.info("[cloud-gpu] Clearing stale {} meant for {} — new {} runtime is live (uptime={}s)",
+                        commandToReturn, this.colabStopTargetTier, tierLabel, uptimeSec);
+                this.colabPendingCommand = "CONTINUE";
+                this.colabStopTargetTier = null;
+                this.colabStopRequestedAt = null;
+                commandToReturn = "CONTINUE";
+            }
+        }
 
         if ("SLEEPING".equals(state) || "STOPPED".equals(state)) {
             if (s.getCloudGpuStartedAt() != null) {
@@ -742,6 +769,8 @@ public class CloudGpuService {
             String stopReason = String.valueOf(safeBody.getOrDefault("stopReason", "Colab " + tierLabel + " unassigned (0 units used)")).trim();
             s.setCloudGpuLastActionMsg(truncate("Colab Ultra " + tierLabel + " sleeping • " + stopReason, 250));
             this.colabPendingCommand = "CONTINUE";
+            this.colabStopTargetTier = null;
+            this.colabStopRequestedAt = null;
             commandToReturn = "CONTINUE";
         } else {
             boolean isRendering = "RENDERING".equals(state) || activeLabel != null;
@@ -820,10 +849,14 @@ public class CloudGpuService {
         if ("COLAB_ULTRA_L4".equals(provider)) {
             if (turnOn) {
                 this.colabPendingCommand = "CONTINUE";
-                return "Colab Ultra L4 armed — click Runtime -> Run all in Colab notebook (connects live via heartbeat)";
+                this.colabStopTargetTier = null;
+                this.colabStopRequestedAt = null;
+                return "Colab Ultra GPU armed — click Runtime -> Run all in Colab notebook (connects live via heartbeat)";
             } else {
                 this.colabPendingCommand = "STOP_AFTER_CURRENT";
-                return "Sent STOP_AFTER_CURRENT to Colab Ultra L4 (finishes active render & calls runtime.unassign())";
+                this.colabStopTargetTier = null;
+                this.colabStopRequestedAt = Instant.now();
+                return "Sent STOP_AFTER_CURRENT to Colab Ultra GPU (finishes active render & calls runtime.unassign())";
             }
         }
 

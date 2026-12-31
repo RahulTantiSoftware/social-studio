@@ -200,7 +200,7 @@ def submit_remotion_batch(
     st = read_colab_status(queue_dir)
     if not st["online"]:
         return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": f"Colab is {st['state']}", "colabStatus": st}
-    if int(st.get("queueDepth") or 0) > 2:
+    if int(st.get("queueDepth") or 0) > 4:
         return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": "Colab queue busy", "colabStatus": st}
 
     job_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
@@ -286,7 +286,7 @@ def submit_studio_edit_portable(
     priority: str = "NORMAL",
     user: str = "studio",
     timeout_sec: int = 1200,
-    max_payload_mb: int = 420,
+    max_payload_mb: int = 1500,
     queue_dir: Path = DEFAULT_QUEUE_DIR,
 ) -> dict[str, Any]:
     """Packages a portable studio-edit project (inlining any `/workspace/_shared_*` audio/icon files
@@ -295,7 +295,7 @@ def submit_studio_edit_portable(
     st = read_colab_status(queue_dir)
     if not st["online"]:
         return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": f"Colab is {st['state']}", "colabStatus": st}
-    if int(st.get("queueDepth") or 0) > 1:
+    if int(st.get("queueDepth") or 0) > 4:
         return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": "Colab queue busy", "colabStatus": st}
 
     bp_raw = json.loads(blueprint_path.read_text(encoding="utf-8"))
