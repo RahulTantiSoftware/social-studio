@@ -25,8 +25,68 @@ const activeTurnLanes = new Map();
 const pendingQueue = [];
 /** Per-conversation follow-up prompts added while a turn is already running (Antigravity-style queue) */
 const perConvFollowUpQueue = new Map();
+/** Pending headless auto-continue timers keyed by linkedConversationId (cancelled immediately on Stop!) */
+const activeAutoContinueTimers = new Map();
 /** Conversations explicitly stopped by user (covers in-flight Prompt Engineer / low-priority delay before spawn) */
 const cancelledTurns = new Set();
+
+const MAX_HEADLESS_AUTO_CONTINUES = Math.max(
+  0,
+  Number.parseInt(process.env.AGY_MAX_AUTO_CONTINUES || "12", 10) || 12
+);
+
+/**
+ * Detects when a headless `agy --print` agent accidentally ended its turn mid-work
+ * (e.g. after calling `schedule` or writing "Checking back in ~40s..." while Flow images/videos
+ * or renders are still generating). Never triggers on real Stage 3 human approval stops,
+ * login/CAPTCHA gates, credit blocks, or completed deliverables!
+ */
+export function detectPrematureMidWorkPause(replyText) {
+  const full = String(replyText || "").trim();
+  if (full.length < 25) {
+    return { shouldContinue: false, delaySec: 0, reason: "" };
+  }
+
+  // Hard DO-NOT-CONTINUE guards (human approval / Stage 3 presented / login / credits / completed output)
+  const hardStopRe =
+    /(?:video\s+ready|uploaded\s+to\s+google\s+drive|drive\.google\.com\/file\/|final\s+(?:16:9|9:16|hd)?\s*master\s+(?:is\s+)?(?:ready|exported|complete)|insufficient\s+(?:studio\s+)?credits|please\s+(?:review|approve|confirm|sign\s*in|log\s*in|reply)|reply\s+["'`]?(?:approve|yes|ok|go|proceed|render)|waiting\s+for\s+(?:your\s+)?(?:approval|confirmation|review|reply|input|go-ahead)|awaiting\s+(?:your\s+)?(?:approval|confirmation|review)|sign\s*in\s+via|127\.0\.0\.1:6080|captcha|verify\s+you\s+are\s+human|stage\s*3\s*(?:review|checkpoint|pause)?\s*(?:is\s+)?ready\b|stop(?:ping|ped)?\s+(?:here\s+)?(?:at\s+)?stage\s*3\s+for\s+(?:your\s+)?(?:review|approval))/i;
+  if (hardStopRe.test(full)) {
+    return { shouldContinue: false, delaySec: 0, reason: "" };
+  }
+
+  // Inspect the tail (last 550 chars) so earlier progress logs inside a final report never false-trigger
+  const tail = full.slice(-550);
+
+  // 1. Explicit "checking back in ~40s" / "polling in 30s" / "waiting ~50s"
+  const timerMatch = tail.match(
+    /\b(?:checking\s+back\s+in|check\s+back\s+in|will\s+check\s+(?:back\s+)?in|polling\s+(?:again\s+)?in|re-?checking\s+in|resuming\s+in|continuing\s+in|waiting\s+(?:about\s+)?)\s*~?(\d{1,3})\s*(s|sec|secs|seconds|m|min|mins)?\b/i
+  );
+  if (timerMatch) {
+    const rawNum = Number.parseInt(timerMatch[1], 10) || 30;
+    const unit = String(timerMatch[2] || "s").toLowerCase();
+    const sec = unit.startsWith("m") ? rawNum * 60 : rawNum;
+    const clamped = Math.max(15, Math.min(60, sec));
+    return {
+      shouldContinue: true,
+      delaySec: clamped,
+      reason: `timer pause (${timerMatch[0].trim()})`,
+    };
+  }
+
+  // 2. Explicit ongoing async wave / render wait with promise to verify when done
+  const asyncWaitMatch = tail.match(
+    /\b(?:are\s+generating\s+in\s+parallel\s+now|are\s+regenerating\s+(?:cleanly\s+)?(?:in|now)|render\s+(?:is\s+)?running\b|(?:i'?ll|will)\s+(?:check|verify|collect|update|report)\s+(?:the\s+)?(?:output|results?|replacements?|wave|batch|frames?|qa).{0,50}(?:when|once|as\s+soon\s+as)\s+it\s+finishes|waiting\s+for\s+(?:wave|batch|render|clips?|images?|replacements?|subagent|background\s+task).{0,60}to\s+(?:finish|complete))\b/i
+  );
+  if (asyncWaitMatch) {
+    return {
+      shouldContinue: true,
+      delaySec: 30,
+      reason: `in-progress wait (${asyncWaitMatch[0].trim().slice(0, 48)})`,
+    };
+  }
+
+  return { shouldContinue: false, delaySec: 0, reason: "" };
+}
 
 function killProcessTree(rootPid) {
   if (!rootPid || !Number.isFinite(Number(rootPid))) return;
@@ -89,6 +149,17 @@ export function stopAgyTurn(linkedConversationId) {
       pendingQueue.splice(i, 1);
       clearedQueue++;
     }
+  }
+
+  const pendingAuto = activeAutoContinueTimers.get(convId);
+  if (pendingAuto) {
+    clearTimeout(pendingAuto.timer);
+    activeAutoContinueTimers.delete(convId);
+    console.log(`[agy] User requested STOP during auto-continue wait for ${convId}`);
+    try {
+      pendingAuto.onStopped?.();
+    } catch {}
+    return { stopped: true, clearedQueue };
   }
 
   const child = activeTurns.get(convId);
@@ -1624,6 +1695,7 @@ export function provisionWorkspaceForUser({
 export function isTurnActive(linkedConversationId) {
   return (
     activeTurns.has(linkedConversationId) ||
+    activeAutoContinueTimers.has(linkedConversationId) ||
     pendingQueue.some((item) => item.linkedConversationId === linkedConversationId)
   );
 }
@@ -1796,6 +1868,8 @@ async function spawnAgyProcess({
   requestId,
   allowFallback,
   modelFallbackStage = 0,
+  autoContinueCount = 0,
+  priorReplyPrefix = "",
   onStatus,
   onChunk,
   onDone,
@@ -1821,11 +1895,13 @@ async function spawnAgyProcess({
     Number.parseInt(process.env.FLOW_TURN_TIMEOUT_SEC || "14400", 10) || 14400
   );
   const turnTimeoutArg = `${flowMode ? flowTurnTimeoutSec : defaultTurnTimeoutSec}s`;
+  const headlessNoStopRule =
+    "4. HEADLESS CONTINUOUS TURN RULE (CRITICAL — NEVER STOP MID-BATCH!): You are running in headless CLI mode (`agy --print`). Calling `schedule` or ending your turn with 'Checking back in ~40s / ~50s' IMMEDIATELY TERMINATES the turn and forces the creator to manually type 'continue'! NEVER end your turn while Flow images, Flow videos, or FFmpeg/Remotion renders are still running — wait synchronously inside `run_command` (e.g. `sleep 25` polling loop) or `evaluate_script` until every wave completes, collect & QA all assets, and ONLY end your turn when the full requested stage is 100% DONE (Stage 3 Human Review presented with QA sheets, or Final Master MP4 delivered) or blocked on login/credits.";
   const effectivePrompt =
     !flowMode && /\[SOCIAL_STUDIO_VIDEO_DIRECTOR_MODE\]/.test(String(prompt || ""))
-      ? `${prompt}\n\n[LIVE WORKER QUALITY ENFORCEMENT — MANDATORY ON EVERY TURN]\n1. ZERO-DEAD-PAUSE AUDIO & DYNAMIC BGM/SFX: ALWAYS run \`studio-pause-cut audio <raw_clip> <tight.wav> --remap-json <remap.json>\` (pre-installed in PATH — adaptive p85-17.5dB breath-reject + 0ms overlap-add crossfade!) on EVERY ElevenLabs clip BEFORE rendering (and remap word timings with \`remap.json\` or \`studio-pause-cut timings\`), keeping inter-scene gaps strictly \`0.02s-0.05s\` (NEVER copy legacy \`trim_silence()\` or \`0.20s\` gaps!). Source fresh per-video/per-scene mood BGM & bespoke SFX via \`studio-audio-fetch\` (NEVER repeat one constant track across videos!).\n2. @polityinmotion EVERY-SECOND MOTION GRAPHICS & MASTER CONTINUITY v4: Trigger a fresh word-synced kinetic visual beat every \`0.6s-1.2s\` (\`>= 0.85\` visual events/sec = 40-55+ animations per 50s Short, ZERO \`>1.5s\` static holds!). For recurring characters/rooms lock 2-tier \`CH00\`/\`CH01..N\` + \`LOC01..N\` sheets, verify framing with \`studio-qc-grid check\`, and save cut-to-cut single-line Roman Hinglish \`.srt\` in \`subtitles/\` via \`studio-srt-gen\`.\n${buildEncoderEnforcementNote(false)}`
+      ? `${prompt}\n\n[LIVE WORKER QUALITY ENFORCEMENT — MANDATORY ON EVERY TURN]\n1. ZERO-DEAD-PAUSE AUDIO & DYNAMIC BGM/SFX: ALWAYS run \`studio-pause-cut audio <raw_clip> <tight.wav> --remap-json <remap.json>\` (pre-installed in PATH — adaptive p85-17.5dB breath-reject + 0ms overlap-add crossfade!) on EVERY ElevenLabs clip BEFORE rendering (and remap word timings with \`remap.json\` or \`studio-pause-cut timings\`), keeping inter-scene gaps strictly \`0.02s-0.05s\` (NEVER copy legacy \`trim_silence()\` or \`0.20s\` gaps!). Source fresh per-video/per-scene mood BGM & bespoke SFX via \`studio-audio-fetch\` (NEVER repeat one constant track across videos!).\n2. @polityinmotion EVERY-SECOND MOTION GRAPHICS & MASTER CONTINUITY v4: Trigger a fresh word-synced kinetic visual beat every \`0.6s-1.2s\` (\`>= 0.85\` visual events/sec = 40-55+ animations per 50s Short, ZERO \`>1.5s\` static holds!). For recurring characters/rooms lock 2-tier \`CH00\`/\`CH01..N\` + \`LOC01..N\` sheets, verify framing with \`studio-qc-grid check\`, and save cut-to-cut single-line Roman Hinglish \`.srt\` in \`subtitles/\` via \`studio-srt-gen\`.\n${buildEncoderEnforcementNote(false)}\n${headlessNoStopRule}`
       : flowMode && /\[SOCIAL_STUDIO_FLOW_VIDEO_DIRECTOR_MODE\]|FLOW_VIDEO|Stage 2|Stage 4/i.test(String(prompt || ""))
-      ? `${prompt}\n\n[LIVE FLOW WORKER MASTER CONTINUITY v4 ENFORCEMENT — MANDATORY]\n1. 2-TIER CAST & EMPTY LOCATION LOCK: Lock \`CH01..N\` full-body portraits -> \`CH00\` 100-180cm height-scale lineup + \`CH01..N\` 5-angle turnarounds + \`LOC01..N\` empty rooms (reuse from \`_shared_assets/\` on Episode 2+!) + per-scene \`sXX_master_ref01.png\` anchor + \`_AR\`/\`_BR\`/\`_MG\` 1:1 PNG<->MP4 pairing + 180-degree \`eyeline\`/camera blocking in manifest + \`studio-qc-grid check\` Safe Area QC (quarantine rejects in \`qa/rejected/\`).\n2. 5-PART ZERO-GLITCH 8s FLOW PROMPT, VOICE TIMBRE & SURGICAL RETAKES: For narrator videos run Audio-First (\`studio-pause-cut\` + \`timings.json\` BEFORE video batches). Always animate verified Start Frames (Start+End Frames for bigger pose shifts; cut on angle changes; max 1 last-frame hop), max 1 primary motion per 8s clip, explicit Speaker Lip-Sync Isolation + verbatim \`voice_timbre_lock\` from \`bible.json\`, and audit clips with \`studio-multitrack-edit qa clips/\`. When fixing 1 shot, do a SURGICAL single-shot retake (\`preflight-batch {count: 1}\`, 0 wasted credits on other clips/audio!).\n${buildEncoderEnforcementNote(true)}`
+      ? `${prompt}\n\n[LIVE FLOW WORKER MASTER CONTINUITY v4 ENFORCEMENT — MANDATORY]\n1. 2-TIER CAST & EMPTY LOCATION LOCK: Lock \`CH01..N\` full-body portraits -> \`CH00\` 100-180cm height-scale lineup + \`CH01..N\` 5-angle turnarounds + \`LOC01..N\` empty rooms (reuse from \`_shared_assets/\` on Episode 2+!) + per-scene \`sXX_master_ref01.png\` anchor + \`_AR\`/\`_BR\`/\`_MG\` 1:1 PNG<->MP4 pairing + 180-degree \`eyeline\`/camera blocking in manifest + \`studio-qc-grid check\` Safe Area QC (quarantine rejects in \`qa/rejected/\`).\n2. 5-PART ZERO-GLITCH 8s FLOW PROMPT, VOICE TIMBRE & SURGICAL RETAKES: For narrator videos run Audio-First (\`studio-pause-cut\` + \`timings.json\` BEFORE video batches). Always animate verified Start Frames (Start+End Frames for bigger pose shifts; cut on angle changes; max 1 last-frame hop), max 1 primary motion per 8s clip, explicit Speaker Lip-Sync Isolation + verbatim \`voice_timbre_lock\` from \`bible.json\`, and audit clips with \`studio-multitrack-edit qa clips/\`. When fixing 1 shot, do a SURGICAL single-shot retake (\`preflight-batch {count: 1}\`, 0 wasted credits on other clips/audio!).\n${buildEncoderEnforcementNote(true)}\n${headlessNoStopRule}`
       : prompt;
   args.push(
     "--dangerously-skip-permissions",
@@ -2102,10 +2178,108 @@ async function spawnAgyProcess({
           finalReply = ttsStatus.blockMessage;
         }
       }
+
+      // Headless Auto-Continue Safety Net: if the agent accidentally ended a VIDEO/FLOW turn mid-wave
+      // (e.g. "Checking back in ~40s..." after invoking `schedule`), wait cleanly and auto-resume the
+      // same CLI session so creators NEVER have to keep typing "continue"!
+      const canAutoContinue =
+        !cancelledTurns.has(linkedConversationId) &&
+        !flowStatus?.creditBlocked &&
+        !ttsStatus?.creditBlocked &&
+        !ttsStatus?.blocked &&
+        autoContinueCount < MAX_HEADLESS_AUTO_CONTINUES &&
+        (flowMode || lane === "VIDEO" || lane === "FLOW");
+      const pauseCheck = canAutoContinue
+        ? detectPrematureMidWorkPause(finalReply)
+        : { shouldContinue: false, delaySec: 0, reason: "" };
+
+      if (pauseCheck.shouldContinue && (discoveredCliId || cliConversationId)) {
+        const nextCount = autoContinueCount + 1;
+        const resumeCliId = discoveredCliId || cliConversationId;
+        const nextCredits = ttsStatus
+          ? Math.max(0, Number(ttsStatus.remainingCredits ?? safeRemainingCredits))
+          : safeRemainingCredits;
+        const mergedPrefix = priorReplyPrefix
+          ? `${priorReplyPrefix}\n\n---\n\n${finalReply}`
+          : finalReply;
+        console.log(
+          `[agy] Auto-continuing premature mid-work pause (${nextCount}/${MAX_HEADLESS_AUTO_CONTINUES}, wait=${pauseCheck.delaySec}s, ${pauseCheck.reason}) on cli=${resumeCliId}`
+        );
+        if (typeof onStatus === "function") {
+          onStatus(
+            `Auto-continuing in ${pauseCheck.delaySec}s (${nextCount}/${MAX_HEADLESS_AUTO_CONTINUES}) — waiting for active wave to finish...`
+          );
+        }
+        if (typeof onChunk === "function") {
+          onChunk(`\n\n⏳ *Auto-continuing in ${pauseCheck.delaySec}s to check completed wave (${nextCount}/${MAX_HEADLESS_AUTO_CONTINUES})...*\n\n`);
+        }
+        const timer = setTimeout(() => {
+          activeAutoContinueTimers.delete(linkedConversationId);
+          if (cancelledTurns.has(linkedConversationId)) {
+            cancelledTurns.delete(linkedConversationId);
+            onDone(mergedPrefix, {
+              stoppedByUser: true,
+              creditBlockedZeroSpend: zeroSpendCreditBlock,
+              executedCliId: resumeCliId,
+            });
+            drainQueue();
+            return;
+          }
+          const resumePrompt = [
+            `[AUTO_CONTINUE_HEADLESS #${nextCount} — DO NOT STOP WHILE GENERATION/RENDER IS IN PROGRESS]`,
+            `The ~${pauseCheck.delaySec}s wait has elapsed. Immediately inspect, download, verify QA, and finish the active wave/stage you started in the previous message.`,
+            `CRITICAL HEADLESS RULE: NEVER call \`schedule\` timers and NEVER end your turn with "Checking back in ~40s" — wait synchronously via \`run_command\` (\`sleep 25\`) or \`evaluate_script\` polling until the wave finishes, and ONLY end your turn when the full requested stage is DONE (Stage 3 Review ready with QA sheets, or Final Master MP4 delivered) or requires explicit user sign-in/approval!`,
+          ].join("\n");
+          spawnAgyProcess({
+            linkedConversationId,
+            ttsConversationId,
+            sessionKey,
+            cliConversationId: resumeCliId,
+            cwd,
+            model,
+            prompt: resumePrompt,
+            executionMode,
+            maxVideoMinutes: safeMaxMins,
+            remainingCredits: nextCredits,
+            unlimitedCredits: Boolean(unlimitedCredits),
+            elevenLabsConfig,
+            flowMode,
+            flowConfig,
+            vidiqConfig,
+            lane,
+            requestId,
+            allowFallback: false,
+            modelFallbackStage: 0,
+            autoContinueCount: nextCount,
+            priorReplyPrefix: mergedPrefix,
+            onStatus,
+            onChunk,
+            onDone,
+            onError,
+          });
+        }, pauseCheck.delaySec * 1000);
+
+        activeAutoContinueTimers.set(linkedConversationId, {
+          timer,
+          onStopped: () => {
+            onDone(mergedPrefix, {
+              stoppedByUser: true,
+              creditBlockedZeroSpend: zeroSpendCreditBlock,
+              executedCliId: resumeCliId,
+            });
+            drainQueue();
+          },
+        });
+        return;
+      }
+
+      const fullReply = priorReplyPrefix
+        ? `${priorReplyPrefix}\n\n---\n\n${finalReply}`
+        : finalReply;
       console.log(
-        `[agy] Turn ${requestId} finished cleanly (${finalReply.length} chars, cli=${discoveredCliId})`
+        `[agy] Turn ${requestId} finished cleanly (${fullReply.length} chars, cli=${discoveredCliId}${autoContinueCount > 0 ? `, autoContinues=${autoContinueCount}` : ""})`
       );
-      onDone(finalReply, {
+      onDone(fullReply, {
         creditBlockedZeroSpend: zeroSpendCreditBlock,
         executedCliId: discoveredCliId || cliConversationId || "",
       });
