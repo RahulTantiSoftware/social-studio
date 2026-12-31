@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.request
@@ -244,16 +245,27 @@ class ColabGpuQueueWorker:
                 text=True,
                 bufsize=1,
             )
-            last_hb = time.time()
+            hb_stop = threading.Event()
+
+            def _hb_loop() -> None:
+                while not hb_stop.wait(15.0):
+                    try:
+                        self.publish_heartbeat(state="RENDERING")
+                    except Exception:
+                        pass
+
+            hb_thread = threading.Thread(target=_hb_loop, daemon=True)
+            hb_thread.start()
             assert proc.stdout is not None
-            for line in proc.stdout:
-                lf.write(line)
-                if len(line.strip()) > 0:
-                    print(f"  | {line.rstrip()[:220]}")
-                if time.time() - last_hb >= 15:
-                    self.publish_heartbeat(state="RENDERING")
-                    last_hb = time.time()
-            rc = proc.wait()
+            try:
+                for line in proc.stdout:
+                    lf.write(line)
+                    if len(line.strip()) > 0:
+                        print(f"  | {line.rstrip()[:220]}")
+                rc = proc.wait()
+            finally:
+                hb_stop.set()
+                hb_thread.join(timeout=2.0)
             if rc != 0:
                 raise RuntimeError(f"Command failed (exit={rc}): {' '.join(cmd[:4])}")
 

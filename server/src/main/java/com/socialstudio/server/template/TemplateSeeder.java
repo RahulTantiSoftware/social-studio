@@ -25,7 +25,7 @@ import java.util.Optional;
 public class TemplateSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(TemplateSeeder.class);
-    private static final int CURRENT_BUILT_IN_VERSION = 4;
+    private static final int CURRENT_BUILT_IN_VERSION = 5;
 
     private final ProductionTemplateRepository repository;
 
@@ -174,10 +174,11 @@ public class TemplateSeeder implements ApplicationRunner {
                 "[\"V9 Any-Topic 3D\",\"8,529 CC0 .glb\",\"Colab T4/L4 Turbo\",\"0 Veo Credits\"]",
                 """
                 {
-                  "EngineV9": "Centralized studio-3d-engine V9 (/workspace/studio-3d-engine/cli.py): search 8,529 offline CC0 19k-tri PBR .glb models (`cli.py search-assets` + `prep-assets`) and compose 6 universal cinema scenes (`universal_airport_runway`, `universal_aerial_flight`, `universal_water_crossing`, `universal_hero_showcase`, `universal_world_gis_map`, `universal_studio_outro`) + `hudProfile: universal_doc`",
-                  "PhotorealismLock": "Read blender-cinema-photorealism/SKILL.md + procedural-3d-explainer/SKILL.md: NEVER box-model vehicles/planes/ships/trains; use real CC0 .glb meshes normalized to real-world meters, V8.1 dual-crossing wavelet water + contact wake foam, vivid AgX sunlit sky HDRIs (zero grey smog), and 2K OpenGL normal maps",
-                  "ColabTurboOffload": "ALWAYS offload heavy 3D QA & full renders to Google Colab Ultra GPU via `studio-gpu submit --type STUDIO_3D --project <dir> --blueprint blueprint.json --mode qa` (visual QA first!) then `--mode render --render-engine AUTO` (auto-runs T4_TURBO 2-worker or L4_TURBO 3-worker + STATIC_OCEAN=1 = 4x-6x faster than local!)",
-                  "AudioAndOutput": "1.0x ElevenLabs Pure Devanagari Hindi VO + studio-pause-cut + SFX_FOLEY_V2 + save final MP4 cleanly inside ./motion_studio/<slug>/output/ for instant Google Drive upload"
+                  "HardBanOn2DImages": "ABSOLUTE HARD BAN on Nano Banana 3, image-generator 2D stills, flow-browser, or flat Remotion slideshows! 100% real 3D Blender 4.5 geometry rendered on Colab GPU ONLY.",
+                  "EngineV9": "Centralized studio-3d-engine V9 (/workspace/studio-3d-engine/cli.py): search 8,529 offline CC0 19k-tri PBR .glb models (`cli.py search-assets` + `prep-assets`) + verified 225k-poly WAP-7 locomotive/LHB coaches + 62 built-in cinema scenes (`universal_airport_runway`, `universal_aerial_flight`, `universal_water_crossing`, `universal_hero_showcase`, `universal_world_gis_map`, `universal_studio_outro`, plus `vivek_*`, `alp_*`, `himsagar_*` railway cinema scenes) + `hudProfile: universal_doc`",
+                  "PhotorealismLock": "Read /workspace/_shared_skills/blender-cinema-photorealism/SKILL.md + procedural-3d-explainer/SKILL.md + /workspace/studio-3d-engine/templates/blueprint_airport_aviation_example.json: NEVER box-model vehicles/planes/ships/trains; use real CC0 .glb meshes normalized to real-world meters, V8.1 dual-crossing wavelet water + contact wake foam, vivid AgX sunlit sky HDRIs (zero grey smog), and 2K OpenGL normal maps",
+                  "ColabTurboOffload": "ALWAYS offload heavy 3D QA & full renders to Google Colab Ultra GPU via `studio-gpu submit --type STUDIO_3D --project <dir> --blueprint blueprint.json --mode qa --render-engine AUTO` (visual QA first!) then `--mode render --render-engine AUTO` (auto-runs T4_TURBO 2-worker or L4_TURBO 3-worker + STATIC_OCEAN=1 = 4x-6x faster than local!)",
+                  "AudioAndOutput": "1.0x ElevenLabs Pure Devanagari Hindi VO + studio-pause-cut + SFX_FOLEY_V2 + set outputDir='output' in blueprint.json so final MP4 lands cleanly inside ./motion_studio/<slug>/output/ for instant Google Drive upload"
                 }
                 """,
                 """
@@ -190,18 +191,19 @@ public class TemplateSeeder implements ApplicationRunner {
                 """,
                 """
                 [
-                  "100% real CC0 .glb 3D meshes from 8,529-model catalog (ZERO primitive box vehicles, ZERO Veo credits, ZERO AI morphing)",
+                  "ZERO Nano Banana 3 / ZERO 2D AI stills / ZERO flow-browser — 100% real Blender 4.5 studio-3d-engine V9 3D renders",
+                  "100% real CC0 .glb 3D meshes from 8,529-model catalog or verified WAP-7/LHB CAD (ZERO primitive box vehicles, ZERO Veo credits, ZERO AI morphing)",
                   "V8.1 dual-crossing wavelet water + AgX sunlit lookdev + readable >= 28px universal_doc HUD",
                   "Fast Colab T4_TURBO / L4_TURBO GPU QA contact sheet inspected BEFORE full render"
                 ]
                 """,
                 """
-                Design a **V9 Universal AAA Pure-3D Cinema Photorealism Video** using `/workspace/studio-3d-engine` + Google Colab Ultra GPU Turbo (`T4_TURBO`/`L4_TURBO` — ZERO Veo credits, ZERO AI morphing, 4x–6x faster than local!).
+                Design a **V9 Universal AAA Pure-3D Cinema Photorealism Video** using `/workspace/studio-3d-engine` + Google Colab Ultra GPU Turbo (`T4_TURBO`/`L4_TURBO` — **HARD BAN on Nano Banana 3 / 2D images / flow-browser**, ZERO Veo credits, ZERO AI morphing, 4x–6x faster than local!).
                 - Topic: {{topic}}
                 - Format: {{aspectRatio}}
                 - 3D Domain: {{sceneType}}
                 - Start Mode: {{stageMode}}
-                - Workflow: Read `/workspace/_shared_skills/blender-cinema-photorealism/SKILL.md` and `procedural-3d-explainer/SKILL.md`. Search matching real CC0 `.glb` models via `python3 /workspace/studio-3d-engine/cli.py search-assets --query "..."` (or `--presets`), design `blueprint.json` using V9 universal scenes (`universal_airport_runway`, `universal_aerial_flight`, `universal_water_crossing`, `universal_hero_showcase`, `universal_world_gis_map`, `universal_studio_outro`) + `hudProfile: "universal_doc"`, check `studio-gpu status` and submit `--mode qa` first (`studio-gpu submit --type STUDIO_3D --project <dir> --blueprint blueprint.json --mode qa --render-engine AUTO`), inspect the cinema QA grid via `read_file`, then render final MP4 via `--mode render` into `./motion_studio/<slug>/output/`.
+                - Workflow: Read `/workspace/_shared_skills/blender-cinema-photorealism/SKILL.md`, `/workspace/_shared_skills/procedural-3d-explainer/SKILL.md`, and `/workspace/studio-3d-engine/templates/blueprint_airport_aviation_example.json`. Search matching real CC0 `.glb` models via `python3 /workspace/studio-3d-engine/cli.py search-assets --query "..."` (or `--presets`), compose `blueprint.json` using V9 universal/railway scenes (`universal_airport_runway`, `universal_aerial_flight`, `universal_water_crossing`, `universal_hero_showcase`, `universal_world_gis_map`, `universal_studio_outro`, or `vivek_*`/`alp_*`/`himsagar_*`) with `"outputDir": "output"` and `"hudProfile": "universal_doc"`, check `studio-gpu status` and submit `--mode qa` FIRST (`studio-gpu submit --type STUDIO_3D --project ./motion_studio/<slug> --blueprint blueprint.json --mode qa --render-engine AUTO`), inspect the real 3D cinema QA grid via `read_file`, then render final MP4 via `--mode render --render-engine AUTO` into `./motion_studio/<slug>/output/`.
                 """
         ));
 

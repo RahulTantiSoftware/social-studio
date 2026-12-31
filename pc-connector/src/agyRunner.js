@@ -523,6 +523,25 @@ export function isTrainingActive(linkedConversationId) {
   return activeTrainingKeys.has(linkedConversationId);
 }
 
+export function isPure3dMotionTurn(promptText) {
+  const text = String(promptText || "");
+  if (!text.trim()) return false;
+  // Explicit user override requesting 2D / Nano Banana / cartoon stills
+  const explicit2d =
+    /\b(2d\s+only|strict\s+2d|2d\s+cartoon|use\s+nano\s+banana|nano\s+banana\s+3\s+stills|luminous\s+editorial\s+2d|flow-2d-vox-documentary|flow-strict-2d-short|motion-simple-cartoon)\b/i.test(
+      text
+    );
+  const explicitPure3dTemplate =
+    /\b(motion-pure-3d-explainer|STUDIO_3D|studio-3d-engine|blender-cinema-photorealism|procedural-3d-explainer|V9\s+Universal\s+AAA\s+Pure-3D|universal_airport_runway|universal_aerial_flight|universal_water_crossing|universal_hero_showcase|universal_world_gis_map|vivek_s\d+|himsagar_|alp_s\d+|hudProfile.*universal_doc|L4_TURBO|T4_TURBO)\b/i.test(
+      text
+    );
+  if (explicitPure3dTemplate) return true;
+  if (explicit2d) return false;
+  return /\b(pure[\s-]?3d|blender\s*4\.?5?|cycles\s+optix|logic[\s-]?lab\s+3d|3d\s+(train|locomotive|wap-?7|vande\s*bharat|bullet\s*train|maglev|railway|bridge|viaduct|airplane|aircraft|airport|flight|jet|rocket|spacecraft|ship|port|vessel|submarine|highway|expressway|dam|stadium|megastructure|engine|motor|cutaway|gis|satellite\s+map|route\s+map|explainer|documentary|cinema|blender|showcase|short|video|reel)|real\s+3d\s+glb|\.glb\s+3d)\b/i.test(
+    text
+  );
+}
+
 export function buildProductionAgentsMd({ brand, username, contentNiche, targetDir }) {
   const safeHandle = username || brand;
   const safeFilePrefix = (brand || safeHandle || "Studio").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "Studio";
@@ -565,8 +584,9 @@ export function buildProductionAgentsMd({ brand, username, contentNiche, targetD
     "- **STAGE 1 — Script, Visual Theme Bible & Live Manifest (`0` Credits)**:",
     "  - Create `./motion_studio/<YYYY-MM>_<video_slug>/{ingredients,qa,audio,build,scripts,output}`.",
     "  - Disk-lock `script.md` organized cleanly as `Scene 01..N` -> `Part X.Y` (matching the Studio UI Scene -> Part hierarchy), lock `bible.json` (visual theme, palette, typography, recurring characters/icons/backgrounds), and write **`production_manifest.json`** with `\"studio_scope\": \"MOTION\"`, `\"video_kind\": \"LONG\"` (for 16:9 Remotion Long Videos) or `\"SHORT\"` (for 9:16 Shorts), `\"linked_long_project\": \"<parent_slug>\"` (for linked Shorts) or `null` (for standalone Shorts & Long Videos), `\"engine\": \"REMOTION\"`, `title_hi`, `story_slug`, `format` (`16:9 (1920x1080, 30fps)` or `9:16 (1080x1920, 30fps)`), `total_scenes_planned`, `total_parts_planned`, `characters`, `environments`, `scenes`, and `parts`.",
-    "- **STAGE 2 — Full-Bleed Colorful `Nano Banana 3` AI Visuals, Style Sheets & Permanent QA (`0` Credits — HARD BAN ON SVG STICK FIGURES & Static SaaS Boxes!)**:",
-    "  - Generate genuine AI-illustrated full-bleed `9:16` / `16:9` colorful scene plates & character cutouts (`ingredients/char_*.png`/`*.jpg`, `ingredients/env_*.jpg`, `ingredients/sXX_pYY_start.jpg`) using Google Flow Web (`flow-browser` MCP at `https://flow.google.com/` strictly in **FREE Image mode: `Image` | `Nano Banana 3` ALWAYS | matching `9:16` or `16:9` | `x1` | `0` credits** — NEVER `Nano Banana 2.1`, NEVER paid Video/Veo/Omni!) or `image-generator` (1–2 at a time), stitch permanent contact sheets into `qa/qa_characters_env.jpg` & `qa/qa_sXX_starts.jpg`, and update `production_manifest.json`.",
+    "- **STAGE 2 — Visual Engine Selection (STRICT SEPARATION — NEVER USE 2D NANO BANANA FOR PURE-3D VIDEOS!)**:",
+    "  - **ENGINE A — PURE-3D BLENDER 4.5 CINEMA (`studio-3d-engine` V9 on Colab GPU — MANDATORY FOR ALL 3D / TRAIN / PLANE / SHIP / ROCKET / BRIDGE / GIS MAP / CUTAWAY VIDEOS!):** **HARD BAN on `Nano Banana 3`, `image-generator` 2D stills, `flow-browser`, or flat Remotion slideshows!** Read `/workspace/_shared_skills/blender-cinema-photorealism/SKILL.md` + `/workspace/_shared_skills/procedural-3d-explainer/SKILL.md`, inspect `/workspace/studio-3d-engine/templates/blueprint_airport_aviation_example.json`, search 8,529 offline CC0 `.glb` models (`python3 /workspace/studio-3d-engine/cli.py search-assets --query \"<topic>\"` & `--presets`) + verified 225k-poly WAP-7 locomotive/LHB coaches + 62 built-in scene plugins (`universal_*`, `vivek_*`, `loco_pilot_*`, `himsagar_*`), write `blueprint.json`, run Stage 2/3 QA on Colab GPU via **`studio-gpu submit --type STUDIO_3D --project <dir> --blueprint blueprint.json --mode qa --render-engine AUTO`**, visually verify `qa/qa_*_cinema_grid.jpg`, then render the full 3D video via **`studio-gpu submit --type STUDIO_3D --project <dir> --blueprint blueprint.json --mode render --render-engine AUTO`** into `output/`!",
+    "  - **ENGINE B — 2D Editorial Motion Graphics ONLY (Full-Bleed Colorful `Nano Banana 3` AI Visuals + Remotion 4 / HyperFrames — `0` Credits, HARD BAN ON SVG STICK FIGURES & Static SaaS Boxes!):** Use ONLY for 2D/editorial/cartoon explainers (NEVER Pure-3D!): generate genuine AI-illustrated full-bleed `9:16` / `16:9` colorful scene plates & character cutouts (`ingredients/char_*.png`/`*.jpg`, `ingredients/env_*.jpg`, `ingredients/sXX_pYY_start.jpg`) using Google Flow Web (`flow-browser` MCP at `https://flow.google.com/` strictly in **FREE Image mode: `Image` | `Nano Banana 3` ALWAYS | matching `9:16` or `16:9` | `x1` | `0` credits** — NEVER `Nano Banana 2.1`, NEVER paid Video/Veo/Omni!) or `image-generator` (1–2 at a time), stitch permanent contact sheets into `qa/qa_characters_env.jpg` & `qa/qa_sXX_starts.jpg`, and update `production_manifest.json`.",
     "  - **HARD PROHIBITIONS & `@polityinmotion` EVERY-WORD / EVERY-SECOND KINETIC MOTION LAW (ZERO `> 1.5s` STATIC HOLDS!):** NEVER hand-code human characters as crude React/SVG `<circle>`/`<rect>`/`<path>` stick figures or puppets, NEVER build flat static SaaS/PowerPoint boxes, and NEVER hold a plain photo/card still for `3–5s` while voiceover plays! Treat `Nano Banana 3` visuals & cutouts strictly as the living base layer inside **HyperFrames + GSAP** / Remotion and choreograph a **distinct word-synced kinetic motion-graphic event every `0.6s–1.2s` (`>= 0.85` timed visual beats/sec = `40–55+` kinetic events per 50s Short!)** directly anchored to `audio/timings.json` `words[]` timestamps: kinetic 1–3 word punch badges popping on the exact spoken keyword, animated SVG arrows/curves drawing via `stroke-dashoffset`/`evolvePath`, yellow/accent felt highlighter sweeps, dead-center hand-drawn crimson circles, live count-up numbers, animated comparison bars/donut charts, floating icon/pill callouts, slamming rubber stamps with 2-frame recoil, continuous camera zoom/parallax + character breathing, and velocity-matched **LEFT whip cuts** (`power4.in`/`power4.out`) — programmatically audit max visual gap `<= 1.3s` BEFORE rendering!",
     "- **STAGE 3 — Review Gate (Pause When Requested or Long-Form)**:",
     "  - If the creator asked for previews first / step-by-step approval, or for multi-scene long-form Motion projects (`> 2 min` without explicit direct-render instruction), PAUSE after Stage 2 previews & QA sheets so the creator can inspect & click **Approve Sheets** before spending ElevenLabs TTS credits. For standard direct-render Reels/Shorts, mark Stage 3 approved and proceed straight to Stage 4 while still preserving all `ingredients/` & `qa/` previews!",
@@ -967,7 +987,7 @@ export async function trainAllThreeStudioChats({
       prompt: [
         `SYSTEM TRAINING - ${brand} VIDEO STUDIO (Operator: ${username || brand}):`,
         `Read AGENTS.md, GEMINI.md, .agents/skills/ (HyperFrames, GSAP, Motion Doctrine, Cut-the-Curve, Seam-Craft), and /opt/remotion-studio/REMOTION_GUIDE.md in your workspace and permanently lock in ALL ${brand} 4-Stage Motion Studio production rules${nicheNote}:`,
-        "1. ISOLATED PER-VIDEO FOLDER & LIVE PROGRESS/PREVIEW MANIFEST: Organize every video inside ./motion_studio/<YYYY-MM>_<video_slug>/{script.md,bible.json,production_manifest.json,ingredients/,qa/,audio/,build/,scripts/,output/}. Always write production_manifest.json with \"studio_scope\": \"MOTION\" and update it live per scene/part; save full-bleed colorful Nano Banana 3 AI visuals & character cutouts in ingredients/ (HARD BAN on SVG stick figures & flat static SaaS boxes!) and permanent QA contact sheets in qa/ (NEVER delete ingredients/, qa/, or audio/!).",
+        "1. ISOLATED PER-VIDEO FOLDER & LIVE PROGRESS/PREVIEW MANIFEST: Organize every video inside ./motion_studio/<YYYY-MM>_<video_slug>/{script.md,bible.json,production_manifest.json,ingredients/,qa/,audio/,build/,scripts/,output/}. Always write production_manifest.json with \"studio_scope\": \"MOTION\" and update it live per scene/part. ENGINE SPLIT (MANDATORY): (A) For ALL Pure-3D / 3D Train / 3D Plane / 3D Ship / 3D Bridge / 3D Rocket / 3D GIS Map / 3D Cutaway / `motion-pure-3d-explainer` videos, HARD BAN on Nano Banana 3 & 2D images — ALWAYS use `/workspace/studio-3d-engine` V9 (8,529 CC0 .glb catalog + 62 Blender 4.5 Cycles OptiX scenes) and offload QA + Render to Colab GPU via `studio-gpu submit --type STUDIO_3D --project <dir> --blueprint blueprint.json --mode qa|render --render-engine AUTO`! (B) ONLY for 2D editorial/cartoon explainers, save colorful Nano Banana 3 visuals & cutouts in ingredients/ (HARD BAN on SVG stick figures & static boxes!) and permanent QA contact sheets in qa/ (NEVER delete ingredients/, qa/, or audio/!).",
         "2. ELEVENLABS V4 AUDIO + MANDATORY ZERO-DEAD-PAUSE CUTTER (studio-pause-cut / auto-editor) + REAL CC0 FOLEY (SFX_FOLEY_V2) + 0-CREDIT VISUAL RE-EDITS: Generate Pure Devanagari Hindi TTS via SOCIAL_STUDIO_TTS_PROXY_URL, then ALWAYS run `studio-pause-cut audio` (installed in PATH) to analyze & cut ALL dead mid-sentence and inter-scene silences (>0.11s) cleanly down to crisp 0.05s–0.08s @polityinmotion pacing with 14ms click-free crossfades and zero clipped words (and remap audio/timings.json via `studio-pause-cut timings` before rendering — `auto-editor` is also installed for tightening finished/Flow video clips!). Save permanently at audio/voice_dry_reusable.m4a + audio/timings.json (reuse for 0 credits on visual-only edits!). Layer real CC0 stereo Foley from ./motion_studio/_shared_assets/sfx_foley_v2/ (HARD BAN on synthetic Python np.sin() beeps/noise!) + subtle ducked BGM, master to -16 to -14 LUFS (peak <= -1.0 dB, 0 clips, strict 1.0x spoken word speed).",
         "3. @POLITYINMOTION EVERY-WORD / EVERY-SECOND KINETIC MOTION CHOREOGRAPHY (ZERO >1.5s STATIC HOLDS!): Choreograph EVERY spoken phrase against audio/timings.json words[] using HyperFrames + GSAP (primary — run hyperframes lint --json + hyperframes snapshot --no-browser-gpu), Remotion (node /opt/remotion-studio/render-studio.mjs), or Manim (3D Maths/Science) so a crisp motion-graphic event triggers EVERY 0.6s–1.2s (>= 0.85 timed visual beats/sec = 40–55+ kinetic events per 50s Short!): word-synced keyword badges, stroke-dashoffset SVG arrows, felt highlighter sweeps, dead-center crimson circles, live count-up stats, animated bars/charts, slamming stamps, continuous parallax/camera glide, velocity-matched LEFT whip cuts, and strict 9:16 safe zone (x=64..940, y=190..1540) — NEVER static 3–5s slideshows or crude PIL.ImageDraw boxes!",
         "4. Put ALL intermediate/silent renders strictly inside build/ — NEVER inside output/. Save & inspect a permanent 12-frame Master QA contact sheet at qa/qa_master_12frames.jpg before exporting ONLY the single contiguous 30fps H.264/AAC +faststart .mp4 into output/.",
@@ -2664,11 +2684,13 @@ export async function runAgyTurn({
 
   const isVideoExecutionTurn = (!isPromptEng || isHub) && routedTargetChoice !== "ANALYZE" && !isAnalyze;
   const effectiveFlowMode = isFlow && isVideoExecutionTurn;
+  const isPure3dTurn = !isFlow && isVideoExecutionTurn && isPure3dMotionTurn(effectivePrompt);
   const motionHybridFlowEnabled = Boolean(
-    !isFlow && isVideoExecutionTurn && flowConfig?.enabled && !flowConfig?.imageOnly
+    !isFlow && !isPure3dTurn && isVideoExecutionTurn && flowConfig?.enabled && !flowConfig?.imageOnly
   );
   const motionImageFallbackEnabled =
     !isFlow &&
+    !isPure3dTurn &&
     !motionHybridFlowEnabled &&
     isVideoExecutionTurn &&
     process.env.ENABLE_MOTION_FLOW_IMAGE_FALLBACK !== "false";
@@ -2705,7 +2727,23 @@ export async function runAgyTurn({
     }
   }
 
-  if (motionImageFallbackEnabled) {
+  if (isPure3dTurn) {
+    const pure3dLock =
+      "\n\n[PURE_3D_BLENDER_V9_ENGINE_LOCK — MANDATORY REAL 3D ON COLAB NVIDIA L4/T4 GPU (ZERO NANO BANANA 3 / ZERO 2D IMAGES!)]:\n" +
+      "1. **ABSOLUTE HARD BAN ON 2D IMAGES & NANO BANANA 3:** `flow-browser` is intentionally DISABLED for this Pure-3D turn! NEVER generate Nano Banana 3 / `image-generator` 2D images, NEVER build a Remotion/HyperFrames Ken Burns slideshow over static JPGs, and NEVER box-model vehicles with primitive cubes! If an older folder in this workspace used 2D Nano Banana JPGs for this 3D topic, IGNORE those 2D JPGs and build a true 3D Blender `blueprint.json`.\n" +
+      "2. **MANDATORY V9 ENGINE (`/workspace/studio-3d-engine` — Blender 4.5 Cycles OptiX + 8,529 Real CC0 `.glb` Models + 62 Built-In Cinema Scenes):**\n" +
+      "   - Read `/workspace/_shared_skills/blender-cinema-photorealism/SKILL.md`, `/workspace/_shared_skills/procedural-3d-explainer/SKILL.md`, and the reference blueprint `/workspace/studio-3d-engine/templates/blueprint_airport_aviation_example.json` FIRST.\n" +
+      "   - Search real CC0 19k-tri PBR `.glb` assets BEFORE choosing meshes: `python3 /workspace/studio-3d-engine/cli.py search-assets --query \"<topic>\"` and `--presets` (plus verified 225k-poly WAP-7 locomotive + 24m LHB/ICF coaches already cached in `_cache/railway_glb/`!).\n" +
+      "   - Compose `blueprint.json` using V9 built-in scenes (or add a clean custom `@SceneRegistry.register(...)` plugin inside the project if needed):\n" +
+      "     * **Universal Any-Topic (`universal_scenes.py`):** `universal_airport_runway`, `universal_aerial_flight`, `universal_water_crossing`, `universal_hero_showcase` (any of the 8,529 CC0 `.glb` models!), `universal_world_gis_map` (real ESRI Satellite + NASA SRTM 3D relief + 3D route/flight arcs!), `universal_studio_outro` (`\"hudProfile\": \"universal_doc\"`).\n" +
+      "     * **Verified Indian Railways AAA Cinema (`vivek_scenes.py`, `loco_pilot_scenes.py`, `himsagar_scenes.py`):** `alp_s01a_express_intro`, `alp_s01b_cab_two_crew`, `alp_s02b_cab_telemetry`, `alp_s03b_signal_aspects`, `alp_s04c_emergency_braking`, `alp_s05a_viaduct_finale`, `vivek_s02_scurve_22coaches`, `vivek_s07_brahmaputra_bridge`, `vivek_s09_farakka_night`, `vivek_s12_godavari_sunset`, `vivek_s13_window_chai`, `vivek_s16_kerala_backwaters`, `himsagar_window_pov`, `himsagar_narmada_bridge`, `himsagar_delhi_platform`, etc.\n" +
+      "   - Always set `\"outputDir\": \"output\"` in `blueprint.json` so the final rendered `.mp4` lands cleanly inside `./motion_studio/<slug>/output/` for instant Google Drive upload!\n" +
+      "3. **MANDATORY COLAB GPU-FIRST EXECUTION (`studio-gpu submit --type STUDIO_3D` — NEVER LOCAL CPU BLENDER!):**\n" +
+      "   - Check `studio-gpu status` first. Ensure `./motion_studio/<YYYY-MM>_<slug>/{script.md,production_manifest.json,blueprint.json,audio/,qa/,output/}` exists with `\"studio_scope\": \"MOTION\"` and `\"engine\": \"STUDIO_3D_V9\"`.\n" +
+      "   - **Stage 2/3 Real 3D QA Grid (0 Veo cr, fast ~60–90s on Colab L4):** Run `studio-gpu submit --type STUDIO_3D --project ./motion_studio/<slug> --blueprint blueprint.json --mode qa --render-engine AUTO --priority HIGH`. Visually inspect the returned cinema-graded 3D QA contact sheet (`qa/qa_*_cinema_grid.jpg`) via `read_file` BEFORE full render!\n" +
+      "   - **Stage 4 Full 3D Render + Filmic LUT + Spring HUD + Audio:** Generate 1.0x ElevenLabs Pure Devanagari voiceover (`audio/voice_dry_reusable.m4a`) via `SOCIAL_STUDIO_TTS_PROXY_URL` + `studio-pause-cut`, set `\"audioFile\": \"voice_dry_reusable.m4a\"` (and `\"outputDir\": \"output\"`, `\"outputFilename\": \"...mp4\"`, `\"finalQaFilename\": \"qa_master_final.jpg\"`) in `blueprint.json`, and run `studio-gpu submit --type STUDIO_3D --project ./motion_studio/<slug> --blueprint blueprint.json --mode render --render-engine AUTO --priority HIGH`. Verify the final `.mp4` in `./motion_studio/<slug>/output/` with `ffprobe` (`30fps`, `0` decode errors, audio synced).";
+    effectivePrompt = `${effectivePrompt}${pure3dLock}`;
+  } else if (motionImageFallbackEnabled) {
     const flowImgHint =
       "\n\n[FREE GOOGLE FLOW IMAGE-ONLY BRIDGE ACTIVE (0 CREDITS — IMAGE MODE WITH NANO BANANA 3 ALWAYS, ZERO VIDEO!)]: " +
       "Your `flow-browser` MCP bridge is live and gated to `https://flow.google.com/` strictly for FREE **Image** generation (`Image` mode | **`Nano Banana 3` ALWAYS** | `x1` | `0` credits — NEVER `Nano Banana 2.1` and NEVER Video/Veo/Omni, which is hard-blocked with HTTP 403!). " +
@@ -2730,7 +2768,7 @@ export async function runAgyTurn({
     effectivePrompt = `${effectivePrompt}${vidiqHint}`;
   }
 
-  if (isVideoExecutionTurn && !effectivePrompt.includes("[STUDIO_EDIT_V6_REMINDER]")) {
+  if (isVideoExecutionTurn && !isPure3dTurn && !effectivePrompt.includes("[STUDIO_EDIT_V6_REMINDER]")) {
     const studioEditReminder =
       "\n\n[STUDIO_EDIT_V6_REMINDER — ALWAYS OBEY ON EVERY VIDEO EDIT (DOCKER ANTI-DRIFT)]:\n" +
       "0. **MANDATORY COLAB GPU-FIRST LAW (HIGHEST PRIORITY — ZERO LOCAL CPU RENDERING WHEN GPU IS ONLINE!)**:\n" +
