@@ -44,6 +44,7 @@ public class TemplateService {
             String title,
             String subtitle,
             String iconName,
+            String previewImageUrl,
             String aspectRatio,
             String targetRoute,
             String creditTier,
@@ -177,9 +178,29 @@ public class TemplateService {
         out.put("studioScope", normScope);
         out.put("defaultTemplateSlug", defaultSlug);
         out.put("isCustomDefault", isCustomDefault);
+        out.put("templatePowerOn", targetUser != null && ("FLOW".equals(normScope)
+                ? targetUser.isFlowTemplatePowerOn()
+                : targetUser.isMotionTemplatePowerOn()));
         out.put("flowDownloadQuality", flowDownloadQuality);
         out.put("templates", dtoList);
         return out;
+    }
+
+    @Transactional
+    public Map<String, Object> setUserTemplatePower(User targetUser, String scope, boolean enabled) {
+        if (targetUser == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Target user not found");
+        }
+        String normScope = normalizeScope(scope);
+        User managed = userRepository.findById(targetUser.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if ("FLOW".equals(normScope)) {
+            managed.setFlowTemplatePowerOn(enabled);
+        } else {
+            managed.setMotionTemplatePowerOn(enabled);
+        }
+        userRepository.save(managed);
+        return getCatalogForUser(managed, normScope);
     }
 
     @Transactional
@@ -354,6 +375,7 @@ public class TemplateService {
         if (req.title() != null && !req.title().isBlank()) t.setTitle(req.title().trim());
         if (req.subtitle() != null) t.setSubtitle(req.subtitle().trim());
         if (req.iconName() != null && !req.iconName().isBlank()) t.setIconName(req.iconName().trim());
+        if (req.previewImageUrl() != null) t.setPreviewImageUrl(req.previewImageUrl().isBlank() ? null : req.previewImageUrl().trim());
         if (req.aspectRatio() != null && !req.aspectRatio().isBlank()) t.setAspectRatio(req.aspectRatio().trim());
         if (req.targetRoute() != null && !req.targetRoute().isBlank()) {
             t.setTargetRoute("VIDEO".equalsIgnoreCase(req.targetRoute().trim()) ? "VIDEO" : "ANALYZE");
@@ -381,6 +403,11 @@ public class TemplateService {
         m.put("title", t.getTitle());
         m.put("subtitle", t.getSubtitle());
         m.put("iconName", t.getIconName());
+        String previewUrl = t.getPreviewImageUrl();
+        if ((previewUrl == null || previewUrl.isBlank()) && t.isBuiltIn()) {
+            previewUrl = "/template-previews/" + t.getSlug() + ".jpg";
+        }
+        m.put("previewImageUrl", previewUrl);
         m.put("aspectRatio", t.getAspectRatio());
         m.put("targetRoute", t.getTargetRoute());
         m.put("creditTier", t.getCreditTier());

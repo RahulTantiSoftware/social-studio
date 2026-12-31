@@ -27,6 +27,12 @@ public class TemplateController {
             String userId
     ) {}
 
+    public record SetTemplatePowerRequest(
+            String studioScope,
+            Boolean enabled,
+            String userId
+    ) {}
+
     public record CompileTemplateRequest(
             Map<String, String> inputs,
             String downloadQuality,
@@ -73,6 +79,18 @@ public class TemplateController {
         }
         User target = resolveTargetUser(currentUser, request.userId());
         return templateService.setUserDefaultTemplate(target, request.studioScope(), request.templateSlug());
+    }
+
+    @PutMapping("/templates/power")
+    public Map<String, Object> setTemplatePower(
+            @AuthenticationPrincipal User currentUser,
+            @RequestBody SetTemplatePowerRequest request
+    ) {
+        if (request == null || request.studioScope() == null || request.studioScope().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "studioScope (MOTION or FLOW) is required");
+        }
+        User target = resolveTargetUser(currentUser, request.userId());
+        return templateService.setUserTemplatePower(target, request.studioScope(), Boolean.TRUE.equals(request.enabled()));
     }
 
     @PostMapping("/templates/{slug}/compile")

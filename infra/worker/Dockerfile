@@ -56,6 +56,7 @@ RUN pip install --no-cache-dir --upgrade pip \
        edge-tts \
        mutagen \
        yt-dlp \
+       youtube-transcript-api \
        auto-editor
 
 # Install Social Studio production CLI utilities (pause-cut, safe-area grid QC, cut-to-cut SRT, dynamic audio, multi-track GPU editor)
@@ -64,10 +65,11 @@ COPY pc-connector/tools/studio_qc_grid.py /usr/local/bin/studio-qc-grid
 COPY pc-connector/tools/studio_srt_gen.py /usr/local/bin/studio-srt-gen
 COPY pc-connector/tools/studio_audio_fetch.py /usr/local/bin/studio-audio-fetch
 COPY pc-connector/tools/studio_multitrack_edit.py /usr/local/bin/studio-multitrack-edit
+COPY pc-connector/tools/studio_yt_inspect.py /usr/local/bin/studio-yt-inspect
 RUN printf '#!/usr/bin/env bash\nexec env PYTHONPATH=/workspace/studio-edit-engine python3 -m studio_edit_engine.cli "$@"\n' > /usr/local/bin/studio-edit \
     && printf '#!/usr/bin/env bash\nexec python3 /workspace/studio-gpu-bridge/colab_gpu_client.py "$@"\n' > /usr/local/bin/studio-gpu \
     && printf '#!/usr/bin/env bash\nexec /workspace/_shared_tools/studio-drive-archive "$@"\n' > /usr/local/bin/studio-drive-archive \
-    && chmod 0755 /usr/local/bin/studio-pause-cut /usr/local/bin/studio-qc-grid /usr/local/bin/studio-srt-gen /usr/local/bin/studio-audio-fetch /usr/local/bin/studio-multitrack-edit /usr/local/bin/studio-edit /usr/local/bin/studio-gpu /usr/local/bin/studio-drive-archive
+    && chmod 0755 /usr/local/bin/studio-pause-cut /usr/local/bin/studio-qc-grid /usr/local/bin/studio-srt-gen /usr/local/bin/studio-audio-fetch /usr/local/bin/studio-multitrack-edit /usr/local/bin/studio-yt-inspect /usr/local/bin/studio-edit /usr/local/bin/studio-gpu /usr/local/bin/studio-drive-archive
 
 # Non-root user for strict OS-level sandbox isolation
 RUN useradd -m -s /bin/bash -u 1001 studio \

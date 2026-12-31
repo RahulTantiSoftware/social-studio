@@ -25,7 +25,7 @@ import java.util.Optional;
 public class TemplateSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(TemplateSeeder.class);
-    private static final int CURRENT_BUILT_IN_VERSION = 1;
+    private static final int CURRENT_BUILT_IN_VERSION = 2;
 
     private final ProductionTemplateRepository repository;
 
@@ -61,6 +61,7 @@ public class TemplateSeeder implements ApplicationRunner {
                     ex.setTitle(spec.getTitle());
                     ex.setSubtitle(spec.getSubtitle());
                     ex.setIconName(spec.getIconName());
+                    ex.setPreviewImageUrl(spec.getPreviewImageUrl());
                     ex.setAspectRatio(spec.getAspectRatio());
                     ex.setTargetRoute(spec.getTargetRoute());
                     ex.setCreditTier(spec.getCreditTier());
@@ -781,6 +782,7 @@ public class TemplateSeeder implements ApplicationRunner {
         t.setTitle(title);
         t.setSubtitle(subtitle);
         t.setIconName(iconName);
+        t.setPreviewImageUrl("/template-previews/" + slug + ".jpg");
         t.setAspectRatio(aspectRatio);
         t.setTargetRoute(targetRoute);
         t.setCreditTier(creditTier);

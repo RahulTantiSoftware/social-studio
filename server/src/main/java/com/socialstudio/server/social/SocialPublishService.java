@@ -1204,6 +1204,128 @@ public class SocialPublishService {
         }
     }
 
+    private static final Pattern CHAPTER_LINE_PATTERN = Pattern.compile(
+            "(?m)^\\s*((?:\\d{1,2}:)?\\d{1,2}:\\d{2})\\s+[-–—:|]?\\s*(.+?)\\s*$"
+    );
+
+    /**
+     * Fetches official YouTube video metadata, full description, parsed chapter timestamps,
+     * tags, duration, and statistics via YouTube Data API v3 (using the channel's authenticated
+     * OAuth token when connected) with automatic fallback to official public YouTube oEmbed.
+     */
+    public Map<String, Object> inspectYouTubeVideo(SocialAccount ytAccount, String rawVideoId) {
+        String videoId = rawVideoId != null ? rawVideoId.trim() : "";
+        if (!videoId.matches("^[a-zA-Z0-9_-]{11}$")) {
+            throw new IllegalArgumentException("Invalid YouTube video ID");
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ok", true);
+        result.put("videoId", videoId);
+        result.put("url", "https://www.youtube.com/watch?v=" + videoId);
+        result.put("source", "oembed");
+
+        // 1. Official YouTube Data API v3 (videos.list — full snippet, description/chapters, contentDetails, statistics)
+        if (ytAccount != null) {
+            try {
+                String accessToken = oauthService.getValidAccessToken(ytAccount);
+                String apiUrl = "https://www.googleapis.com/youtube/v3/videos"
+                        + "?part=snippet,contentDetails,statistics"
+                        + "&id=" + enc(videoId);
+                HttpRequest req = HttpRequest.newBuilder(URI.create(apiUrl))
+                        .header("Authorization", "Bearer " + accessToken)
+                        .header("Accept", "application/json")
+                        .timeout(Duration.ofSeconds(15))
+                        .GET()
+                        .build();
+                HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                    JsonNode root = objectMapper.readTree(res.body());
+                    JsonNode items = root.path("items");
+                    if (items.isArray() && !items.isEmpty()) {
+                        JsonNode item = items.get(0);
+                        JsonNode snippet = item.path("snippet");
+                        JsonNode details = item.path("contentDetails");
+                        JsonNode stats = item.path("statistics");
+
+                        String title = snippet.path("title").asText("");
+                        String channelTitle = snippet.path("channelTitle").asText("");
+                        String description = snippet.path("description").asText("");
+                        String publishedAt = snippet.path("publishedAt").asText("");
+                        String durationIso = details.path("duration").asText("");
+
+                        List<String> tags = new ArrayList<>();
+                        JsonNode tagsNode = snippet.path("tags");
+                        if (tagsNode.isArray()) {
+                            for (JsonNode t : tagsNode) {
+                                if (t.isTextual() && !t.asText().isBlank()) tags.add(t.asText());
+                            }
+                        }
+
+                        List<Map<String, String>> chapters = parseChaptersFromDescription(description);
+
+                        result.put("source", "youtube_data_api_v3");
+                        result.put("title", title);
+                        result.put("channelTitle", channelTitle);
+                        result.put("publishedAt", publishedAt);
+                        result.put("durationIso", durationIso);
+                        result.put("description", description);
+                        result.put("chapters", chapters);
+                        result.put("tags", tags);
+                        result.put("viewCount", stats.path("viewCount").asText(""));
+                        result.put("likeCount", stats.path("likeCount").asText(""));
+                        result.put("commentCount", stats.path("commentCount").asText(""));
+                        return result;
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("YouTube Data API inspect fallback to oEmbed for {}: {}", videoId, e.getMessage());
+            }
+        }
+
+        // 2. Official Public YouTube oEmbed fallback (always works without OAuth)
+        try {
+            String oembedUrl = "https://www.youtube.com/oembed?url="
+                    + enc("https://www.youtube.com/watch?v=" + videoId)
+                    + "&format=json";
+            HttpRequest req = HttpRequest.newBuilder(URI.create(oembedUrl))
+                    .timeout(Duration.ofSeconds(12))
+                    .GET()
+                    .build();
+            HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                JsonNode json = objectMapper.readTree(res.body());
+                result.put("title", json.path("title").asText(""));
+                result.put("channelTitle", json.path("author_name").asText(""));
+                result.put("channelUrl", json.path("author_url").asText(""));
+                result.put("thumbnailUrl", json.path("thumbnail_url").asText(""));
+                result.put("chapters", List.of());
+                result.put("tags", List.of());
+                return result;
+            }
+        } catch (Exception e) {
+            log.debug("YouTube oEmbed failed for {}: {}", videoId, e.getMessage());
+        }
+
+        result.put("chapters", List.of());
+        result.put("tags", List.of());
+        return result;
+    }
+
+    private List<Map<String, String>> parseChaptersFromDescription(String description) {
+        List<Map<String, String>> chapters = new ArrayList<>();
+        if (description == null || description.isBlank()) return chapters;
+        Matcher m = CHAPTER_LINE_PATTERN.matcher(description);
+        while (m.find()) {
+            String ts = m.group(1).trim();
+            String label = m.group(2).trim();
+            if (!label.isBlank()) {
+                chapters.add(Map.of("timestamp", ts, "title", label));
+            }
+        }
+        return chapters;
+    }
+
     private String buildCaption(PublishJob job) {
         String t = job.getTitle() != null ? job.getTitle().trim() : "";
         String c = job.getCaption() != null ? job.getCaption().trim() : "";

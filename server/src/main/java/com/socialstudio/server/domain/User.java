@@ -173,6 +173,14 @@ public class User {
     @Column(length = 80)
     private String defaultFlowTemplateSlug;
 
+    /** Per-user Motion Studio Template Power switch (default false = existing active chats stay 100% untouched). */
+    @Column
+    private Boolean motionTemplatePowerOn;
+
+    /** Per-user Google Flow Template Power switch (default false = existing active chats stay 100% untouched). */
+    @Column
+    private Boolean flowTemplatePowerOn;
+
     /** Per-user Motion Studio hybrid Google Flow B-roll gate (1-5 clips blended into Motion Studio videos). */
     @Column
     private Boolean motionFlowEnabled;
@@ -606,5 +614,19 @@ public class User {
 
     public boolean isVidiqLinked() {
         return vidiqApiKeyEnc != null && !vidiqApiKeyEnc.isBlank();
+    }
+
+    public boolean isMotionTemplatePowerOn() {
+        return Boolean.TRUE.equals(motionTemplatePowerOn);
+    }
+    public void setMotionTemplatePowerOn(Boolean motionTemplatePowerOn) {
+        this.motionTemplatePowerOn = Boolean.TRUE.equals(motionTemplatePowerOn);
+    }
+
+    public boolean isFlowTemplatePowerOn() {
+        return Boolean.TRUE.equals(flowTemplatePowerOn);
+    }
+    public void setFlowTemplatePowerOn(Boolean flowTemplatePowerOn) {
+        this.flowTemplatePowerOn = Boolean.TRUE.equals(flowTemplatePowerOn);
     }
 }

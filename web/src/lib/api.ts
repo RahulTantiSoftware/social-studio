@@ -384,6 +384,7 @@ export interface ProductionTemplateDto {
   title: string;
   subtitle: string;
   iconName: string;
+  previewImageUrl?: string | null;
   aspectRatio: string;
   targetRoute: "ANALYZE" | "VIDEO" | string;
   creditTier: string;
@@ -405,6 +406,7 @@ export interface TemplateCatalogDto {
   studioScope: "MOTION" | "FLOW";
   defaultTemplateSlug: string | null;
   isCustomDefault: boolean;
+  templatePowerOn: boolean;
   flowDownloadQuality: "720P" | "1080P" | string;
   templates: ProductionTemplateDto[];
 }
@@ -1823,6 +1825,11 @@ export const templatesApi = {
     apiFetch<TemplateCatalogDto>("/api/templates/default", {
       method: "PUT",
       body: JSON.stringify({ studioScope, templateSlug, userId }),
+    }),
+  setPower: (studioScope: "MOTION" | "FLOW", enabled: boolean, userId?: string) =>
+    apiFetch<TemplateCatalogDto>("/api/templates/power", {
+      method: "PUT",
+      body: JSON.stringify({ studioScope, enabled, userId }),
     }),
   compile: (
     slug: string,

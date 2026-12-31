@@ -2,7 +2,8 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import dns from "node:dns/promises";
+import { execFileSync, execFile } from "node:child_process";
 
 /**
  * Per-turn ElevenLabs TTS budgets keyed by cryptographic turnToken.
@@ -601,13 +602,296 @@ function prepareYouTubeThumbnailBytes(resolvedPath) {
   }
 }
 
+function extractYouTubeVideoId(rawInput) {
+  const s = String(rawInput || "").trim();
+  if (!s) return "";
+  if (/^[a-zA-Z0-9_-]{11}$/.test(s)) return s;
+  try {
+    const u = new URL(s.startsWith("http") ? s : `https://${s}`);
+    const host = u.hostname.toLowerCase();
+    if (host === "youtu.be" || host.endsWith(".youtu.be")) {
+      const seg = u.pathname.replace(/^\/+/, "").split("/")[0] || "";
+      if (/^[a-zA-Z0-9_-]{11}$/.test(seg)) return seg;
+    }
+    if (host.includes("youtube.com") || host.includes("youtube-nocookie.com")) {
+      const v = u.searchParams.get("v") || "";
+      if (/^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const m = u.pathname.match(/^\/(?:shorts|embed|live|v)\/([a-zA-Z0-9_-]{11})/);
+      if (m) return m[1];
+    }
+  } catch {
+    // fallback regex below
+  }
+  const m = s.match(/(?:v=|youtu\.be\/|\/shorts\/|\/live\/|\/embed\/)([a-zA-Z0-9_-]{11})/);
+  return m ? m[1] : "";
+}
+
+function formatTranscriptTimestamp(totalSec) {
+  const sec = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const hrs = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const rem = sec % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function runPythonTranscriptApi(videoId) {
+  return new Promise((resolve) => {
+    const pyBin = fs.existsSync("/opt/venv/bin/python") ? "/opt/venv/bin/python" : "python3";
+    const pyCode = [
+      "import json, sys",
+      "vid = sys.argv[1]",
+      "try:",
+      "    from youtube_transcript_api import YouTubeTranscriptApi",
+      "    api = YouTubeTranscriptApi()",
+      "    tlist = api.list(vid)",
+      "    chosen = None",
+      "    for langs in (['hi','en','hi-IN','en-IN','en-US'],):",
+      "        try:",
+      "            chosen = tlist.find_manually_created_transcript(langs)",
+      "            break",
+      "        except Exception:",
+      "            pass",
+      "    if chosen is None:",
+      "        try:",
+      "            chosen = tlist.find_generated_transcript(['hi','en','hi-IN','en-IN','en-US'])",
+      "        except Exception:",
+      "            for t in tlist:",
+      "                chosen = t; break",
+      "    if chosen is None:",
+      "        print(json.dumps({'ok': False, 'reason': 'NO_CAPTIONS'}))",
+      "    else:",
+      "        fetched = chosen.fetch()",
+      "        items = [{'start': getattr(x, 'start', x.get('start', 0) if isinstance(x, dict) else 0), 'text': getattr(x, 'text', x.get('text', '') if isinstance(x, dict) else '')} for x in fetched]",
+      "        print(json.dumps({'ok': True, 'language': getattr(chosen, 'language_code', ''), 'isGenerated': bool(getattr(chosen, 'is_generated', False)), 'items': items}))",
+      "except Exception as e:",
+      "    print(json.dumps({'ok': False, 'reason': str(e)[:280]}))",
+    ].join("\n");
+
+    execFile(pyBin, ["-c", pyCode, videoId], { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+      if (err && !stdout) {
+        resolve({ ok: false, reason: err.message });
+        return;
+      }
+      try {
+        resolve(JSON.parse(String(stdout || "").trim()));
+      } catch {
+        resolve({ ok: false, reason: "parse_error" });
+      }
+    });
+  });
+}
+
+async function resolveCdpIpOrigin(cdpUrl) {
+  const u = new URL(cdpUrl);
+  const host = u.hostname;
+  const port = u.port || (u.protocol === "https:" ? "443" : "80");
+  if (/^(?:127\.0\.0\.1|localhost|\d+\.\d+\.\d+\.\d+)$/i.test(host)) {
+    return `${u.protocol}//${host}:${port}`;
+  }
+  const looked = await dns.lookup(host, { family: 4 });
+  return `${u.protocol}//${looked.address}:${port}`;
+}
+
 /**
- * Lightweight loopback-only ElevenLabs TTS + Sanctioned YouTube Thumbnail proxy
+ * Sanctioned read-only transcript reader via the user's OWN signed-in Chrome (`flow-browser:9222`).
+ * - NEVER touches existing Google Flow tabs (opens & always closes a temporary YouTube tab).
+ * - NEVER bypasses CAPTCHA or sign-in walls: if YouTube shows a challenge/login wall, stops immediately.
+ */
+async function fetchYouTubeTranscriptViaSignedInChrome(videoId) {
+  const cdpRaw = (process.env.FLOW_BROWSER_CDP_URL || "http://flow-browser:9222").trim();
+  if (!cdpRaw || typeof WebSocket !== "function") {
+    return { ok: false, status: "CDP_UNAVAILABLE", note: "Signed-in Chrome CDP not configured" };
+  }
+
+  let cdpOrigin = "";
+  let targetId = "";
+  let ws = null;
+  try {
+    cdpOrigin = await resolveCdpIpOrigin(cdpRaw);
+    const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    // Create a clean temporary tab (PUT /json/new?...)
+    let createRes = await fetch(`${cdpOrigin}/json/new?${encodeURIComponent(watchUrl)}`, {
+      method: "PUT",
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!createRes.ok) {
+      createRes = await fetch(`${cdpOrigin}/json/new?${encodeURIComponent(watchUrl)}`, {
+        method: "GET",
+        signal: AbortSignal.timeout(8_000),
+      });
+    }
+    if (!createRes.ok) {
+      return { ok: false, status: "CDP_UNAVAILABLE", note: `Chrome CDP HTTP ${createRes.status}` };
+    }
+    const target = await createRes.json();
+    targetId = target?.id || "";
+    const wsUrlRaw = target?.webSocketDebuggerUrl || "";
+    if (!wsUrlRaw) {
+      return { ok: false, status: "CDP_UNAVAILABLE", note: "Missing CDP webSocketDebuggerUrl" };
+    }
+    const cdpParsed = new URL(cdpOrigin);
+    const wsParsed = new URL(wsUrlRaw);
+    wsParsed.hostname = cdpParsed.hostname;
+    wsParsed.port = cdpParsed.port;
+
+    ws = new WebSocket(wsParsed.toString());
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("CDP WebSocket open timeout")), 8_000);
+      ws.addEventListener("open", () => {
+        clearTimeout(t);
+        resolve();
+      });
+      ws.addEventListener("error", (e) => {
+        clearTimeout(t);
+        reject(new Error(e?.message || "CDP WebSocket error"));
+      });
+    });
+
+    let msgSeq = 1;
+    const sendCdp = (method, params = {}, timeoutMs = 18_000) =>
+      new Promise((resolve, reject) => {
+        const id = msgSeq++;
+        const timer = setTimeout(() => {
+          ws.removeEventListener("message", onMsg);
+          reject(new Error(`CDP timeout: ${method}`));
+        }, timeoutMs);
+        const onMsg = (ev) => {
+          try {
+            const data = JSON.parse(String(ev.data || ""));
+            if (data.id === id) {
+              clearTimeout(timer);
+              ws.removeEventListener("message", onMsg);
+              if (data.error) reject(new Error(data.error.message || JSON.stringify(data.error)));
+              else resolve(data.result || {});
+            }
+          } catch {}
+        };
+        ws.addEventListener("message", onMsg);
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+
+    // Wait up to 8s for YouTube page & ytInitialPlayerResponse to hydrate
+    let evalResult = null;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const res = await sendCdp("Runtime.evaluate", {
+        expression: `(async () => {
+          const href = location.href || '';
+          const bodyText = (document.body && document.body.innerText || '').slice(0, 1500);
+          if (/sorry\\/index|recaptcha|confirm you.?re not a bot|verify it.?s you/i.test(href + ' ' + bodyText)) {
+            return { ready: true, blocked: true, reason: 'CHALLENGE_OR_SIGNIN_REQUIRED' };
+          }
+          const pr = window.ytInitialPlayerResponse;
+          if (!pr || !pr.videoDetails) return { ready: false };
+          const playStatus = pr.playabilityStatus && pr.playabilityStatus.status || '';
+          const playReason = pr.playabilityStatus && pr.playabilityStatus.reason || '';
+          if (/LOGIN_REQUIRED/i.test(playStatus) || /confirm you.?re not a bot/i.test(playReason)) {
+            return { ready: true, blocked: true, reason: playReason || playStatus };
+          }
+          const tracks = (pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks) || [];
+          const pick = (fn) => tracks.find(fn);
+          const chosen =
+            pick((t) => t.kind !== 'asr' && /^hi\\b/i.test(t.languageCode || '')) ||
+            pick((t) => t.kind !== 'asr' && /^en\\b/i.test(t.languageCode || '')) ||
+            pick((t) => /^hi\\b/i.test(t.languageCode || '')) ||
+            pick((t) => /^en\\b/i.test(t.languageCode || '')) ||
+            tracks[0] || null;
+          let items = [];
+          if (chosen && chosen.baseUrl) {
+            try {
+              const u = new URL(chosen.baseUrl);
+              u.searchParams.set('fmt', 'json3');
+              const r = await fetch(u.toString(), { credentials: 'include' });
+              if (r.ok) {
+                const j = await r.json();
+                for (const ev of (j.events || [])) {
+                  if (!ev.segs) continue;
+                  const txt = ev.segs.map((s) => s.utf8 || '').join('').replace(/\\s+/g, ' ').trim();
+                  if (txt) items.push({ start: Math.round((ev.tStartMs || 0) / 1000), text: txt });
+                }
+              }
+            } catch {}
+          }
+          return {
+            ready: true,
+            blocked: false,
+            title: pr.videoDetails.title || '',
+            author: pr.videoDetails.author || '',
+            lengthSeconds: pr.videoDetails.lengthSeconds || '',
+            shortDescription: pr.videoDetails.shortDescription || '',
+            language: chosen ? (chosen.languageCode || '') : '',
+            isGenerated: chosen ? (chosen.kind === 'asr') : false,
+            trackCount: tracks.length,
+            items
+          };
+        })()`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      const val = res?.result?.value;
+      if (val && val.ready) {
+        evalResult = val;
+        break;
+      }
+    }
+
+    if (!evalResult) {
+      return { ok: false, status: "TIMEOUT", note: "YouTube page timed out while loading captions" };
+    }
+    if (evalResult.blocked) {
+      return {
+        ok: false,
+        status: "CHALLENGE_OR_SIGNIN_REQUIRED",
+        note: `YouTube requires sign-in or human check in VNC Chrome (${evalResult.reason || "LOGIN_REQUIRED"}). Never bypassed.`,
+      };
+    }
+    return {
+      ok: Array.isArray(evalResult.items) && evalResult.items.length > 0,
+      status: Array.isArray(evalResult.items) && evalResult.items.length > 0 ? "OK" : "NO_CAPTIONS",
+      language: evalResult.language || "",
+      isGenerated: Boolean(evalResult.isGenerated),
+      items: evalResult.items || [],
+      pageDetails: {
+        title: evalResult.title || "",
+        channelTitle: evalResult.author || "",
+        description: evalResult.shortDescription || "",
+        lengthSeconds: evalResult.lengthSeconds || "",
+      },
+      note:
+        Array.isArray(evalResult.items) && evalResult.items.length > 0
+          ? ""
+          : evalResult.trackCount === 0
+          ? "This YouTube video has no public captions/transcript enabled."
+          : "Caption track returned empty payload.",
+    };
+  } catch (err) {
+    return { ok: false, status: "CDP_ERROR", note: err.message };
+  } finally {
+    try {
+      if (ws && ws.readyState === 1) ws.close();
+    } catch {}
+    if (cdpOrigin && targetId) {
+      try {
+        await fetch(`${cdpOrigin}/json/close/${encodeURIComponent(targetId)}`, {
+          method: "GET",
+          signal: AbortSignal.timeout(4_000),
+        });
+      } catch {}
+    }
+  }
+}
+
+/**
+ * Lightweight loopback-only ElevenLabs TTS + Sanctioned YouTube Thumbnail & Inspector proxy
  * with per-turn cryptographic session isolation & workspace jail.
  * Supports:
  *   POST /session/<turnToken>/v1/text-to-speech/<voiceId>[?...]
  *   GET  /session/<turnToken>/api/youtube/jobs
  *   POST /session/<turnToken>/api/youtube/thumbnail
+ *   GET  /session/<turnToken>/api/youtube/inspect?url=<ytUrl>
  */
 export function startTtsProxy({
   port = 4545,
@@ -642,6 +926,122 @@ export function startTtsProxy({
       if (sessionMatch) {
         turnToken = sessionMatch[1];
         upstreamPath = sessionMatch[2];
+      }
+
+      // Sanctioned Read-Only YouTube Video Metadata, Chapters & Transcript Inspector (0 credits)
+      if (upstreamPath.startsWith("/api/youtube/inspect") && req.method === "GET") {
+        const budget = turnToken ? turnBudgets.get(turnToken) : null;
+        if (!budget?.conversationId) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Valid session token required for YouTube inspect" }));
+          return;
+        }
+        const parsedReqUrl = new URL(upstreamPath, "http://127.0.0.1");
+        const rawTarget = parsedReqUrl.searchParams.get("url") || parsedReqUrl.searchParams.get("videoId") || "";
+        const videoId = extractYouTubeVideoId(rawTarget);
+        if (!videoId) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Could not extract a valid 11-character YouTube video ID from URL" }));
+          return;
+        }
+
+        // 1. Official YouTube Data API v3 + oEmbed metadata via social-studio-server
+        let meta = {
+          ok: true,
+          videoId,
+          url: `https://www.youtube.com/watch?v=${videoId}`,
+          title: "",
+          channelTitle: "",
+          description: "",
+          chapters: [],
+          tags: [],
+          source: "oembed",
+        };
+        if (apiBase && effectiveConnectorToken) {
+          try {
+            const infoRes = await fetch(
+              `${apiBase}/api/youtube/video-info?videoId=${encodeURIComponent(videoId)}&conversationId=${encodeURIComponent(budget.conversationId)}`,
+              {
+                method: "GET",
+                headers: { "X-Connector-Token": effectiveConnectorToken },
+                signal: AbortSignal.timeout(18_000),
+              }
+            );
+            if (infoRes.ok) {
+              const j = await infoRes.json();
+              meta = { ...meta, ...j };
+            }
+          } catch {}
+        }
+        if (!meta.title) {
+          try {
+            const oe = await fetch(
+              `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`,
+              { signal: AbortSignal.timeout(10_000) }
+            );
+            if (oe.ok) {
+              const j = await oe.json();
+              meta.title = j.title || meta.title;
+              meta.channelTitle = j.author_name || meta.channelTitle;
+            }
+          } catch {}
+        }
+
+        // 2. Spoken Transcript: try youtube-transcript-api first, then user's signed-in Chrome tab (read-only, zero bypass)
+        let transcriptStatus = "UNAVAILABLE";
+        let transcriptSource = "";
+        let transcriptLanguage = "";
+        let transcriptNote = "";
+        let transcriptText = "";
+
+        const pyRes = await runPythonTranscriptApi(videoId);
+        if (pyRes?.ok && Array.isArray(pyRes.items) && pyRes.items.length > 0) {
+          transcriptStatus = "OK";
+          transcriptSource = "youtube_transcript_api";
+          transcriptLanguage = pyRes.language || "";
+          transcriptText = pyRes.items
+            .map((it) => `[${formatTranscriptTimestamp(it.start)}] ${String(it.text || "").replace(/\s+/g, " ").trim()}`)
+            .filter(Boolean)
+            .join("\n");
+        } else {
+          const cdpRes = await fetchYouTubeTranscriptViaSignedInChrome(videoId);
+          if (cdpRes?.pageDetails) {
+            if (!meta.title && cdpRes.pageDetails.title) meta.title = cdpRes.pageDetails.title;
+            if (!meta.channelTitle && cdpRes.pageDetails.channelTitle) meta.channelTitle = cdpRes.pageDetails.channelTitle;
+            if (!meta.description && cdpRes.pageDetails.description) {
+              meta.description = cdpRes.pageDetails.description;
+              const chMatches = [...meta.description.matchAll(/^\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s+[-–—:|]?\s*(.+?)\s*$/gm)];
+              if ((!meta.chapters || meta.chapters.length === 0) && chMatches.length > 0) {
+                meta.chapters = chMatches.map((m) => ({ timestamp: m[1].trim(), title: m[2].trim() }));
+              }
+            }
+          }
+          if (cdpRes?.ok && Array.isArray(cdpRes.items) && cdpRes.items.length > 0) {
+            transcriptStatus = "OK";
+            transcriptSource = "signed_in_studio_chrome";
+            transcriptLanguage = cdpRes.language || "";
+            transcriptText = cdpRes.items
+              .map((it) => `[${formatTranscriptTimestamp(it.start)}] ${String(it.text || "").replace(/\s+/g, " ").trim()}`)
+              .filter(Boolean)
+              .join("\n");
+          } else {
+            transcriptStatus = cdpRes?.status || "UNAVAILABLE";
+            transcriptNote = cdpRes?.note || pyRes?.reason || "Transcript unavailable";
+          }
+        }
+
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ...meta,
+            transcriptStatus,
+            transcriptSource,
+            transcriptLanguage,
+            transcriptNote,
+            transcript: transcriptText,
+          })
+        );
+        return;
       }
 
       // Sanctioned per-user YouTube Jobs & Custom Thumbnail Proxy (workspace-jailed, 0 credits)

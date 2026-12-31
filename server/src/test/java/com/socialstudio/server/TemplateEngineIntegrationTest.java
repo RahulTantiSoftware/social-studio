@@ -77,23 +77,41 @@ class TemplateEngineIntegrationTest {
         String tokenA = login("tpl_user_a", "secret123");
         String tokenB = login("tpl_user_b", "secret123");
 
-        // 1. Strict MOTION vs FLOW isolation + smart niche-matched independent defaults per user!
+        // 1. Strict MOTION vs FLOW isolation + smart niche-matched independent defaults + previewImageUrl + default Power OFF!
         MvcResult motionARes = mockMvc.perform(get("/api/templates?scope=MOTION")
                         .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.studioScope").value("MOTION"))
                 .andExpect(jsonPath("$.defaultTemplateSlug").value("motion-pure-3d-explainer"))
                 .andExpect(jsonPath("$.isCustomDefault").value(false))
+                .andExpect(jsonPath("$.templatePowerOn").value(false))
                 .andExpect(jsonPath("$.templates.length()").value(9))
+                .andExpect(jsonPath("$.templates[0].previewImageUrl").value("/template-previews/motion-viral-short.jpg"))
                 .andReturn();
         assertThat(motionARes.getResponse().getContentAsString())
                 .doesNotContain("\"studioScope\":\"FLOW\"");
+
+        // Independent per-studio Power switch: turning Motion ON must leave Flow OFF (and leave User B OFF!)
+        mockMvc.perform(put("/api/templates/power")
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"studioScope\":\"MOTION\",\"enabled\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.studioScope").value("MOTION"))
+                .andExpect(jsonPath("$.templatePowerOn").value(true));
+
+        mockMvc.perform(get("/api/templates?scope=FLOW")
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.templatePowerOn").value(false))
+                .andExpect(jsonPath("$.templates[0].previewImageUrl").value("/template-previews/flow-16x9-story.jpg"));
 
         MvcResult flowBRes = mockMvc.perform(get("/api/templates?scope=FLOW")
                         .header("Authorization", "Bearer " + tokenB))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.studioScope").value("FLOW"))
                 .andExpect(jsonPath("$.defaultTemplateSlug").value("flow-16x9-story"))
+                .andExpect(jsonPath("$.templatePowerOn").value(false))
                 .andExpect(jsonPath("$.flowDownloadQuality").value("720P"))
                 .andExpect(jsonPath("$.templates.length()").value(10))
                 .andReturn();

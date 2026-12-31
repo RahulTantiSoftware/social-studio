@@ -48,6 +48,10 @@ public class ProductionTemplate {
     @Column(length = 40)
     private String iconName = "Sparkles";
 
+    /** Visual preview image URL showing what videos built from this blueprint look like. */
+    @Column(length = 255)
+    private String previewImageUrl;
+
     @Column(length = 24)
     private String aspectRatio = "9:16";
 
@@ -141,6 +145,9 @@ public class ProductionTemplate {
 
     public String getIconName() { return iconName; }
     public void setIconName(String iconName) { this.iconName = iconName; }
+
+    public String getPreviewImageUrl() { return previewImageUrl; }
+    public void setPreviewImageUrl(String previewImageUrl) { this.previewImageUrl = previewImageUrl; }
 
     public String getAspectRatio() { return aspectRatio; }
     public void setAspectRatio(String aspectRatio) { this.aspectRatio = aspectRatio; }

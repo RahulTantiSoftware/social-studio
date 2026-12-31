@@ -664,6 +664,61 @@ public class PublishController {
         }
     }
 
+    /**
+     * Sanctioned read-only YouTube Video Info endpoint (YouTube Data API v3 + oEmbed fallback)
+     * used by the worker's `studio-yt-inspect` CLI to fetch exact title, channel, full description,
+     * parsed chapters, tags, duration, and stats with 0 credits and zero anti-bot friction.
+     */
+    @GetMapping("/youtube/video-info")
+    public Map<String, Object> inspectYouTubeVideo(
+            @AuthenticationPrincipal User user,
+            @RequestParam("videoId") String videoId,
+            @RequestParam(name = "conversationId", required = false) String conversationId,
+            @RequestParam(name = "studioScope", required = false) String studioScope
+    ) {
+        User targetOwner = user;
+        String inferredScope = null;
+        if (conversationId != null && !conversationId.isBlank()) {
+            UserConversation conv = resolveConversationByAgyOrDbId(conversationId.trim());
+            if (conv != null && (conv.getUser().getId().equals(user.getId()) || user.getRole() == User.Role.ADMIN)) {
+                targetOwner = conv.getUser();
+                String agyId = conv.getAgyConversationId();
+                inferredScope = (agyId != null && agyId.startsWith("flow-"))
+                        ? SocialAccount.SCOPE_FLOW
+                        : SocialAccount.SCOPE_MOTION;
+            }
+        }
+        String targetScope = (studioScope != null && !studioScope.isBlank())
+                ? SocialAccount.normalizeScope(studioScope)
+                : (inferredScope != null ? inferredScope : SocialAccount.SCOPE_MOTION);
+
+        SocialAccount ytAccount = null;
+        if (targetOwner != null) {
+            List<SocialAccount> userAccounts = socialAccountRepository.findByUserId(targetOwner.getId());
+            ytAccount = userAccounts.stream()
+                    .filter(a -> a.getPlatform() == SocialAccount.Platform.YOUTUBE
+                            && targetScope.equals(a.getStudioScope()))
+                    .findFirst()
+                    .orElseGet(() -> userAccounts.stream()
+                            .filter(a -> a.getPlatform() == SocialAccount.Platform.YOUTUBE)
+                            .findFirst()
+                            .orElse(null));
+        }
+        if (ytAccount == null) {
+            // Public read-only videos.list metadata can use any connected studio YouTube OAuth token cleanly
+            ytAccount = socialAccountRepository.findAll().stream()
+                    .filter(a -> a.getPlatform() == SocialAccount.Platform.YOUTUBE)
+                    .findFirst()
+                    .orElse(null);
+        }
+
+        try {
+            return publishService.inspectYouTubeVideo(ytAccount, videoId);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+    }
+
     private UserConversation resolveConversationByAgyOrDbId(String idOrAgyId) {
         return conversationRepository.findByAgyConversationId(idOrAgyId)
                 .orElseGet(() -> conversationRepository.findById(idOrAgyId).orElse(null));

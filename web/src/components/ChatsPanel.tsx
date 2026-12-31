@@ -4671,6 +4671,7 @@ export function ChatsPanel({
         <TemplateGallerySheet
           open={showQuickPrompts}
           studioScope={isFlowMode ? "FLOW" : "MOTION"}
+          flowEnabled={hasFlowStudio}
           isAnalyzeTab={isAnalyzeTab}
           targetUserId={voiceTargetUserId}
           activeStorySlug={activeFlowProgress?.storySlug || null}
@@ -4678,11 +4679,21 @@ export function ChatsPanel({
             flowConfig?.downloadQuality === "1080P" ? "1080P" : "720P"
           }
           onChangeFlowDownloadQuality={handleChangeFlowDownloadQuality}
-          onInsertCompiled={(compiled) => {
+          onUpgradeFlow={() => setFlowUpgradeModalOpen(true)}
+          onSwitchStudioScope={(nextScope) => {
+            if (nextScope === "FLOW" && !isFlowMode) {
+              const target = flowPromptConv || flowVideoConv;
+              if (target) openConversation(target, target.userId);
+            } else if (nextScope === "MOTION" && isFlowMode) {
+              const target = motionPromptConv || motionVideoConv;
+              if (target) openConversation(target, target.userId);
+            }
+          }}
+          onInsertCompiled={(compiled, selectedScope) => {
             setPromptInput(compiled.compiledPrompt);
             setShowQuickPrompts(false);
             setHandoffNotice(
-              `Loaded blueprint (${compiled.estimatedTimeNote || compiled.targetRoute}) — review or tap Send!`
+              `Loaded ${selectedScope === "FLOW" ? "Google Flow" : "Motion Studio"} blueprint (${compiled.estimatedTimeNote || compiled.targetRoute}) — review or tap Send!`
             );
             setTimeout(() => setHandoffNotice(null), 5000);
             setTimeout(() => textareaRef.current?.focus(), 60);
