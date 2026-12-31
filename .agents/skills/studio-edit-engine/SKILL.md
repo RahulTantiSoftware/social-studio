@@ -5,7 +5,11 @@ description: Use this skill for ALL Social Studio video editing across every cha
 
 # Studio Edit Engine — Centralized SOLID V6 Broadcast Editing Contract (All Chats)
 
-**MANDATORY RULE FOR EVERY CHAT:** Never hand-write ad-hoc FFmpeg stitching, overlay, audio-mix, or color-grade scripts per video. Prepare **ONLY separated `raw/` assets + `edit_blueprint.json`** and submit to the shared **`studio-edit`** engine (`/workspace/studio-edit-engine`, persistent GPU 0 queue daemon).
+**MANDATORY GPU-FIRST LAW (UNBREAKABLE):**
+- **ALWAYS USE GOOGLE COLAB NVIDIA L4 / T4 GPU FIRST** whenever `studio-gpu status` shows ONLINE!
+- **NEVER hand-write custom local CPU render scripts** (`render_*.mjs`, `render_vox*.mjs`, `npx remotion render`, or ad-hoc CPU `ffmpeg` stitching/overlay/audio-mix/color-grade scripts).
+- Prepare **ONLY separated `raw/` assets + `edit_blueprint.json`** (using `kind: "remotion_scene"` for Remotion scenes) and execute via **`studio-edit run-now`** or **`studio-edit submit`** — `studio-edit` AUTOMATICALLY offloads BOTH `REMOTION_BATCH` rendering AND `STUDIO_EDIT` `h264_nvenc` mastering to Colab NVIDIA L4 GPU!
+- For Pure-3D videos (`motion-pure-3d-explainer`), NEVER fall back to 2D Nano Banana images — build a `studio-3d-engine` blueprint and run `studio-gpu submit --type STUDIO_3D`.
 
 ## 1. Mandatory Separated `raw/` Folder Contract (Never Leave Empty!)
 Initialize every project with:

@@ -60,7 +60,9 @@ def _rclone_sync_down(subpath: str, local_dir: Path) -> bool:
         return False
     local_dir.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(
-        [*base, "copy", f"{DEFAULT_RCLONE_REMOTE}/{subpath}", str(local_dir), "--quiet"],
+        [*base, "copy", f"{DEFAULT_RCLONE_REMOTE}/{subpath}", str(local_dir), "--quiet", "--retries", "1"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         check=False,
         timeout=120,
     )

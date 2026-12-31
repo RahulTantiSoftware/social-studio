@@ -300,7 +300,7 @@ class ColabGpuQueueWorker:
             "SOCIAL_STUDIO_GPU_ENCODER": "h264_nvenc",
         }
         self._run_cmd(
-            [sys.executable, "-m", "studio_edit_engine.cli", "run-now", "--blueprint", str(bp_path)],
+            [sys.executable, "-m", "studio_edit_engine.cli", "run-now", str(bp_path)],
             cwd=project_dir,
             log_file=log_file,
             env=env,
@@ -499,7 +499,10 @@ class ColabGpuQueueWorker:
         runner_dir = Path("/content/remotion-gpu-runner")
         render_js = runner_dir / "render_bundle.mjs"
         batch_js = runner_dir / "render_batch.mjs"
-        has_deps = (runner_dir / "node_modules" / "@remotion" / "renderer").exists()
+        has_deps = (
+            (runner_dir / "node_modules" / "@remotion" / "renderer").exists()
+            and (runner_dir / ".browser_ready").exists()
+        )
         runner_dir.mkdir(parents=True, exist_ok=True)
         if not has_deps:
             # Ensure Node 20/22 exists on Colab (lazy one-time install per session ~25s)
@@ -532,16 +535,22 @@ class ColabGpuQueueWorker:
                     ),
                     encoding="utf-8",
                 )
+            if not (runner_dir / "node_modules" / "@remotion" / "renderer").exists():
+                self._run_cmd(
+                    ["npm", "install", "--no-audit", "--no-fund", "--silent"],
+                    cwd=runner_dir,
+                    log_file=log_file,
+                )
             self._run_cmd(
-                ["npm", "install", "--no-audit", "--no-fund", "--silent"],
+                [
+                    "node",
+                    "-e",
+                    "import('@remotion/renderer').then(async m => { const r = await m.ensureBrowser(); console.log('[colab-remotion] Browser ready:', r); })",
+                ],
                 cwd=runner_dir,
                 log_file=log_file,
             )
-            self._run_cmd(
-                ["npx", "remotion", "browser", "ensure"],
-                cwd=runner_dir,
-                log_file=log_file,
-            )
+            (runner_dir / ".browser_ready").write_text("ok\n", encoding="utf-8")
         if not render_js.exists():
             render_js.write_text(
                 """import fs from "node:fs";
@@ -603,7 +612,7 @@ try {
             """import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { openBrowser, renderMedia, selectComposition } from "@remotion/renderer";
+import { ensureBrowser, openBrowser, renderMedia, selectComposition } from "@remotion/renderer";
 
 const specPath = process.argv[2];
 const spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
@@ -620,6 +629,9 @@ fs.mkdirSync(outDir, { recursive: true });
 const tAll = Date.now();
 
 async function renderBatchWithGl(glMode) {
+  if (typeof ensureBrowser === "function") {
+    await ensureBrowser();
+  }
   const chromiumOptions = { gl: glMode, disableWebSecurity: true };
   let browser = null;
   if (typeof openBrowser === "function") {
