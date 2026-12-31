@@ -459,7 +459,7 @@ export function TemplateGallerySheet({
                     Google Flow Templates
                   </div>
                   <div className="truncate text-[10px] text-zinc-400">
-                    {flowCatalog?.templates?.length ?? 10} blueprints
+                    {flowCatalog?.templates?.length ?? 11} blueprints
                   </div>
                 </div>
               </div>

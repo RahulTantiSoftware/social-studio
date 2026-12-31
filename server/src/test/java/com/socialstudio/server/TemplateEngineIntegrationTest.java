@@ -104,7 +104,8 @@ class TemplateEngineIntegrationTest {
                         .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.templatePowerOn").value(false))
-                .andExpect(jsonPath("$.templates[0].previewImageUrl").value("/template-previews/flow-16x9-story.jpg"));
+                .andExpect(jsonPath("$.defaultTemplateSlug").value("flow-2d-vox-documentary"))
+                .andExpect(jsonPath("$.templates[0].previewImageUrl").value("/template-previews/flow-2d-vox-documentary.jpg"));
 
         MvcResult flowBRes = mockMvc.perform(get("/api/templates?scope=FLOW")
                         .header("Authorization", "Bearer " + tokenB))
@@ -113,7 +114,7 @@ class TemplateEngineIntegrationTest {
                 .andExpect(jsonPath("$.defaultTemplateSlug").value("flow-16x9-story"))
                 .andExpect(jsonPath("$.templatePowerOn").value(false))
                 .andExpect(jsonPath("$.flowDownloadQuality").value("720P"))
-                .andExpect(jsonPath("$.templates.length()").value(10))
+                .andExpect(jsonPath("$.templates.length()").value(11))
                 .andReturn();
         assertThat(flowBRes.getResponse().getContentAsString())
                 .doesNotContain("\"studioScope\":\"MOTION\"");

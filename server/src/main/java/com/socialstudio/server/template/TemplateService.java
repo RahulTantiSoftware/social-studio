@@ -132,9 +132,15 @@ public class TemplateService {
 
         String preferredSlug;
         if ("FLOW".equals(normScope)) {
-            if (hint.contains("2d") || hint.contains("cartoon") || hint.contains("math") || hint.contains("class 10") || hint.contains("ncert")) {
+            if (hint.contains("brainora") || hint.contains("exam") || hint.contains("career")
+                    || hint.contains("govt") || hint.contains("railway") || hint.contains("ssc")
+                    || hint.contains("upsc") || hint.contains("police") || hint.contains("education")) {
+                preferredSlug = "flow-2d-vox-documentary";
+            } else if (hint.contains("2d") || hint.contains("cartoon") || hint.contains("math")
+                    || hint.contains("class 10") || hint.contains("ncert")) {
                 preferredSlug = "flow-strict-2d-short";
-            } else if (hint.contains("story") || hint.contains("katha") || hint.contains("kahani") || hint.contains("documentary") || hint.contains("horror") || hint.contains("history")) {
+            } else if (hint.contains("story") || hint.contains("katha") || hint.contains("kahani")
+                    || hint.contains("documentary") || hint.contains("horror") || hint.contains("history")) {
                 preferredSlug = "flow-16x9-story";
             } else {
                 preferredSlug = "flow-standalone-short";

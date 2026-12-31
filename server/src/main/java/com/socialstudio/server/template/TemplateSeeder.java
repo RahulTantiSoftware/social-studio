@@ -25,7 +25,7 @@ import java.util.Optional;
 public class TemplateSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(TemplateSeeder.class);
-    private static final int CURRENT_BUILT_IN_VERSION = 2;
+    private static final int CURRENT_BUILT_IN_VERSION = 3;
 
     private final ProductionTemplateRepository repository;
 
@@ -407,6 +407,43 @@ public class TemplateSeeder implements ApplicationRunner {
 
     private List<ProductionTemplate> buildFlowTemplates() {
         List<ProductionTemplate> list = new ArrayList<>();
+
+        list.add(tpl(
+                "flow-2d-vox-documentary", "FLOW", "CREATE", "Create",
+                "16:9 2D Original Color + Vox Documentary",
+                "Proven 2D cel-shaded Indian animation (NO 3D, NO sepia) + 100% Option A Vox kinetic overlays + [VOX_CUTIN] HyperFrames + muted Flow / ElevenLabs VO.",
+                "Monitor", "16:9", "ANALYZE", "FREE_0_CR", "0 cr (Script First)", "10–12 min • 2D + Vox", 8,
+                "[\"16:9 2D Original Color\",\"Option A Vox Overlays\",\"[VOX_CUTIN] 0 cr\",\"ElevenLabs VO Only\"]",
+                """
+                {
+                  "Strict2DOriginalColor": "2D_ONLY_VIBRANT_ORIGINAL_FULL_COLOR — crisp modern 2D hand-drawn Indian feature animation with clean dark-charcoal ink linework & bright cel-shading; rich natural daylight true colors; strictly ZERO 3D CGI, ZERO Pixar plastic look, ZERO sepia/parchment wash",
+                  "AudioLock": "ELEVENLABS_NARRATOR_ONLY_RAW_FLOW_MUTED — 100% ElevenLabs Pure Devanagari Hindi Narrator (1.0x), raw Flow audio muted (-an), characters act silently with natural closed lips + 470-520 frame-accurate SFX_FOLEY_V2 cues",
+                  "OptionAVoxOverlays": "ZERO empty 8s [FLOW_STORY] clips! Full-frame living 2D scenes (NEVER parked left/right sidebars!) overlaid with word-synced English-only >=32-60px Option A Vox overlays (Torn-Paper Lower-Third, Pinned Fact Card + Crimson Circle, Slamming Mini Stamp, Editorial Metric Strip) + Full-Screen HyperFrames [VOX_CUTIN] scenes (4-8s, 0 Flow credits) via LEFT whip cuts",
+                  "MasterContinuityV4": "Nano Banana 3 (x1, 0 cr) for Stage 2 CH00/CH01..N/LOC01..N/sXX_pYY_start; Nano Banana Pro (16:9, x1) EXCLUSIVELY for High-CTR YouTube Thumbnails; Stage 3 mandatory review stop; honor active 720p Fast / 1080p HD Flow download quality"
+                }
+                """,
+                """
+                [
+                  {"key":"topic","label":"Video Topic / Exam / Reference YouTube URL","type":"textarea","placeholder":"e.g. RRB Station Master 2027 complete roadmap & selection process (or paste YouTube URL to inspect via studio-yt-inspect)...","required":true,"defaultValue":""},
+                  {"key":"lengthMin","label":"Target Runtime","type":"select","options":["8–10 minutes","10–12 minutes (High-APV Sweet Spot)","12–15 minutes"],"required":false,"defaultValue":"10–12 minutes (High-APV Sweet Spot)"},
+                  {"key":"stageMode","label":"Start Mode","type":"select","options":["Script First (0 Credits — Review Hook & Beats)","Stage 2 FREE 2D Nano Banana 3 Sheets (Pause at Stage 3)"],"required":false,"defaultValue":"Script First (0 Credits — Review Hook & Beats)"}
+                ]
+                """,
+                """
+                [
+                  "100% 2D_ONLY_VIBRANT_ORIGINAL_FULL_COLOR (ZERO 3D CGI, ZERO sepia/parchment wash, ZERO baked-in text)",
+                  "100% Option A Vox kinetic overlays on every speaking [FLOW_STORY] clip + Full-Screen [VOX_CUTIN] HyperFrames + SFX_FOLEY_V2",
+                  "ELEVENLABS_NARRATOR_ONLY_RAW_FLOW_MUTED + Stage 3 human review stop before ANY paid Flow video credits"
+                ]
+                """,
+                """
+                Create a **16:9 2D Original Full-Color + Option A Vox Editorial Documentary** (matching our proven last-4-video Brainora blueprint):
+                - Topic / Reference URL: {{topic}}
+                - Target Runtime: {{lengthMin}} (16:9, 1920x1080, 30fps)
+                - Start Mode: {{stageMode}}
+                - Mandatory Rules: If a YouTube URL is included, inspect it FIRST via `studio-yt-inspect "<url>"` (0 credits) and strip any third-party app promotions. Lock `2D_ONLY_VIBRANT_ORIGINAL_FULL_COLOR` (clean dark-charcoal ink + bright cel-shading, ZERO 3D, ZERO sepia), `ELEVENLABS_NARRATOR_ONLY_RAW_FLOW_MUTED` (closed-mouth silent acting + 1.0x ElevenLabs Hindi VO + `SFX_FOLEY_V2`), full-frame `[FLOW_STORY]` with 100% word-synced Option A Vox English-only overlays (`>= 32-60px`, ZERO parked sidebars) + Full-Screen `[VOX_CUTIN]` HyperFrames scenes (`0` Flow credits), `Nano Banana 3` Stage 2 sheets + `Nano Banana Pro` Thumbnails ONLY, and PAUSE cleanly before spending paid video credits.
+                """
+        ));
 
         list.add(tpl(
                 "flow-16x9-story", "FLOW", "CREATE", "Create",
