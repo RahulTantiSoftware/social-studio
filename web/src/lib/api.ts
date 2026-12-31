@@ -1722,9 +1722,9 @@ export const adminCloudGpuApi = {
     apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/reset-usage", {
       method: "POST",
     }),
-  setAutoStopPause: (paused: boolean, durationMinutes = 60) =>
+  setAutoStopPause: (paused: boolean) =>
     apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/auto-stop-pause", {
       method: "POST",
-      body: JSON.stringify({ paused, durationMinutes }),
+      body: JSON.stringify({ paused }),
     }),
 };

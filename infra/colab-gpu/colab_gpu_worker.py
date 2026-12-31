@@ -199,7 +199,7 @@ class ColabGpuQueueWorker:
                     paused_until = resp_data.get("autoStopPausedUntilEpoch")
                     if paused != self.server_auto_stop_paused:
                         if paused:
-                            print("[colab-gpu] Admin paused Auto-Stop (1h hold active) — staying awake until server expiry/stop!")
+                            print("[colab-gpu] Admin paused Auto-Stop — staying awake until Admin clicks Resume or Stop!")
                         else:
                             print("[colab-gpu] Admin resumed normal Auto-Stop.")
                     self.server_auto_stop_paused = paused

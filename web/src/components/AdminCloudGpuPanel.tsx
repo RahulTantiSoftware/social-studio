@@ -53,7 +53,7 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
   const [startWebhookUrl, setStartWebhookUrl] = useState("");
   const [stopWebhookUrl, setStopWebhookUrl] = useState("");
   const [hourlyRateInr, setHourlyRateInr] = useState("0");
-  const [autoStopMinutes, setAutoStopMinutes] = useState("15");
+  const [autoStopMinutes, setAutoStopMinutes] = useState("60");
 
   function syncForm(d: AdminCloudGpuStatusDto) {
     setProvider(d.provider === "NONE" ? "COLAB_ULTRA_L4" : d.provider);
@@ -62,7 +62,7 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
     setStartWebhookUrl(d.startWebhookUrl || "");
     setStopWebhookUrl(d.stopWebhookUrl || "");
     setHourlyRateInr(String(d.hourlyRateInr ?? (d.provider === "COLAB_ULTRA_L4" ? 0 : 12)));
-    setAutoStopMinutes(String(d.autoStopMinutes ?? 15));
+    setAutoStopMinutes(String(d.autoStopMinutes ?? 60));
   }
 
   async function loadStatus(live = false) {
@@ -191,12 +191,12 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
     setError(null);
     setNotice(null);
     try {
-      const res = await adminCloudGpuApi.setAutoStopPause(!currentlyPaused, 60);
+      const res = await adminCloudGpuApi.setAutoStopPause(!currentlyPaused);
       setData(res);
       setNotice(
         !currentlyPaused
-          ? "Auto-Stop paused for 1 hour — GPU stays awake and will automatically turn OFF after 60m."
-          : `Auto-Stop resumed (${res.autoStopMinutes}m idle protection active).`
+          ? "Auto-Stop PAUSED — GPU will stay ON until you click Resume (or Stop)."
+          : `Auto-Stop ON — GPU will turn OFF automatically after ${res.autoStopMinutes}m idle.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to toggle Auto-Stop pause");
@@ -390,8 +390,8 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
                 onClick={handleToggleAutoStopPause}
                 title={
                   data?.autoStopPaused
-                    ? "Auto-Stop is paused (auto-offs after 1h). Click to resume normal Auto-Stop now."
-                    : "Pause Auto-Stop for 1 hour (GPU stays awake, then turns OFF automatically after 60m)."
+                    ? "Auto-Stop is PAUSED (GPU won't auto-stop). Click Resume to turn Auto-Stop back ON."
+                    : "Pause Auto-Stop — GPU stays ON indefinitely until you click Resume."
                 }
                 className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition disabled:opacity-50 ${
                   data?.autoStopPaused
@@ -408,7 +408,7 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
                     }`}
                   />
                 )}
-                {data?.autoStopPaused ? "OFF • Resume" : "Pause 1h"}
+                {data?.autoStopPaused ? "Resume" : "Pause"}
               </button>
             )}
           </div>
@@ -418,9 +418,7 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
             }`}
           >
             {data?.autoStopPaused
-              ? data.autoStopPausedRemainingSeconds != null
-                ? `Hold • Off in ${fmtDuration(data.autoStopPausedRemainingSeconds)}`
-                : "Hold • Off in 1h"
+              ? "Paused"
               : !data?.autoStopMinutes
                 ? "Manual Only"
                 : !isOn
@@ -433,10 +431,12 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
           </div>
           <div className="truncate text-[10px] text-zinc-500">
             {data?.autoStopPaused
-              ? "Auto-Stop OFF • Auto-off after 1h"
+              ? "Won't stop until Resume"
               : (data?.activeTurns ?? 0) > 0
                 ? `${data?.activeTurns} active render(s)`
-                : "Protects zero waste"}
+                : data?.autoStopMinutes
+                  ? `Auto-off after ${data.autoStopMinutes}m idle`
+                  : "Protects zero waste"}
           </div>
         </div>
 
@@ -670,9 +670,9 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
                   >
                     <option value="10">10 minutes idle (Strictest Savings)</option>
                     <option value="15">15 minutes idle</option>
-                    <option value="20">20 minutes idle (Recommended)</option>
+                    <option value="20">20 minutes idle</option>
                     <option value="30">30 minutes idle</option>
-                    <option value="60">60 minutes idle</option>
+                    <option value="60">60 minutes / 1 hour idle (Recommended)</option>
                     <option value="0">Disabled (Manual OFF only)</option>
                   </select>
                 </label>

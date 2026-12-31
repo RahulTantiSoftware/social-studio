@@ -90,11 +90,15 @@ public class StudioSettings {
     @Column
     private Double cloudGpuHourlyRateInr = 12.0;
 
-    /** Auto-stop after N minutes of zero active render turns (0 = disabled). */
+    /** Auto-stop after N minutes of zero active render turns (0 = disabled; default 60m = 1 hour). */
     @Column
-    private Integer cloudGpuAutoStopMinutes = 20;
+    private Integer cloudGpuAutoStopMinutes = 60;
 
-    /** Optional temporary pause window (e.g. 1 hour hold) during which idle auto-stop is suspended, then powers off automatically. */
+    /** When true, idle Auto-Stop is paused indefinitely until Admin manually clicks Resume (or stops GPU). */
+    @Column
+    private Boolean cloudGpuAutoStopPaused = false;
+
+    /** Optional timed pause deadline (null = indefinite pause until manual Resume). */
     @Column
     private Instant cloudGpuAutoStopPausedUntil;
 
@@ -215,11 +219,14 @@ public class StudioSettings {
     }
 
     public int getCloudGpuAutoStopMinutes() {
-        return cloudGpuAutoStopMinutes != null && cloudGpuAutoStopMinutes >= 0 ? cloudGpuAutoStopMinutes : 20;
+        return cloudGpuAutoStopMinutes != null && cloudGpuAutoStopMinutes >= 0 ? cloudGpuAutoStopMinutes : 60;
     }
     public void setCloudGpuAutoStopMinutes(Integer cloudGpuAutoStopMinutes) {
-        this.cloudGpuAutoStopMinutes = (cloudGpuAutoStopMinutes != null && cloudGpuAutoStopMinutes >= 0) ? cloudGpuAutoStopMinutes : 20;
+        this.cloudGpuAutoStopMinutes = (cloudGpuAutoStopMinutes != null && cloudGpuAutoStopMinutes >= 0) ? cloudGpuAutoStopMinutes : 60;
     }
+
+    public boolean isCloudGpuAutoStopPaused() { return Boolean.TRUE.equals(cloudGpuAutoStopPaused); }
+    public void setCloudGpuAutoStopPaused(Boolean cloudGpuAutoStopPaused) { this.cloudGpuAutoStopPaused = Boolean.TRUE.equals(cloudGpuAutoStopPaused); }
 
     public Instant getCloudGpuAutoStopPausedUntil() { return cloudGpuAutoStopPausedUntil; }
     public void setCloudGpuAutoStopPausedUntil(Instant cloudGpuAutoStopPausedUntil) { this.cloudGpuAutoStopPausedUntil = cloudGpuAutoStopPausedUntil; }

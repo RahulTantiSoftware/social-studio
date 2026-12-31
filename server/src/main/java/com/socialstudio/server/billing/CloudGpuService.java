@@ -244,10 +244,21 @@ public class CloudGpuService {
         return buildStatusPayload(s, false);
     }
 
+    private static boolean isAutoStopPausedNow(StudioSettings s, Instant now) {
+        if (s.isCloudGpuAutoStopPaused()) {
+            Instant until = s.getCloudGpuAutoStopPausedUntil();
+            return until == null || now.isBefore(until);
+        }
+        Instant until = s.getCloudGpuAutoStopPausedUntil();
+        return until != null && now.isBefore(until);
+    }
+
     /**
-     * Temporarily pauses idle Auto-Stop (default 60 minutes = 1 hour) so Admin can keep the
-     * Cloud GPU / Colab Ultra L4 awake without early idle shutdown, and automatically powers OFF
-     * the GPU once the 1-hour hold expires (protecting against accidental overnight burn).
+     * Pauses or resumes idle Auto-Stop for the Cloud GPU / Colab Ultra L4:
+     *  - paused=true (default, durationMinutes=null): pauses indefinitely — GPU will NOT auto-stop
+     *    until Admin manually clicks Resume (or Stop).
+     *  - paused=false (Resume): re-enables Auto-Stop (defaulting to 60m / 1 hour if disabled) and
+     *    restarts the idle countdown cleanly from now.
      */
     @Transactional
     public Map<String, Object> setAutoStopPause(boolean paused, Integer durationMinutes) {
@@ -257,22 +268,31 @@ public class CloudGpuService {
         }
         Instant now = Instant.now();
         if (paused) {
-            int mins = (durationMinutes != null && durationMinutes > 0) ? durationMinutes : 60;
-            if (mins < 5 || mins > 240) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pause duration must be between 5 and 240 minutes");
+            s.setCloudGpuAutoStopPaused(true);
+            if (durationMinutes != null && durationMinutes > 0) {
+                if (durationMinutes < 5 || durationMinutes > 240) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pause duration must be between 5 and 240 minutes");
+                }
+                Instant until = now.plus(Duration.ofMinutes(durationMinutes));
+                s.setCloudGpuAutoStopPausedUntil(until);
+                s.setCloudGpuLastActionMsg("Auto-Stop paused for " + durationMinutes + "m");
+            } else {
+                s.setCloudGpuAutoStopPausedUntil(null);
+                s.setCloudGpuLastActionMsg("Auto-Stop paused — GPU will stay ON until you click Resume");
             }
-            Instant until = now.plus(Duration.ofMinutes(mins));
-            s.setCloudGpuAutoStopPausedUntil(until);
             s.setCloudGpuLastActivityAt(now);
             if ("COLAB_ULTRA_L4".equals(s.getCloudGpuProvider()) && "ON".equalsIgnoreCase(s.getCloudGpuDesiredState())) {
                 this.colabPendingCommand = "CONTINUE";
             }
-            s.setCloudGpuLastActionMsg("Auto-Stop paused for " + mins + "m — GPU stays awake and auto-offs after " + mins + "m");
-            log.info("[cloud-gpu] Auto-Stop paused by Admin for {}m (until {})", mins, until);
+            log.info("[cloud-gpu] Auto-Stop paused by Admin (indefinite={})", s.getCloudGpuAutoStopPausedUntil() == null);
         } else {
+            s.setCloudGpuAutoStopPaused(false);
             s.setCloudGpuAutoStopPausedUntil(null);
+            if (s.getCloudGpuAutoStopMinutes() <= 0) {
+                s.setCloudGpuAutoStopMinutes(60);
+            }
             s.setCloudGpuLastActivityAt(now);
-            s.setCloudGpuLastActionMsg("Auto-Stop resumed (" + s.getCloudGpuAutoStopMinutes() + "m idle)");
+            s.setCloudGpuLastActionMsg("Auto-Stop resumed — will auto-off after " + s.getCloudGpuAutoStopMinutes() + "m idle");
             log.info("[cloud-gpu] Auto-Stop resumed by Admin ({}m idle)", s.getCloudGpuAutoStopMinutes());
         }
         s.setUpdatedAt(now);
@@ -337,6 +357,7 @@ public class CloudGpuService {
             s.setCloudGpuDesiredState("OFF");
             s.setCloudGpuLastStatus("STOPPED");
             s.setCloudGpuStartedAt(null);
+            s.setCloudGpuAutoStopPaused(false);
             s.setCloudGpuAutoStopPausedUntil(null);
             s.setCloudGpuLastActionMsg(truncate(reason + " • " + providerMsg, 250));
             s.setUpdatedAt(now);
@@ -375,8 +396,8 @@ public class CloudGpuService {
             Instant now = Instant.now();
             Instant pausedUntil = s.getCloudGpuAutoStopPausedUntil();
 
-            // 1. Inside active 1-hour Auto-Stop Pause hold -> NEVER auto-stop early!
-            if (pausedUntil != null && now.isBefore(pausedUntil)) {
+            // 1. Auto-Stop is PAUSED (indefinite until Admin clicks Resume, or active timed hold) -> NEVER auto-stop!
+            if (isAutoStopPausedNow(s, now)) {
                 if (activeTurns > 0 || colabBusy) {
                     s.setCloudGpuLastActivityAt(now);
                     s.setUpdatedAt(now);
@@ -385,8 +406,9 @@ public class CloudGpuService {
                 return;
             }
 
-            // 2. 1-hour Auto-Stop Pause JUST EXPIRED -> auto-power OFF as soon as no render is active!
+            // 2. Timed Auto-Stop pause expired -> auto-power OFF as soon as no render is active!
             if (pausedUntil != null && !now.isBefore(pausedUntil)) {
+                s.setCloudGpuAutoStopPaused(false);
                 s.setCloudGpuAutoStopPausedUntil(null);
                 if (activeTurns > 0 || colabBusy) {
                     // Finish active render safely, then normal Auto-Stop resumes
@@ -468,6 +490,7 @@ public class CloudGpuService {
             s.setCloudGpuDesiredState("OFF");
             s.setCloudGpuLastStatus("STOPPED");
             s.setCloudGpuStartedAt(null);
+            s.setCloudGpuAutoStopPaused(false);
             s.setCloudGpuAutoStopPausedUntil(null);
             String stopReason = String.valueOf(safeBody.getOrDefault("stopReason", "Colab L4 unassigned (0 units used)")).trim();
             s.setCloudGpuLastActionMsg(truncate("Colab Ultra L4 sleeping • " + stopReason, 250));
@@ -497,13 +520,13 @@ public class CloudGpuService {
         settingsRepository.save(s);
 
         Instant pausedUntil = s.getCloudGpuAutoStopPausedUntil();
-        boolean autoStopPaused = pausedUntil != null && now.isBefore(pausedUntil);
+        boolean autoStopPaused = isAutoStopPausedNow(s, now);
 
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("ok", true);
         resp.put("command", commandToReturn);
         resp.put("autoStopPaused", autoStopPaused);
-        resp.put("autoStopPausedUntilEpoch", autoStopPaused ? pausedUntil.getEpochSecond() : null);
+        resp.put("autoStopPausedUntilEpoch", (autoStopPaused && pausedUntil != null) ? pausedUntil.getEpochSecond() : null);
         resp.put("autoStopMinutes", s.getCloudGpuAutoStopMinutes());
         resp.put("serverTime", now.toString());
         return resp;
@@ -734,8 +757,8 @@ public class CloudGpuService {
         ConnectorHubService.ConnectorStatusDto conn = connectorHubService.getStatus();
 
         Instant pausedUntil = s.getCloudGpuAutoStopPausedUntil();
-        boolean autoStopPaused = pausedUntil != null && now.isBefore(pausedUntil);
-        Long autoStopPausedRemainingSeconds = autoStopPaused
+        boolean autoStopPaused = isAutoStopPausedNow(s, now);
+        Long autoStopPausedRemainingSeconds = (autoStopPaused && pausedUntil != null)
                 ? Math.max(0L, Duration.between(now, pausedUntil).getSeconds())
                 : null;
 
@@ -764,7 +787,7 @@ public class CloudGpuService {
         out.put("hourlyRateInr", rate);
         out.put("autoStopMinutes", s.getCloudGpuAutoStopMinutes());
         out.put("autoStopPaused", autoStopPaused);
-        out.put("autoStopPausedUntil", autoStopPaused ? pausedUntil.toString() : null);
+        out.put("autoStopPausedUntil", (autoStopPaused && pausedUntil != null) ? pausedUntil.toString() : null);
         out.put("autoStopPausedRemainingSeconds", autoStopPausedRemainingSeconds);
         out.put("desiredState", isOn ? "ON" : "OFF");
         out.put("status", effectiveStatus);
