@@ -12,8 +12,10 @@ const SIBLING_ROOT_NAMES = new Set(["reels", "short", "shorts"]);
 const MAX_VIDEOS_PER_CONV = 100;
 const FILE_SETTLE_MS = 5000;
 const reportedFiles = new Map();
+const reportedContentKeys = new Map();
 const inFlightUploads = new Set();
 const inFlightPaths = new Set();
+const inFlightContentKeys = new Set();
 
 function normalizePathKey(filePath) {
   return path.normalize(String(filePath || "")).toLowerCase();
@@ -21,6 +23,7 @@ function normalizePathKey(filePath) {
 
 export function resetReportedMedia() {
   reportedFiles.clear();
+  reportedContentKeys.clear();
 }
 
 /**
@@ -445,7 +448,27 @@ export function pickLatestVideoPerFolder(
     }
   }
   latestEntries.sort((a, b) => b.mtime - a.mtime);
-  return latestEntries.slice(0, MAX_VIDEOS_PER_CONV).map((e) => e.filePath);
+  // Deduplicate identical copies of the same video saved in sibling delivery folders
+  // (e.g. both `<project>/final/Video.mp4` AND `<project>/output/Video.mp4` with same name+size).
+  const seenDeliveryCopies = new Set();
+  const deduped = [];
+  for (const entry of latestEntries) {
+    try {
+      const st = fs.statSync(entry.filePath);
+      const baseLower = path.basename(entry.filePath).toLowerCase();
+      const parentName = path.basename(path.dirname(entry.filePath)).toLowerCase();
+      const projectKey = (parentName === "final" || parentName === "output" || parentName === "flow_output")
+        ? normalizePathKey(path.dirname(path.dirname(entry.filePath)))
+        : normalizePathKey(path.dirname(entry.filePath));
+      const copyKey = `${projectKey}|${baseLower}|${st.size}`;
+      if (seenDeliveryCopies.has(copyKey)) continue;
+      seenDeliveryCopies.add(copyKey);
+    } catch {
+      // keep entry if stat fails
+    }
+    deduped.push(entry);
+  }
+  return deduped.slice(0, MAX_VIDEOS_PER_CONV).map((e) => e.filePath);
 }
 
 function findVideoFilesInDir(dir, depth = 0, out = []) {
@@ -723,7 +746,14 @@ export async function scanLinkedMedia(
 
       const key = `${convId}|${normPath}`;
       const fingerprint = `${stat.size}:${Math.floor(stat.mtimeMs)}`;
+      const contentKey = `${convId}|${path.basename(normPath)}|${stat.size}`;
       if (reportedFiles.get(key) === fingerprint) continue;
+      if (inFlightContentKeys.has(contentKey)) continue;
+      const prevContentTs = reportedContentKeys.get(contentKey);
+      if (prevContentTs && Math.abs(stat.mtimeMs - prevContentTs) < 120_000) {
+        reportedFiles.set(key, fingerprint);
+        continue;
+      }
       if (isAlreadySyncedLegacyShortMp4(filePath, stat)) {
         reportedFiles.set(key, fingerprint);
         continue;
@@ -761,6 +791,7 @@ export async function scanLinkedMedia(
       });
       if (sent) {
         reportedFiles.set(key, fingerprint);
+        reportedContentKeys.set(contentKey, stat.mtimeMs);
         console.log(`[media] Detected video for ${convId}: ${path.basename(filePath)} (${stat.size} bytes)`);
       }
     }
@@ -965,7 +996,7 @@ function findCustomThumbnailNearVideo(localFilePath) {
 }
 
 export async function uploadMediaToR2(msg, sendJson) {
-  const { mediaId, localFilePath, videoPutUrl, thumbPutUrl, storage } = msg;
+  const { mediaId, localFilePath, videoPutUrl, thumbPutUrl, storage, conversationId } = msg;
   if (!mediaId || !localFilePath || !videoPutUrl) return;
   const normPath = normalizePathKey(localFilePath);
   if (inFlightUploads.has(mediaId) || inFlightPaths.has(normPath)) {
@@ -976,12 +1007,19 @@ export async function uploadMediaToR2(msg, sendJson) {
     console.warn(`[media] Skipping upload for ${mediaId} — local file already cleaned up: ${localFilePath}`);
     return;
   }
+  const fileSize = fs.statSync(localFilePath).size;
+  const contentKey = `${conversationId || "any"}|${path.basename(normPath)}|${fileSize}`;
+  if (inFlightContentKeys.has(contentKey)) {
+    console.log(`[media] Skipping duplicate sibling upload for ${mediaId} (${path.basename(localFilePath)}, ${fileSize} bytes)`);
+    return;
+  }
   if (videoPutUrl.includes("r2-not-configured.local")) {
     console.warn(`[media] Storage not configured on server; skipping upload for ${mediaId}`);
     return;
   }
   inFlightUploads.add(mediaId);
   inFlightPaths.add(normPath);
+  inFlightContentKeys.add(contentKey);
 
   const label = storage === "GOOGLE_DRIVE" ? "Google Drive" : "Cloud Storage";
   let thumbPath = null;
@@ -1063,6 +1101,7 @@ export async function uploadMediaToR2(msg, sendJson) {
   } finally {
     inFlightUploads.delete(mediaId);
     inFlightPaths.delete(normPath);
+    inFlightContentKeys.delete(contentKey);
     if (thumbIsTemp && thumbPath && fs.existsSync(thumbPath)) {
       fs.unlinkSync(thumbPath);
     }

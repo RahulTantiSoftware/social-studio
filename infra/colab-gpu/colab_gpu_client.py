@@ -105,18 +105,292 @@ def read_colab_status(queue_dir: Path = DEFAULT_QUEUE_DIR) -> dict[str, Any]:
         return {"online": False, "state": "SLEEPING", "reason": str(e)}
 
 
-def zip_project_dir(project_dir: Path, zip_path: Path) -> int:
+PRECOMPRESSED_EXTS = {
+    ".mp4", ".m4a", ".mp3", ".aac", ".ogg", ".webm", ".mov",
+    ".jpg", ".jpeg", ".png", ".webp", ".gif", ".zip", ".gz", ".xz", ".glb",
+}
+
+
+def zip_project_dir(
+    project_dir: Path,
+    zip_path: Path,
+    *,
+    extra_files: list[tuple[Path, str]] | None = None,
+    skip_rel_prefixes: tuple[str, ...] = (),
+) -> int:
     count = 0
-    skip_dirs = {".git", "node_modules", "__pycache__", ".remotion_cache", "partial_movie_files"}
+    skip_dirs = {
+        ".git", "node_modules", "__pycache__", ".remotion_cache",
+        "partial_movie_files", "rejected",
+    }
+    norm_prefixes = tuple(p.strip("/").replace("\\", "/").lower() for p in skip_rel_prefixes if p)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         for root, dirs, files in os.walk(project_dir):
-            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            dirs[:] = [
+                d for d in dirs
+                if d not in skip_dirs and not d.startswith("_engine_")
+            ]
             for fn in files:
                 fp = Path(root) / fn
                 rel = fp.relative_to(project_dir)
-                zf.write(fp, str(rel))
+                rel_posix = rel.as_posix().lower()
+                if any(rel_posix == pref or rel_posix.startswith(pref + "/") for pref in norm_prefixes):
+                    continue
+                comp = zipfile.ZIP_STORED if fp.suffix.lower() in PRECOMPRESSED_EXTS else zipfile.ZIP_DEFLATED
+                zf.write(fp, str(rel), compress_type=comp)
+                count += 1
+        for src_fp, arc_name in (extra_files or []):
+            if src_fp.exists() and src_fp.is_file():
+                comp = zipfile.ZIP_STORED if src_fp.suffix.lower() in PRECOMPRESSED_EXTS else zipfile.ZIP_DEFLATED
+                zf.write(src_fp, arc_name, compress_type=comp)
                 count += 1
     return count
+
+
+def _collect_portable_external_files(
+    bp_obj: Any,
+    project_dir: Path,
+    ext_map: dict[str, tuple[Path, str]],
+) -> Any:
+    """Rewrites any external absolute file path (e.g. /workspace/_shared_audio/...) inside an
+    edit_blueprint.json into a portable relative path `_colab_ext/<idx>_<basename>` so Colab
+    GPU can render ANY studio-edit project with zero missing-asset errors."""
+    proj_resolved = project_dir.resolve()
+    if isinstance(bp_obj, dict):
+        return {k: _collect_portable_external_files(v, project_dir, ext_map) for k, v in bp_obj.items()}
+    if isinstance(bp_obj, list):
+        return [_collect_portable_external_files(v, project_dir, ext_map) for v in bp_obj]
+    if isinstance(bp_obj, str) and len(bp_obj) > 3:
+        s = bp_obj.strip()
+        if s.startswith("/") or (len(s) > 2 and s[1] == ":" and s[2] in ("\\", "/")):
+            try:
+                p = Path(s)
+                if p.exists() and p.is_file():
+                    p_res = p.resolve()
+                    try:
+                        rel = p_res.relative_to(proj_resolved)
+                        return rel.as_posix()
+                    except ValueError:
+                        key = str(p_res)
+                        if key not in ext_map:
+                            arc = f"_colab_ext/{len(ext_map):03d}_{p_res.name}"
+                            ext_map[key] = (p_res, arc)
+                        return ext_map[key][1]
+            except Exception:
+                pass
+    return bp_obj
+
+
+def submit_remotion_batch(
+    *,
+    bundle_dir: Path,
+    items: list[dict[str, Any]],
+    cache_dir: Path,
+    crf: int = 20,
+    jpeg_quality: int = 92,
+    x264_preset: str = "veryfast",
+    concurrency: int = 0,
+    priority: str = "HIGH",
+    user: str = "studio",
+    timeout_sec: int = 1200,
+    queue_dir: Path = DEFAULT_QUEUE_DIR,
+) -> dict[str, Any]:
+    """Submits a pre-bundled Remotion 4 batch (`bundle/` + `items.json`) to Colab GPU and
+    extracts returned `<item_id>.mp4` clips directly into `cache_dir`."""
+    st = read_colab_status(queue_dir)
+    if not st["online"]:
+        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": f"Colab is {st['state']}", "colabStatus": st}
+    if int(st.get("queueDepth") or 0) > 2:
+        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": "Colab queue busy", "colabStatus": st}
+
+    job_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+    local_job_dir = queue_dir / "inbox" / job_id
+    local_job_dir.mkdir(parents=True, exist_ok=True)
+    uploading_flag = local_job_dir / ".uploading"
+    uploading_flag.write_text("1\n", encoding="utf-8")
+
+    zip_path = local_job_dir / "payload.zip"
+    file_count = 0
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+        for root, _, files in os.walk(bundle_dir):
+            for fn in files:
+                fp = Path(root) / fn
+                rel = fp.relative_to(bundle_dir).as_posix()
+                comp = zipfile.ZIP_STORED if fp.suffix.lower() in PRECOMPRESSED_EXTS else zipfile.ZIP_DEFLATED
+                zf.write(fp, f"bundle/{rel}", compress_type=comp)
+                file_count += 1
+        zf.writestr("items.json", json.dumps(items, indent=2), compress_type=zipfile.ZIP_DEFLATED)
+        file_count += 1
+
+    meta = {
+        "jobId": job_id,
+        "type": "REMOTION_BATCH",
+        "priority": priority.upper(),
+        "user": user,
+        "crf": crf,
+        "jpegQuality": jpeg_quality,
+        "x264Preset": x264_preset,
+        "concurrency": concurrency,
+        "itemCount": len(items),
+        "fileCount": file_count,
+        "createdAtEpoch": time.time(),
+    }
+    (local_job_dir / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    uploading_flag.unlink(missing_ok=True)
+    (local_job_dir / ".ready").write_text("ok\n", encoding="utf-8")
+
+    if DEFAULT_RCLONE_REMOTE:
+        base = _rclone_base_cmd()
+        if base:
+            subprocess.run(
+                [*base, "copy", str(local_job_dir), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}", "--exclude", ".ready", "--quiet"],
+                check=False,
+                timeout=300,
+            )
+            subprocess.run(
+                [*base, "copyto", str(local_job_dir / ".ready"), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}/.ready", "--quiet"],
+                check=False,
+                timeout=60,
+            )
+
+    out_dir = queue_dir / "outbox" / job_id
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        if DEFAULT_RCLONE_REMOTE:
+            _rclone_sync_down(f"outbox/{job_id}", out_dir)
+        if (out_dir / ".done").exists() and (out_dir / "result.json").exists():
+            res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+            if res.get("status") != "COMPLETED":
+                return {"ok": False, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "result": res, "error": res.get("error")}
+            out_zip = out_dir / "remotion_cache_out.zip"
+            if not out_zip.exists():
+                return {"ok": False, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "error": "Missing remotion_cache_out.zip"}
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            extracted: list[str] = []
+            with zipfile.ZipFile(out_zip, "r") as zf:
+                for member in zf.namelist():
+                    if member.lower().endswith(".mp4"):
+                        target = cache_dir / Path(member).name
+                        with zf.open(member) as src_f, target.open("wb") as dst_f:
+                            shutil.copyfileobj(src_f, dst_f)
+                        extracted.append(str(target))
+            return {"ok": True, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "result": res, "extractedFiles": extracted}
+        time.sleep(5)
+    return {"ok": False, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "error": f"Timed out after {timeout_sec}s"}
+
+
+def submit_studio_edit_portable(
+    *,
+    project_dir: Path,
+    blueprint_path: Path,
+    priority: str = "NORMAL",
+    user: str = "studio",
+    timeout_sec: int = 1200,
+    max_payload_mb: int = 420,
+    queue_dir: Path = DEFAULT_QUEUE_DIR,
+) -> dict[str, Any]:
+    """Packages a portable studio-edit project (inlining any `/workspace/_shared_*` audio/icon files
+    into `_colab_ext/` + writing `_colab_blueprint.json` inside the zip only — zero mutation to the
+    workspace!) and runs full `h264_nvenc` compositing on Colab GPU."""
+    st = read_colab_status(queue_dir)
+    if not st["online"]:
+        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": f"Colab is {st['state']}", "colabStatus": st}
+    if int(st.get("queueDepth") or 0) > 1:
+        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": "Colab queue busy", "colabStatus": st}
+
+    bp_raw = json.loads(blueprint_path.read_text(encoding="utf-8"))
+    ext_map: dict[str, tuple[Path, str]] = {}
+    portable_bp = _collect_portable_external_files(bp_raw, project_dir, ext_map)
+    if isinstance(portable_bp.get("export"), dict):
+        portable_bp["export"]["use_gpu_nvenc"] = True
+
+    job_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+    local_job_dir = queue_dir / "inbox" / job_id
+    local_job_dir.mkdir(parents=True, exist_ok=True)
+    uploading_flag = local_job_dir / ".uploading"
+    uploading_flag.write_text("1\n", encoding="utf-8")
+
+    bp_json_text = json.dumps(portable_bp, indent=2, ensure_ascii=False)
+    tmp_bp_file = local_job_dir / "_colab_blueprint.json"
+    tmp_bp_file.write_text(bp_json_text, encoding="utf-8")
+    extra_files = [*ext_map.values(), (tmp_bp_file, "_colab_blueprint.json")]
+
+    # Never upload final/output/shorts/qa (prevents bloat & recursion); also skip clips/ingredients/tts_clips if not referenced by blueprint!
+    skip_prefixes: list[str] = ["final", "output", "shorts", "qa"]
+    bp_lower = bp_json_text.lower()
+    if "clips/" not in bp_lower and "clips\\" not in bp_lower:
+        skip_prefixes.append("clips")
+    if "ingredients/" not in bp_lower and "ingredients\\" not in bp_lower:
+        skip_prefixes.append("ingredients")
+    if "tts_clips/" not in bp_lower and "tts_clips\\" not in bp_lower:
+        skip_prefixes.append("build/tts_clips")
+
+    zip_path = local_job_dir / "payload.zip"
+    file_count = zip_project_dir(
+        project_dir,
+        zip_path,
+        extra_files=extra_files,
+        skip_rel_prefixes=tuple(skip_prefixes),
+    )
+    tmp_bp_file.unlink(missing_ok=True)
+    if zip_path.stat().st_size > max_payload_mb * 1024 * 1024:
+        shutil.rmtree(local_job_dir, ignore_errors=True)
+        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": f"Payload > {max_payload_mb}MB"}
+
+    meta = {
+        "jobId": job_id,
+        "type": "STUDIO_EDIT",
+        "priority": priority.upper(),
+        "user": user,
+        "blueprintPath": "_colab_blueprint.json",
+        "fileCount": file_count,
+        "createdAtEpoch": time.time(),
+    }
+    (local_job_dir / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    uploading_flag.unlink(missing_ok=True)
+    (local_job_dir / ".ready").write_text("ok\n", encoding="utf-8")
+
+    if DEFAULT_RCLONE_REMOTE:
+        base = _rclone_base_cmd()
+        if base:
+            subprocess.run(
+                [*base, "copy", str(local_job_dir), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}", "--exclude", ".ready", "--quiet"],
+                check=False,
+                timeout=360,
+            )
+            subprocess.run(
+                [*base, "copyto", str(local_job_dir / ".ready"), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}/.ready", "--quiet"],
+                check=False,
+                timeout=60,
+            )
+
+    out_dir = queue_dir / "outbox" / job_id
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        if DEFAULT_RCLONE_REMOTE:
+            _rclone_sync_down(f"outbox/{job_id}", out_dir)
+        if (out_dir / ".done").exists() and (out_dir / "result.json").exists():
+            res = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+            if res.get("status") != "COMPLETED":
+                return {"ok": False, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "result": res, "error": res.get("error")}
+            dest_final = project_dir / "final"
+            dest_qa = project_dir / "qa"
+            dest_final.mkdir(parents=True, exist_ok=True)
+            dest_qa.mkdir(parents=True, exist_ok=True)
+            copied: list[str] = []
+            for name in res.get("outputs", []):
+                src = out_dir / name
+                if not src.exists():
+                    continue
+                if name.lower().endswith(".mp4"):
+                    target = dest_final / name
+                else:
+                    target = dest_qa / name
+                shutil.copy2(src, target)
+                copied.append(str(target))
+            return {"ok": True, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "result": res, "downloadedFiles": copied}
+        time.sleep(6)
+    return {"ok": False, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "error": f"Timed out after {timeout_sec}s"}
 
 
 def submit_job(
@@ -257,7 +531,7 @@ def main() -> int:
     p_sub = sub.add_parser("submit", help="Submit a GPU job to Colab Ultra L4 queue")
     p_sub.add_argument(
         "--type",
-        choices=["STUDIO_EDIT", "STUDIO_3D", "REMOTION_RENDER", "HYPERFRAMES_RENDER", "FFMPEG_NVENC"],
+        choices=["STUDIO_EDIT", "STUDIO_3D", "REMOTION_RENDER", "REMOTION_BATCH", "HYPERFRAMES_RENDER", "FFMPEG_NVENC"],
         default="STUDIO_EDIT",
     )
     p_sub.add_argument("--project", required=True, help="Project or bundle folder path")

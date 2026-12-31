@@ -263,14 +263,36 @@ class ColabGpuQueueWorker:
             project_dir = bp_path.parent
 
         engine_dir = Path("/content/studio-edit-engine")
-        if not engine_dir.exists():
-            bundle = self.bundles_dir / "studio_edit_engine.zip"
+        bundle = self.bundles_dir / "studio_edit_engine.zip"
+        bundle_mtime_file = engine_dir / ".bundle_mtime"
+        needs_extract = not engine_dir.exists()
+        if bundle.exists() and not needs_extract:
+            try:
+                cur_mtime = str(int(bundle.stat().st_mtime))
+                prev_mtime = bundle_mtime_file.read_text(encoding="utf-8").strip() if bundle_mtime_file.exists() else ""
+                if cur_mtime != prev_mtime:
+                    needs_extract = True
+            except Exception:
+                pass
+        if needs_extract:
             if not bundle.exists():
                 raise FileNotFoundError(f"Missing {bundle} — upload studio_edit_engine.zip to StudioGPU_Queue/bundles/")
+            if engine_dir.exists():
+                shutil.rmtree(engine_dir, ignore_errors=True)
+            engine_dir.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(bundle, "r") as zf:
                 zf.extractall(engine_dir)
+            try:
+                bundle_mtime_file.write_text(str(int(bundle.stat().st_mtime)), encoding="utf-8")
+            except Exception:
+                pass
 
-        env = {"PYTHONPATH": str(engine_dir)}
+        env = {
+            "PYTHONPATH": str(engine_dir),
+            "COLAB_GPU_WORKER": "1",
+            "STUDIO_EDIT_COLAB_OFFLOAD": "0",
+            "SOCIAL_STUDIO_GPU_ENCODER": "h264_nvenc",
+        }
         self._run_cmd(
             [sys.executable, "-m", "studio_edit_engine.cli", "run-now", "--blueprint", str(bp_path)],
             cwd=project_dir,
@@ -279,7 +301,7 @@ class ColabGpuQueueWorker:
         )
 
         outputs: list[Path] = []
-        for pattern in ("final/*.mp4", "output/*.mp4", "*.mp4", "qa/qa_master*.jpg", "qa/*.jpg"):
+        for pattern in ("final/*.mp4", "output/*.mp4", "*.mp4", "qa/qa_master*.jpg", "qa/qa_report.json", "qa/*.jpg"):
             for p in sorted(project_dir.glob(pattern)):
                 if p.is_file() and p not in outputs:
                     outputs.append(p)
@@ -460,51 +482,53 @@ class ColabGpuQueueWorker:
     def _ensure_remotion_runner(self, log_file: Path) -> Path:
         runner_dir = Path("/content/remotion-gpu-runner")
         render_js = runner_dir / "render_bundle.mjs"
-        if render_js.exists() and (runner_dir / "node_modules" / "@remotion" / "renderer").exists():
-            return runner_dir
+        batch_js = runner_dir / "render_batch.mjs"
+        has_deps = (runner_dir / "node_modules" / "@remotion" / "renderer").exists()
         runner_dir.mkdir(parents=True, exist_ok=True)
-        # Ensure Node 20/22 exists on Colab (lazy one-time install per session ~25s)
-        node_ok = False
-        try:
-            ver = subprocess.check_output(["node", "-v"], text=True, timeout=5).strip()
-            major = int(ver.lstrip("v").split(".")[0])
-            node_ok = major >= 20
-        except Exception:
+        if not has_deps:
+            # Ensure Node 20/22 exists on Colab (lazy one-time install per session ~25s)
             node_ok = False
-        if not node_ok:
+            try:
+                ver = subprocess.check_output(["node", "-v"], text=True, timeout=5).strip()
+                major = int(ver.lstrip("v").split(".")[0])
+                node_ok = major >= 20
+            except Exception:
+                node_ok = False
+            if not node_ok:
+                self._run_cmd(
+                    ["bash", "-c", "curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get -qq install -y nodejs"],
+                    cwd=runner_dir,
+                    log_file=log_file,
+                )
+            pkg_json = runner_dir / "package.json"
+            if not pkg_json.exists():
+                pkg_json.write_text(
+                    json.dumps(
+                        {
+                            "name": "colab-remotion-gpu-runner",
+                            "private": True,
+                            "type": "module",
+                            "dependencies": {
+                                "@remotion/renderer": "^4.0.0",
+                            },
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
             self._run_cmd(
-                ["bash", "-c", "curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get -qq install -y nodejs"],
+                ["npm", "install", "--no-audit", "--no-fund", "--silent"],
                 cwd=runner_dir,
                 log_file=log_file,
             )
-        pkg_json = runner_dir / "package.json"
-        if not pkg_json.exists():
-            pkg_json.write_text(
-                json.dumps(
-                    {
-                        "name": "colab-remotion-gpu-runner",
-                        "private": True,
-                        "type": "module",
-                        "dependencies": {
-                            "@remotion/renderer": "^4.0.0",
-                        },
-                    },
-                    indent=2,
-                ),
-                encoding="utf-8",
+            self._run_cmd(
+                ["npx", "remotion", "browser", "ensure"],
+                cwd=runner_dir,
+                log_file=log_file,
             )
-        self._run_cmd(
-            ["npm", "install", "--no-audit", "--no-fund", "--silent"],
-            cwd=runner_dir,
-            log_file=log_file,
-        )
-        self._run_cmd(
-            ["npx", "remotion", "browser", "ensure"],
-            cwd=runner_dir,
-            log_file=log_file,
-        )
-        render_js.write_text(
-            """import fs from "node:fs";
+        if not render_js.exists():
+            render_js.write_text(
+                """import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { renderMedia, selectComposition } from "@remotion/renderer";
@@ -516,11 +540,11 @@ const outMp4 = path.resolve(spec.outputPath);
 const compId = String(spec.compositionId || "MainVideo");
 const inputProps = spec.inputProps || {};
 const crf = Math.max(14, Math.min(28, Number(spec.crf || 19)));
-const cpuCount = os.cpus().length || 8;
-const concurrency = Math.max(2, Math.min(10, Number(spec.concurrency || Math.max(6, cpuCount - 2))));
+const cpuCount = os.cpus().length || 4;
+const concurrency = Math.max(2, Math.min(8, Number(spec.concurrency || Math.max(2, cpuCount))));
 
 async function runWithGl(glMode) {
-  const chromiumOptions = { gl: glMode, disableWebSecurity: false };
+  const chromiumOptions = { gl: glMode, disableWebSecurity: true };
   const composition = await selectComposition({ serveUrl, id: compId, inputProps, chromiumOptions });
   console.log(`[colab-remotion] ${composition.id}: ${composition.width}x${composition.height}@${composition.fps}fps (${composition.durationInFrames}f) | gl=${glMode} | workers=${concurrency}`);
   let lastPct = -10;
@@ -531,9 +555,9 @@ async function runWithGl(glMode) {
     codec: "h264",
     pixelFormat: "yuv420p",
     crf,
-    x264Preset: "fast",
+    x264Preset: "veryfast",
     imageFormat: "jpeg",
-    jpegQuality: 90,
+    jpegQuality: 92,
     concurrency,
     outputLocation: outMp4,
     inputProps,
@@ -556,9 +580,125 @@ try {
   await runWithGl("swangle");
 }
 """,
+                encoding="utf-8",
+            )
+        # Always write latest turbo batch renderer (reuses ONE persistent Chrome browser for all scenes!)
+        batch_js.write_text(
+            """import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { openBrowser, renderMedia, selectComposition } from "@remotion/renderer";
+
+const specPath = process.argv[2];
+const spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
+const serveUrl = path.resolve(spec.bundleDir);
+const outDir = path.resolve(spec.outDir);
+const items = Array.isArray(spec.items) ? spec.items : [];
+const crf = Math.max(15, Math.min(28, Number(spec.crf || 20)));
+const jpegQuality = Math.max(80, Math.min(98, Number(spec.jpegQuality || 92)));
+const x264Preset = String(spec.x264Preset || "veryfast");
+const cpuCount = os.cpus().length || 4;
+const concurrency = Math.max(2, Math.min(8, Number(spec.concurrency || Math.max(2, cpuCount))));
+
+fs.mkdirSync(outDir, { recursive: true });
+const tAll = Date.now();
+
+async function renderBatchWithGl(glMode) {
+  const chromiumOptions = { gl: glMode, disableWebSecurity: true };
+  let browser = null;
+  if (typeof openBrowser === "function") {
+    browser = await openBrowser("chrome", { chromiumOptions });
+  }
+  try {
+    console.log(`[colab-remotion-batch] Starting ${items.length} scenes | gl=${glMode} | concurrency=${concurrency} | preset=${x264Preset} | crf=${crf} | jpeg=${jpegQuality}`);
+    let done = 0;
+    for (const it of items) {
+      const itemId = String(it.item_id || it.id);
+      const compId = String(it.composition_id || itemId).replace(/_/g, "-");
+      const outMp4 = path.join(outDir, `${itemId}.mp4`);
+      if (fs.existsSync(outMp4) && fs.statSync(outMp4).size > 20000) {
+        done++;
+        continue;
+      }
+      const comp = await selectComposition({
+        serveUrl,
+        id: compId,
+        chromiumOptions,
+        ...(browser ? { puppeteerInstance: browser } : {}),
+      });
+      await renderMedia({
+        composition: comp,
+        serveUrl,
+        codec: "h264",
+        pixelFormat: "yuv420p",
+        crf,
+        x264Preset,
+        imageFormat: "jpeg",
+        jpegQuality,
+        concurrency,
+        offthreadVideoCacheSizeInBytes: 512 * 1024 * 1024,
+        outputLocation: outMp4,
+        chromiumOptions,
+        ...(browser ? { puppeteerInstance: browser } : {}),
+      });
+      done++;
+      if (done % 5 === 0 || done === items.length) {
+        console.log(`[colab-remotion-batch] Rendered ${done}/${items.length} (${((Date.now() - tAll) / 1000).toFixed(1)}s)`);
+      }
+    }
+    console.log(`[colab-remotion-batch] ALL DONE ${done}/${items.length} in ${((Date.now() - tAll) / 1000).toFixed(1)}s`);
+  } finally {
+    if (browser) {
+      try { await browser.close({ silent: true }); } catch {}
+    }
+  }
+}
+
+try {
+  await renderBatchWithGl("angle-egl");
+} catch (err) {
+  console.warn(`[colab-remotion-batch] angle-egl fallback to swangle (${err?.message || err})`);
+  await renderBatchWithGl("swangle");
+}
+""",
             encoding="utf-8",
         )
         return runner_dir
+
+    def _execute_remotion_batch(self, job_work: Path, meta: dict[str, Any], log_file: Path) -> list[Path]:
+        project_dir = job_work / "project"
+        bundle_dir = project_dir / "bundle"
+        if not bundle_dir.exists():
+            bundle_dir = project_dir
+        items_path = project_dir / "items.json"
+        if not items_path.exists():
+            raise FileNotFoundError(f"items.json not found in {project_dir}")
+        items = json.loads(items_path.read_text(encoding="utf-8"))
+        runner_dir = self._ensure_remotion_runner(log_file)
+        out_dir = job_work / "remotion_out"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        spec_file = job_work / "batch_spec.json"
+        spec_payload = {
+            "bundleDir": str(bundle_dir),
+            "outDir": str(out_dir),
+            "items": items,
+            "crf": int(meta.get("crf") or 20),
+            "jpegQuality": int(meta.get("jpegQuality") or 92),
+            "x264Preset": str(meta.get("x264Preset") or "veryfast"),
+            "concurrency": int(meta.get("concurrency") or 0),
+        }
+        spec_file.write_text(json.dumps(spec_payload), encoding="utf-8")
+        self._run_cmd(["node", str(runner_dir / "render_batch.mjs"), str(spec_file)], cwd=runner_dir, log_file=log_file)
+
+        # Package all rendered MP4s with ZIP_STORED (instant, 0% CPU since H.264 is already compressed!)
+        out_zip = job_work / "remotion_cache_out.zip"
+        mp4s = sorted(out_dir.glob("*.mp4"))
+        if not mp4s:
+            raise RuntimeError("REMOTION_BATCH produced 0 MP4 files!")
+        with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+            for mp4 in mp4s:
+                zf.write(mp4, mp4.name)
+        return [out_zip]
 
     def _execute_remotion_render(self, job_work: Path, meta: dict[str, Any], log_file: Path) -> list[Path]:
         project_dir = job_work / "project"
@@ -650,6 +790,8 @@ try {
                 outputs = self._execute_studio_3d(job_work, meta, log_file)
             elif job_type == "REMOTION_RENDER":
                 outputs = self._execute_remotion_render(job_work, meta, log_file)
+            elif job_type == "REMOTION_BATCH":
+                outputs = self._execute_remotion_batch(job_work, meta, log_file)
             elif job_type == "HYPERFRAMES_RENDER":
                 outputs = self._execute_hyperframes_render(job_work, meta, log_file)
             elif job_type == "FFMPEG_NVENC":
