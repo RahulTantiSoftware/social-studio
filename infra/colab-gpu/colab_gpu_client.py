@@ -81,6 +81,51 @@ def _rclone_sync_up(local_dir: Path, subpath: str) -> bool:
     return proc.returncode == 0
 
 
+def _upload_job_dir_atomic(local_job_dir: Path, job_id: str, *, payload_timeout: int = 420) -> bool:
+    """Uploads payload.zip FIRST -> settles Google Drive FUSE -> uploads job.json -> uploads .ready LAST.
+    Eliminates the Drive FUSE race where small .ready/job.json files appear on Colab before a large
+    (30–500 MB) payload.zip finishes propagating."""
+    if not DEFAULT_RCLONE_REMOTE:
+        return True
+    base = _rclone_base_cmd()
+    if not base:
+        return False
+    remote_job = f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}"
+    payload_zip = local_job_dir / "payload.zip"
+    if payload_zip.exists():
+        size_mb = payload_zip.stat().st_size / (1024 * 1024)
+        p1 = subprocess.run(
+            [*base, "copyto", str(payload_zip), f"{remote_job}/payload.zip", "--drive-chunk-size", "32M", "--quiet"],
+            check=False,
+            timeout=payload_timeout,
+        )
+        if p1.returncode != 0:
+            return False
+        # Give Google Drive FUSE on Colab time to index the large blob before exposing .ready
+        time.sleep(8 if size_mb >= 20.0 else (4 if size_mb >= 3.0 else 1.5))
+
+    job_json = local_job_dir / "job.json"
+    if job_json.exists():
+        p2 = subprocess.run(
+            [*base, "copyto", str(job_json), f"{remote_job}/job.json", "--quiet"],
+            check=False,
+            timeout=60,
+        )
+        if p2.returncode != 0:
+            return False
+        time.sleep(1.0)
+
+    ready_file = local_job_dir / ".ready"
+    if ready_file.exists():
+        p3 = subprocess.run(
+            [*base, "copyto", str(ready_file), f"{remote_job}/.ready", "--quiet"],
+            check=False,
+            timeout=60,
+        )
+        return p3.returncode == 0
+    return True
+
+
 def read_colab_status(queue_dir: Path = DEFAULT_QUEUE_DIR) -> dict[str, Any]:
     status_dir = queue_dir / "status"
     _rclone_sync_down("status", status_dir)
@@ -235,25 +280,15 @@ def submit_remotion_batch(
         "concurrency": concurrency,
         "itemCount": len(items),
         "fileCount": file_count,
+        "payloadZipBytes": zip_path.stat().st_size,
         "createdAtEpoch": time.time(),
     }
     (local_job_dir / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     uploading_flag.unlink(missing_ok=True)
     (local_job_dir / ".ready").write_text("ok\n", encoding="utf-8")
 
-    if DEFAULT_RCLONE_REMOTE:
-        base = _rclone_base_cmd()
-        if base:
-            subprocess.run(
-                [*base, "copy", str(local_job_dir), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}", "--exclude", ".ready", "--quiet"],
-                check=False,
-                timeout=300,
-            )
-            subprocess.run(
-                [*base, "copyto", str(local_job_dir / ".ready"), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}/.ready", "--quiet"],
-                check=False,
-                timeout=60,
-            )
+    if not _upload_job_dir_atomic(local_job_dir, job_id, payload_timeout=360):
+        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": "Failed uploading payload.zip to Drive"}
 
     out_dir = queue_dir / "outbox" / job_id
     deadline = time.time() + timeout_sec
@@ -346,25 +381,15 @@ def submit_studio_edit_portable(
         "user": user,
         "blueprintPath": "_colab_blueprint.json",
         "fileCount": file_count,
+        "payloadZipBytes": zip_path.stat().st_size,
         "createdAtEpoch": time.time(),
     }
     (local_job_dir / "job.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     uploading_flag.unlink(missing_ok=True)
     (local_job_dir / ".ready").write_text("ok\n", encoding="utf-8")
 
-    if DEFAULT_RCLONE_REMOTE:
-        base = _rclone_base_cmd()
-        if base:
-            subprocess.run(
-                [*base, "copy", str(local_job_dir), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}", "--exclude", ".ready", "--quiet"],
-                check=False,
-                timeout=360,
-            )
-            subprocess.run(
-                [*base, "copyto", str(local_job_dir / ".ready"), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}/.ready", "--quiet"],
-                check=False,
-                timeout=60,
-            )
+    if not _upload_job_dir_atomic(local_job_dir, job_id, payload_timeout=480):
+        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": "Failed uploading studio-edit payload.zip to Drive"}
 
     out_dir = queue_dir / "outbox" / job_id
     deadline = time.time() + timeout_sec
@@ -448,6 +473,7 @@ def submit_job(
         "crf": crf,
         "outputFile": output_file,
         "fileCount": file_count,
+        "payloadZipBytes": zip_path.stat().st_size,
         "createdAtEpoch": time.time(),
     }
     if input_props is not None:
@@ -458,20 +484,8 @@ def submit_job(
     uploading_flag.unlink(missing_ok=True)
     (local_job_dir / ".ready").write_text("ok\n", encoding="utf-8")
 
-    if DEFAULT_RCLONE_REMOTE:
-        # Upload payload & job.json first, then .ready so Colab never sees a half-uploaded job
-        base = _rclone_base_cmd()
-        if base:
-            subprocess.run(
-                [*base, "copy", str(local_job_dir), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}", "--exclude", ".ready", "--quiet"],
-                check=False,
-                timeout=300,
-            )
-            subprocess.run(
-                [*base, "copyto", str(local_job_dir / ".ready"), f"{DEFAULT_RCLONE_REMOTE}/inbox/{job_id}/.ready", "--quiet"],
-                check=False,
-                timeout=60,
-            )
+    if not _upload_job_dir_atomic(local_job_dir, job_id, payload_timeout=420):
+        return {"ok": False, "routed": "LOCAL_CPU_FALLBACK", "reason": "Failed uploading payload.zip to Drive"}
 
     if not wait:
         return {"ok": True, "routed": "COLAB_ULTRA_L4", "jobId": job_id, "status": "QUEUED", "colabStatus": st}

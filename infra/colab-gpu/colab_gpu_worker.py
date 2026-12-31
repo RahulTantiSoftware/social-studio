@@ -771,6 +771,22 @@ try {
         self.active_job_label = f"{job_type} ({user_label})"
         print(f"\n[colab-gpu] >>> Claiming job {job_id} [{job_type}] for {user_label}")
 
+        # Guard against Google Drive FUSE propagation lag for large payload.zip blobs!
+        expected_zip_bytes = int(meta.get("payloadZipBytes") or 0)
+        expect_zip = expected_zip_bytes > 0 or int(meta.get("fileCount") or 0) > 0
+        if expect_zip:
+            wait_deadline = time.time() + 30.0
+            while time.time() < wait_deadline:
+                pz = job_dir / "payload.zip"
+                try:
+                    if pz.exists():
+                        sz = pz.stat().st_size
+                        if (expected_zip_bytes > 0 and sz >= expected_zip_bytes) or (expected_zip_bytes == 0 and sz > 100):
+                            break
+                except OSError:
+                    pass
+                time.sleep(1.5)
+
         claimed_dir = self.processing_dir / job_id
         if claimed_dir.exists():
             shutil.rmtree(claimed_dir, ignore_errors=True)
