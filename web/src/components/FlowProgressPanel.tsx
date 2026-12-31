@@ -818,6 +818,7 @@ export function FlowProgressPanel({
   canSendNow = false,
   openThumbModalSignal = 0,
   openShortsModalSignal = 0,
+  openSheetsModalSignal = 0,
   defaultExpanded = false,
   embeddedInModal = false,
 }: {
@@ -835,6 +836,7 @@ export function FlowProgressPanel({
   canSendNow?: boolean;
   openThumbModalSignal?: number;
   openShortsModalSignal?: number;
+  openSheetsModalSignal?: number;
   defaultExpanded?: boolean;
   embeddedInModal?: boolean;
 }) {
@@ -886,6 +888,39 @@ export function FlowProgressPanel({
       setShortsComposerOpen(true);
     }
   }, [openShortsModalSignal]);
+
+  useEffect(() => {
+    if (openSheetsModalSignal > 0) {
+      setWorkspaceTab("sheets");
+      const hasQa = (progress?.qaSheets?.length || 0) > 0;
+      const hasChars = (progress?.characters?.length || 0) > 0;
+      const hasEnvs = (progress?.environments?.length || 0) > 0;
+      if (hasQa) setSheetsTab("qa");
+      else if (hasChars) setSheetsTab("characters");
+      else if (hasEnvs) setSheetsTab("environments");
+      else setSheetsTab("frames");
+    }
+  }, [openSheetsModalSignal, progress?.qaSheets?.length, progress?.characters?.length, progress?.environments?.length]);
+
+  // Never leave creator staring at an empty Characters(0) screen when QA sheets exist (e.g. Pure-3D V9!)
+  useEffect(() => {
+    if (workspaceTab !== "sheets") return;
+    const qaCnt = progress?.qaSheets?.length || 0;
+    const chCnt = progress?.characters?.length || 0;
+    const envCnt = progress?.environments?.length || 0;
+    const countByTab: Record<SheetGalleryTab, number> = {
+      characters: chCnt,
+      environments: envCnt,
+      frames: progress?.startFramesDone || 0,
+      qa: qaCnt,
+    };
+    if (countByTab[sheetsTab] === 0) {
+      if (qaCnt > 0) setSheetsTab("qa");
+      else if (chCnt > 0) setSheetsTab("characters");
+      else if (envCnt > 0) setSheetsTab("environments");
+      else if ((progress?.startFramesDone || 0) > 0) setSheetsTab("frames");
+    }
+  }, [workspaceTab, sheetsTab, progress?.qaSheets?.length, progress?.characters?.length, progress?.environments?.length, progress?.startFramesDone]);
 
   useEffect(() => {
     if (lightboxList.length === 0) return;
@@ -1469,7 +1504,9 @@ export function FlowProgressPanel({
       id: q.id,
       title: q.title,
       subtitle:
-        q.kind === "characters_env"
+        q.kind === "cinema_3d_qa"
+          ? "V9 Pure-3D Blender Cycles QA Grid"
+          : q.kind === "characters_env"
           ? "Character & Environment Overview QA"
           : q.kind === "scene_starts"
           ? "Scene Start-Frames QA Contact Sheet"

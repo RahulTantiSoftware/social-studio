@@ -531,7 +531,7 @@ export interface FlowProgressQaSheetDto {
   relPath: string;
   mtimeMs?: number | null;
   driveFileId?: string | null;
-  kind: "characters_env" | "scene_starts" | "scene_videos" | "other" | string;
+  kind: "cinema_3d_qa" | "characters_env" | "scene_starts" | "scene_videos" | "other" | string;
 }
 
 export interface FlowProgressThumbnailDto {
@@ -597,6 +597,7 @@ export interface FlowProgressVideoOptionDto {
   linkedLongTitle?: string;
   engine?: string;
   status: string;
+  stage?: string;
   format?: string;
   completedParts: number;
   totalPartsPlanned: number;
@@ -625,6 +626,7 @@ export interface FlowProgressSnapshotDto {
   format: string;
   model: string;
   status: string;
+  stage?: string;
   flowProjectUrl?: string | null;
   creditsPerPart: number;
   totalCreditsUsed: number;
@@ -1426,6 +1428,7 @@ export interface ElevenLabsAccountDto {
   workerOnline: boolean;
   tier: string;
   status: string;
+  stage?: string;
   usedCredits: number;
   limitCredits: number;
   remainingCredits: number;
@@ -1533,6 +1536,7 @@ export interface PendingPaymentOrderDto {
   creditsToGrant: number;
   amountInr: number;
   status: string;
+  stage?: string;
   createdAt: string | null;
 }
 
@@ -1582,6 +1586,7 @@ export const creditsApi = {
   }) =>
     apiFetch<{
       status: string;
+  stage?: string;
       alreadyFulfilled: boolean;
       creditsGranted: number;
       packName: string;
@@ -1743,6 +1748,7 @@ export const adminCreditsApi = {
   reconcilePendingOrder: (razorpayOrderId: string) =>
     apiFetch<{
       status: string;
+  stage?: string;
       razorpayOrderId: string;
       razorpayPaymentId?: string;
       creditsGranted?: number;

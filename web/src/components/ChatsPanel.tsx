@@ -34,6 +34,7 @@ import {
 } from "./FlowProgressPanel";
 import { getShortModelLabel, VoiceConfigModal } from "./VoiceConfigModal";
 import { LiveRenderTimer } from "./LiveRenderTimer";
+import { InlineQaReviewCard } from "./InlineQaReviewCard";
 import {
   MessageSquare,
   RefreshCw,
@@ -1193,6 +1194,7 @@ export function ChatsPanel({
   const [dragOverComposer, setDragOverComposer] = useState(false);
   const [thumbModalSignal, setThumbModalSignal] = useState(0);
   const [shortsModalSignal, setShortsModalSignal] = useState(0);
+  const [sheetsModalSignal, setSheetsModalSignal] = useState(0);
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [activeVoiceCfg, setActiveVoiceCfg] = useState<ElevenLabsVoiceConfigDto | null>(null);
@@ -3129,6 +3131,7 @@ export function ChatsPanel({
                 canSendNow={pcOnline && !sending}
                 openThumbModalSignal={thumbModalSignal}
                 openShortsModalSignal={shortsModalSignal}
+                openSheetsModalSignal={sheetsModalSignal}
                 defaultExpanded={true}
                 embeddedInModal={true}
                 onSendPrompt={(promptText) => {
@@ -3535,10 +3538,41 @@ export function ChatsPanel({
               </div>
             </div>
           ) : (
-            visibleMessages.map((m) => {
+            (() => {
+              const latestAssistantId =
+                [...visibleMessages].reverse().find((msg) => msg.role !== "USER")?.id || null;
+              const hasReviewableSheets = Boolean(
+                activeFlowProgress &&
+                  ((activeFlowProgress.qaSheets?.length || 0) > 0 ||
+                    (activeFlowProgress.characters?.length || 0) > 0 ||
+                    (activeFlowProgress.environments?.length || 0) > 0)
+              );
+              const manifestAwaitingApproval = Boolean(
+                activeFlowProgress &&
+                  (/stage_3|review_gate/i.test(String(activeFlowProgress.stage || "")) ||
+                    /awaiting_approval|preview_ready/i.test(String(activeFlowProgress.status || "")))
+              );
+              return visibleMessages.map((m) => {
               const isUser = m.role === "USER";
               const rewriteInfo = isUser ? promptRewritesByMsgId[m.id] : undefined;
               const isRewriteOpen = Boolean(expandedRewriteIds[m.id]);
+              const showInlineQaReview = Boolean(
+                !isUser &&
+                  !isAnalyzeTab &&
+                  !m.mediaAssetId &&
+                  selected?.id &&
+                  activeFlowProgress &&
+                  hasReviewableSheets &&
+                  m.id === latestAssistantId &&
+                  (manifestAwaitingApproval ||
+                    /stage\s*3|review\s*gate|qa\s*(?:contact\s*)?sheet|awaiting\s*(?:your\s*)?approval|approve\s*sheets|preview\s*gate|qa_v9|qa_characters|qa_s\d|approved.*render|pasand\s+aaye/i.test(
+                      m.content
+                    ))
+              );
+              const looksPure3dMsg =
+                /v9\s+pure-?3d|blender\s*4?\.?5?|cycles\s+(?:l4|t4|optix)|studio_3d|studio-3d-engine|motion-pure-3d-explainer|wap-?7.*3d|3d\s+train/i.test(
+                  m.content
+                );
               return (
                 <div
                   key={m.id}
@@ -3630,6 +3664,7 @@ export function ChatsPanel({
                           )}
                           {!isAnalyzeTab &&
                             !m.mediaAssetId &&
+                            !showInlineQaReview &&
                             !isLegacyPromptDebugMessage(m) &&
                             !/(production summary|video ready|google drive|final\s+video\s+is\s+ready|render(?:ed)?\s+(?:successfully|complete))/i.test(
                               m.content
@@ -3650,6 +3685,8 @@ export function ChatsPanel({
                                       ? looksLong
                                         ? "Start Stage 1 & Stage 2 ONLY in 16:9 widescreen (fresh Nano Banana 3 Story Image Sheets first — pause at Stage 3 for my approval before any paid video credits) using the approved script above!"
                                         : "Start Stage 1 & Stage 2 ONLY in the exact aspect ratio & link mode (Linked vs Standalone) specified in the approved script above (fresh Nano Banana 3 sheets first — pause at Stage 3 for my review before paid video credits)!"
+                                      : looksPure3dMsg
+                                      ? "Build the V9 Pure-3D Blender blueprint (STUDIO_3D, ZERO Nano Banana 3 / ZERO 2D stills) and run Colab GPU Stage 2/3 QA grid first using the approved script above!"
                                       : looksLong
                                       ? "Create and render the final 16:9 Remotion 4 Long Video (1920x1080, video_kind: LONG, studio-edit V6 GPU 0) using the approved script above!"
                                       : "Create and render the final 9:16 HD Remotion/Motion video (honoring the exact Linked vs Standalone folder rule above) using the approved script above!"
@@ -3693,6 +3730,36 @@ export function ChatsPanel({
                       )}
                     </div>
                   </div>
+
+                  {/* Inline Stage 3 Visual QA Review Card (Shows QA Contact Sheets directly inside chat!) */}
+                  {showInlineQaReview && selected?.id && activeFlowProgress && (
+                    <InlineQaReviewCard
+                      conversationId={selected.id}
+                      progress={activeFlowProgress}
+                      isPure3dMessage={looksPure3dMsg}
+                      canAct={pcOnline && !sending && !isStreamingHere}
+                      onInspectLightbox={(img) =>
+                        setLightboxImage({
+                          kind: "image",
+                          url: img.url,
+                          previewUrl: img.previewUrl,
+                          downloadUrl: img.downloadUrl,
+                          fileName: img.fileName,
+                        })
+                      }
+                      onApproveAndRender={(promptText) => {
+                        void submitPrompt(promptText);
+                      }}
+                      onRequestChanges={(prefill) => {
+                        setPromptInput(prefill);
+                        setTimeout(() => textareaRef.current?.focus(), 60);
+                      }}
+                      onOpenAllSheets={() => {
+                        setTopPopupOpen(true);
+                        setTimeout(() => setSheetsModalSignal((n) => n + 1), 60);
+                      }}
+                    />
+                  )}
 
                   {/* Admin-Only Inline Prompt Engineer Rewrite & Route Trace */}
                   {showAdminUi && isUser && rewriteInfo && (
@@ -3803,7 +3870,8 @@ export function ChatsPanel({
                   )}
                 </div>
               );
-            })
+            });
+            })()
           )}
 
           {/* Antigravity-Style Live SSE Streaming Card */}

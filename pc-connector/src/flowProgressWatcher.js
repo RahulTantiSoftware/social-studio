@@ -1019,7 +1019,9 @@ export function buildFlowProgressSnapshot(
     const relPath = toRelNoStat(info.absPath);
     if (!relPath) continue;
     const lower = info.name.toLowerCase();
-    const kind = /char|env|bible/i.test(lower)
+    const kind = /v9_qa|cinema_grid|3d_qa|qa_master/i.test(lower)
+      ? "cinema_3d_qa"
+      : /char|env|bible/i.test(lower)
       ? "characters_env"
       : /start/i.test(lower)
       ? "scene_starts"
@@ -1040,8 +1042,12 @@ export function buildFlowProgressSnapshot(
     });
   }
   qaSheets.sort((a, b) => {
-    const order = { characters_env: 0, scene_starts: 1, scene_videos: 2, other: 3 };
-    return (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || a.id.localeCompare(b.id);
+    const order = { cinema_3d_qa: 0, characters_env: 1, scene_starts: 2, scene_videos: 3, other: 4 };
+    return (
+      (order[a.kind] ?? 9) - (order[b.kind] ?? 9) ||
+      (Number(b.mtimeMs || 0) - Number(a.mtimeMs || 0)) ||
+      a.id.localeCompare(b.id)
+    );
   });
 
   // Discover high-CTR YouTube Thumbnails (manifest.custom_thumbnail, manifest.thumbnails[], final/*.jpg|png|webp, thumbnails/*)
@@ -1870,6 +1876,7 @@ export function buildFlowProgressSnapshot(
         (scope === "MOTION" ? currentKindMeta.engine || "REMOTION_MANIM" : "VEO_3_1_LITE")
     ),
     status: String(manifest.status || "in_progress"),
+    stage: String(manifest.stage || ""),
     flowProjectUrl: manifest.flow_project_url || null,
     creditsPerPart: Number(manifest.credits_per_part ?? (scope === "MOTION" ? 0 : 500)),
     totalCreditsUsed: Number(manifest.total_credits_used || manifest.counts?.video_credits_spent || 0),
