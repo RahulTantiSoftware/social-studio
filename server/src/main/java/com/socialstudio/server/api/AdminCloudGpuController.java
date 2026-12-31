@@ -14,6 +14,7 @@ import java.util.Map;
 public class AdminCloudGpuController {
 
     public record PowerToggleRequest(String action, Boolean force) {}
+    public record AutoStopPauseRequest(Boolean paused, Integer durationMinutes) {}
 
     private final CloudGpuService cloudGpuService;
 
@@ -42,5 +43,12 @@ public class AdminCloudGpuController {
     @PostMapping("/reset-usage")
     public Map<String, Object> resetUsage() {
         return cloudGpuService.resetUsageStats();
+    }
+
+    @PostMapping("/auto-stop-pause")
+    public Map<String, Object> setAutoStopPause(@RequestBody(required = false) AutoStopPauseRequest request) {
+        boolean paused = request == null || !Boolean.FALSE.equals(request.paused());
+        Integer durationMinutes = request != null ? request.durationMinutes() : null;
+        return cloudGpuService.setAutoStopPause(paused, durationMinutes);
     }
 }

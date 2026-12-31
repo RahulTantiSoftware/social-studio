@@ -51,6 +51,9 @@ class CloudGpuIntegrationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private CloudGpuService cloudGpuService;
+
     private MockMvc mockMvc;
 
     private static final Pattern TOKEN_PATTERN = Pattern.compile("\"token\":\"([^\"]+)\"");
@@ -281,6 +284,100 @@ class CloudGpuIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.colabLive").value(false))
                 .andExpect(jsonPath("$.status").value("STOPPED"));
+    }
+
+    @Test
+    void adminCanPauseAutoStopForOneHourAndAutoPowersOffAfterExpiry() throws Exception {
+        String adminToken = loginAsAdmin();
+        String creatorToken = registerCreator("gpupause_" + UUID.randomUUID().toString().substring(0, 6));
+        String colabSecret = "colab_pause_secret_token_2027_xyz";
+
+        // Non-admin forbidden
+        mockMvc.perform(post("/api/admin/cloud-gpu/auto-stop-pause")
+                        .header("Authorization", "Bearer " + creatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paused\":true,\"durationMinutes\":60}"))
+                .andExpect(status().isForbidden());
+
+        // Configure Colab Ultra L4 with 15m idle auto-stop and mark online via heartbeat
+        mockMvc.perform(patch("/api/admin/cloud-gpu/config")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "provider": "COLAB_ULTRA_L4",
+                                  "label": "Colab Ultra L4 Hold Test",
+                                  "apiKey": "colab_pause_secret_token_2027_xyz",
+                                  "startWebhookUrl": "https://colab.research.google.com/drive/1HoldTestColabL4",
+                                  "hourlyRateInr": 0,
+                                  "autoStopMinutes": 15
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"IDLE\",\"gpuName\":\"NVIDIA L4\",\"queueDepth\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.autoStopPaused").value(false))
+                .andExpect(jsonPath("$.autoStopMinutes").value(15));
+
+        // 1. Admin pauses Auto-Stop for 1 hour (60 min)
+        mockMvc.perform(post("/api/admin/cloud-gpu/auto-stop-pause")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paused\":true,\"durationMinutes\":60}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.autoStopPaused").value(true))
+                .andExpect(jsonPath("$.autoStopPausedRemainingSeconds").isNumber());
+
+        // Colab heartbeat immediately receives autoStopPaused=true & CONTINUE
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"IDLE\",\"gpuName\":\"NVIDIA L4\",\"queueDepth\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.command").value("CONTINUE"))
+                .andExpect(jsonPath("$.autoStopPaused").value(true))
+                .andExpect(jsonPath("$.autoStopMinutes").value(15));
+
+        // 2. Even if idle > 15m (30m ago), watchdog MUST NOT stop during the 1-hour pause!
+        StudioSettings s = studioSettingsRepository.findById(StudioSettings.SINGLETON_ID).orElseThrow();
+        s.setCloudGpuLastActivityAt(java.time.Instant.now().minusSeconds(1800));
+        studioSettingsRepository.save(s);
+
+        cloudGpuService.enforceIdleAutoStop();
+
+        StudioSettings stillOn = studioSettingsRepository.findById(StudioSettings.SINGLETON_ID).orElseThrow();
+        assertThat(stillOn.getCloudGpuDesiredState()).isEqualTo("ON");
+        assertThat(stillOn.getCloudGpuAutoStopPausedUntil()).isNotNull();
+
+        // 3. Simulate 1-hour pause expiring -> watchdog immediately auto-stops GPU and tells Colab STOP_AFTER_CURRENT!
+        stillOn.setCloudGpuAutoStopPausedUntil(java.time.Instant.now().minusSeconds(10));
+        studioSettingsRepository.save(stillOn);
+
+        cloudGpuService.enforceIdleAutoStop();
+
+        StudioSettings afterExpiry = studioSettingsRepository.findById(StudioSettings.SINGLETON_ID).orElseThrow();
+        assertThat(afterExpiry.getCloudGpuDesiredState()).isEqualTo("OFF");
+        assertThat(afterExpiry.getCloudGpuAutoStopPausedUntil()).isNull();
+
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"IDLE\",\"gpuName\":\"NVIDIA L4\",\"queueDepth\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.command").value("STOP_AFTER_CURRENT"))
+                .andExpect(jsonPath("$.autoStopPaused").value(false));
+
+        // 4. Colab acknowledges SLEEPING -> resets singleton state cleanly for sibling tests
+        mockMvc.perform(post("/api/cloud-gpu/colab/heartbeat")
+                        .header("X-Colab-Token", colabSecret)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"SLEEPING\",\"stopReason\":\"1h hold expired\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.command").value("CONTINUE"));
     }
 
     private String loginAsAdmin() throws Exception {

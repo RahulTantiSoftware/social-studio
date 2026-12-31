@@ -94,6 +94,10 @@ public class StudioSettings {
     @Column
     private Integer cloudGpuAutoStopMinutes = 20;
 
+    /** Optional temporary pause window (e.g. 1 hour hold) during which idle auto-stop is suspended, then powers off automatically. */
+    @Column
+    private Instant cloudGpuAutoStopPausedUntil;
+
     @Column(length = 16)
     private String cloudGpuDesiredState = "OFF";
 
@@ -216,6 +220,9 @@ public class StudioSettings {
     public void setCloudGpuAutoStopMinutes(Integer cloudGpuAutoStopMinutes) {
         this.cloudGpuAutoStopMinutes = (cloudGpuAutoStopMinutes != null && cloudGpuAutoStopMinutes >= 0) ? cloudGpuAutoStopMinutes : 20;
     }
+
+    public Instant getCloudGpuAutoStopPausedUntil() { return cloudGpuAutoStopPausedUntil; }
+    public void setCloudGpuAutoStopPausedUntil(Instant cloudGpuAutoStopPausedUntil) { this.cloudGpuAutoStopPausedUntil = cloudGpuAutoStopPausedUntil; }
 
     public String getCloudGpuDesiredState() {
         return cloudGpuDesiredState != null ? cloudGpuDesiredState : "OFF";

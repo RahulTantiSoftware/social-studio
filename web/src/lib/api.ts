@@ -1667,6 +1667,9 @@ export interface AdminCloudGpuStatusDto {
   stopWebhookUrl: string | null;
   hourlyRateInr: number;
   autoStopMinutes: number;
+  autoStopPaused?: boolean;
+  autoStopPausedUntil?: string | null;
+  autoStopPausedRemainingSeconds?: number | null;
   desiredState: "ON" | "OFF";
   status: "RUNNING" | "RENDERING" | "STARTING" | "STOPPING" | "STOPPED" | "ERROR" | "UNCONFIGURED";
   startedAt: string | null;
@@ -1718,5 +1721,10 @@ export const adminCloudGpuApi = {
   resetUsage: () =>
     apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/reset-usage", {
       method: "POST",
+    }),
+  setAutoStopPause: (paused: boolean, durationMinutes = 60) =>
+    apiFetch<AdminCloudGpuStatusDto>("/api/admin/cloud-gpu/auto-stop-pause", {
+      method: "POST",
+      body: JSON.stringify({ paused, durationMinutes }),
     }),
 };

@@ -100,6 +100,8 @@ class ColabGpuQueueWorker:
         self.active_job_id: str | None = None
         self.active_job_label: str | None = None
         self.stop_requested_reason: str | None = None
+        self.server_auto_stop_paused: bool = False
+        self.server_auto_stop_paused_until_epoch: float = 0.0
 
         for d in (self.inbox_dir, self.processing_dir, self.outbox_dir, self.status_dir, self.bundles_dir, self.work_root):
             d.mkdir(parents=True, exist_ok=True)
@@ -193,6 +195,23 @@ class ColabGpuQueueWorker:
                 with urllib.request.urlopen(req, timeout=8) as resp:
                     resp_data = json.loads(resp.read().decode("utf-8"))
                     server_cmd = str(resp_data.get("command", "CONTINUE")).upper()
+                    paused = bool(resp_data.get("autoStopPaused", False))
+                    paused_until = resp_data.get("autoStopPausedUntilEpoch")
+                    if paused != self.server_auto_stop_paused:
+                        if paused:
+                            print("[colab-gpu] Admin paused Auto-Stop (1h hold active) — staying awake until server expiry/stop!")
+                        else:
+                            print("[colab-gpu] Admin resumed normal Auto-Stop.")
+                    self.server_auto_stop_paused = paused
+                    self.server_auto_stop_paused_until_epoch = float(paused_until) if paused_until else 0.0
+                    srv_auto_mins = resp_data.get("autoStopMinutes")
+                    if isinstance(srv_auto_mins, (int, float)):
+                        srv_m = int(srv_auto_mins)
+                        if srv_m == 0:
+                            self.idle_stop_minutes = 0
+                        elif srv_m >= 3 and srv_m != self.idle_stop_minutes:
+                            print(f"[colab-gpu] Synced idle auto-stop timer from server: {self.idle_stop_minutes}m -> {srv_m}m")
+                            self.idle_stop_minutes = srv_m
             except Exception as e:
                 print(f"[colab-gpu] Server heartbeat sync notice: {e}")
 
@@ -596,8 +615,17 @@ try {
                 self.process_one_job(job_dir, meta)
                 continue
 
+            # Honor Admin's 1-hour Auto-Stop Pause hold (server will send STOP_AFTER_CURRENT when the 1h hold expires!)
+            if self.server_auto_stop_paused and (
+                self.server_auto_stop_paused_until_epoch <= 0
+                or time.time() < self.server_auto_stop_paused_until_epoch + 30
+            ):
+                self.last_job_finished_at = time.time()
+                time.sleep(self.poll_interval_sec)
+                continue
+
             idle_sec = time.time() - self.last_job_finished_at
-            if idle_sec >= self.idle_stop_minutes * 60:
+            if self.idle_stop_minutes > 0 and idle_sec >= self.idle_stop_minutes * 60:
                 self.stop_requested_reason = f"Idle for {self.idle_stop_minutes} minutes — zero-waste auto-shutdown"
                 break
 

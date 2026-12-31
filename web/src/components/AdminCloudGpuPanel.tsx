@@ -38,6 +38,7 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
   const [loading, setLoading] = useState(true);
   const [busyPower, setBusyPower] = useState(false);
   const [busyRefresh, setBusyRefresh] = useState(false);
+  const [busyAutoStop, setBusyAutoStop] = useState(false);
   const [saving, setSaving] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [forceStopPrompt, setForceStopPrompt] = useState<string | null>(null);
@@ -183,6 +184,27 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
     }
   }
 
+  async function handleToggleAutoStopPause() {
+    if (!data?.configured) return;
+    const currentlyPaused = Boolean(data.autoStopPaused);
+    setBusyAutoStop(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminCloudGpuApi.setAutoStopPause(!currentlyPaused, 60);
+      setData(res);
+      setNotice(
+        !currentlyPaused
+          ? "Auto-Stop paused for 1 hour — GPU stays awake and will automatically turn OFF after 60m."
+          : `Auto-Stop resumed (${res.autoStopMinutes}m idle protection active).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to toggle Auto-Stop pause");
+    } finally {
+      setBusyAutoStop(false);
+    }
+  }
+
   if (loading && !data) {
     return (
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
@@ -303,7 +325,7 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
       </div>
 
       {/* Compact No-Waste Telemetry Strip */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 min-w-0">
           <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-400">
             <span className="inline-flex items-center gap-1 truncate">
@@ -345,26 +367,76 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
           </div>
         </div>
 
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 min-w-0">
-          <div className="flex items-center gap-1 text-[10px] text-zinc-400 truncate">
-            <Clock className="h-3 w-3 shrink-0 text-indigo-400" />
-            Auto-Stop
+        <div
+          className={`rounded-xl border p-2.5 min-w-0 transition ${
+            data?.autoStopPaused
+              ? "border-amber-500/40 bg-amber-500/10"
+              : "border-zinc-800 bg-zinc-950/70"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-1.5 text-[10px] text-zinc-400">
+            <span className="inline-flex min-w-0 items-center gap-1 truncate">
+              <Clock
+                className={`h-3 w-3 shrink-0 ${
+                  data?.autoStopPaused ? "text-amber-400" : "text-indigo-400"
+                }`}
+              />
+              Auto-Stop
+            </span>
+            {isConfigured && (
+              <button
+                type="button"
+                disabled={busyAutoStop}
+                onClick={handleToggleAutoStopPause}
+                title={
+                  data?.autoStopPaused
+                    ? "Auto-Stop is paused (auto-offs after 1h). Click to resume normal Auto-Stop now."
+                    : "Pause Auto-Stop for 1 hour (GPU stays awake, then turns OFF automatically after 60m)."
+                }
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition disabled:opacity-50 ${
+                  data?.autoStopPaused
+                    ? "border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
+                    : "border-zinc-700 bg-zinc-800/90 text-zinc-300 hover:border-indigo-500/60 hover:text-white"
+                }`}
+              >
+                {busyAutoStop ? (
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                ) : (
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      data?.autoStopPaused ? "bg-amber-400 animate-pulse" : "bg-emerald-400"
+                    }`}
+                  />
+                )}
+                {data?.autoStopPaused ? "OFF • Resume" : "Pause 1h"}
+              </button>
+            )}
           </div>
-          <div className="mt-1 truncate text-xs font-bold text-white">
-            {!data?.autoStopMinutes
-              ? "Manual Only"
-              : !isOn
-                ? `${data.autoStopMinutes}m idle`
-                : (data.activeTurns ?? 0) > 0
-                  ? "Paused (Busy)"
-                  : data.autoStopInSeconds != null
-                    ? `Off in ${fmtDuration(data.autoStopInSeconds)}`
-                    : `${data.autoStopMinutes}m idle`}
+          <div
+            className={`mt-1 truncate text-xs font-bold ${
+              data?.autoStopPaused ? "text-amber-300" : "text-white"
+            }`}
+          >
+            {data?.autoStopPaused
+              ? data.autoStopPausedRemainingSeconds != null
+                ? `Hold • Off in ${fmtDuration(data.autoStopPausedRemainingSeconds)}`
+                : "Hold • Off in 1h"
+              : !data?.autoStopMinutes
+                ? "Manual Only"
+                : !isOn
+                  ? `${data.autoStopMinutes}m idle`
+                  : (data.activeTurns ?? 0) > 0
+                    ? "Paused (Busy)"
+                    : data.autoStopInSeconds != null
+                      ? `Off in ${fmtDuration(data.autoStopInSeconds)}`
+                      : `${data.autoStopMinutes}m idle`}
           </div>
           <div className="truncate text-[10px] text-zinc-500">
-            {(data?.activeTurns ?? 0) > 0
-              ? `${data?.activeTurns} active render(s)`
-              : "Protects zero waste"}
+            {data?.autoStopPaused
+              ? "Auto-Stop OFF • Auto-off after 1h"
+              : (data?.activeTurns ?? 0) > 0
+                ? `${data?.activeTurns} active render(s)`
+                : "Protects zero waste"}
           </div>
         </div>
 
