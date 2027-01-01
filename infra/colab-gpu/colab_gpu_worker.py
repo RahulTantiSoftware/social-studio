@@ -378,13 +378,24 @@ class ColabGpuQueueWorker:
     def _execute_studio_3d(self, job_work: Path, meta: dict[str, Any], log_file: Path) -> list[Path]:
         project_dir = job_work / "project"
         engine_base = Path("/content/studio-3d-engine")
-        if not (engine_base / "cli.py").exists() and not (engine_base / "studio-3d-engine" / "cli.py").exists():
-            candidates = [
-                self.bundles_dir / "studio_3d_engine.zip",
-                self.bundles_dir / "studio3d_cloud_bundle.zip",
-                Path("/content/drive/MyDrive/Studio3D/studio3d_cloud_bundle.zip"),
-            ]
-            bundle = next((c for c in candidates if c.exists()), None)
+        candidates = [
+            self.bundles_dir / "studio_3d_engine.zip",
+            self.bundles_dir / "studio3d_cloud_bundle.zip",
+            Path("/content/drive/MyDrive/Studio3D/studio3d_cloud_bundle.zip"),
+        ]
+        bundle = next((c for c in candidates if c.exists()), None)
+        stamp_file = engine_base / ".bundle_stamp"
+        expected_stamp = (
+            f"{bundle.name}:{bundle.stat().st_size}:{int(bundle.stat().st_mtime)}"
+            if bundle is not None
+            else ""
+        )
+        has_cli = (engine_base / "cli.py").exists() or (engine_base / "studio-3d-engine" / "cli.py").exists()
+        needs_extract = (not has_cli) or (
+            bool(expected_stamp)
+            and (not stamp_file.exists() or stamp_file.read_text(encoding="utf-8").strip() != expected_stamp)
+        )
+        if needs_extract:
             if not bundle:
                 raise FileNotFoundError(
                     "studio_3d_engine.zip / studio3d_cloud_bundle.zip not found in StudioGPU_Queue/bundles/!"
@@ -392,6 +403,7 @@ class ColabGpuQueueWorker:
             engine_base.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(bundle, "r") as zf:
                 zf.extractall(engine_base)
+            stamp_file.write_text(expected_stamp, encoding="utf-8")
 
         engine_dir = (
             engine_base
