@@ -904,20 +904,34 @@ try {
                 time.sleep(1.5)
 
         claimed_dir = self.processing_dir / job_id
-        # Multi-Worker Atomic Claim: if another parallel Colab GPU already moved/claimed this job, skip cleanly!
+        # Cross-Account Google Drive FUSE Anti-Collision Lease:
+        # 1) Secondary T4 workers stagger 4.0s on single heavy STUDIO_3D/STUDIO_EDIT jobs so primary L4 claims cleanly first!
+        if self.worker_id.startswith("t4_") and job_type in ("STUDIO_3D", "STUDIO_EDIT"):
+            time.sleep(4.0)
+        # 2) Multi-Worker Atomic Claim + 3.5s cross-account FUSE lease check (L4 deterministically wins any tie!)
         if claimed_dir.exists() or not job_dir.exists():
             print(f"[colab-gpu:{self.worker_id}] Job {job_id} already claimed by sibling worker — skipping.")
             return False
+        claims_dir = self.queue_root / "status" / "claims"
+        claims_dir.mkdir(parents=True, exist_ok=True)
+        my_lease = claims_dir / f"{job_id}__{self.worker_id}.claim"
         try:
+            my_lease.write_text(f"{self.worker_id}\n{time.time()}", encoding="utf-8")
+            time.sleep(3.5)
+            contenders = sorted(p.name.split("__", 1)[1].removesuffix(".claim") for p in claims_dir.glob(f"{job_id}__*.claim"))
+            # Deterministic priority: L4/A100 beats T4, then lexicographical worker_id
+            if contenders:
+                winner = sorted(contenders, key=lambda w: (0 if not w.startswith("t4_") else 1, w))[0]
+                if winner != self.worker_id:
+                    print(f"[colab-gpu:{self.worker_id}] Cross-account lease won by {winner}; skipping {job_id}.")
+                    return False
+            if claimed_dir.exists() or not job_dir.exists():
+                print(f"[colab-gpu:{self.worker_id}] Job {job_id} already moved by sibling worker — skipping.")
+                return False
             os.rename(str(job_dir), str(claimed_dir))
             claim_file = claimed_dir / ".claimed_by"
             if not claim_file.exists():
                 claim_file.write_text(self.worker_id, encoding="utf-8")
-            time.sleep(0.25)
-            owner = claim_file.read_text(encoding="utf-8").strip() if claim_file.exists() else self.worker_id
-            if owner != self.worker_id:
-                print(f"[colab-gpu:{self.worker_id}] Claim race resolved cleanly -> owned by {owner}; skipping {job_id}.")
-                return False
         except (FileNotFoundError, FileExistsError, OSError) as claim_err:
             print(f"[colab-gpu:{self.worker_id}] Sibling worker claimed {job_id} ({claim_err}) — continuing.")
             return False
