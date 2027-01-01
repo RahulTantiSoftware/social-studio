@@ -84,3 +84,14 @@ Always run `cli.py qa` and stitch a high-resolution **1:1 side-by-side compariso
 3. **Colab T4 / L4 & Docker GPU Deployment (`cloud/`)**:
    - Use `STUDIO3D_RENDER_ENGINE=T4_TURBO` on Colab T4 (`15 GB`, auto-enables `STATIC_OCEAN=1`, GPU OIDN fallback when `/usr/share/nvidia/nvoptix.bin` is absent, `use_fast_gi=True`, 2 workers) or `L4_TURBO` on Colab L4 / RTX 4090.
    - Package for cloud deployment in 1 command: `py cloud/package_cloud_bundle.py --project "<project_dir>"` -> upload to Google Drive for `cloud/Google_Colab_Free_T4_GPU.ipynb`, or deploy via `cloud/Dockerfile.gpu` / `cloud/RunPod_VastAI_Docker_Setup.sh`.
+
+---
+
+## 7. Zero-Repetition Custom Per-Video Plugins, Anti-Toy Stages & Fast `7s` App-Demo CTA
+1. **ZERO Reused Scenes Across Channel Videos (YPP Anti-Reuse Lock)**:
+   - Audit existing `./motion_studio/*/blueprint.json` BEFORE authoring a new video — **NEVER repeat the same built-in `scene_type`s** across consecutive videos on the same channel!
+   - **Auto-Loaded Project-Local Plugins (`<project>/scenes/*_scenes.py`):** `blender_worker.py` automatically discovers and imports any `*_scenes.py` inside `<project>/scenes/` (and `<project>/scripts/`) on both Windows and Colab L4/T4 GPUs. Drop clean `@SceneRegistry.register("<unique_scene_id>")` classes per video so every story has **100% original camera blocking, terrain, and lighting**.
+2. **HARD BAN on Bare Toy Flat Slabs (`tarmac` / `dark_studio` with low-poly figures)**:
+   - Never drop low-poly Mint humans or outdoor trains onto bare empty `tarmac`/`dark_studio` planes! Use the upgraded AAA cinema stages in `universal_hero_showcase` (`"railway_corridor"`, `"mountain_valley"`, `"control_room"`, `"countryside"`, `"ocean"`), real posed MPFB2 prefabs (`indian_loco_pilot_seated`, `indian_alp_seated`, `indian_chaiwala_posed`), or a custom `<project>/scenes/*_scenes.py` world.
+3. **Reusable Compact `7s` 3-Step App-Demo CTA (`outro.mode = "app_demo_3step"`)**:
+   - In `universal_doc` blueprints, set `"outro": { "mode": "app_demo_3step", "lockupFrac": 0.21, "showSubtitles": true, "appDemoSteps": [...] }` on a compact **`6.5–7.5s`** outro scene (`isOutro: true`) to render a fast-paced 2× supersampled smartphone showcase (`1. Select Template -> 2. Give Prompt -> 3. Review Image & Render` with animated spring-swipe + tap-ripple + `studio.rivaanshprep.com` closing lockup). If `assets/cta_step*.png` are omitted, `app_demo_screens.py` auto-generates crisp 2× Retina screens embedding THAT video's own `qa/qa_v9_qa_cinema_grid.jpg`!
