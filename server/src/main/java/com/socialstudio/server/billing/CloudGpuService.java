@@ -228,6 +228,15 @@ public class CloudGpuService {
         if (req.colabT4NotebookUrl() != null) {
             s.setCloudGpuColabT4Url(validateHttpsWebhookUrl(req.colabT4NotebookUrl(), "Colab T4 Notebook URL"));
         }
+        if ("COLAB_ULTRA_L4".equals(s.getCloudGpuProvider())
+                && s.getCloudGpuStartWebhookUrl() != null && !s.getCloudGpuStartWebhookUrl().isBlank()
+                && s.getCloudGpuColabT4Url() != null && !s.getCloudGpuColabT4Url().isBlank()
+                && s.getCloudGpuStartWebhookUrl().trim().equalsIgnoreCase(s.getCloudGpuColabT4Url().trim())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Colab T4 Notebook URL must be a separate .ipynb file from your L4 Notebook URL"
+            );
+        }
         if (req.renderProfile() != null && !req.renderProfile().isBlank()) {
             String rp = req.renderProfile().trim().toUpperCase(Locale.ROOT);
             if (!VALID_RENDER_PROFILES.contains(rp)) {
@@ -529,15 +538,19 @@ public class CloudGpuService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "targetTier must be T4 or L4");
         }
 
-        String launchUrl = "T4".equals(tier)
-                ? (s.getCloudGpuColabT4Url() != null && !s.getCloudGpuColabT4Url().isBlank()
-                    ? s.getCloudGpuColabT4Url()
-                    : s.getCloudGpuStartWebhookUrl())
-                : s.getCloudGpuStartWebhookUrl();
-        if (launchUrl == null || launchUrl.isBlank()) {
+        String l4Url = s.getCloudGpuStartWebhookUrl() != null ? s.getCloudGpuStartWebhookUrl().trim() : "";
+        String t4Url = s.getCloudGpuColabT4Url() != null ? s.getCloudGpuColabT4Url().trim() : "";
+        String launchUrl = "T4".equals(tier) ? t4Url : l4Url;
+        if (launchUrl.isBlank()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Save your Colab " + tier + " Notebook URL in Setup first."
+                    "Save your separate Colab " + tier + " Notebook URL in Setup first."
+            );
+        }
+        if ("T4".equals(tier) && !l4Url.isBlank() && launchUrl.equalsIgnoreCase(l4Url)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Colab T4 Notebook URL cannot be the same file as L4. Save a separate T4 notebook URL in Setup."
             );
         }
 

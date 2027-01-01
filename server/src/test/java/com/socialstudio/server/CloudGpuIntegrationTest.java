@@ -480,6 +480,38 @@ class CloudGpuIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"state\":\"SLEEPING\",\"stopReason\":\"Switched to L4\"}"))
                 .andExpect(status().isOk());
+
+        // 4. Reject identical L4 & T4 URLs (prevents +Add 2nd GPU / Switch to T4 opening the same L4 file!)
+        mockMvc.perform(patch("/api/admin/cloud-gpu/config")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "provider": "COLAB_ULTRA_L4",
+                                  "startWebhookUrl": "%s",
+                                  "colabT4NotebookUrl": "%s"
+                                }
+                                """.formatted(l4Url, l4Url)))
+                .andExpect(status().isBadRequest());
+
+        // 5. Clearing T4 URL must cause switch-tier(T4) to fail 400 (NEVER silently return L4 URL!)
+        mockMvc.perform(patch("/api/admin/cloud-gpu/config")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "provider": "COLAB_ULTRA_L4",
+                                  "startWebhookUrl": "%s",
+                                  "colabT4NotebookUrl": ""
+                                }
+                                """.formatted(l4Url)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/admin/cloud-gpu/switch-tier")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetTier\":\"T4\",\"force\":false}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

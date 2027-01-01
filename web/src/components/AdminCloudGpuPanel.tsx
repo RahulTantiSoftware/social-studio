@@ -27,6 +27,8 @@ import {
   Rocket,
   Gauge,
   Plus,
+  Copy,
+  Check,
 } from "lucide-react";
 
 function fmtDuration(sec: number): string {
@@ -51,6 +53,7 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
   const [forceStopPrompt, setForceStopPrompt] = useState<string | null>(null);
   const [forceSwitchTarget, setForceSwitchTarget] = useState<"T4" | "L4" | null>(null);
   const [lastLaunchUrl, setLastLaunchUrl] = useState<string | null>(null);
+  const [copiedLaunchUrl, setCopiedLaunchUrl] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -220,18 +223,36 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
 
   async function handleSwitchTier(targetTier: "T4" | "L4", force = false) {
     if (!data?.configured) return;
+    const expectedUrl =
+      targetTier === "T4"
+        ? (data.colabT4NotebookUrl || "").trim()
+        : (data.startWebhookUrl || "").trim();
+    const otherUrl =
+      targetTier === "T4"
+        ? (data.startWebhookUrl || "").trim()
+        : (data.colabT4NotebookUrl || "").trim();
+    if (!expectedUrl || (targetTier === "T4" && otherUrl && expectedUrl.toLowerCase() === otherUrl.toLowerCase())) {
+      syncForm(data);
+      setConfigOpen(true);
+      setNotice(null);
+      setError(
+        `Save a separate Colab ${targetTier} Notebook URL in Setup first (must be a different .ipynb file from ${targetTier === "T4" ? "L4" : "T4"}).`
+      );
+      return;
+    }
     setBusyTier(targetTier);
     setError(null);
     setNotice(null);
     setForceStopPrompt(null);
     setForceSwitchTarget(null);
     setLastLaunchUrl(null);
+    setCopiedLaunchUrl(false);
     // Open tab synchronously on user click so mobile/desktop browsers never block popup
     const popup = window.open("about:blank", "_blank", "noopener,noreferrer");
     try {
       const res = await adminCloudGpuApi.switchTier(targetTier, force);
       setData(res);
-      const url = res.launchUrl || (targetTier === "T4" ? res.colabT4NotebookUrl : res.startWebhookUrl) || null;
+      const url = res.launchUrl || expectedUrl || null;
       if (url) {
         setLastLaunchUrl(url);
         if (popup) {
@@ -254,6 +275,10 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
         setForceStopPrompt(msg);
         setForceSwitchTarget(targetTier);
       } else {
+        if (/separate|setup first|notebook url/i.test(msg)) {
+          syncForm(data);
+          setConfigOpen(true);
+        }
         setError(msg);
       }
     } finally {
@@ -302,22 +327,46 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
   const vramUsedGb = data?.colabVramUsedMb ? (data.colabVramUsedMb / 1024).toFixed(1) : "0.0";
   const activeProfile: CloudGpuRenderProfile = data?.renderProfile || "AUTO";
   const secondGpuTier: "T4" | "L4" = liveTier === "T4" ? "L4" : "T4";
-  const secondGpuUrl =
+  const l4UrlClean = (data?.startWebhookUrl || "").trim();
+  const t4UrlClean = (data?.colabT4NotebookUrl || "").trim();
+  const hasDistinctSecondUrl =
     secondGpuTier === "T4"
-      ? data?.colabT4NotebookUrl || data?.startWebhookUrl || null
-      : data?.startWebhookUrl || data?.colabT4NotebookUrl || null;
+      ? Boolean(t4UrlClean && t4UrlClean.toLowerCase() !== l4UrlClean.toLowerCase())
+      : Boolean(l4UrlClean && l4UrlClean.toLowerCase() !== t4UrlClean.toLowerCase());
+  const secondGpuUrl = hasDistinctSecondUrl
+    ? secondGpuTier === "T4"
+      ? t4UrlClean
+      : l4UrlClean
+    : null;
 
   function handleLaunchParallelSecondGpu() {
     if (!secondGpuUrl) {
-      setError(`Save your Colab ${secondGpuTier} Notebook URL in Setup first.`);
+      if (data) syncForm(data);
+      setConfigOpen(true);
+      setNotice(null);
+      setError(
+        `Save a separate Colab ${secondGpuTier} Notebook URL in Setup first — never open the same ${liveTier || "L4"} notebook twice (Colab locks 1 session per file & 1 GPU per Gmail!).`
+      );
       return;
     }
     setError(null);
+    setCopiedLaunchUrl(false);
     setLastLaunchUrl(secondGpuUrl);
     window.open(secondGpuUrl, "_blank", "noopener,noreferrer");
     setNotice(
-      `Opened 2nd parallel Colab ${secondGpuTier} tab (1st GPU stays ON!) — click Runtime -> Run all to run 2× GPUs in parallel (chunked batches + 0-wait QA fast lane!).`
+      `Opened separate Colab ${secondGpuTier} notebook (1st ${liveTier || "GPU"} stays ON!). Note: Google Colab allows 1 GPU per Gmail — for 2× parallel GPUs, copy & open this ${secondGpuTier} URL in a 2nd Gmail profile (with StudioGPU_Queue shared) and click Runtime -> Run all.`
     );
+  }
+
+  async function handleCopyLaunchUrl() {
+    if (!lastLaunchUrl) return;
+    try {
+      await navigator.clipboard.writeText(lastLaunchUrl);
+      setCopiedLaunchUrl(true);
+      setTimeout(() => setCopiedLaunchUrl(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
   }
 
   const statusBadge = !isConfigured
@@ -619,15 +668,27 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
               <span>{liveTier === "L4" ? "L4 Active (24GB)" : "Switch to L4 (24GB Fast)"}</span>
             </button>
 
-            {isOn && secondGpuUrl && (
+            {isOn && (
               <button
                 type="button"
                 onClick={handleLaunchParallelSecondGpu}
-                title={`Launch a 2nd parallel Colab ${secondGpuTier} worker alongside your running ${liveTier || "GPU"} — splits 18-scene Remotion chunks in parallel & gives 0-wait QA preemption!`}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:border-emerald-400 hover:bg-emerald-500/20 transition"
+                title={
+                  secondGpuUrl
+                    ? `Open separate Colab ${secondGpuTier} notebook alongside your running ${liveTier || "GPU"} (run in a 2nd Gmail profile for 2× parallel GPUs!)`
+                    : `Setup a separate Colab ${secondGpuTier} Notebook URL first`
+                }
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  secondGpuUrl
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:border-emerald-400 hover:bg-emerald-500/20"
+                    : "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:border-amber-400 hover:bg-amber-500/20"
+                }`}
               >
                 <Plus className="h-3 w-3" />
-                <span>Add 2nd GPU ({secondGpuTier === "T4" ? "T4 ~1.3 u/hr" : "L4 24GB"})</span>
+                <span>
+                  {secondGpuUrl
+                    ? `Add 2nd GPU (${secondGpuTier === "T4" ? "T4 ~1.3 u/hr" : "L4 24GB"})`
+                    : `Setup 2nd GPU (${secondGpuTier})`}
+                </span>
               </button>
             )}
           </div>
@@ -736,15 +797,26 @@ export function AdminCloudGpuPanel({ refreshKey = 0 }: { refreshKey?: number }) 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
           <span className="min-w-0 flex-1">{notice}</span>
           {lastLaunchUrl && (
-            <a
-              href={lastLaunchUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30"
-            >
-              <ExternalLink className="h-3 w-3" />
-              Open Colab
-            </a>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleCopyLaunchUrl}
+                title="Copy notebook URL to paste in a 2nd Gmail Chrome profile"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-400/40 bg-zinc-900/60 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20"
+              >
+                {copiedLaunchUrl ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                {copiedLaunchUrl ? "Copied!" : "Copy URL"}
+              </button>
+              <a
+                href={lastLaunchUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30"
+              >
+                <ExternalLink className="h-3 w-3" />
+                Open Colab
+              </a>
+            </div>
           )}
         </div>
       )}
