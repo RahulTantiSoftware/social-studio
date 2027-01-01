@@ -94,7 +94,7 @@ export function OnboardingModal({
             ) : (
               <img
                 src="/logo-192.png"
-                alt="Social Studio"
+                alt="Rivaansh Studio"
                 className="h-11 w-11 shrink-0 rounded-full object-cover ring-1 ring-amber-300/40"
               />
             )}
@@ -209,7 +209,7 @@ export function OnboardingModal({
             ) : (
               <>
                 <CheckCircle2 className="h-4 w-4" />
-                <span>Save &amp; Continue to Social Studio</span>
+                <span>Save &amp; Continue to Rivaansh Studio</span>
               </>
             )}
           </button>

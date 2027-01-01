@@ -7,7 +7,7 @@ export default function PrivacyPolicyPage() {
         <div className="space-y-1 border-b border-zinc-800 pb-4">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
             <img src="/logo-64.png" alt="RivaanshPrep" className="h-6 w-6 rounded-full object-cover ring-1 ring-white/15" />
-            <span>RivaanshPrep • Social Studio</span>
+            <span>RivaanshPrep • Rivaansh Studio</span>
           </div>
           <h1 className="text-2xl font-bold text-white">Privacy Policy</h1>
           <p className="text-xs text-zinc-400">
@@ -26,10 +26,10 @@ export default function PrivacyPolicyPage() {
             1. Overview
           </h2>
           <p>
-            RivaanshPrep (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;Social
+            RivaanshPrep (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;Rivaansh
             Studio&rdquo;) operates the web application at{" "}
             <span className="text-white">https://studio.rivaanshprep.com</span>.
-            Social Studio enables authorized creators and channel operators to
+            Rivaansh Studio enables authorized creators and channel operators to
             manage AI-generated video assets, store them in their connected
             Google Drive, and publish videos to their own connected YouTube,
             Facebook Page, and Instagram Business/Creator accounts.
@@ -91,7 +91,7 @@ export default function PrivacyPolicyPage() {
           <p>
             You may disconnect any YouTube, Facebook, Instagram, or Google Drive
             account at any time from the <strong>Social</strong> tab inside
-            Social Studio, which immediately deletes the stored OAuth token. For
+            Rivaansh Studio, which immediately deletes the stored OAuth token. For
             full account and data deletion instructions, visit our{" "}
             <Link
               href="/data-deletion"
@@ -121,7 +121,7 @@ export default function PrivacyPolicyPage() {
             User Data Deletion
           </Link>
           <Link href="/" className="text-zinc-300 hover:underline">
-            Back to Social Studio
+            Back to Rivaansh Studio
           </Link>
         </div>
       </div>

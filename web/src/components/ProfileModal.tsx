@@ -89,7 +89,7 @@ export function ProfileModal({
   }
 
   function handleShareReferralWhatsApp() {
-    const text = `Main apne 3D AI Reels Social Studio se bana raha hoon (no camera, no editor)! Sirf ₹99 mein 1st Reel trial + mere link se join karne par hum dono ko +300 FREE bonus credits milenge:\n${referralLink}`;
+    const text = `Main apne 3D AI Reels Rivaansh Studio se bana raha hoon (no camera, no editor)! Sirf ₹99 mein 1st Reel trial + mere link se join karne par hum dono ko +300 FREE bonus credits milenge:\n${referralLink}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
   }
 

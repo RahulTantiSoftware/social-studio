@@ -7,7 +7,7 @@ export default function DataDeletionPage() {
         <div className="space-y-1 border-b border-zinc-800 pb-4">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
             <img src="/logo-64.png" alt="RivaanshPrep" className="h-6 w-6 rounded-full object-cover ring-1 ring-white/15" />
-            <span>RivaanshPrep • Social Studio</span>
+            <span>RivaanshPrep • Rivaansh Studio</span>
           </div>
           <h1 className="text-2xl font-bold text-white">
             User Data Deletion Instructions
@@ -54,12 +54,12 @@ export default function DataDeletionPage() {
             Option 2: Revoke Access via Facebook / Meta Settings
           </h2>
           <p>
-            You may also revoke Social Studio&apos;s permissions at any time in
+            You may also revoke Rivaansh Studio&apos;s permissions at any time in
             your Facebook account under{" "}
             <strong>
               Settings &amp; Privacy → Settings → Business Integrations
             </strong>{" "}
-            and remove <strong>Social Studio / RivaanshPrep</strong>.
+            and remove <strong>Rivaansh Studio / RivaanshPrep</strong>.
           </p>
         </section>
 
@@ -68,17 +68,17 @@ export default function DataDeletionPage() {
             Option 3: Full Account &amp; Data Deletion Request by Email
           </h2>
           <p>
-            To request complete deletion of your Social Studio user account,
+            To request complete deletion of your Rivaansh Studio user account,
             chat history, media metadata, and all connected platform tokens,
             email{" "}
             <a
-              href="mailto:rivaanshprep@gmail.com?subject=Social%20Studio%20Data%20Deletion%20Request"
+              href="mailto:rivaanshprep@gmail.com?subject=Rivaansh%20Studio%20Data%20Deletion%20Request"
               className="text-indigo-400 hover:underline"
             >
               rivaanshprep@gmail.com
             </a>{" "}
             with the subject{" "}
-            <strong>&ldquo;Social Studio Data Deletion Request&rdquo;</strong>{" "}
+            <strong>&ldquo;Rivaansh Studio Data Deletion Request&rdquo;</strong>{" "}
             and include your username or connected Facebook/Instagram account
             name. We will permanently delete all associated records within{" "}
             <strong>48 hours</strong> and confirm via email.
@@ -93,7 +93,7 @@ export default function DataDeletionPage() {
             Terms of Service
           </Link>
           <Link href="/" className="text-zinc-300 hover:underline">
-            Back to Social Studio
+            Back to Rivaansh Studio
           </Link>
         </div>
       </div>

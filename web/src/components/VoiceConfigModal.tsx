@@ -608,7 +608,7 @@ export function VoiceConfigModal({
                   </ol>
                   <p className="text-[10px] text-zinc-400">
                     Tip: You can also pick from the ready-to-use voices listed
-                    right below without leaving Social Studio!
+                    right below without leaving Rivaansh Studio!
                   </p>
                 </div>
               )}

@@ -43,7 +43,7 @@ const INSTAGRAM_DM_URL = "https://ig.me/m/rivaansh.studio";
 const WHATSAPP_SUPPORT_URL =
   "https://wa.me/917463954350?text=" +
   encodeURIComponent(
-    "Hi Social Studio! I want to try the ₹99 1st 3D Reel Trial and have a quick question."
+    "Hi Rivaansh Studio! I want to try the ₹99 1st 3D Reel Trial and have a quick question."
   );
 
 const PROOF_REELS = [
@@ -191,7 +191,7 @@ const CREATOR_NICHES = [
 const FAQS = [
   {
     q: "Do I need a laptop, camera, or video editing skills?",
-    a: "Not at all! Social Studio runs completely in your mobile or desktop browser. Just type your topic in Hindi, Hinglish, or English — AI handles script, Studio Hindi voiceover, 3D/Manim animations, and captions.",
+    a: "Not at all! Rivaansh Studio runs completely in your mobile or desktop browser. Just type your topic in Hindi, Hinglish, or English — AI handles script, Studio Hindi voiceover, 3D/Manim animations, and captions.",
   },
   {
     q: "What if I want to change colors, text, or animations after the video renders?",
@@ -203,7 +203,7 @@ const FAQS = [
   },
   {
     q: "Do my credits expire? Is there any monthly auto-debit?",
-    a: "Never! Social Studio has ZERO monthly subscription and ZERO auto-debit. Buy ₹99 or any credit pack once via UPI/Card and use your credits whenever you want.",
+    a: "Never! Rivaansh Studio has ZERO monthly subscription and ZERO auto-debit. Buy ₹99 or any credit pack once via UPI/Card and use your credits whenever you want.",
   },
   {
     q: "Are videos safe for YouTube Shorts & Instagram monetization?",
@@ -294,7 +294,7 @@ export default function LoginPage() {
         if (c.metaPixelId) {
           initMetaPixel(c.metaPixelId);
           trackMetaEvent("ViewContent", {
-            content_name: "Social Studio Landing",
+            content_name: "Rivaansh Studio Landing",
           });
         }
       })
@@ -402,13 +402,13 @@ export default function LoginPage() {
           <div className="flex min-w-0 items-center gap-2.5">
             <img
               src="/logo-192.png"
-              alt="RivaanshPrep Social Studio"
+              alt="Rivaansh Studio"
               className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-white/20 shadow-md"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-sm font-extrabold tracking-tight text-white">
-                  Social Studio
+                  Rivaansh Studio
                 </span>
                 <span className="hidden rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 sm:inline">
                   Starts ₹99
@@ -473,7 +473,7 @@ export default function LoginPage() {
             </h1>
 
             <p className="text-xs leading-relaxed text-zinc-300 sm:text-sm">
-              Just type a topic or paste a reference Reel link. Social Studio
+              Just type a topic or paste a reference Reel link. Rivaansh Studio
               writes the viral Hindi script, records{" "}
               <strong className="text-white">
                 Studio ElevenLabs voiceover
@@ -697,7 +697,7 @@ export default function LoginPage() {
               <span>Step-by-Step Guide</span>
             </span>
             <h2 className="mt-2 text-xl font-extrabold text-white sm:text-2xl">
-              How Social Studio Works (From Idea to Viral Reel)
+              How Rivaansh Studio Works (From Idea to Viral Reel)
             </h2>
             <p className="mx-auto mt-1 max-w-xl text-xs text-zinc-400 sm:text-sm">
               Zero technical setup. Follow these 4 simple steps right from your
@@ -737,7 +737,7 @@ export default function LoginPage() {
           <div className="flex flex-col items-center justify-between gap-3 text-center sm:flex-row sm:text-left">
             <div>
               <h2 className="text-xl font-extrabold text-white sm:text-2xl">
-                Why Creators &amp; Teachers Trust Social Studio
+                Why Creators &amp; Teachers Trust Rivaansh Studio
               </h2>
               <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
                 Transparent pay-as-you-go billing with full control over your
@@ -917,7 +917,7 @@ export default function LoginPage() {
           </h2>
           <p className="mx-auto mt-1.5 max-w-md text-xs text-zinc-300 sm:text-sm">
             Sign in with Google in 1 tap, pick your Hindi voice, and watch
-            Social Studio build your next Reel end-to-end.
+            Rivaansh Studio build your next Reel end-to-end.
           </p>
           <div className="mx-auto mt-4 max-w-sm">
             <GoogleButton
@@ -942,7 +942,7 @@ export default function LoginPage() {
               className="h-6 w-6 rounded-full object-cover ring-1 ring-white/15"
             />
             <span className="text-xs font-bold text-zinc-200">
-              Social Studio by RivaanshPrep
+              Rivaansh Studio by RivaanshPrep
             </span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-zinc-400">
@@ -957,7 +957,7 @@ export default function LoginPage() {
             </a>
           </div>
           <p className="text-[10px] text-zinc-500">
-            © {new Date().getFullYear()} Social Studio • Powered by @rivaanshprep
+            © {new Date().getFullYear()} Rivaansh Studio • Powered by @rivaanshprep
           </p>
 
           {/* Subtle Collapsible Admin / Team Password Login */}
@@ -1052,7 +1052,7 @@ export default function LoginPage() {
                     </span>
                   </div>
                   <div className="truncate text-[10px] text-zinc-400">
-                    Made 100% by @rivaanshprep on Social Studio AI
+                    Made 100% by @rivaanshprep on Rivaansh Studio AI
                   </div>
                 </div>
               </div>

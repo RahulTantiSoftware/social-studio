@@ -258,7 +258,7 @@ export function BuyCreditsModal({
           key: order.keyId,
           amount: order.amountPaise,
           currency: order.currency || "INR",
-          name: "Social Studio by RivaanshPrep",
+          name: "Rivaansh Studio",
           image: `${window.location.origin}/logo-192.png`,
           description: `${order.packName} (${order.creditsToGrant.toLocaleString()} Studio Credits)`,
           order_id: order.orderId,
@@ -609,7 +609,7 @@ export function BuyCreditsModal({
               </button>
               <a
                 href={`https://wa.me/917463954350?text=${encodeURIComponent(
-                  "Hi Social Studio! I need quick help with Studio Credits / UPI checkout."
+                  "Hi Rivaansh Studio! I need quick help with Studio Credits / UPI checkout."
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -646,7 +646,7 @@ export function BuyCreditsModal({
             </div>
             <a
               href={`https://wa.me/?text=${encodeURIComponent(
-                `Main apne 3D AI Reels Social Studio se bana raha hoon (no camera, no editor)! Sirf ₹99 mein 3 HD Reels trial + mere link se join karne par hum dono ko +300 FREE bonus credits milenge:\n${
+                `Main apne 3D AI Reels Rivaansh Studio se bana raha hoon (no camera, no editor)! Sirf ₹99 mein 3 HD Reels trial + mere link se join karne par hum dono ko +300 FREE bonus credits milenge:\n${
                   typeof window !== "undefined" ? window.location.origin : "https://studio.rivaanshprep.com"
                 }/login?ref=${encodeURIComponent(user.username)}`
               )}`}
@@ -683,7 +683,7 @@ export function BuyCreditsModal({
             </div>
             <a
               href={`https://wa.me/917463954350?text=${encodeURIComponent(
-                `Hi Social Studio! I want to upgrade to Google Flow Studio (VIP Pro 3D Long-Video Access) for my channel "${
+                `Hi Rivaansh Studio! I want to upgrade to Google Flow Studio (VIP Pro 3D Long-Video Access) for my channel "${
                   user.channelName || user.username
                 }" (@${user.username}).`
               )}`}

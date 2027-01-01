@@ -675,12 +675,12 @@ export function VideosPanel({
       : ["YOUTUBE"];
     setSelectedPlatforms(initialPlatforms);
     setPublishMode(preferDirectPublish ? "DIRECT" : "CHAT");
-    const cleanTitle = (v.displayTitle || v.fileName || "Social Studio Video")
+    const cleanTitle = (v.displayTitle || v.fileName || "Rivaansh Studio Video")
       .replace(/\.mp4$/i, "")
       .trim();
     setDirectTitle(cleanTitle);
     setDirectCaption(
-      `${cleanTitle}\n\nPublished directly from Social Studio by RivaanshPrep.\n#SocialStudio #Reels #Video`
+      `${cleanTitle}\n\nPublished directly from Rivaansh Studio by RivaanshPrep.\n#RivaanshStudio #Reels #Video`
     );
     setExtraUploadNote("");
     setError(null);

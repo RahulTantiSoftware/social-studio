@@ -417,10 +417,10 @@ export default function HomePage() {
       <main className="flex min-h-dvh flex-col items-center justify-center gap-3 text-sm text-zinc-400">
         <img
           src="/logo-192.png"
-          alt="Social Studio"
+          alt="Rivaansh Studio"
           className="h-12 w-12 animate-pulse rounded-full object-cover ring-2 ring-indigo-500/40"
         />
-        <span>Loading Social Studio...</span>
+        <span>Loading Rivaansh Studio...</span>
       </main>
     );
   }
@@ -489,7 +489,7 @@ export default function HomePage() {
           <div className="relative shrink-0">
             <img
               src="/logo-192.png"
-              alt="Social Studio"
+              alt="Rivaansh Studio"
               className="h-8 w-8 rounded-full object-cover ring-1 ring-amber-300/40"
             />
             <span
@@ -522,7 +522,7 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => setProfileOpen(true)}
-            title="Share Social Studio & Earn +300 Free Credits"
+            title="Share Rivaansh Studio & Earn +300 Free Credits"
             className="hidden items-center gap-1 whitespace-nowrap rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/20 sm:inline-flex"
           >
             <Gift className="h-3 w-3 shrink-0" />
