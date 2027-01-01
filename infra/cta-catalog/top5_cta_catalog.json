@@ -1,0 +1,170 @@
+{
+  "version": "1.0",
+  "purpose": "Top 5 Compact High-Converting Rotating Motion CTAs (RAW EDITABLE DATA ONLY — NO pre-baked static images/videos! Every Motion Studio chat MUST pick a different CTA than the previous video, edit/customize the raw fields for the current topic, and render natively in Pure-3D or Remotion/HyperFrames).",
+  "rotationRule": {
+    "noConsecutiveRepeat": true,
+    "cycleAllBeforeRepeat": true,
+    "targetDurationSec": [6.0, 7.2],
+    "historyFile": "./motion_studio/_shared_assets/cta_rotation_history.json",
+    "cliHelper": "python3 /workspace/studio-3d-engine/cli.py next-cta --workspace <workspace_root> --project <slug> --record",
+    "order": [
+      "app_demo_3step",
+      "before_after_split",
+      "speed_timer_challenge",
+      "price_shock_receipt",
+      "poll_duel_showcase"
+    ]
+  },
+  "brandDefaults": {
+    "brandUrl": "studio.rivaanshprep.com",
+    "offerBadge": "Rs.99",
+    "offerSubtitle": "3 HD Shorts • Script & Re-Edits FREE",
+    "costPerVideo": "Rs.33 / SHORT"
+  },
+  "ctas": [
+    {
+      "id": "app_demo_3step",
+      "rank": 1,
+      "title": "3-Step Phone App Demo",
+      "psychology": "Effortless workflow proof — visually shows Select Template -> Give Prompt -> Review Image in 7s",
+      "durationSec": 7.0,
+      "editableFields": {
+        "demoTitle": "MAKE 3D VIDEOS IN 3 FAST STEPS",
+        "demoPrompt": "<EDIT: Short 1-line prompt for THIS video's exact topic>",
+        "steps": [
+          { "step": "STEP 1", "short": "TEMPLATE", "label": "SELECT TEMPLATE", "accent": "#8B5CF6" },
+          { "step": "STEP 2", "short": "PROMPT", "label": "GIVE PROMPT", "accent": "#38BDF8" },
+          { "step": "STEP 3", "short": "REVIEW", "label": "REVIEW IMAGE", "accent": "#10B981" }
+        ],
+        "closingCta": "<EDIT: 2-4 word topic question, e.g. STEAM YA ELECTRIC?>"
+      },
+      "voiceoverTemplateHi": "बस टेम्पलेट चुनो, प्रॉम्प्ट लिखो, फ्री इमेज रिव्यू करके एक क्लिक में रेंडर! अभी स्टूडियो डॉट रिवांश प्रेप डॉट कॉम ट्राई करें — <TOPIC_QUESTION>?",
+      "subtitlesRel": [
+        { "relStart": 0.00, "relEnd": 1.85, "text": "Step 1: Apna 3D ya Flow Template chuno!", "highlight": "Step 1 Template" },
+        { "relStart": 1.85, "relEnd": 3.70, "text": "Step 2: Hindi ya English mein Prompt likho!", "highlight": "Step 2 Prompt" },
+        { "relStart": 3.70, "relEnd": 5.55, "text": "Step 3: Free Image Review karo -> 1 click Render!", "highlight": "Step 3 Review Render" }
+      ],
+      "pure3dOutroPatch": {
+        "ctaStyle": "app_demo_3step",
+        "mode": "app_demo_3step",
+        "showSubtitles": true,
+        "lockupFrac": 0.21
+      }
+    },
+    {
+      "id": "before_after_split",
+      "rank": 2,
+      "title": "Before vs After Laptop-to-Phone Split",
+      "psychology": "Pain vs relief contrast — crosses out expensive laptop + 10hr editing, reveals phone-only Rs.99 workflow",
+      "durationSec": 6.8,
+      "editableFields": {
+        "topKicker": "STOP WASTING 10 HOURS ON LAPTOP!",
+        "oldWayItems": [
+          "Rs.1,20,000+ Heavy GPU Laptop",
+          "10+ Hours Blender & Editing",
+          "Paid Re-Edits Every Time"
+        ],
+        "oldWayStamp": "NO MORE!",
+        "newWayBadge": "SOCIAL STUDIO ON PHONE",
+        "newWayHighlights": [
+          "100% Phone • Zero Laptop",
+          "Rs.99 ONLY • 3 HD Shorts",
+          "Rs.0 FREE • Script & Re-Edits"
+        ],
+        "closingCta": "<EDIT: 2-4 word topic question or NEXT TOPIC COMMENT KARO!>"
+      },
+      "voiceoverTemplateHi": "बिना एक लाख के लैपटॉप और बिना दस घंटे की एडिटिंग — अब फोन पर सिर्फ़ निन्यानवे रुपये में तीन एच डी थ्री डी शॉर्ट्स, स्क्रिप्ट और री-एडिट्स ज़ीरो रुपये! स्टूडियो डॉट रिवांश प्रेप डॉट कॉम ट्राई करें!",
+      "subtitlesRel": [
+        { "relStart": 0.00, "relEnd": 2.40, "text": "Rs.1 Lakh laptop aur 10 ghante editing? AB NAHIN!", "highlight": "AB NAHIN!" },
+        { "relStart": 2.40, "relEnd": 5.20, "text": "Sirf Phone par Rs.99 mein 3 HD Shorts + Free Re-Edits!", "highlight": "Rs.99 3 HD Free" }
+      ],
+      "pure3dOutroPatch": {
+        "ctaStyle": "before_after_split",
+        "showSubtitles": true,
+        "lockupFrac": 0.22
+      }
+    },
+    {
+      "id": "speed_timer_challenge",
+      "rank": 3,
+      "title": "60-Second Creation Stopwatch Challenge",
+      "psychology": "Speed & instant gratification — live 60s -> 00s countdown ticking off 3 milestones to finished HD Short",
+      "durationSec": 6.6,
+      "editableFields": {
+        "topKicker": "MAKE THIS 3D SHORT IN 60 SECONDS",
+        "milestones": [
+          { "num": "01", "title": "SELECT TEMPLATE", "sub": "Pure-3D / Flow Gallery (10s)" },
+          { "num": "02", "title": "TYPE YOUR PROMPT", "sub": "Hindi or English Idea (20s)" },
+          { "num": "03", "title": "FREE QA -> HD RENDER", "sub": "Review Images -> 1 Click (30s)" }
+        ],
+        "doneStamp": "DONE!",
+        "closingCta": "<EDIT: 2-4 word topic question>"
+      },
+      "voiceoverTemplateHi": "सिर्फ़ साठ सेकंड में ऐसी थ्री डी शॉर्ट रेडी — टेम्पलेट चुनो, प्रॉम्प्ट डालो, फ्री प्रीव्यू अप्रूव करो और डन! अभी स्टूडियो डॉट रिवांश प्रेप डॉट कॉम पर निन्यानवे रुपये में तीन शॉर्ट्स ट्राई करें!",
+      "subtitlesRel": [
+        { "relStart": 0.00, "relEnd": 2.50, "text": "Sirf 60 second mein 3D Short ready — Template + Prompt!", "highlight": "60 second 3D Short" },
+        { "relStart": 2.50, "relEnd": 5.00, "text": "Free Preview approve karo aur HD Video DONE!", "highlight": "Free Preview DONE!" }
+      ],
+      "pure3dOutroPatch": {
+        "ctaStyle": "speed_timer_challenge",
+        "showSubtitles": true,
+        "lockupFrac": 0.22
+      }
+    },
+    {
+      "id": "price_shock_receipt",
+      "rank": 4,
+      "title": "Creator Pass Price-Drop Receipt",
+      "psychology": "Irresistible value anchor — slashed prices stacking up to Rs.0 FREE items + Rs.33/Short shock slam",
+      "durationSec": 6.8,
+      "editableFields": {
+        "topKicker": "CREATOR VALUE BREAKDOWN",
+        "cardTitle": "SOCIAL STUDIO • CREATOR PASS",
+        "lineItems": [
+          { "label": "AI Viral Script & Hook", "oldPrice": "Rs.500", "newPrice": "FREE" },
+          { "label": "3D QA Preview Sheet", "oldPrice": "Rs.1,000", "newPrice": "FREE" },
+          { "label": "Re-Edits & Tweaks", "oldPrice": "Rs.1,500", "newPrice": "Rs.0" },
+          { "label": "3x 1080p HD 3D Shorts", "oldPrice": "Rs.2,999", "newPrice": "Rs.99" }
+        ],
+        "heroSeal": "Rs.33 / SHORT!",
+        "closingCta": "<EDIT: 2-4 word topic question>"
+      },
+      "voiceoverTemplateHi": "स्क्रिप्ट ज़ीरो रुपये, थ्री डी प्रीव्यू ज़ीरो, री-एडिट्स भी ज़ीरो — सिर्फ़ निन्यानवे रुपये में तीन एच डी शॉर्ट्स, यानी सिर्फ़ तैंतीस रुपये पर वीडियो! स्टूडियो डॉट रिवांश प्रेप डॉट कॉम ट्राई करें!",
+      "subtitlesRel": [
+        { "relStart": 0.00, "relEnd": 3.00, "text": "Script FREE, 3D Preview FREE, Re-Edits bhi Rs.0!", "highlight": "FREE Rs.0" },
+        { "relStart": 3.00, "relEnd": 5.20, "text": "Sirf Rs.99 mein 3 HD Shorts = Rs.33 per video!", "highlight": "Rs.99 Rs.33" }
+      ],
+      "pure3dOutroPatch": {
+        "ctaStyle": "price_shock_receipt",
+        "showSubtitles": true,
+        "lockupFrac": 0.22
+      }
+    },
+    {
+      "id": "poll_duel_showcase",
+      "rank": 5,
+      "title": "Interactive VS Comment Poll + Phone Plug",
+      "psychology": "Viral comment engagement magnet (boosts Shorts algorithm!) paired with crisp phone-made brand showcase",
+      "durationSec": 6.6,
+      "editableFields": {
+        "topHeadline": "COMMENT 1 WORD!",
+        "pollLeft": "<EDIT: Short Option A matching THIS video, e.g. STEAM>",
+        "pollRight": "<EDIT: Short Option B matching THIS video, e.g. ELECTRIC>",
+        "showcaseTag": "MADE 100% ON PHONE • ZERO LAPTOP",
+        "closingCta": "<EDIT: OPTION_A YA OPTION_B?>"
+      },
+      "voiceoverTemplateHi": "कमेंट में एक शब्द लिखिए — <OPTION_A> या <OPTION_B>? और ऐसी थ्री डी वीडियो अपने फोन पर सिर्फ़ निन्यानवे रुपये में बनाने के लिए स्टूडियो डॉट रिवांश प्रेप डॉट कॉम चेक करें!",
+      "subtitlesRel": [
+        { "relStart": 0.00, "relEnd": 3.20, "text": "Comment mein 1 word vote karo — <OPTION_A> ya <OPTION_B>?", "highlight": "1 word vote" },
+        { "relStart": 3.20, "relEnd": 5.20, "text": "Phone par aisi 3D Short -> studio.rivaanshprep.com (Rs.99)!", "highlight": "studio.rivaanshprep.com Rs.99" }
+      ],
+      "pure3dOutroPatch": {
+        "ctaStyle": "poll_duel_showcase",
+        "pollLeft": "<OPTION_A>",
+        "pollRight": "<OPTION_B>",
+        "showSubtitles": true,
+        "lockupFrac": 0.22
+      }
+    }
+  ]
+}
