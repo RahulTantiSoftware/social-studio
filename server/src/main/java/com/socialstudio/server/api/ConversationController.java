@@ -1309,11 +1309,14 @@ public class ConversationController {
         );
     }
 
+    public record UndoTurnRequest(String messageId) {}
+
     @PostMapping("/conversations/{id}/undo-last")
     @Transactional
     public Map<String, Object> undoLastTurn(
             @AuthenticationPrincipal User currentUser,
-            @PathVariable String id
+            @PathVariable String id,
+            @RequestBody(required = false) UndoTurnRequest request
     ) {
         UserConversation conv = requireAccess(currentUser, id);
         if (conv.getRunState() == UserConversation.RunState.RUNNING) {
@@ -1336,18 +1339,34 @@ public class ConversationController {
         }
 
         List<ChatMessage> msgs = chatMessageRepository.findByConversationIdOrderByCreatedAtAsc(conv.getId());
-        int lastUserIdx = -1;
-        for (int i = msgs.size() - 1; i >= 0; i--) {
-            if (msgs.get(i).getRole() == ChatMessage.Role.USER) {
-                lastUserIdx = i;
-                break;
+        String targetMessageId = (request != null && request.messageId() != null)
+                ? request.messageId().trim()
+                : "";
+        int targetUserIdx = -1;
+        if (!targetMessageId.isEmpty()) {
+            for (int i = 0; i < msgs.size(); i++) {
+                ChatMessage m = msgs.get(i);
+                if (targetMessageId.equals(m.getId()) && m.getRole() == ChatMessage.Role.USER) {
+                    targetUserIdx = i;
+                    break;
+                }
+            }
+            if (targetUserIdx == -1) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Target user message not found for undo");
+            }
+        } else {
+            for (int i = msgs.size() - 1; i >= 0; i--) {
+                if (msgs.get(i).getRole() == ChatMessage.Role.USER) {
+                    targetUserIdx = i;
+                    break;
+                }
             }
         }
-        if (lastUserIdx == -1) {
+        if (targetUserIdx == -1) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No user message to undo in this chat");
         }
 
-        String rawContent = msgs.get(lastUserIdx).getContent() != null ? msgs.get(lastUserIdx).getContent() : "";
+        String rawContent = msgs.get(targetUserIdx).getContent() != null ? msgs.get(targetUserIdx).getContent() : "";
         StringBuilder cleaned = new StringBuilder();
         for (String line : rawContent.split("\\r?\\n")) {
             String trimmed = line.trim();
@@ -1358,7 +1377,7 @@ public class ConversationController {
         }
         String restoredPrompt = cleaned.toString().trim();
 
-        List<ChatMessage> toDelete = new ArrayList<>(msgs.subList(lastUserIdx, msgs.size()));
+        List<ChatMessage> toDelete = new ArrayList<>(msgs.subList(targetUserIdx, msgs.size()));
         List<String> deletedIds = toDelete.stream().map(ChatMessage::getId).toList();
         chatMessageRepository.deleteAll(toDelete);
 
