@@ -10,9 +10,9 @@ const plusJakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Rivaansh Studio — AI 3D Reels & Video Maker",
+  title: "Rivaansh Studio — All-in-One AI Video Studio",
   description:
-    "Create viral 3D Hindi Reels & 15-min Cinema Stories in minutes without camera or editor. Prepaid Studio Credits starting at ₹99.",
+    "Create Animation, Explainers, Cartoons, 3D & Realistic AI Human videos — Reels and Long-Form — in minutes without camera or editor. Prepaid Studio Credits starting at ₹99.",
   manifest: "/manifest.webmanifest",
   verification: {
     google: "NWHUOJI6lZSbzKG_xVcooXRLHKTpzP8YaWaWoT1Tds4",

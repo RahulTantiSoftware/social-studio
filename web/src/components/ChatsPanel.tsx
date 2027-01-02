@@ -2480,7 +2480,7 @@ export function ChatsPanel({
                     )}
                     <a
                       href={`https://wa.me/?text=${encodeURIComponent(
-                        `Main apne 3D AI Reels Rivaansh Studio se bana raha hoon! Sirf ₹99 mein 3 HD Shorts trial + mere link se join karne par hum dono ko +300 FREE credits milenge:\n${
+                        `Main apne AI videos (animation, explainer, cartoon, 3D & real AI human) Rivaansh Studio se bana raha hoon! Sirf ₹99 mein 3 HD videos trial + mere link se join karne par hum dono ko +300 FREE credits milenge:\n${
                           typeof window !== "undefined"
                             ? window.location.origin
                             : "https://studio.rivaanshprep.com"
@@ -4190,7 +4190,7 @@ export function ChatsPanel({
                 <div className="flex shrink-0 items-center gap-1.5">
                   <a
                     href={`https://wa.me/?text=${encodeURIComponent(
-                      `Main apne 3D AI Reels Rivaansh Studio se bana raha hoon! Sirf ₹99 mein 3 HD Shorts trial + mere link se join karne par hum dono ko +300 FREE credits milenge:\n${
+                      `Main apne AI videos (animation, explainer, cartoon, 3D & real AI human) Rivaansh Studio se bana raha hoon! Sirf ₹99 mein 3 HD videos trial + mere link se join karne par hum dono ko +300 FREE credits milenge:\n${
                         typeof window !== "undefined" ? window.location.origin : "https://studio.rivaanshprep.com"
                       }/login?ref=${encodeURIComponent(user.username)}`
                     )}`}
@@ -4940,7 +4940,7 @@ export function ChatsPanel({
                 )}
                 <a
                   href={`https://wa.me/917463954350?text=${encodeURIComponent(
-                    `Hi Rivaansh Studio! I want to upgrade to Google Flow Studio (VIP Pro 3D Long-Video Access) for my channel "${
+                    `Hi Rivaansh Studio! I want to upgrade to Google Flow Studio (Realistic AI Human & Cinema Long-Video Access) for my channel "${
                       activeChannelUser?.channelName || user?.channelName || user?.username || ""
                     }" (@${activeChannelUser?.username || user?.username || ""}).`
                   )}`}

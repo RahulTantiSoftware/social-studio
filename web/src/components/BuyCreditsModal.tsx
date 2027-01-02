@@ -646,7 +646,7 @@ export function BuyCreditsModal({
             </div>
             <a
               href={`https://wa.me/?text=${encodeURIComponent(
-                `Main apne 3D AI Reels Rivaansh Studio se bana raha hoon (no camera, no editor)! Sirf ₹99 mein 3 HD Reels trial + mere link se join karne par hum dono ko +300 FREE bonus credits milenge:\n${
+                `Main apne AI videos (animation, explainer, cartoon, 3D & real AI human) Rivaansh Studio se bana raha hoon! Sirf ₹99 mein 3 HD videos trial + mere link se join karne par hum dono ko +300 FREE bonus credits milenge:\n${
                   typeof window !== "undefined" ? window.location.origin : "https://studio.rivaanshprep.com"
                 }/login?ref=${encodeURIComponent(user.username)}`
               )}`}
@@ -683,7 +683,7 @@ export function BuyCreditsModal({
             </div>
             <a
               href={`https://wa.me/917463954350?text=${encodeURIComponent(
-                `Hi Rivaansh Studio! I want to upgrade to Google Flow Studio (VIP Pro 3D Long-Video Access) for my channel "${
+                `Hi Rivaansh Studio! I want to upgrade to Google Flow Studio (Realistic AI Human & Cinema Long-Video Access) for my channel "${
                   user.channelName || user.username
                 }" (@${user.username}).`
               )}`}

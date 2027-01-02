@@ -461,7 +461,7 @@ export default function LoginPage() {
               <span className="truncate">
                 {capacity?.waitlistOpen
                   ? `Waitlist Open (${capacity.maxUsers}/${capacity.maxUsers} filled)`
-                  : "Try 3 HD 3D Reels for ₹99 • No Subscription"}
+                  : "Try 3 HD AI Videos for ₹99 • No Subscription"}
               </span>
             </div>
 

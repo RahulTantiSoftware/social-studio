@@ -1,22 +1,24 @@
 {
-  "name": "Rivaansh Studio — AI 3D Reels & Video Maker",
+  "name": "Rivaansh Studio — All-in-One AI Video Studio",
   "short_name": "RivaanshStudio",
-  "description": "AI 3D Hindi Reels Studio & Auto-Publisher by RivaanshPrep",
+  "description": "Create Animation, Explainers, Cartoons, 3D & Realistic AI Human videos in minutes with Rivaansh Studio.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#09090b",
-  "theme_color": "#09090b",
+  "background_color": "#080B12",
+  "theme_color": "#080B12",
   "orientation": "portrait",
   "icons": [
     {
       "src": "/logo-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     },
     {
       "src": "/logo-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }
