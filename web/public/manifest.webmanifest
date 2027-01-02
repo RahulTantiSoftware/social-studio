@@ -4,8 +4,8 @@
   "description": "Create Animation, Explainers, Cartoons, 3D & Realistic AI Human videos in minutes with Rivaansh Studio.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#080B12",
-  "theme_color": "#080B12",
+  "background_color": "#F6F9FF",
+  "theme_color": "#F6F9FF",
   "orientation": "portrait",
   "icons": [
     {
